@@ -27,10 +27,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
+	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
@@ -75,6 +77,8 @@ type Env struct {
 	Random *Random
 	Log    *Log
 	Idp    *Idp
+	// Events are what the service published.
+	Events *Events
 	// Limits are none, unless they are set before the first call.
 	Limits *server.Limits
 
@@ -90,10 +94,11 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Limits: limits, Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t)}
+	e := &Env{Limits: limits, Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
+		Announce: bus.Announce(e.Events, log),
 	})
 	e.Reset(t)
 	var probes health.Registry
@@ -115,6 +120,7 @@ func (e *Env) Reset(t testing.TB) {
 	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
 	e.Random.reset()
+	e.Events.Take()
 }
 
 // Exec runs one statement on the service's database.
@@ -303,6 +309,29 @@ func (e *Env) Refused(t testing.TB, status int, code, caller, method, path strin
 	if got != status || problem.Code != code || problem.Message == "" {
 		t.Errorf("%s %s: %d %s, want %d %s", method, path, got, raw, status, code)
 	}
+}
+
+// Events keeps what is published.
+type Events struct {
+	mu   sync.Mutex
+	sent []eventstream.Event
+}
+
+// Publish is that of an event bus.
+func (s *Events) Publish(_ context.Context, e eventstream.Event) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, e)
+	return "", nil
+}
+
+// Take is what was published since the last call.
+func (s *Events) Take() []eventstream.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.sent
+	s.sent = nil
+	return out
 }
 
 // System is a qits-system in memory.

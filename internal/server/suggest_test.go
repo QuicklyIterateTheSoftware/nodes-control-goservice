@@ -1,0 +1,316 @@
+package server_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+)
+
+type suggestion struct {
+	ID              string
+	Caller, Callee  ref
+	Address, State  string
+	Port            int
+	RoundTripMicros int
+	TestedAt        time.Time
+	DecidedBy       *string
+}
+
+func suggestions(t *testing.T, e *testkit.Env) (out []suggestion) {
+	t.Helper()
+	e.Must(t, "qits:desk", "GET", "/nodes/api/suggestions", nil, &out)
+	return out
+}
+
+// open are the open ones, as "caller>callee address".
+func open(t *testing.T, e *testkit.Env) string {
+	t.Helper()
+	var lines []string
+	for _, s := range suggestions(t, e) {
+		if s.State == "open" {
+			lines = append(lines, s.Caller.Target+">"+s.Callee.Target+" "+s.Address)
+		}
+	}
+	return strings.Join(lines, ", ")
+}
+
+// home is a gateway in the internet, and laptop, nas and far, the nodes 2 to 4. The gateway sees laptop and
+// nas at one address, and far at another.
+type home struct {
+	*testkit.Env
+	t *testing.T
+}
+
+func atHome(t *testing.T) home {
+	t.Helper()
+	e := testkit.Start(t)
+	e.Sync(t, "hub", "laptop", "nas", "far")
+	e.Gateway(t, "hub")
+	for _, name := range []string{"hub", "laptop", "nas", "far"} {
+		e.Join(t, name, name)
+	}
+	h := home{e, t}
+	h.sees("198.51.100.1", "198.51.100.1", "198.51.100.2")
+	h.reports(2, "laptop", "lan 192.168.1.20")
+	h.reports(3, "nas", "lan 192.168.1.5")
+	h.reports(4, "far", "lan 192.168.1.5")
+	return h
+}
+
+// sees says at which outside addresses the gateway sees the nodes 2, 3, ...
+func (h home) sees(outside ...string) {
+	h.t.Helper()
+	var paths []map[string]any
+	for i, address := range outside {
+		paths = append(paths, map[string]any{"peer": testkit.ID(i + 2), "way": "gateway", "gateway": testkit.ID(1), "since": h.Clock.Now(), "seenAt": address})
+	}
+	h.Report(h.t, testkit.ID(1), "hub", 27812, []string{"10.0.0.1"}, paths...)
+}
+
+// result is a test's: peer, address, and the round trip, 0 for no answer.
+type result struct {
+	peer    int
+	address string
+	micros  int
+}
+
+// reports sends a node's addresses, "kind address" each separated by commas, and the results of its tests.
+func (h home) reports(id int, name, addresses string, results ...result) {
+	h.t.Helper()
+	body := testkit.ReportBody(27812, nil)
+	var list, tests []any
+	for _, a := range strings.Split(addresses, ", ") {
+		if kind, address, ok := strings.Cut(a, " "); ok {
+			list = append(list, map[string]any{"address": address, "interface": "eth0", "kind": kind})
+		}
+	}
+	for _, r := range results {
+		test := map[string]any{"peer": testkit.ID(r.peer), "address": r.address, "port": 27812, "testedAt": h.Clock.Now()}
+		if r.micros > 0 {
+			test["roundTripMicros"] = r.micros
+		}
+		tests = append(tests, test)
+	}
+	if list != nil {
+		body["addresses"] = list
+	}
+	body["tests"] = tests
+	body["wsl2Nat"] = name == "wsl"
+	h.Must(h.t, "", "PUT", "/nodes/api/agent/report", body, nil, h.Agent(h.t, testkit.ID(id), name)...)
+}
+
+// asked is what a node is to test, as "peer address,address".
+func (h home) asked(id int, name string) string {
+	h.t.Helper()
+	var lines []string
+	for _, p := range peers(h.t, h.Env, id, name).Peers {
+		if p.Test != nil {
+			lines = append(lines, fmt.Sprintf("%s %s", str(p.Name), strings.Join(p.Test.Addresses, ",")))
+			if p.Test.Port != 27812 {
+				h.t.Errorf("port %d", p.Test.Port)
+			}
+		}
+	}
+	return strings.Join(lines, "; ")
+}
+
+func TestWhichNodesTestEachOther(t *testing.T) {
+	h := atHome(t)
+	want := func(what string, asked ...string) {
+		t.Helper()
+		for i, name := range []string{"hub", "laptop", "nas", "far"} {
+			if got := h.asked(i+1, name); got != asked[i] {
+				t.Errorf("%s: %s is asked for %q, want %q", what, name, got, asked[i])
+			}
+		}
+	}
+	// Private addresses only behind the same outside address: elsewhere they are a stranger's.
+	want("two at home", "", "nas 192.168.1.5", "laptop 192.168.1.20", "")
+	h.reports(4, "far", "lan 192.168.1.5, public 2001:db8:4::1")
+	want("one has a public address", "far 2001:db8:4::1", "nas 192.168.1.5; far 2001:db8:4::1", "laptop 192.168.1.20; far 2001:db8:4::1", "")
+	h.sees("198.51.100.1", "198.51.100.3", "198.51.100.2")
+	h.reports(4, "far", "lan 192.168.1.5")
+	want("no two together", "", "", "", "")
+	// What everybody seems to have is the gateway's own address translation.
+	h.sees("172.17.0.1", "172.17.0.1", "172.17.0.1")
+	want("behind Docker", "", "", "", "")
+	h.sees("2001:db8:1:1::a", "2001:db8:1:1::b", "2001:db8:1:2::b")
+	want("one IPv6 network", "", "nas 192.168.1.5", "laptop 192.168.1.20", "")
+	// The gateway at home, which everybody dials at its public address already.
+	h.sees("203.0.113.7", "198.51.100.1", "198.51.100.2")
+	want("beside the gateway", "laptop 192.168.1.20", "hub 10.0.0.1", "", "")
+	// Only a gateway is believed.
+	h.sees()
+	h.Report(t, testkit.ID(4), "far", 27812, nil, map[string]any{"peer": testkit.ID(2), "way": "none", "since": h.Clock.Now(), "seenAt": "198.51.100.1"},
+		map[string]any{"peer": testkit.ID(3), "way": "none", "since": h.Clock.Now(), "seenAt": "198.51.100.1"})
+	want("a node that is no gateway", "", "", "", "")
+
+	h.sees("198.51.100.1", "198.51.100.1")
+	h.Must(t, admin, "PUT", "/nodes/api/direct-connections/laptop/nas", `{"address":"10.9.9.9"}`, nil)
+	want("connected", "", "", "", "")
+	h.Must(t, admin, "DELETE", "/nodes/api/direct-connections/laptop/nas", nil, nil)
+	want("no longer connected", "", "nas 192.168.1.5", "laptop 192.168.1.20", "")
+}
+
+// One direction is enough: a WSL2 calls a container on the NAS, which cannot call back.
+func TestOneDirectionIsEnough(t *testing.T) {
+	h := atHome(t)
+	h.Join(t, "laptop", "wsl")
+	h.sees("198.51.100.1", "198.51.100.1", "198.51.100.2")
+	h.reports(2, "wsl", "lan 172.20.0.2")
+	if got := h.asked(3, "nas"); got != "" {
+		t.Errorf("the NAS is to call a WSL2: %s", got)
+	}
+	h.Events.Take()
+	before := h.Log.String()
+	h.reports(3, "nas", "lan 192.168.1.5", result{2, "172.20.0.2", 0}) // it tried
+	h.reports(2, "wsl", "lan 172.20.0.2", result{3, "192.168.1.5", 850})
+	all := suggestions(t, h.Env)
+	if len(all) != 1 || open(t, h.Env) != "laptop>nas 192.168.1.5" || all[0].Port != 27812 || all[0].RoundTripMicros != 850 || !all[0].TestedAt.Equal(h.Clock.Now()) {
+		t.Fatalf("suggestions %+v", all)
+	}
+	if logged := strings.TrimPrefix(h.Log.String(), before); strings.Contains(logged, `"WARN"`) || strings.Contains(logged, `"ERROR"`) {
+		t.Errorf("the direction that fails is reported: %s", logged)
+	}
+	events := h.Events.Take()
+	if len(events) != 1 || events[0].Name != "NodeDirectConnectionSuggested" || events[0].Description != "laptop can call nas directly at 192.168.1.5" {
+		t.Fatalf("events %+v", events)
+	}
+	payload, err := json.Marshal(events[0].Payload)
+	if want := fmt.Sprintf(`{"suggestionId":%q,"callerId":%q,"callerName":"laptop","calleeId":%q,"calleeName":"nas","address":"192.168.1.5","port":27812,"roundTripMicros":850}`,
+		all[0].ID, testkit.ID(2), testkit.ID(3)); err != nil || string(payload) != want {
+		t.Errorf("payload %s\nwant    %s", payload, want)
+	}
+
+	var made connection
+	h.Must(t, "qits:agent", "POST", "/nodes/api/suggestions/"+all[0].ID+"/accept", nil, &made)
+	if made.Caller.Target != "laptop" || made.Address != "192.168.1.5" || made.Port != nil || made.DefinedBy != "a-qits:agent" {
+		t.Errorf("connection %+v", made)
+	}
+	equal(t, []string{to(t, h.Env, 2, "wsl", 3), to(t, h.Env, 3, "nas", 2)}, []string{"2 192.168.1.5 27812", "2 192.168.1.5 27812"})
+}
+
+func TestBothDirectionsAreOneSuggestion(t *testing.T) {
+	h := atHome(t)
+	h.reports(3, "nas", "lan 192.168.1.5", result{2, "192.168.1.20", 700})
+	if got := open(t, h.Env); got != "nas>laptop 192.168.1.20" {
+		t.Errorf("one works: %s", got)
+	}
+	id := suggestions(t, h.Env)[0].ID
+	h.reports(2, "laptop", "lan 192.168.1.20", result{3, "192.168.1.5", 900})
+	if got := open(t, h.Env); got != "laptop>nas 192.168.1.5" || suggestions(t, h.Env)[0].ID != id { // the lower id calls
+		t.Errorf("both work: %s", got)
+	}
+	if n := len(h.Events.Take()); n != 1 {
+		t.Errorf("%d events", n)
+	}
+	// A gateway is called, whatever its id is.
+	h.sees("203.0.113.7", "198.51.100.1", "198.51.100.2")
+	h.reports(2, "laptop", "lan 192.168.1.20", result{1, "10.0.0.1", 300})
+	h.Must(t, "", "PUT", "/nodes/api/agent/report", map[string]any{"port": 27812, "wsl2Nat": false,
+		"addresses": []any{map[string]any{"address": "10.0.0.1", "interface": "eth0", "kind": "lan"}},
+		"paths":     []any{map[string]any{"peer": testkit.ID(2), "way": "gateway", "gateway": testkit.ID(1), "since": h.Clock.Now(), "seenAt": "203.0.113.7"}},
+		"tests":     []any{map[string]any{"peer": testkit.ID(2), "address": "192.168.1.20", "port": 27812, "roundTripMicros": 200, "testedAt": h.Clock.Now()}},
+	}, nil, h.Agent(t, testkit.ID(1), "hub")...)
+	if got := open(t, h.Env); got != "laptop>hub 10.0.0.1" {
+		t.Errorf("a gateway: %s", got)
+	}
+}
+
+func TestASuggestionComesAndGoes(t *testing.T) {
+	h := atHome(t)
+	events := func(want int) {
+		t.Helper()
+		if got := h.Events.Take(); len(got) != want {
+			t.Errorf("%d events, want %d", len(got), want)
+		}
+	}
+	both := "lan 192.168.1.5, lan 192.168.1.6"
+	passes := func(results ...result) { t.Helper(); h.reports(2, "laptop", "lan 192.168.1.20", results...) }
+	h.reports(3, "nas", both)
+	passes(result{3, "192.168.1.5", 0})
+	passes(result{3, "192.168.1.99", 5}, result{4, "192.168.1.5", 5}) // it was not asked for these
+	if got := open(t, h.Env); got != "" {
+		t.Errorf("without a test that passed: %s", got)
+	}
+	passes(result{3, "192.168.1.5", 900}, result{3, "192.168.1.6", 500})
+	if got := open(t, h.Env); got != "laptop>nas 192.168.1.6" {
+		t.Errorf("the faster one: %s", got)
+	}
+	passes(result{3, "192.168.1.5", 400}, result{3, "192.168.1.6", 600})
+	if got := suggestions(t, h.Env); got[0].Address != "192.168.1.6" || got[0].RoundTripMicros != 600 {
+		t.Errorf("it stays where it is: %+v", got)
+	}
+	events(1)
+	passes(result{3, "192.168.1.5", 0}, result{3, "192.168.1.6", 0})
+	if got := suggestions(t, h.Env); len(got) != 0 {
+		t.Errorf("its test failed: %+v", got)
+	}
+	passes(result{3, "192.168.1.5", 400})
+	h.reports(3, "nas", "lan 192.168.1.6")
+	if got := open(t, h.Env); got != "" {
+		t.Errorf("its address is gone: %s", got)
+	}
+	h.reports(3, "nas", both)
+	events(2)
+
+	// Dismissed: also for the other address, which was known.
+	id := suggestions(t, h.Env)[0].ID
+	var s suggestion
+	h.Must(t, "qits:desk", "POST", "/nodes/api/suggestions/"+id+"/dismiss", nil, &s)
+	if s.State != "dismissed" || str(s.DecidedBy) != "a-qits:desk" {
+		t.Errorf("dismissed: %+v", s)
+	}
+	h.Refused(t, 409, "suggestion-not-open", admin, "POST", "/nodes/api/suggestions/"+id+"/dismiss", nil)
+	h.Refused(t, 409, "suggestion-not-open", admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil)
+	passes(result{3, "192.168.1.5", 400}, result{3, "192.168.1.6", 400})
+	if got := h.asked(2, "laptop") + h.asked(3, "nas") + open(t, h.Env); got != "" {
+		t.Errorf("a dismissed one is back: %s", got)
+	}
+	events(0)
+	h.reports(3, "nas", "lan 192.168.1.5, lan 192.168.1.7")
+	if got := h.asked(2, "laptop"); got != "nas 192.168.1.7" {
+		t.Errorf("a new address: %s", got)
+	}
+	passes(result{3, "192.168.1.7", 400})
+	if got := open(t, h.Env); got != "laptop>nas 192.168.1.7" {
+		t.Errorf("a new address: %s", got)
+	}
+	events(1)
+	// Somebody connects them by hand meanwhile.
+	h.Must(t, admin, "PUT", "/nodes/api/direct-connections/nas/laptop", `{"address":"10.1.1.1"}`, nil)
+	if got := suggestions(t, h.Env); len(got) != 1 || got[0].ID != id {
+		t.Errorf("connected by hand: %+v", got)
+	}
+}
+
+func TestWhoMayDecideASuggestion(t *testing.T) {
+	h := atHome(t)
+	h.reports(2, "laptop", "lan 192.168.1.20", result{3, "192.168.1.5", 900})
+	path := "/nodes/api/suggestions/" + suggestions(t, h.Env)[0].ID
+	for role, want := range map[string]int{"qits:user": 403, "": 401} {
+		for _, call := range [][2]string{{"GET", "/nodes/api/suggestions"}, {"POST", path + "/accept"}, {"POST", path + "/dismiss"}} {
+			if status, _, _ := h.Call(t, role, call[0], call[1], nil); status != want {
+				t.Errorf("%q %v: %d, want %d", role, call, status, want)
+			}
+		}
+	}
+	for _, id := range []string{"x", testkit.ID(77), "urn:uuid:" + testkit.ID(77)} {
+		h.Refused(t, 404, "unknown-suggestion", admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil)
+	}
+	for _, wrong := range []string{
+		`{"address":"10.0.0.1","port":1}`, `{"address":"x","port":1,"testedAt":"2026-01-05T08:00:00Z"}`, `{"address":"10.0.0.1","port":0,"testedAt":"2026-01-05T08:00:00Z"}`,
+		`{"address":"10.0.0.1","port":1,"testedAt":"2026-01-05T08:00:00Z","roundTripMicros":0}`,
+	} {
+		h.Refused(t, 400, "invalid-request", "", "PUT", "/nodes/api/agent/report", `{"port":1,"wsl2Nat":false,"addresses":[],"paths":[],"tests":[`+wrong+`]}`, h.Agent(t, testkit.ID(2), "laptop")...)
+	}
+	// Another machine is no longer known to be there.
+	h.Join(t, "nas", "new nas")
+	if got := suggestions(t, h.Env); len(got) != 0 {
+		t.Errorf("the called machine is replaced: %+v", got)
+	}
+}

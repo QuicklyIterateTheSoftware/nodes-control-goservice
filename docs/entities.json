@@ -202,6 +202,35 @@
           "cardinality": "list"
         }
       ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Suggestion",
+      "table": "suggestion",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listSuggestions",
+          "method": "GET",
+          "path": "/nodes/api/suggestions",
+          "dto": "Suggestion",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Test",
+      "table": "test",
+      "marking": "technical",
+      "reason": "what agents measured; a test that passed shows as a suggestion",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
     }
   ]
 }

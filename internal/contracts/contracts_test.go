@@ -90,7 +90,35 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		})
 		e.Must(t, testkit.Admin, "PUT", "/nodes/api/direct-connections/laptop/platform", `{"address":"192.168.1.5"}`, nil)
 	}
+	// home is platform as a gateway that sees laptop and nas at one outside address.
+	home := func() {
+		e.Sync(t, "platform", "laptop", "nas")
+		e.Gateway(t, "platform")
+		for _, name := range []string{"platform", "laptop", "nas"} {
+			e.Join(t, name, name)
+		}
+		var paths []map[string]any
+		for _, n := range []int{2, 3} {
+			paths = append(paths, map[string]any{"peer": testkit.ID(n), "way": "gateway", "gateway": testkit.ID(1), "since": e.Clock.Now(), "seenAt": "198.51.100.1"})
+		}
+		e.Report(t, testkit.ID(1), "platform", 27812, nil, paths...)
+		e.Report(t, testkit.ID(2), "laptop", 27812, []string{"192.168.1.20"})
+		e.Report(t, testkit.ID(3), "nas", 27812, []string{"192.168.1.5"})
+	}
 	return map[string]func() map[string]any{
+		"two nodes at one place, asked by the agent of one": func() map[string]any {
+			home()
+			return map[string]any{"agentToken": agent}
+		},
+		"a suggested direct connection, asked by an admin": func() map[string]any {
+			home()
+			body := testkit.ReportBody(27812, []string{"192.168.1.20"})
+			body["tests"] = []any{map[string]any{"peer": testkit.ID(3), "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850, "testedAt": e.Clock.Now()}}
+			e.Must(t, "", "PUT", "/nodes/api/agent/report", body, nil, e.Agent(t, testkit.ID(2), "laptop")...)
+			var made []struct{ ID string }
+			e.Must(t, testkit.Admin, "GET", "/nodes/api/suggestions", nil, &made)
+			return params(admin, "suggestion", made[0].ID)
+		},
 		"nodes, asked by an admin": func() map[string]any {
 			network()
 			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
@@ -148,9 +176,14 @@ func TestOpenAPI(t *testing.T) {
 func TestGoldenMasters(t *testing.T) {
 	env, url := start(t)
 	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
-		BaseURL:   url,
-		Setup:     setUp(env),
-		Published: func() []string { return nil }, // the service publishes no events
+		BaseURL: url,
+		Setup:   setUp(env),
+		Published: func() (names []string) {
+			for _, event := range env.Events.Take() {
+				names = append(names, event.Name)
+			}
+			return names
+		},
 	})
 }
 
@@ -257,6 +290,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"reported_address":  view,
 			"path":              entitydocs.Domain("listNodePaths"),
 			"direct_connection": entitydocs.Domain("listDirectConnections", "putDirectConnection"),
+			"suggestion":        entitydocs.Domain("listSuggestions"),
+			"test":              entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
 			"public_address":    view,
 			"allowed_port":      view,
 			"agent_token":       entitydocs.Technical("the used tokens of agents, until they expire: each works once"),

@@ -479,6 +479,131 @@
           }
         }
       ]
+    },
+    {
+      "name": "a suggested direct connection, asked by an admin",
+      "slug": "a-suggested-direct-connection-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "suggestion": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listSuggestions",
+          "method": "GET",
+          "path": "/nodes/api/suggestions",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-suggested-direct-connection-asked-by-an-admin/listSuggestions.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "acceptSuggestion",
+          "method": "POST",
+          "path": "/nodes/api/suggestions/{suggestion}/accept",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-suggested-direct-connection-asked-by-an-admin/acceptSuggestion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "dismissSuggestion",
+          "method": "POST",
+          "path": "/nodes/api/suggestions/{suggestion}/dismiss",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-suggested-direct-connection-asked-by-an-admin/dismissSuggestion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "two nodes at one place, asked by the agent of one",
+      "slug": "two-nodes-at-one-place-asked-by-the-agent-of-one",
+      "params": {
+        "agentToken": "contract-agent-of-laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "file": "two-nodes-at-one-place-asked-by-the-agent-of-one/getAgentPeers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentReport",
+          "method": "PUT",
+          "path": "/nodes/api/agent/report",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "body": {
+            "port": 27812,
+            "wsl2Nat": false,
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [],
+            "tests": [
+              {
+                "peer": "0198c0de-0000-7000-8000-000000000003",
+                "address": "192.168.1.5",
+                "port": 27812,
+                "roundTripMicros": 850,
+                "testedAt": "2026-01-05T08:00:00Z"
+              }
+            ]
+          },
+          "publishes": [
+            "NodeDirectConnectionSuggested"
+          ]
+        }
+      ]
     }
   ]
 }

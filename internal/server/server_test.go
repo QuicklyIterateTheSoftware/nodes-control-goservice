@@ -51,7 +51,11 @@ type peer struct {
 	Name                         *string
 	Endpoints                    []map[string]any
 	Direct                       *direct
-	Revision                     int64
+	Test                         *struct {
+		Addresses []string
+		Port      int
+	}
+	Revision int64
 }
 
 type direct struct {
