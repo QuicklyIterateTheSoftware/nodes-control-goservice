@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/netip"
+	"regexp"
 	"slices"
 	"time"
 	"unicode"
@@ -20,6 +21,12 @@ const (
 	maxInterface         = 64
 	maxProblem           = 200
 )
+
+// agentVersion is a version of the platform, year.monthday.time, or what a developer's build says.
+var agentVersion = regexp.MustCompile(`^(2[0-9]{3}\.[1-9][0-9]{2,3}\.(0|[1-9][0-9]{0,5})|dev)$`)
+
+// agentImage is what a release of this repository, and so of the agent, publishes (.config/qits/release.yml).
+const agentImage = "qits/nodes-control"
 
 // machineAddress reads an address at which another machine may reach one, in any network but this one.
 func (n *Nodes) machineAddress(raw string) (netip.Addr, error) {
@@ -146,6 +153,9 @@ func reportedTests(now time.Time, in []apigen.ReportedTest) ([]store.Test, error
 // Report replaces what an agent said of its machine. A path to or through a node that has left meanwhile
 // is left out.
 func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentReport) error {
+	if !agentVersion.MatchString(report.AgentVersion) {
+		return Invalid("agentVersion is %.20q, and neither a release such as 2026.1224.93000 nor dev", report.AgentVersion)
+	}
 	if err := validPort(report.Port); err != nil {
 		return err
 	}
@@ -179,7 +189,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		if !ok || keysOf(self) != agent.keys {
 			return ErrAgentRefused // since the token was checked
 		}
-		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Port: report.Port, Wsl2Nat: report.Wsl2Nat}); err != nil {
+		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Version: report.AgentVersion, Port: report.Port, Wsl2Nat: report.Wsl2Nat}); err != nil {
 			return err
 		}
 		if err := t.DeleteReportedAddresses(ctx, agent.id); err != nil {
@@ -216,6 +226,20 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		}
 		return n.portChanged(ctx, t, agent.id)
 	})
+}
+
+// AgentPins are the versions of the agent in use, each with the nodes whose agent last reported it.
+func (n *Nodes) AgentPins(ctx context.Context) (apigen.AgentPins, error) {
+	out := apigen.AgentPins{GeneratedAt: n.now(), Pins: []apigen.AgentPin{}}
+	rows, err := store.New(n.Pool).ListAgentVersions(ctx)
+	for _, r := range rows {
+		if last := len(out.Pins) - 1; last < 0 || out.Pins[last].Version != r.Version {
+			out.Pins = append(out.Pins, apigen.AgentPin{Image: agentImage, Version: r.Version, Targets: nil})
+		}
+		pin := &out.Pins[len(out.Pins)-1]
+		pin.Targets = append(pin.Targets, apigen.AgentPinTarget{Name: r.TargetName, Reason: apigen.AgentPinReasonRunning})
+	}
+	return out, err
 }
 
 // putTests stores the results of a node's agent, in one statement: those of tests that it is asked for.

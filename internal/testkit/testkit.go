@@ -190,6 +190,9 @@ func (e *Env) Report(t testing.TB, node, name string, port int, addresses []stri
 	e.Must(t, "", "PUT", "/nodes/api/agent/report", ReportBody(port, addresses, paths...), nil, e.Agent(t, node, name)...)
 }
 
+// AgentVersion is the version of every agent here.
+const AgentVersion = "2026.1224.93000"
+
 // ReportBody is an agent's report.
 func ReportBody(port int, addresses []string, paths ...map[string]any) map[string]any {
 	list := []any{}
@@ -199,7 +202,7 @@ func ReportBody(port int, addresses []string, paths ...map[string]any) map[strin
 	if paths == nil {
 		paths = []map[string]any{}
 	}
-	return map[string]any{"port": port, "wsl2Nat": false, "addresses": list, "paths": paths}
+	return map[string]any{"agentVersion": AgentVersion, "port": port, "wsl2Nat": false, "addresses": list, "paths": paths}
 }
 
 // JoinBody is the join request of the machine name.

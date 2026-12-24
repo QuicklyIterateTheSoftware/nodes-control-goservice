@@ -477,7 +477,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 }
 
 func entityDocs(t *testing.T) entitydocs.Options {
-	view := entitydocs.Domain("getNode", "listNodes")
+	view := entitydocs.Domain("getNode", "listAgentPins", "listNodes")
 	return entitydocs.Options{
 		DSN:   pgtest.DSN(t),
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},

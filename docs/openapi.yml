@@ -21,11 +21,42 @@ components:
       type: string
       enum: [reported, no-longer-reported, free]
       description: "reported: the callee reports this address. no-longer-reported: it did when the connection was defined. free: it did not even then."
+    AgentPin:
+      type: object
+      required: [image, version, targets]
+      properties:
+        image: { type: string, description: "The image that the same release publishes: always qits/nodes-control. It names the repository of the agent." }
+        version: { type: string, description: "The version of the agent, or dev." }
+        targets:
+          type: array
+          description: The nodes that run it, by name
+          items: { $ref: "#/components/schemas/AgentPinTarget" }
+    AgentPinTarget:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string, description: The name of the node's target. }
+        reason: { $ref: "#/components/schemas/AgentPinReason" }
+    AgentPinReason:
+      type: string
+      enum: [RUNNING]
+      description: "RUNNING: the node's agent last reported this version."
+    AgentPins:
+      type: object
+      required: [generatedAt, pins]
+      description: "The versions of the agent in use, in the form of qits-system's GET /system/api/pins."
+      properties:
+        generatedAt: { type: string, format: date-time }
+        pins:
+          type: array
+          description: One entry for each version
+          items: { $ref: "#/components/schemas/AgentPin" }
     AgentReport:
       type: object
-      required: [port, wsl2Nat, addresses, paths]
+      required: [agentVersion, port, wsl2Nat, addresses, paths]
       description: What an agent says of its machine, whole each time.
       properties:
+        agentVersion: { type: string, minLength: 3, maxLength: 16, description: "The version of the agent that runs: a release of this platform, such as 2026.1224.93000, or dev for a build of a developer." }
         port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: The UDP port it listens on. }
         wsl2Nat: { type: boolean, description: "It runs in a WSL2 in its default mode, whose addresses no other machine can reach." }
         addresses:
@@ -211,10 +242,11 @@ components:
         target: { type: string, description: "The target's name in qits-system." }
     NodeReport:
       type: object
-      required: [reportedAt, port, wsl2Nat, addresses]
+      required: [reportedAt, agentVersion, port, wsl2Nat, addresses]
       description: What the agent of a node last said of its machine.
       properties:
         reportedAt: { type: string, format: date-time }
+        agentVersion: { type: string, description: "A release, or dev." }
         port: { type: integer, format: int32, description: The UDP port it listens on. }
         wsl2Nat: { type: boolean, description: "A WSL2 in its default mode: no other machine can reach its addresses, so it can only call out." }
         addresses:
@@ -445,6 +477,25 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/pins:
+    get:
+      summary: The versions of the agent that nodes run
+      description: >-
+        For qits-maintenance, which counts these versions as deployed, so that the service is held to the pacts of
+        every agent in use. A node counts with the last version it reported, also while it is away. One that has not
+        reported since its join is not in it.
+      operationId: listAgentPins
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every version in use
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentPins" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
   /nodes/api/nodes/{node}:

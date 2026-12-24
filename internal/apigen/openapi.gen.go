@@ -97,8 +97,74 @@ func (e *AddressState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// AgentPin is the document's schema.
+type AgentPin struct {
+	// The image that the same release publishes: always qits/nodes-control. It names the
+	// repository of the agent.
+	Image string `json:"image"`
+	// The version of the agent, or dev.
+	Version string `json:"version"`
+	// The nodes that run it, by name
+	Targets []AgentPinTarget `json:"targets"`
+}
+
+// AgentPinTarget is the document's schema.
+type AgentPinTarget struct {
+	// The name of the node's target.
+	Name   string         `json:"name"`
+	Reason AgentPinReason `json:"reason"`
+}
+
+// AgentPinReason: RUNNING: the node's agent last reported this version.
+type AgentPinReason struct{ isAgentPinReason string }
+
+// The values of AgentPinReason. There are no others: the zero AgentPinReason is no value, and is not written.
+var (
+	AgentPinReasonRunning = AgentPinReason{"RUNNING"}
+)
+
+// ParseAgentPinReason is the AgentPinReason that s names, or an *apicall.EnumError.
+func ParseAgentPinReason(s string) (AgentPinReason, error) {
+	switch s {
+	case "RUNNING":
+		return AgentPinReasonRunning, nil
+	}
+	return AgentPinReason{}, &apicall.EnumError{Enum: "AgentPinReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentPinReason.
+func (e AgentPinReason) String() string { return e.isAgentPinReason }
+
+// IsZero reports whether e is no value.
+func (e AgentPinReason) IsZero() bool { return e == AgentPinReason{} }
+
+// MarshalText refuses the zero AgentPinReason.
+func (e AgentPinReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentPinReason"}
+	}
+	return []byte(e.isAgentPinReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentPinReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentPinReason(string(text))
+	return err
+}
+
+// AgentPins: The versions of the agent in use, in the form of qits-system's GET
+// /system/api/pins.
+type AgentPins struct {
+	GeneratedAt time.Time `json:"generatedAt"`
+	// One entry for each version
+	Pins []AgentPin `json:"pins"`
+}
+
 // AgentReport: What an agent says of its machine, whole each time.
 type AgentReport struct {
+	// The version of the agent that runs: a release of this platform, such as 2026.1224.93000, or
+	// dev for a build of a developer.
+	AgentVersion string `json:"agentVersion"`
 	// The UDP port it listens on.
 	Port int32 `json:"port"`
 	// It runs in a WSL2 in its default mode, whose addresses no other machine can reach.
@@ -397,6 +463,8 @@ type NodeRef struct {
 // NodeReport: What the agent of a node last said of its machine.
 type NodeReport struct {
 	ReportedAt time.Time `json:"reportedAt"`
+	// A release, or dev.
+	AgentVersion string `json:"agentVersion"`
 	// The UDP port it listens on.
 	Port int32 `json:"port"`
 	// A WSL2 in its default mode: no other machine can reach its addresses, so it can only call
@@ -791,6 +859,31 @@ func ListNodes401() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(401)}
 
 // ListNodes403 answers 403. The caller has none of the roles
 func ListNodes403() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(403)} }
+
+// OpListAgentPins is the operation listAgentPins.
+var OpListAgentPins = apicall.Operation{ID: "listAgentPins", Pattern: "GET /nodes/api/pins"}
+
+// ListAgentPinsCall is a call of listAgentPins.
+type ListAgentPinsCall struct{ isListAgentPinsCall apicall.Call }
+
+// ListAgentPinsAnswer is an answer of listAgentPins. Only the functions below make one.
+type ListAgentPinsAnswer struct{ isListAgentPinsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListAgentPinsAnswer) With(name, value string) ListAgentPinsAnswer {
+	return ListAgentPinsAnswer{a.isListAgentPinsAnswer.With(name, value)}
+}
+
+// ListAgentPins200 answers 200. Every version in use
+func ListAgentPins200(body AgentPins) ListAgentPinsAnswer {
+	return ListAgentPinsAnswer{apicall.JSON(200, body)}
+}
+
+// ListAgentPins401 answers 401. Not signed in
+func ListAgentPins401() ListAgentPinsAnswer { return ListAgentPinsAnswer{apicall.Empty(401)} }
+
+// ListAgentPins403 answers 403. The caller has none of the roles
+func ListAgentPins403() ListAgentPinsAnswer { return ListAgentPinsAnswer{apicall.Empty(403)} }
 
 // OpGetNode is the operation getNode.
 var OpGetNode = apicall.Operation{ID: "getNode", Pattern: "GET /nodes/api/nodes/{node}"}
@@ -1514,6 +1607,9 @@ type NodesEndpoints interface {
 	// ListNodes answers GET /nodes/api/nodes.
 	// Every node
 	ListNodes(ctx context.Context, call ListNodesCall) (ListNodesAnswer, error)
+	// ListAgentPins answers GET /nodes/api/pins.
+	// The versions of the agent that nodes run
+	ListAgentPins(ctx context.Context, call ListAgentPinsCall) (ListAgentPinsAnswer, error)
 	// GetNode answers GET /nodes/api/nodes/{node}.
 	// One node
 	GetNode(ctx context.Context, call GetNodeCall) (GetNodeAnswer, error)
@@ -1546,6 +1642,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListNodes.Pattern, gate(OpListNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodes(ctx, ListNodesCall{c})
 		return a.isListNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpListAgentPins.Pattern, gate(OpListAgentPins, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListAgentPins(ctx, ListAgentPinsCall{c})
+		return a.isListAgentPinsAnswer, err
 	}, options...)))
 	mux.Handle(OpGetNode.Pattern, gate(OpGetNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetNode(ctx, GetNodeCall{c})

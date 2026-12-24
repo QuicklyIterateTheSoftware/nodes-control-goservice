@@ -18,6 +18,7 @@
   "memoryLimitMb": 256,
   "report": {
     "reportedAt": "2026-01-01T00:00:00Z",
+    "agentVersion": "2026.1224.93000",
     "port": 27812,
     "wsl2Nat": false,
     "addresses": [

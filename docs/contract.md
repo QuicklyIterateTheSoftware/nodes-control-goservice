@@ -19,6 +19,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
+| qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
@@ -227,6 +228,7 @@ one. The body is at most 512 KiB.
 
 ```json
 {
+  "agentVersion": "2026.1224.93000",
   "port": 27812,
   "wsl2Nat": false,
   "addresses": [
@@ -249,6 +251,7 @@ one. The body is at most 512 KiB.
 
 | Field | Type | Meaning and limits |
 |---|---|---|
+| `agentVersion` | string, 3 to 16 characters | The agent's own version: that of its release, `<year>.<month and day>.<time>` without leading zeros, or `dev` for a developer's build. Anything else is refused. The control service lists the versions in use at `GET /nodes/api/pins`, so that it is tested against the pacts of each |
 | `port` | integer, 1 to 65535 | The UDP port that the agent listens on. A gateway listens on its recorded port. Another node chooses one and keeps it over restarts |
 | `wsl2Nat` | boolean | The machine is a WSL2 in its default mode. No other machine can reach its addresses, so it can only call out. They are reported all the same |
 | `addresses` | array, 0 to 32 | Each address once. Leave out loopback, link-local, Docker's bridges, tunnels, this network, and IPv6 addresses that change by themselves (privacy extensions): each new one makes new tests. Loopback, link-local, multicast and this network are refused |

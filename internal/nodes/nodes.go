@@ -288,7 +288,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		out.PublicAddresses = append(out.PublicAddresses, apigen.PublicAddress{Address: a.Address.String(), Port: a.Port})
 	}
 	if node.ReportedAt != nil {
-		out.Report = &apigen.NodeReport{ReportedAt: *node.ReportedAt, Port: *node.ListenPort, Wsl2Nat: node.Wsl2Nat, Addresses: []apigen.ReportedAddress{}}
+		out.Report = &apigen.NodeReport{ReportedAt: *node.ReportedAt, AgentVersion: *node.AgentVersion, Port: *node.ListenPort, Wsl2Nat: node.Wsl2Nat, Addresses: []apigen.ReportedAddress{}}
 		for _, a := range d.reported[node.ID] {
 			kind, err := apigen.ParseAddressKind(a.Kind)
 			if err != nil {
