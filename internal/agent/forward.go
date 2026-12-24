@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 )
 
 // Every agent passes calls of other nodes on to the control service, so that a node without a way of its own to the
@@ -24,6 +26,13 @@ const (
 	// forwardDial is shorter than the caller's patience with all ways.
 	forwardDial = 8 * time.Second
 )
+
+// notForOthers are addresses that no call of another node is passed on to, whatever the DNS of this machine says: those
+// of the nodes, and those that mean this machine or its link.
+func notForOthers(a netip.Addr) bool {
+	a = a.Unmap()
+	return control.Inside(a) || a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsMulticast()
+}
 
 type forward struct {
 	// straight connects to the control service, member says whether an address is a node's.

@@ -757,12 +757,12 @@ TLS to `nodes.<domain>` and checks the certificate. So the one in between sees n
 | | |
 |---|---|
 | Who may | nodes of the list. The port is open for them without an entry in `allowedPorts`, and only while the agent listens |
-| Where to | the addresses of `nodes.<domain>` by the DNS of the machine in between, or the last ones that worked. **Never an address in `100.97.0.0/24`, and never through a third node**, so there are no loops |
+| Where to | the addresses of `nodes.<domain>` by the DNS of the machine in between, or the last ones that worked. **Never an address in `100.97.0.0/24`, a loopback, link-local, multicast or unspecified one, and never through a third node**, so there are no loops |
 | Limits | 2 connections of one node, 16 in all. Beyond them, and when the service is not reached within 8 s, it closes the connection without a word |
 | Unused | closed after 3 minutes without a byte |
 
-**The caller's order,** for each new connection: the private address, then the node that worked last, then gateways, then other
-nodes that it has a path to. The next one starts 2 s after the last, or at once when that failed. At most five nodes
+**The caller's order,** for each new connection: the private address, then the node that the last complete answer came through, then
+gateways, then other nodes that it has a path to. One that led to no answer goes to the end. The next one starts 2 s after the last, or at once when that failed. At most five nodes
 in 14 s; the next connection tries others. The first one with the right certificate is used.
 
 - **A node that comes back** after the platform has moved gets the new list through any node of its old list that is still

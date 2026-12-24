@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -51,8 +53,10 @@ type line struct {
 	one  chan struct{} // one connection at a time
 	mu   sync.Mutex
 	last []netip.Addr
-	via  netip.Addr // the node of the last connection; not valid for a straight one
-	skip int        // how many nodes were tried in vain
+	via  netip.Addr // the node that the last complete answer came through; not valid for a straight one
+	// failed are the nodes that led to no answer since their last one, by when: the lowest number is the longest ago.
+	failed map[netip.Addr]int
+	fails  int
 }
 
 func newLine(o Outside, known []netip.Addr, keep func([]netip.Addr)) *line {
@@ -75,7 +79,7 @@ func HTTPClient() *http.Client { return newLine(Outside{}, nil, nil).client() }
 func (l *line) client() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{
+		Transport: &answers{l, &http.Transport{
 			DialTLSContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 				select {
 				case l.one <- struct{}{}:
@@ -89,13 +93,86 @@ func (l *line) client() *http.Client {
 			MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
 			// A node in between can be gone without a word.
 			HTTP2: &http.HTTP2Config{SendPingTimeout: 20 * time.Second, PingTimeout: 10 * time.Second},
-		},
+		}},
 	}
+}
+
+// way is a connection, and the node that it goes through.
+type way struct {
+	net.Conn
+	via netip.Addr
+}
+
+// answers learns which node leads to answers. A TLS connection alone does not say it: a node can pass on the beginning
+// of one, and nothing after that.
+type answers struct {
+	l *line
+	*http.Transport
+}
+
+func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	var mu sync.Mutex
+	var on *way
+	lost := func() { // with mu
+		if on != nil {
+			a.l.broken(on.via)
+			_ = on.Close() // or the next call waits on it as well
+			on = nil
+		}
+	}
+	res, err := a.Transport.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+		conn, ok := got.Conn.(*tls.Conn)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		lost() // the transport tries again by itself
+		on, _ = conn.NetConn().(*way)
+	}})))
+	end := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			lost()
+		} else if on != nil {
+			a.l.answered(on.via)
+		}
+	}
+	if err != nil {
+		end(err)
+		return nil, err
+	}
+	if res.Body == http.NoBody {
+		end(nil)
+	} else {
+		res.Body = &ending{res.Body, end}
+	}
+	return res, nil
+}
+
+// ending says how the reading of a body ended: with nil when all of it came.
+type ending struct {
+	io.ReadCloser
+	end func(error)
+}
+
+func (e *ending) Read(b []byte) (int, error) {
+	n, err := e.ReadCloser.Read(b)
+	if err != nil && e.end != nil {
+		if err == io.EOF {
+			e.end(nil)
+		} else {
+			e.end(err)
+		}
+		e.end = nil
+	}
+	return n, err
 }
 
 // straight connects to the control service's own address. An address inside the tunnels is none: whoever passes a
 // call on would send it round in circles.
-func (l *line) straight(ctx context.Context, address string) (net.Conn, []netip.Addr, error) {
+func (l *line) straight(ctx context.Context, address string, refused func(netip.Addr) bool) (net.Conn, []netip.Addr, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, nil, err
@@ -113,11 +190,11 @@ func (l *line) straight(ctx context.Context, address string) (net.Conn, []netip.
 	}
 	var errs []error
 	for _, a := range addrs {
-		if control.Inside(a) {
-			errs = append(errs, fmt.Errorf("%s is a node's address, and not the control service's", a))
+		if a = a.Unmap(); refused(a) {
+			errs = append(errs, fmt.Errorf("%s cannot be the control service's address", a))
 			continue
 		}
-		c, err := l.Dial(ctx, "tcp", net.JoinHostPort(a.Unmap().String(), port))
+		c, err := l.Dial(ctx, "tcp", net.JoinHostPort(a.String(), port))
 		if err == nil {
 			return c, addrs, nil
 		}
@@ -154,10 +231,10 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 		if via.IsValid() {
 			r.c, r.err = l.Dial(ctx, "tcp", net.JoinHostPort(via.String(), strconv.Itoa(control.ForwardPort)))
 		} else {
-			r.c, r.addrs, r.err = l.straight(ctx, address)
+			r.c, r.addrs, r.err = l.straight(ctx, address, control.Inside)
 		}
 		if r.err == nil {
-			r.c, r.err = l.secure(ctx, r.c, address)
+			r.c, r.err = l.secure(ctx, &way{r.c, via}, address)
 		}
 		if r.err != nil && via.IsValid() {
 			r.err = fmt.Errorf("through %s: %w", via, r.err)
@@ -180,6 +257,7 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 			ended++
 			if r.err != nil {
 				errs = append(errs, r.err)
+				l.broken(r.via)
 				next.Reset(0)
 				continue
 			}
@@ -190,17 +268,15 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 					}
 				}
 			}(started - ended)
-			l.worked(r.via, r.addrs)
+			l.reached(r.addrs)
 			return r.c, nil
 		}
 	}
-	l.mu.Lock()
-	l.skip += len(ways) - 1
-	l.mu.Unlock()
 	return nil, errors.Join(errs...)
 }
 
-// nodes are those to try for this connection: the one that worked last, and then the best that were not tried yet.
+// nodes are those to try for this connection: the one that the last answer came through, the best of those that have not
+// failed, and then those that have, the one longest ago first.
 func (l *line) nodes() []netip.Addr {
 	if l.through == nil {
 		return nil
@@ -208,29 +284,51 @@ func (l *line) nodes() []netip.Addr {
 	all := l.through()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(all) == 0 {
-		return nil
+	rank := func(a netip.Addr) int {
+		if a == l.via {
+			return -1
+		}
+		return l.failed[a] // 0 for none
 	}
-	n := l.skip % len(all)
-	all = slices.Concat(all[n:], all[:n])
-	slices.SortStableFunc(all, func(a, b netip.Addr) int { return cmp.Compare(btoi(b == l.via), btoi(a == l.via)) })
+	slices.SortStableFunc(all, func(a, b netip.Addr) int { return cmp.Compare(rank(a), rank(b)) })
 	return all[:min(len(all), atOnce)]
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func (l *line) worked(via netip.Addr, addrs []netip.Addr) {
+// answered notes a complete answer through a node, or a straight one.
+func (l *line) answered(via netip.Addr) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.via, l.skip = via, 0
-	if via.IsValid() {
+	l.via = via
+	delete(l.failed, via)
+}
+
+// broken notes that a node led to no answer.
+func (l *line) broken(via netip.Addr) {
+	if !via.IsValid() {
 		return
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.via == via {
+		l.via = netip.Addr{}
+	}
+	if len(l.failed) > 1000 { // more than there can be nodes: most are gone
+		clear(l.failed)
+	}
+	if l.failed == nil {
+		l.failed = map[netip.Addr]int{}
+	}
+	l.fails++
+	l.failed[via] = l.fails
+}
+
+// reached keeps the addresses with which the control service was reached straight, with its certificate.
+func (l *line) reached(addrs []netip.Addr) {
+	if len(addrs) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	slices.SortFunc(addrs, netip.Addr.Compare)
 	if l.keep != nil && !slices.Equal(addrs, l.last) {
 		l.keep(addrs)
@@ -238,7 +336,7 @@ func (l *line) worked(via netip.Addr, addrs []netip.Addr) {
 	l.last = addrs
 }
 
-// by is the node that the last connection went through.
+// by is the node that the last answer came through.
 func (l *line) by() netip.Addr {
 	l.mu.Lock()
 	defer l.mu.Unlock()
