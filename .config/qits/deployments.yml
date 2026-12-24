@@ -21,4 +21,4 @@ update_order: start-first
 memory: 256m
 
 # The database nodes_control, the one of the event listeners, and this application's own idp client.
-resources: postgresql:db, postgresql:eventstream:nodes_control_eventstream, idp:client
+resources: postgresql:db, postgresql:eventstream:qits_nodes_control_eventstream, idp:client
