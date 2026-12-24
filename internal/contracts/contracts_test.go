@@ -358,16 +358,21 @@ func TestOpenAPI(t *testing.T) {
 // TestGoldenMasters replays the recordings of the service.
 func TestGoldenMasters(t *testing.T) {
 	env, url := start(t)
-	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
+	contracts.CheckGoldenMasters(t, golden(env, url))
+}
+
+// golden is how the recordings are replayed, what each operation publishes included.
+func golden(env *platform, url string) contracts.GoldenOptions {
+	return contracts.GoldenOptions{
 		BaseURL: url,
 		Setup:   setUp(env),
-		Published: func() (names []string) {
+		PublishedEvents: func() (events []contracts.PublishedEvent) {
 			for _, event := range env.Events.Take() {
-				names = append(names, event.Name)
+				events = append(events, contracts.PublishedEvent{Name: event.Name, Payload: event.Payload})
 			}
-			return names
+			return events
 		},
-	})
+	}
 }
 
 func TestRoles(t *testing.T) {
@@ -382,20 +387,23 @@ func TestRoles(t *testing.T) {
 
 // TestConsumerPacts verifies the pacts of every deployed consumer.
 func TestConsumerPacts(t *testing.T) {
-	contracts.Verify(t, contracts.Options{Request: verification(t)})
+	request, recordings := verification(t)
+	contracts.Verify(t, contracts.Options{Request: request, Golden: recordings})
 }
 
 // TestPactsOfThisRepository verifies the committed pact of the agent, which is a consumer in this
 // repository. It is a test of its own: a release leaves TestConsumerPacts out while nothing is deployed.
 func TestPactsOfThisRepository(t *testing.T) {
+	request, recordings := verification(t)
 	contracts.Verify(t, contracts.Options{
-		Provider: "nodes-control-goservice", Required: true, PactDirs: []string{"../../" + contracts.PactsDir}, Request: verification(t),
+		Provider: "nodes-control-goservice", Required: true, PactDirs: []string{"../../" + contracts.PactsDir}, Request: request, Golden: recordings,
 		DeployedPactsDir: t.TempDir(), ReportDir: t.TempDir(), // the deployed ones have their own test and report
 	})
 }
 
-// verification is the service with its states, for the verifier.
-func verification(t *testing.T) provider.VerifyRequest {
+// verification is the service with its states, for the verifier, and its recordings, from which the verifier
+// has the service publish the events that a consumer reads.
+func verification(t *testing.T) (provider.VerifyRequest, contracts.GoldenOptions) {
 	t.Helper()
 	env, url := start(t)
 	enter := setUp(env)
@@ -408,7 +416,7 @@ func verification(t *testing.T) provider.VerifyRequest {
 			return enter(t, state), nil
 		}
 	}
-	return provider.VerifyRequest{ProviderBaseURL: url, StateHandlers: handlers}
+	return provider.VerifyRequest{ProviderBaseURL: url, StateHandlers: handlers}, golden(env, url)
 }
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {

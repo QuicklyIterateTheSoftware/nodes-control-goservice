@@ -2,6 +2,7 @@
   "formatVersion": 1,
   "provider": "nodes-control",
   "publishesRecorded": true,
+  "payloadsRecorded": true,
   "states": [
     {
       "name": "a join token",
@@ -901,6 +902,21 @@
           },
           "publishes": [
             "NodeDirectConnectionSuggested"
+          ],
+          "events": [
+            {
+              "name": "NodeDirectConnectionSuggested",
+              "file": "two-nodes-at-one-place-asked-by-the-agent-of-one/putAgentReport.NodeDirectConnectionSuggested.json",
+              "frozen": {
+                "ids": [
+                  "$.calleeId",
+                  "$.callerId",
+                  "$.suggestionId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
           ]
         }
       ]

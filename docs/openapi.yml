@@ -9,6 +9,18 @@ info:
 x-qits-subtrees:
   /nodes/q/:
     get: { operationId: probes, x-qits-open: Health probes and this document. }
+x-qits-action-groups:
+  nodes:
+    summary: "The machines of the network of the project nodes: list them, invite or remove one, and set its ports, public addresses and memory."
+    notes:
+    - "`--node` takes the name of the node's target (`qits targets list`) or its id."
+    - "Reading, the direct connections and the suggestions are open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
+    - "invite prints a join token: alone on stdout, shown once, and not served by the qits MCP server."
+    - "`qits network-access nodes` and `qits swarm nodes` are about other networks."
+  nodes direct:
+    summary: "Direct connections: two nodes that reach each other without a gateway."
+  nodes suggestions:
+    summary: Direct connections that the service found to work and nobody has defined yet.
 components:
   securitySchemes:
     SecurityScheme: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -467,6 +479,17 @@ paths:
       summary: Every node
       operationId: listNodes
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes list
+        summary: "List the nodes of the network by their target's name, those that have not joined too: address, last contact, number of public addresses and open ports, and the agent's version."
+        notes:
+        - A node with a public address is a gateway.
+        examples:
+        - qits nodes list
+        - qits nodes list -o json
+        output:
+          columns: [target, address, lastContactAt, publicAddresses, allowedPorts, report.agentVersion, nameProblem, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -488,6 +511,7 @@ paths:
         reported since its join is not in it.
       operationId: listAgentPins
       tags: [Nodes]
+      x-qits-no-action: "Only qits-maintenance reads it. `qits nodes list` shows the versions."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -503,6 +527,19 @@ paths:
       summary: One node
       operationId: getNode
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes show
+        summary: "Show one node: its name, address and key, its public addresses and allowed ports, its memory limit, and what its agent last reported."
+        notes:
+        - The table counts the addresses and ports. -o json lists them.
+        examples:
+        - qits nodes show --node buildbox
+        - qits nodes show --node buildbox -o json
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -530,6 +567,19 @@ paths:
         Its key, address, allowed ports, memory limit and join token are gone at once. Its public addresses stay, as they are not the network's. It can join again with a new token.
       operationId: removeNode
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes remove
+        summary: "Take a node out of the network at once: it loses its key, address, allowed ports, memory limit and join token."
+        notes:
+        - No other node reaches it any more. Its target and its public addresses stay.
+        - "To bring it back, invite it again: it then joins as a new node and can get another address."
+        examples:
+        - qits nodes remove --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -556,6 +606,18 @@ paths:
       summary: Take back a join token
       operationId: revokeJoinToken
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes revoke-invite
+        summary: "Take back the join token of a target that nobody has used yet: it stops working at once."
+        notes:
+        - A node that has already joined stays in the network. `qits nodes remove` takes it out.
+        examples:
+        - qits nodes revoke-invite --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: *node
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -582,6 +644,23 @@ paths:
       summary: Record the public addresses of a node
       operationId: putPublicAddresses
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes address
+        summary: "Set the public addresses of a node. A node with one is a gateway, through which the others reach each other."
+        notes:
+        - "Reads {\"addresses\":[{\"address\":\"<IPv4 or IPv6>\",\"port\":<UDP port>}]} on stdin. It is the whole list: an address that is not in it is gone."
+        - "An empty list makes the node an ordinary one: the nodes that reach each other through it alone lose their way."
+        - All addresses have one port. The agent listens on it.
+        examples:
+        - "echo '{\"addresses\":[{\"address\":\"203.0.113.7\",\"port\":51820}]}' | qits nodes address --node buildbox"
+        - "echo '{\"addresses\":[]}' | qits nodes address --node buildbox"
+        - qits nodes address --node buildbox </dev/null
+        args:
+          node: { option: --node, completes: nodes list }
+        stdin: body
+        output:
+          columns: *node
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -623,6 +702,22 @@ paths:
       summary: Say which ports the other nodes may open on a node
       operationId: putAllowedPorts
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes ports
+        summary: Set the ports that the other nodes may open on a node.
+        notes:
+        - "Reads {\"ports\":[{\"protocol\":\"tcp\"|\"udp\",\"port\":<port>}]} on stdin. It is the whole list: a port that is not in it is closed."
+        - An empty list allows ping only, as for a new node.
+        examples:
+        - "echo '{\"ports\":[{\"protocol\":\"tcp\",\"port\":22}]}' | qits nodes ports --node buildbox"
+        - "echo '{\"ports\":[]}' | qits nodes ports --node buildbox"
+        - qits nodes ports --node buildbox </dev/null
+        args:
+          node: { option: --node, completes: nodes list }
+        stdin: body
+        output:
+          columns: *node
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -659,6 +754,17 @@ paths:
       summary: Say how much memory the agent of a node may use
       operationId: putMemoryLimit
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes memory
+        summary: Set how much memory the agent of a node may use.
+        examples:
+        - qits nodes memory --node buildbox --memory 256
+        args:
+          node: { option: --node, completes: nodes list }
+          body.memoryLimitMb: { option: --memory }
+        output:
+          columns: *node
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -697,6 +803,8 @@ paths:
         It works once, for this target. An earlier one of the target stops working.
       operationId: createJoinToken
       tags: [Nodes]
+      # No x-qits-action: the MCP service would offer it, and the token would land in a transcript.
+      # `qits nodes invite` is written in the CLI.
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       requestBody:
@@ -733,6 +841,18 @@ paths:
       description: What its agent last reported, with the report's time in the node.
       operationId: listNodePaths
       tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes paths
+        summary: "Show how a node reaches each other node: directly, through which gateway, or not at all, and what is wrong with the way."
+        notes:
+        - It is what the node's agent last reported. `qits nodes show` has the time.
+        examples:
+        - qits nodes paths --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: [peer.target, way, gateway.target, since, problem, seenAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -761,6 +881,16 @@ paths:
       summary: Every direct connection that is defined
       operationId: listDirectConnections
       tags: [DirectConnections]
+      x-qits-action:
+        version: 1
+        command: nodes direct list
+        summary: "List the direct connections that are defined, the oldest first: who dials whom, and where."
+        notes:
+        - "`qits nodes paths` shows whether one is in use."
+        examples:
+        - qits nodes direct list
+        output:
+          columns: &direct [caller.target, callee.target, address, port, dialledPort, addressState, adminOnly, definedBy, definedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -782,6 +912,24 @@ paths:
         qits:admin, qits:admin-agent and qits:desk-admin.
       operationId: putDirectConnection
       tags: [DirectConnections]
+      x-qits-action:
+        version: 1
+        command: nodes direct set
+        summary: Let one node dial another at an address, instead of going through a gateway.
+        notes:
+        - "It replaces the direct connection that the two have, in either direction. One direction is enough: traffic then flows both ways."
+        - It opens no port.
+        - "HTTP 409 address-not-reported: the other node does not report this address. qits:admin, qits:admin-agent and qits:desk-admin may use it anyway, and then only they may replace or delete the connection (HTTP 409 admin-only)."
+        examples:
+        - qits nodes direct set --node laptop --to buildbox --address 192.168.1.20
+        - qits nodes direct set --node laptop --to buildbox --address 192.168.1.20 --port 51821
+        args:
+          caller: { option: --node, completes: nodes list }
+          callee: { option: --to, completes: nodes list }
+          body.address: {}
+          body.port: {}
+        output:
+          columns: *direct
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -828,6 +976,17 @@ paths:
       description: The order of the two does not matter. They go through a gateway again.
       operationId: deleteDirectConnection
       tags: [DirectConnections]
+      x-qits-action:
+        version: 1
+        command: nodes direct delete
+        summary: "Delete the direct connection of two nodes, whichever of them dials. They go through a gateway again; without one they lose each other."
+        notes:
+        - "HTTP 409 admin-only: only qits:admin, qits:admin-agent and qits:desk-admin may delete it."
+        examples:
+        - qits nodes direct delete --node laptop --to buildbox
+        args:
+          caller: { option: --node, completes: nodes list }
+          callee: { option: --to, completes: nodes list }
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -860,6 +1019,14 @@ paths:
       summary: The direct connections that the service suggests
       operationId: listSuggestions
       tags: [Suggestions]
+      x-qits-action:
+        version: 1
+        command: nodes suggestions list
+        summary: "List the direct connections that a test showed to work, the newest first, with those already accepted or dismissed."
+        examples:
+        - qits nodes suggestions list
+        output:
+          columns: &suggestion [id, caller.target, callee.target, address, port, roundTripMicros, testedAt, state, decidedBy, decidedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -878,6 +1045,16 @@ paths:
       description: It is defined as if by hand, with the port that the callee reports.
       operationId: acceptSuggestion
       tags: [Suggestions]
+      x-qits-action:
+        version: 1
+        command: nodes suggestions accept
+        summary: "Accept a suggestion: the direct connection is defined at once, as with `qits nodes direct set`."
+        examples:
+        - qits nodes suggestions accept 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          suggestion: { position: 1, label: suggestion id, completes: nodes suggestions list }
+        output:
+          columns: *direct
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -912,6 +1089,19 @@ paths:
         does not report now.
       operationId: dismissSuggestion
       tags: [Suggestions]
+      x-qits-action:
+        version: 1
+        command: nodes suggestions dismiss
+        summary: Dismiss a suggestion.
+        notes:
+        - It cannot be taken back, but `qits nodes direct set` still defines the connection.
+        - The pair gets no new suggestion until one of the two reports a new address.
+        examples:
+        - qits nodes suggestions dismiss 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          suggestion: { position: 1, label: suggestion id, completes: nodes suggestions list }
+        output:
+          columns: *suggestion
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:

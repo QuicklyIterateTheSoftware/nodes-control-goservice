@@ -65,6 +65,10 @@ The tests start their own Postgres. `internal/contracts` needs the native pact l
 CLI, signed in, or `QITS_DEPLOYED_PACTS_DIR` with the pacts of the consumers. It rewrites the golden
 masters, entity documents and pacts with `QITS_GOLDEN_UPDATE=true`.
 
+`x-qits-action` in `docs/openapi.yml` makes an operation a command of the `qits` CLI and a tool of its MCP
+service. `docs/actions.lock.json` records the commands, and a test refuses a change that breaks callers.
+`qits nodes invite` prints a token, so it is written in the CLI and not stated there.
+
 Consumers build their pacts from the golden masters only. So each answer of `docs/openapi.yml` has a
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers

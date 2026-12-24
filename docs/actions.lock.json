@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "commands": {
+    "nodes address": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ],
+      "stdin": "json"
+    },
+    "nodes direct delete": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--to"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes direct list": {},
+    "nodes direct set": {
+      "args": [
+        {
+          "names": [
+            "--address"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--port"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--to"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes list": {},
+    "nodes memory": {
+      "args": [
+        {
+          "names": [
+            "--memory"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes paths": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes ports": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ],
+      "stdin": "json"
+    },
+    "nodes remove": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes revoke-invite": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes show": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes suggestions accept": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes suggestions dismiss": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes suggestions list": {}
+  }
+}
