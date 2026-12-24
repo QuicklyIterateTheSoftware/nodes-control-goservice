@@ -2,6 +2,7 @@
 package service
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -107,6 +108,39 @@ func (s Service) Install(program string) error {
 	}
 	return nil
 }
+
+// Backup reads the program, the unit and the state of an installed service. The function that it returns puts them back
+// and starts the service.
+func (s Service) Backup() (restore func() error, err error) {
+	type file struct {
+		path    string
+		mode    fs.FileMode
+		content []byte
+	}
+	files := []file{{path: s.Binary(), mode: 0o755}, {path: s.unitFile(), mode: 0o644}, {path: filepath.Join(s.StateDir(), "state.json"), mode: 0o600}}
+	for i := range files {
+		if files[i].content, err = statefile.Read(files[i].path, maxFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return func() error {
+		var errs []error
+		for _, f := range files {
+			if f.content == nil {
+				continue // it was not there
+			}
+			if now, err := statefile.Read(f.path, maxFile); err != nil || !bytes.Equal(now, f.content) {
+				errs = append(errs, write(f.path, bytes.NewReader(f.content), f.mode))
+			}
+		}
+		return errors.Join(append(errs, s.systemctl("daemon-reload"), s.Restart())...)
+	}, nil
+}
+
+const maxFile = 64 << 20
+
+// Restart starts the service, anew if it runs.
+func (s Service) Restart() error { return s.systemctl("restart", Unit) }
 
 // Limit makes systemd hold the service to its memory limit. The unit calls it as root before each start.
 func (s Service) Limit(mib int) error {

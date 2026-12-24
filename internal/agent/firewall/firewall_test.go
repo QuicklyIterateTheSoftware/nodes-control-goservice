@@ -156,6 +156,35 @@ func TestConnectionsOfBeforeTheStart(t *testing.T) {
 	}
 }
 
+// The kernel answers a stray packet with a reset. Nobody can fill the memory with those.
+func TestAResetIsNoConversation(t *testing.T) {
+	me, evil, dns := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}, [4]byte{100, 97, 0, 9}
+	began := time.Now()
+	f := Firewall{Began: began}
+	const ack, rst = 16, 4
+	f.Out(packet(udp, me, dns, 0, ports(5000, 53, 0, 8, 0, 0)...), began)
+	for i := range 3 * maxFlows {
+		from, to := uint16(i), uint16(1+i>>16)
+		if !f.In(packet(tcp, evil, me, 0, segment(from, to, ack)...), began) {
+			t.Fatal("a part of a connection right after the start is refused")
+		}
+		for _, flags := range []byte{rst, rst | ack} {
+			if !f.Out(packet(tcp, me, evil, 0, segment(to, from, flags)...), began.Add(time.Second)) {
+				t.Fatal("a reset does not leave")
+			}
+		}
+	}
+	if len(f.flows) != 1 || !f.In(packet(udp, dns, me, 0, ports(53, 5000, 0, 8, 0, 0)...), began.Add(time.Minute)) {
+		t.Errorf("%d conversations; the one with another node is lost", len(f.flows))
+	}
+	// A reset ends the connection that it belongs to.
+	f.Out(packet(tcp, me, evil, 0, segment(1000, 22, ack)...), began)
+	f.Out(packet(tcp, me, evil, 0, segment(1000, 22, rst)...), began)
+	if f.In(packet(tcp, evil, me, 0, segment(22, 1000, ack)...), began.Add(settling+time.Second)) {
+		t.Error("a connection goes on after its reset")
+	}
+}
+
 func TestTheMemoryOfConversationsIsBounded(t *testing.T) {
 	var f Firewall
 	now := time.Now()

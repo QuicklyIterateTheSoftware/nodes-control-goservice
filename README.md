@@ -41,7 +41,11 @@ repository too, see [The agent](#the-agent).
   address.
 
 `POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
-but are reachable from the private network only. qits-5016 makes them public.
+but are reachable from the private network only. qits-5016 makes them public, and has to:
+
+- decide whether `GET /join/...`, the script and the agent, becomes public without a sign-in;
+- set a limit for each client at the ingress, for calls and for open downloads. The service sees no client address: its
+  limits count all callers together, so one stranger could keep the others from downloading or joining.
 
 ## Settings
 
@@ -84,6 +88,8 @@ contract; the pact in `pacts/` holds it to the golden masters.
 A machine becomes a node, or gets the newest agent, with one line:
 
     curl -fsSL https://nodes.<domain>/join/sh | sudo sh
+
+[docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which asks for the join token (`qits nodes invite`), installs the systemd service and says whether

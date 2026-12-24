@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
@@ -81,5 +82,16 @@ func (d Deps) getAgentProgram(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(p.Content)))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("ETag", `"`+p.SHA256+`"`)
-	_, _ = w.Write(p.Content)
+	// A client that stops reading is let go. The server has no such limit, so what comes next on the connection gets
+	// none either.
+	conn := http.NewResponseController(w)
+	if err := conn.SetWriteDeadline(time.Now().Add(downloadTime)); err != nil {
+		d.Log.WarnContext(r.Context(), "a download has no time limit", "error", err)
+	}
+	if _, err := w.Write(p.Content); err == nil && conn.Flush() == nil {
+		_ = conn.SetWriteDeadline(time.Time{})
+	}
 }
+
+// downloadTime is enough for the 8 MB of a program over a line of 250 kbit/s.
+var downloadTime = 5 * time.Minute

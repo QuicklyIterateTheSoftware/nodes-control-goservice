@@ -1,14 +1,21 @@
 package server_test
 
 import (
+	"bufio"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"golang.org/x/time/rate"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -71,5 +78,74 @@ func TestTheJoinScript(t *testing.T) {
 		if res, body := fetch(t, e.URL+path); res.StatusCode != 503 || !strings.Contains(body, "unavailable") {
 			t.Errorf("%s without a release: %d %s", path, res.StatusCode, body)
 		}
+	}
+}
+
+// A client that does not read its download is let go.
+func TestADownloadEnds(t *testing.T) {
+	server.DownloadIn(t, time.Second)
+	e := testkit.Start(t)
+	e.Store.Extra = make([]byte, 64<<20) // more than the sockets take
+	c, err := net.Dial("tcp", strings.TrimPrefix(e.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprint(c, "GET /join/nodes-agent/linux-amd64 HTTP/1.1\r\nHost: x\r\n\r\n")
+	time.Sleep(2 * time.Second)
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	n, err := io.Copy(io.Discard, c)
+	if err != nil || n >= 64<<20 {
+		t.Errorf("%d bytes came after all, %v", n, err)
+	}
+}
+
+// The time of a download does not end what comes after it on the same connection.
+func TestAConnectionOutlivesADownload(t *testing.T) {
+	server.DownloadIn(t, 500*time.Millisecond)
+	e := testkit.Start(t)
+	c, err := net.Dial("tcp", strings.TrimPrefix(e.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	in := bufio.NewReader(c)
+	for _, path := range []string{"/join/nodes-agent/linux-amd64", "/join/sh"} {
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", path)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		res, err := http.ReadResponse(in, nil)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if _, err := io.Copy(io.Discard, res.Body); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// The script's own curl, against a service that is busy at first.
+func TestTheScriptTriesAgain(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("no curl")
+	}
+	limits := server.NewLimits()
+	limits.Downloads = rate.NewLimiter(rate.Every(2*time.Second), 1)
+	limits.Downloads.Allow()
+	e := testkit.StartLimited(t, limits)
+	_, script := fetch(t, e.URL+"/join/sh")
+	start := strings.Index(script, "  curl -fsSL --")
+	end := strings.Index(script, " ||\n    die 'the download failed")
+	if start < 0 || end < start {
+		t.Fatal("the script has another form")
+	}
+	to := filepath.Join(t.TempDir(), "agent")
+	line := strings.ReplaceAll(script[start:end], "https://nodes."+testkit.Domain, e.URL)
+	cmd := exec.Command("sh", "-c", "platform=linux-amd64 file="+to+"\n"+line)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if raw, _ := os.ReadFile(to); !strings.HasPrefix(string(raw), "nodes-agent ") {
+		t.Errorf("%q", raw)
 	}
 }

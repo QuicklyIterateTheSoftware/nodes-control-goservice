@@ -330,6 +330,8 @@ func (e *Env) Refused(t testing.TB, status int, code, caller, method, path strin
 type Store struct {
 	mu      sync.Mutex
 	version string
+	// Extra makes the programs larger.
+	Extra []byte
 }
 
 // Release makes version the newest; "" is a store that has not been read.
@@ -344,6 +346,7 @@ func (s *Store) Get(platform string) (programs.Program, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	content := []byte("nodes-agent " + s.version + " for " + platform + "\n")
+	content = append(content, s.Extra...)
 	sum := sha256.Sum256(content)
 	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Content: content}, s.version != ""
 }

@@ -115,6 +115,9 @@ func (f *Firewall) Out(p []byte, now time.Time) bool {
 		f.flows = map[flow]known{}
 	}
 	c, had := f.flows[k]
+	if !had && k.tcp && t[13]&rst != 0 {
+		return true // mostly the kernel's answer to a stray packet: others could fill the memory with those
+	}
 	if !had && len(f.flows) >= maxFlows {
 		f.makeRoom(now)
 	}

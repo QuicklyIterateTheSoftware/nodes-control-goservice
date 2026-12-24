@@ -29,8 +29,9 @@ main() {
   file="$(mktemp /usr/local/bin/.nodes-agent.XXXXXX)"
   trap 'rm -f "$file"' EXIT
   trap 'exit 1' HUP INT TERM
+  # curl tries again by itself after a failure in between, also when the service is busy (429).
   echo 'Downloading the agent {{VERSION}} ...'
-  curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 "{{URL}}/join/nodes-agent/$platform" -o "$file" ||
+  curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 --retry 5 "{{URL}}/join/nodes-agent/$platform" -o "$file" ||
     die 'the download failed. Nothing was changed.'
   printf '%s  %s\n' "$sum" "$file" | sha256sum -c - >/dev/null 2>&1 ||
     die 'the download is not the file that was released. Nothing was changed. Run the line again: a new release may have come in between.'

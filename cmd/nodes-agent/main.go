@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -24,6 +25,9 @@ import (
 
 // version is set by the build of a release: -ldflags "-X main.version=2026.1224.93000".
 var version = "dev"
+
+// client is for tests; nil is the real thing.
+var client *http.Client
 
 const usage = `nodes-agent makes this machine a node of the network.
 
@@ -68,12 +72,17 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		}
 		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	if command == "join" { // it catches the signals later
+		if err := join(url, audience, tokenFile, in, out, s); err != nil {
+			fmt.Fprintln(errs, "nodes-agent:", err)
+			return 1
+		}
+		return 0
+	}
+	ctx, stop := caught()
 	defer stop()
 	var err error
 	switch command {
-	case "join":
-		err = join(ctx, url, audience, tokenFile, in, out, s)
 	case "run":
 		err = start(ctx, slog.New(slog.NewTextHandler(errs, nil)))
 	case "status":
@@ -99,7 +108,13 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	return 0
 }
 
-func join(ctx context.Context, url, audience, tokenFile string, in io.Reader, out io.Writer, s service.Service) error {
+// caught ends the context at the signals that would end the program. A change of the machine is always brought to its
+// end, also when the terminal is gone.
+func caught() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s service.Service) error {
 	if err := s.Possible(); err != nil {
 		return err
 	}
@@ -118,7 +133,10 @@ func join(ctx context.Context, url, audience, tokenFile string, in io.Reader, ou
 	default:
 		fmt.Fprint(out, "Join token (from `qits nodes invite`): ")
 	}
+	// Until here nothing has changed, and Ctrl-C simply ends the program.
 	token, err := bufio.NewReader(io.LimitReader(in, 1024)).ReadString('\n')
+	ctx, stop := caught()
+	defer stop()
 	if token = strings.TrimSpace(token); token == "" {
 		if joined && tokenFile == "" && ignoreEnd(err) == nil {
 			return install(ctx, out, s)
@@ -129,30 +147,66 @@ func join(ctx context.Context, url, audience, tokenFile string, in io.Reader, ou
 	if err != nil {
 		return err
 	}
-	if _, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, Before: s.Stop}); err != nil {
-		if joined {
-			return fmt.Errorf("%w\nThe node goes on as it was", err)
+	// From the stop on, whatever fails has to bring the old agent back.
+	stopped := false
+	restore := s.Restart
+	before := func() error {
+		stopped = true
+		if err := s.Stop(); err != nil || !joined {
+			return err
 		}
-		return fmt.Errorf("%w\nThis machine is no node", err)
-	}
-	return begin(ctx, program, out, s)
-}
-
-// begin starts the service with program, and says whether the node works.
-func begin(ctx context.Context, program string, out io.Writer, s service.Service) error {
-	since := time.Now()
-	if err := s.Install(program); err != nil {
+		back, err := s.Backup()
+		if err == nil {
+			restore = back
+		}
 		return err
 	}
-	fmt.Fprintln(out, "The agent runs. Looking for the other nodes, up to a minute ...")
+	_, err = agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, HTTP: client, Before: before})
+	switch {
+	case err != nil && !stopped && joined:
+		return fmt.Errorf("%w\nThe node goes on as it was", err)
+	case err != nil && !stopped:
+		return fmt.Errorf("%w\nThis machine is no node", err)
+	}
+	since := time.Now()
+	if err == nil {
+		err = s.Install(program)
+	}
+	const used = "The join token is used: for another try get a new one from `qits nodes invite`"
+	switch {
+	case err != nil && joined:
+		return errors.Join(restored(err, restore), errors.New(used))
+	case err != nil:
+		if left := s.Uninstall(); left != nil {
+			return fmt.Errorf("%w\nThis machine is no node, and not everything could be taken off again: %w\n%s", err, left, used)
+		}
+		return fmt.Errorf("%w\nThis machine is no node, and everything was taken off again. %s", err, used)
+	}
+	return verdict(ctx, since, out, s)
+}
+
+// restored brings the old agent back after err, and says whether that worked.
+func restored(err error, restore func() error) error {
+	if again := restore(); again != nil {
+		return fmt.Errorf("%w\nTHE AGENT DOES NOT RUN: the old one could not be started again: %w\nTry `sudo systemctl restart nodes-agent`", err, again)
+	}
+	return fmt.Errorf("%w\nThe old agent was started again: the node goes on as it was", err)
+}
+
+// verdict says whether the node works, whose agent started after since.
+func verdict(ctx context.Context, since time.Time, out io.Writer, s service.Service) error {
+	fmt.Fprintln(out, "The agent was started. Looking for the other nodes, up to a minute ...")
 	st := settled(ctx, s, since, time.Minute)
 	fmt.Fprintln(out)
-	works, verdict := judge(st)
+	works, says := judge(st)
+	if !works && ctx.Err() != nil {
+		return errors.New("interrupted. The agent goes on in the background: `sudo nodes-agent status` shows how it does")
+	}
 	if st != nil {
 		show(out, st)
 		fmt.Fprintln(out)
 	}
-	fmt.Fprintln(out, verdict)
+	fmt.Fprintln(out, says)
 	if !works {
 		return errors.New("the node does not work yet. See `sudo nodes-agent status` and `journalctl -u nodes-agent`; `sudo nodes-agent uninstall` takes everything off again")
 	}
@@ -264,7 +318,20 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 		return err
 	}
 	fmt.Fprintf(out, "Installing version %s; connections pause for some seconds.\n", version)
-	return begin(ctx, program, out, s)
+	var restore func() error
+	if s.Installed() {
+		if restore, err = s.Backup(); err != nil {
+			return err
+		}
+	}
+	since := time.Now()
+	if err := s.Install(program); err != nil {
+		if restore == nil {
+			return fmt.Errorf("%w\nThe agent does not run", err)
+		}
+		return restored(err, restore)
+	}
+	return verdict(ctx, since, out, s)
 }
 
 func uninstall(out io.Writer, s service.Service) error {
