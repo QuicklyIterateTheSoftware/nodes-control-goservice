@@ -211,7 +211,7 @@ func TestBothDirectionsAreOneSuggestion(t *testing.T) {
 	// A gateway is called, whatever its id is.
 	h.sees("203.0.113.7", "198.51.100.1", "198.51.100.2")
 	h.reports(2, "laptop", "lan 192.168.1.20", result{1, "10.0.0.1", 300})
-	h.Must(t, "", "PUT", "/nodes/api/agent/report", map[string]any{"port": 27812, "wsl2Nat": false,
+	h.Must(t, "", "PUT", "/nodes/api/agent/report", map[string]any{"agentVersion": "dev", "port": 27812, "wsl2Nat": false,
 		"addresses": []any{map[string]any{"address": "10.0.0.1", "interface": "eth0", "kind": "lan"}},
 		"paths":     []any{map[string]any{"peer": testkit.ID(2), "way": "gateway", "gateway": testkit.ID(1), "since": h.Clock.Now(), "seenAt": "203.0.113.7"}},
 		"tests":     []any{map[string]any{"peer": testkit.ID(2), "address": "192.168.1.20", "port": 27812, "roundTripMicros": 200, "testedAt": h.Clock.Now()}},
@@ -306,7 +306,7 @@ func TestWhoMayDecideASuggestion(t *testing.T) {
 		`{"address":"10.0.0.1","port":1}`, `{"address":"x","port":1,"testedAt":"2026-01-05T08:00:00Z"}`, `{"address":"10.0.0.1","port":0,"testedAt":"2026-01-05T08:00:00Z"}`,
 		`{"address":"10.0.0.1","port":1,"testedAt":"2026-01-05T08:00:00Z","roundTripMicros":0}`,
 	} {
-		h.Refused(t, 400, "invalid-request", "", "PUT", "/nodes/api/agent/report", `{"port":1,"wsl2Nat":false,"addresses":[],"paths":[],"tests":[`+wrong+`]}`, h.Agent(t, testkit.ID(2), "laptop")...)
+		h.Refused(t, 400, "invalid-request", "", "PUT", "/nodes/api/agent/report", `{"agentVersion":"dev","port":1,"wsl2Nat":false,"addresses":[],"paths":[],"tests":[`+wrong+`]}`, h.Agent(t, testkit.ID(2), "laptop")...)
 	}
 	// Another machine is no longer known to be there.
 	h.Join(t, "nas", "new nas")
@@ -319,7 +319,7 @@ func TestWhoMayDecideASuggestion(t *testing.T) {
 func TestTimesThatNobodyCanRead(t *testing.T) {
 	h := atHome(t)
 	report := func(since, testedAt string) string {
-		return fmt.Sprintf(`{"port":27812,"wsl2Nat":false,"addresses":[{"address":"192.168.1.20","interface":"eth0","kind":"lan"}],
+		return fmt.Sprintf(`{"agentVersion":"dev","port":27812,"wsl2Nat":false,"addresses":[{"address":"192.168.1.20","interface":"eth0","kind":"lan"}],
 			"paths":[{"peer":%q,"way":"none","since":%q}],
 			"tests":[{"peer":%q,"address":"192.168.1.5","port":27812,"roundTripMicros":9,"testedAt":%q}]}`, testkit.ID(3), since, testkit.ID(3), testedAt)
 	}

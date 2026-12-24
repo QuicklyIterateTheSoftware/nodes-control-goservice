@@ -65,6 +65,7 @@ func Register(mux Mux, d Deps) {
 	signedIn := apicall.Roles(d.Auth.Middleware, map[apicall.Operation][]string{
 		apigen.OpListNodes:          readers,
 		apigen.OpGetNode:            readers,
+		apigen.OpListAgentPins:      readers,
 		apigen.OpRemoveNode:         writers,
 		apigen.OpRevokeJoinToken:    writers,
 		apigen.OpPutPublicAddresses: writers,
@@ -153,6 +154,14 @@ func (d Deps) ListNodes(ctx context.Context, _ apigen.ListNodesCall) (none apige
 		return none, err
 	}
 	return apigen.ListNodes200(list), nil
+}
+
+func (d Deps) ListAgentPins(ctx context.Context, _ apigen.ListAgentPinsCall) (none apigen.ListAgentPinsAnswer, _ error) {
+	pins, err := d.Nodes.AgentPins(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListAgentPins200(pins), nil
 }
 
 func (d Deps) GetNode(ctx context.Context, call apigen.GetNodeCall) (apigen.GetNodeAnswer, error) {

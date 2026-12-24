@@ -52,6 +52,7 @@ erDiagram
   node {
     uuid id PK "not null"
     inet address UK
+    text agent_version
     timestamptz joined_at
     timestamptz last_contact_at
     integer listen_port

@@ -21,7 +21,7 @@ func TestAReportOfTheSignerBefore(t *testing.T) {
 	body := testkit.JoinBody(e.Token(t, "box"), "box")
 	body["signingKey"] = testkit.SigningKey("its next agent")
 	e.Must(t, "", "POST", "/join", body, nil)
-	err = e.Nodes.Report(t.Context(), agent, apigen.AgentReport{Port: 1, Wsl2Nat: false, Addresses: nil, Paths: nil})
+	err = e.Nodes.Report(t.Context(), agent, apigen.AgentReport{AgentVersion: "dev", Port: 1, Wsl2Nat: false, Addresses: nil, Paths: nil})
 	if !errors.Is(err, nodes.ErrAgentRefused) {
 		t.Errorf("got %v", err)
 	}

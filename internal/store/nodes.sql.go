@@ -204,7 +204,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -223,6 +223,7 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.MemoryLimitMb,
 		&i.Revision,
 		&i.ReportedAt,
+		&i.AgentVersion,
 		&i.ListenPort,
 		&i.Wsl2Nat,
 	)
@@ -230,7 +231,7 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -249,6 +250,7 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.MemoryLimitMb,
 		&i.Revision,
 		&i.ReportedAt,
+		&i.AgentVersion,
 		&i.ListenPort,
 		&i.Wsl2Nat,
 	)
@@ -453,7 +455,7 @@ func (q *Queries) IsReported(ctx context.Context, arg IsReportedParams) (bool, e
 
 const joinNode = `-- name: JoinNode :exec
 UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6,
-  reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
+  reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
 `
 
 type JoinNodeParams struct {
@@ -479,12 +481,41 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 
 const leaveNode = `-- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT, reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
+  memory_limit_mb = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
 `
 
 func (q *Queries) LeaveNode(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, leaveNode, id)
 	return err
+}
+
+const listAgentVersions = `-- name: ListAgentVersions :many
+SELECT agent_version::text AS version, target_name FROM node WHERE agent_version IS NOT NULL ORDER BY version, target_name
+`
+
+type ListAgentVersionsRow struct {
+	Version    string
+	TargetName string
+}
+
+func (q *Queries) ListAgentVersions(ctx context.Context) ([]ListAgentVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listAgentVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentVersionsRow
+	for rows.Next() {
+		var i ListAgentVersionsRow
+		if err := rows.Scan(&i.Version, &i.TargetName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAllowedPorts = `-- name: ListAllowedPorts :many
@@ -574,7 +605,7 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -599,6 +630,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.MemoryLimitMb,
 			&i.Revision,
 			&i.ReportedAt,
+			&i.AgentVersion,
 			&i.ListenPort,
 			&i.Wsl2Nat,
 		); err != nil {
@@ -946,7 +978,8 @@ func (q *Queries) SetNodeRevision(ctx context.Context, arg SetNodeRevisionParams
 }
 
 const setReport = `-- name: SetReport :exec
-UPDATE node SET reported_at = $3::timestamptz, listen_port = $4::integer, wsl2_nat = $2 WHERE id = $1
+UPDATE node SET reported_at = $3::timestamptz, listen_port = $4::integer, wsl2_nat = $2,
+  agent_version = $5::text WHERE id = $1
 `
 
 type SetReportParams struct {
@@ -954,6 +987,7 @@ type SetReportParams struct {
 	Wsl2Nat bool
 	At      time.Time
 	Port    int32
+	Version string
 }
 
 func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
@@ -962,6 +996,7 @@ func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
 		arg.Wsl2Nat,
 		arg.At,
 		arg.Port,
+		arg.Version,
 	)
 	return err
 }

@@ -65,6 +65,7 @@ type Node struct {
 	MemoryLimitMb int32
 	Revision      int64
 	ReportedAt    *time.Time
+	AgentVersion  *string
 	ListenPort    *int32
 	Wsl2Nat       bool
 }

@@ -153,6 +153,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [
@@ -661,6 +662,24 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listAgentPins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -703,6 +722,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [
@@ -858,6 +878,7 @@
             "listFilteredTo": null
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [
@@ -1107,6 +1128,19 @@
           },
           "status": 401,
           "file": "nodes-asked-without-a-sign-in/createJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/listAgentPins.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1391,6 +1425,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -1596,6 +1646,24 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "no-nodes-asked-by-an-admin/listAgentPins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -2058,6 +2126,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 0,
             "wsl2Nat": false,
             "addresses": [
@@ -2114,6 +2183,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [
@@ -2170,6 +2240,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [
@@ -2227,6 +2298,7 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
+            "agentVersion": "2026.1224.93000",
             "port": 27812,
             "wsl2Nat": false,
             "addresses": [

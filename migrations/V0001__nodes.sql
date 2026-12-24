@@ -21,14 +21,15 @@ CREATE TABLE node (
   last_contact_at timestamptz,             -- the last call of its agent
   memory_limit_mb integer NOT NULL DEFAULT 128 CHECK (memory_limit_mb BETWEEN 64 AND 4096), -- for its agent
   revision        bigint NOT NULL,         -- the revision at which its entry last changed
-  -- What its agent last reported: the UDP port it listens on, and whether it is a WSL2 behind its host's NAT.
+  -- What its agent last reported: its version, the UDP port it listens on, and whether it is a WSL2 behind its host's NAT.
   reported_at     timestamptz,
+  agent_version   text,
   listen_port     integer CHECK (listen_port BETWEEN 1 AND 65535),
   wsl2_nat        boolean NOT NULL DEFAULT false,
   CHECK ((name IS NULL) = (name_problem IS NOT NULL)),
   CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL)
     AND (address IS NULL) = (signing_key IS NULL)),
-  CHECK ((reported_at IS NULL) = (listen_port IS NULL))
+  CHECK ((reported_at IS NULL) = (listen_port IS NULL) AND (reported_at IS NULL) = (agent_version IS NULL))
 );
 CREATE INDEX node_target_name ON node (target_name);
 

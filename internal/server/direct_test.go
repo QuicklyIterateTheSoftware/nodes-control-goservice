@@ -63,12 +63,12 @@ func TestAnAgentReportsItsMachine(t *testing.T) {
 		t.Errorf("before: %+v", n.Report)
 	}
 	before := tagOf(t, e, 2, "nas")
-	e.Must(t, "", "PUT", path, `{"port":27812,"wsl2Nat":true,"later":1,"paths":[],"addresses":[
+	e.Must(t, "", "PUT", path, `{"agentVersion":"dev","port":27812,"wsl2Nat":true,"later":1,"paths":[],"addresses":[
 		{"address":"192.168.1.20","interface":"enp3s0","kind":"lan"},
 		{"address":"2a01:4f8::20","interface":"Ethernet 2","kind":"public"},
 		{"address":"100.64.3.4","interface":"wwan0","kind":"other"}]}`, nil, e.Agent(t, testkit.ID(1), "laptop")...)
 	n := get(t, e, "laptop")
-	if r := n.Report; r == nil || !r.ReportedAt.Equal(e.Clock.Now()) || r.Port != 27812 || !r.Wsl2Nat ||
+	if r := n.Report; r == nil || !r.ReportedAt.Equal(e.Clock.Now()) || r.AgentVersion != "dev" || r.Port != 27812 || !r.Wsl2Nat ||
 		fmt.Sprint(r.Addresses) != "[{100.64.3.4 wwan0 other} {192.168.1.20 enp3s0 lan} {2a01:4f8::20 Ethernet 2 public}]" {
 		t.Errorf("report %+v", r)
 	}
@@ -81,7 +81,7 @@ func TestAnAgentReportsItsMachine(t *testing.T) {
 	// The next one replaces it.
 	e.Clock.Add(time.Hour)
 	e.Report(t, testkit.ID(1), "laptop", 27813, []string{"192.168.1.21"})
-	if r := get(t, e, "laptop").Report; !r.ReportedAt.Equal(e.Clock.Now()) || r.Port != 27813 || r.Wsl2Nat || len(r.Addresses) != 1 {
+	if r := get(t, e, "laptop").Report; !r.ReportedAt.Equal(e.Clock.Now()) || r.AgentVersion != testkit.AgentVersion || r.Port != 27813 || r.Wsl2Nat || len(r.Addresses) != 1 {
 		t.Errorf("report %+v", r)
 	}
 
@@ -101,6 +101,11 @@ func TestAnAgentReportsItsMachine(t *testing.T) {
 		many = append(many, fmt.Sprint("10.0.0.", i+1))
 	}
 	refused("too many", testkit.ReportBody(27812, many))
+	for _, version := range []any{nil, "", "v1", "2026.1224", "2026.0919.1", "2026.1224.0930", "2026.1224.93000 ", "2026.1224.93000\n", "2026.1224.9300000", "DEV", 1} {
+		body := testkit.ReportBody(27812, nil)
+		body["agentVersion"] = version
+		refused(fmt.Sprintf("the version %q", version), body)
+	}
 	refused("no port", testkit.ReportBody(0, nil))
 	refused("nothing", "{}")
 	refused("too large", strings.Repeat(" ", 600<<10))
@@ -115,7 +120,7 @@ func TestAnAgentReportsItsMachine(t *testing.T) {
 	refused("no interface", with("interface", ""))
 	refused("a long interface", with("interface", strings.Repeat("a", 65)))
 	refused("two lines", with("interface", "a\nb"))
-	if r := get(t, e, "laptop").Report; r.Port != 27813 || len(r.Addresses) != 1 {
+	if r := get(t, e, "laptop").Report; r.AgentVersion != testkit.AgentVersion || r.Port != 27813 || len(r.Addresses) != 1 {
 		t.Errorf("a refused report changes it: %+v", r)
 	}
 	e.Refused(t, 401, "agent-refused", "", "PUT", path, testkit.ReportBody(1, nil), e.Agent(t, testkit.ID(1), "nas")...)

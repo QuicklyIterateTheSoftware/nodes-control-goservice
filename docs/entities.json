@@ -30,6 +30,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "dto": "AgentPins",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listNodes",
           "method": "GET",
           "path": "/nodes/api/nodes",
@@ -131,6 +139,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "dto": "AgentPins",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listNodes",
           "method": "GET",
           "path": "/nodes/api/nodes",
@@ -177,6 +193,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "dto": "AgentPins",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listNodes",
           "method": "GET",
           "path": "/nodes/api/nodes",
@@ -200,6 +224,14 @@
           "method": "GET",
           "path": "/nodes/api/nodes/{node}",
           "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "dto": "AgentPins",
           "kind": "schema",
           "cardinality": "single"
         },

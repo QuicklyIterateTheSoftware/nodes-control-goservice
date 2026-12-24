@@ -39,10 +39,11 @@ type node struct {
 	AllowedPorts                          []port
 	MemoryLimitMb                         int
 	Report                                *struct {
-		ReportedAt time.Time
-		Port       int
-		Wsl2Nat    bool
-		Addresses  []struct{ Address, Interface, Kind string }
+		ReportedAt   time.Time
+		AgentVersion string
+		Port         int
+		Wsl2Nat      bool
+		Addresses    []struct{ Address, Interface, Kind string }
 	}
 }
 
