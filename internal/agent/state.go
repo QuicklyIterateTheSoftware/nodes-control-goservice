@@ -147,3 +147,12 @@ func MemoryLimit(dir string) (int, error) {
 	}
 	return l.Self.MemoryMb, nil
 }
+
+// Name is the node's, "" before the first join.
+func (s *State) Name() string {
+	l, err := s.list()
+	if err != nil {
+		return ""
+	}
+	return l.Self.Name
+}

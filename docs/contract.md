@@ -331,6 +331,15 @@ it the node keeps its value, which is 128 at first. An admin changes it later wi
 `PUT /nodes/api/nodes/<name or id>/memory-limit` `{"memoryLimitMb": 256}`. The answer has the token once.
 A new token for the same target replaces the earlier one.
 
+The answer also has `line`: what a person pastes on the machine, as it is. Only the control service decides what is in
+it, so nobody else builds or takes apart such a line:
+
+    curl -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
+
+The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
+there. A token has only the characters `A-Z a-z 0-9 _ - . = + /`, so it needs no quoting of its own. The script works as a
+plain file from another place too: `internal/server/join.sh` says which variables the line then sets.
+
 ## 6. Public addresses: what makes a gateway
 
 Recorded by an admin, never observed. `PUT /nodes/api/nodes/<name or id>/public-addresses` replaces the

@@ -37,10 +37,11 @@ var client *http.Client
 const usage = `nodes-agent makes this machine a node of the network.
 
   nodes-agent join --url https://nodes.<domain>
-        joins, or joins again, starts the service, and says whether the node works. It reads the join token from the standard input,
-        or from the file of --token-file. A token on the command line would be visible to everybody.
+        joins, or joins again, starts the service, and says whether the node works and whether anything else on the
+        machine changed. The join token comes from the environment, QITS_NODES_TOKEN, or from the file of --token-file, or it
+        is asked for. As an argument everybody could see it. ` + "`qits nodes invite`" + ` prints the whole line for a machine.
   nodes-agent status
-        shows how this node reaches the others. It ends with 1 when something is wrong.
+        shows how this node reaches the others, and how it gets along with the machine. It ends with 1 when something is wrong.
   nodes-agent install
         puts this version of the program in the place of the one that runs.
   nodes-agent uninstall
@@ -129,6 +130,8 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 	}
 	_, err := agent.MemoryLimit(s.StateDir())
 	joined := err == nil && s.Installed()
+	given := os.Getenv(tokenVariable)
+	_ = os.Unsetenv(tokenVariable) // no program that is started here gets it
 	switch {
 	case tokenFile != "":
 		f, err := os.Open(tokenFile)
@@ -137,6 +140,8 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 		}
 		defer f.Close()
 		in = f
+	case given != "":
+		in = strings.NewReader(given + "\n")
 	case joined:
 		fmt.Fprint(out, "This machine is a node already. Enter a new join token to join again,\nor nothing to keep it and only bring the program up to date: ")
 	default:
@@ -147,21 +152,30 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 	ctx, stop := caught()
 	defer stop()
 	if token = strings.TrimSpace(token); token == "" {
-		if joined && tokenFile == "" && ignoreEnd(err) == nil {
+		if joined && tokenFile == "" && given == "" && ignoreEnd(err) == nil {
 			return install(ctx, out, s)
 		}
-		return errors.Join(errors.New("no join token. Nothing was changed"), ignoreEnd(err))
+		return errors.Join(errors.New("no join token. Nothing was changed. `qits nodes invite --node <this machine>` prints the whole line to paste here"), ignoreEnd(err))
 	}
 	program, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	compare, err := begin(ctx, strings.TrimSuffix(url, "/"))
+	if err != nil {
+		return err
+	}
+	defer compare.stop()
+	was := nodeName(s)
 	// From the stop on, whatever fails has to bring the old agent back.
 	stopped := false
 	restore := s.Restart
 	before := func() error {
 		stopped = true
-		if err := s.Stop(); err != nil || !joined {
+		if err := s.Stop(); err != nil {
+			return err
+		}
+		if err := compare.keep(s); err != nil || !joined {
 			return err
 		}
 		back, err := s.Backup()
@@ -170,7 +184,7 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 		}
 		return err
 	}
-	_, err = agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, HTTP: client, Before: before})
+	list, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, HTTP: client, Before: before})
 	switch {
 	case err != nil && !stopped && joined:
 		return fmt.Errorf("%w\nThe node goes on as it was", err)
@@ -178,21 +192,39 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 		return fmt.Errorf("%w\nThis machine is no node", err)
 	}
 	since := time.Now()
+	warning := ""
 	if err == nil {
+		says := ""
+		says, warning = named(list, was)
+		fmt.Fprintln(out, says)
 		err = s.Install(program)
 	}
 	const used = "The join token is used: for another try get a new one from `qits nodes invite`"
 	switch {
 	case err != nil && joined:
-		return errors.Join(restored(err, restore), errors.New(used))
+		err = restored(err, restore)
+		compare.tell(out, s)
+		return errors.Join(err, errors.New(used))
 	case err != nil:
-		if left := s.Uninstall(); left != nil {
+		left := s.Uninstall()
+		compare.tell(out, s)
+		if left != nil {
 			return fmt.Errorf("%w\nThis machine is no node, and not everything could be taken off again: %w\n%s", err, left, used)
 		}
 		return fmt.Errorf("%w\nThis machine is no node, and everything was taken off again. %s", err, used)
 	}
-	return verdict(ctx, since, out, s)
+	err = verdict(ctx, since, out, s)
+	if ctx.Err() == nil {
+		compare.tell(out, s)
+	}
+	if warning != "" {
+		fmt.Fprintln(out, warning)
+	}
+	return err
 }
+
+// tokenVariable has the join token in the line that a person pastes.
+const tokenVariable = "QITS_NODES_TOKEN"
 
 // restored brings the old agent back after err, and says whether that worked.
 func restored(err error, restore func() error) error {
@@ -217,7 +249,7 @@ func verdict(ctx context.Context, since time.Time, out io.Writer, s service.Serv
 	}
 	fmt.Fprintln(out, says)
 	if !works {
-		return errors.New("the node does not work yet. See `sudo nodes-agent status` and `journalctl -u nodes-agent`; `sudo nodes-agent uninstall` takes everything off again")
+		return errors.New("the node does not work yet. `sudo nodes-agent status` shows when it does, `sudo journalctl -u nodes-agent` why not, and `sudo nodes-agent uninstall` takes everything off again")
 	}
 	return nil
 }
@@ -262,7 +294,7 @@ func judge(st *agent.Status) (bool, string) {
 	case others <= 0:
 		return true, "THIS NODE WORKS. It is the first one: there is nobody to reach yet."
 	case n == 0:
-		return false, "THIS NODE HAS JOINED, BUT REACHES NO OTHER NODE. A gateway has to be up, or a direct connection."
+		return false, "THIS NODE HAS JOINED, BUT REACHES NO OTHER NODE YET. An admin gives it a way: `qits nodes direct set`, or a gateway."
 	case n < others:
 		return true, fmt.Sprintf("THIS NODE WORKS. It reaches %d of %d other nodes; those without a path may be switched off.", n, others)
 	}
@@ -377,7 +409,7 @@ func status(out, errs io.Writer, s service.Service) int {
 		return 1
 	}
 	show(out, st)
-	if st.Refused {
+	if s.Installed() && !surrounded(out, s, st) || st.Refused {
 		return 1
 	}
 	return 0

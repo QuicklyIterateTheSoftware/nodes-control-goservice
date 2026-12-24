@@ -71,7 +71,9 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}
-	return apigen.JoinToken{Token: token, ExpiresAt: expires, Node: node}, nil
+	return apigen.JoinToken{Token: token, ExpiresAt: expires, Node: node,
+		Line: "", // the server knows where its script is
+	}, nil
 }
 
 // Uninvite takes a node's join token back.
