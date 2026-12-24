@@ -133,7 +133,8 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json"} {
+			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json",
+				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new"} {
 				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}

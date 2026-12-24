@@ -30,6 +30,9 @@ func TestTheCommands(t *testing.T) {
 	if code, out := call("", "version"); code != 0 || out != "dev\n" {
 		t.Errorf("%d %s", code, out)
 	}
+	if code, out := call("", "unit"); code != 0 || !strings.Contains(out, "\nExecStart=/usr/local/bin/nodes-agent run\n") {
+		t.Errorf("%d %s", code, out)
+	}
 	if code, out := call("x\n", "join", "--url", "https://nodes.example.org"); code != 1 || !strings.Contains(out, "systemd") {
 		t.Errorf("without systemd: %d %s", code, out)
 	}

@@ -26,6 +26,11 @@ import (
 // version is set by the build of a release: -ldflags "-X main.version=2026.1224.93000".
 var version = "dev"
 
+// build says what the program was made of, whatever its version: "nodes-agent-build:" and the SHA-256 of the program that
+// the same source gives without a version (docker/Dockerfile). The runner of qits-system and the control service find it
+// in the file, and restart no agent for a release that does not change it.
+var build = ""
+
 // client is for tests; nil is the real thing.
 var client *http.Client
 
@@ -45,6 +50,8 @@ const usage = `nodes-agent makes this machine a node of the network.
         NODES_AGENT_URL and NODES_AGENT_TOKEN_FILE (or NODES_AGENT_TOKEN), keeps its state in
         /var/lib/nodes-agent, and needs /dev/net/tun and the capability NET_ADMIN.
   nodes-agent version
+  nodes-agent unit
+        prints the systemd unit of this version, for the runner of qits-system, which updates the agent.
 `
 
 func main() {
@@ -93,6 +100,8 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		err = install(ctx, out, s)
 	case "uninstall":
 		err = uninstall(out, s)
+	case "unit":
+		_, err = out.Write(service.UnitFile())
 	case "version":
 		fmt.Fprintln(out, version)
 	case "help", "-h", "--help":
@@ -295,6 +304,7 @@ func start(ctx context.Context, log *slog.Logger) error {
 			}
 		}
 	}
+	log.Info("the agent starts", "version", version, "build", build)
 	return agent.Run(ctx, agent.Options{StateDir: state, RuntimeDir: runtime, Version: version, Log: log})
 }
 

@@ -22,6 +22,9 @@ const Unit = "nodes-agent.service"
 //go:embed nodes-agent.service
 var unit []byte
 
+// UnitFile is the systemd unit.
+func UnitFile() []byte { return unit }
+
 // Service is the agent's place on a machine.
 type Service struct {
 	// Root is before every path; it is empty except in tests.
@@ -169,6 +172,8 @@ func (s Service) Uninstall() error {
 	}
 	for _, p := range []string{
 		s.path("/etc/systemd/system/multi-user.target.wants/" + Unit), s.unitFile(), s.unitFile() + ".d", s.path("/run/systemd/system.control/" + Unit + ".d"), s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(), s.Binary(),
+		// What the runner of qits-system keeps from an update.
+		s.Binary() + ".old", s.Binary() + ".new", s.unitFile() + ".old", s.unitFile() + ".new",
 	} {
 		errs = append(errs, os.RemoveAll(p))
 	}
