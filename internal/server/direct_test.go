@@ -189,7 +189,7 @@ func TestADirectConnection(t *testing.T) {
 	equal(t, []string{to(t, e, 2, "nas", 1)}, []string{"2 10.1.1.1 5001"})
 
 	revision = peers(t, e, 1, "laptop").Peers[0].Revision
-	e.Must(t, "qits:agent", "DELETE", path, nil, nil) // in either order
+	e.Must(t, admin, "DELETE", path, nil, nil) // in either order
 	if peers(t, e, 1, "laptop").Peers[0].Revision == revision || to(t, e, 1, "laptop", 2) != "none" || len(connections(t, e)) != 0 {
 		t.Error("it is not gone")
 	}

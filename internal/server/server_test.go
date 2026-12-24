@@ -144,7 +144,7 @@ func TestAMachineJoins(t *testing.T) {
 	// The first node, on an empty network.
 	var got list
 	e.Must(t, "", "POST", "/join", join(invited.Token, "laptop"), &got)
-	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.MTU != 1380 || got.Peers == nil || len(got.Peers) != 0 {
+	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.MTU != 1360 || got.Peers == nil || len(got.Peers) != 0 {
 		t.Errorf("list %+v", got)
 	}
 	if s := got.Self; s.ID != testkit.ID(2) || str(s.Name) != "laptop" || s.Address != "100.97.0.1" || s.PublicKey != testkit.Key("laptop") ||
