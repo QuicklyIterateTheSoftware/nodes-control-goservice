@@ -1,5 +1,5 @@
-# nodes-control-goservice: one static Go binary on UBI minimal. The targets `binary` and `sbom` are the nodes' agent,
-# for the release (.config/qits/release.yml).
+# nodes-control-goservice: one static Go binary on UBI minimal. The targets `binary` and `sbom` are the nodes' agent
+# and the script that installs it, for the release (.config/qits/release.yml).
 #
 # Build from the repository root:
 #
@@ -55,7 +55,9 @@ RUN set -eu; \
         -o "/agent/$arch/out/nodes-agent" ./cmd/nodes-agent; \
       grep -aq "nodes-agent-build:$build" "/agent/$arch/out/nodes-agent"; \
     done; \
-    test "$("/agent/$(go env GOHOSTARCH)/out/nodes-agent" version)" = "$version"
+    test "$("/agent/$(go env GOHOSTARCH)/out/nodes-agent" version)" = "$version"; \
+    mkdir -p /agent/join/out; \
+    sh docker/join-script.sh "$version" /agent/amd64/out/nodes-agent /agent/arm64/out/nodes-agent > /agent/join/out/nodes-join
 
 FROM scratch AS binary
 COPY --from=agent /agent /

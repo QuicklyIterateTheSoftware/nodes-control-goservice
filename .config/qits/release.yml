@@ -7,6 +7,10 @@ artifacts:
   # serves the newest one under /join/, so a machine needs no credential.
   - { type: daemon, name: nodes-agent-linux-amd64, path: out/amd64, sbom: .sbom/agent/sbom.json }
   - { type: daemon, name: nodes-agent-linux-arm64, path: out/arm64, sbom: .sbom/agent/sbom.json }
+  # The script that installs the agent, with this release's version and the checksums of the two files above. It stays
+  # below them: files are published in this order, so the newest script never names a program that is not there yet.
+  # All three are public, https://public.qits.<domain>/artifacts/public/cli/<name>/ (qits-artifacts-goservice, qits-4986).
+  - { type: daemon, name: nodes-join, path: out/join }
   # No image of the agent (docker/agent.Dockerfile): qits-release takes from a repository that is deployed only the
   # image that is deployed.
   - { type: docs, name: "@apidocs/nodes-control", path: docs/openapi.yml }
