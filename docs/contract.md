@@ -4,13 +4,14 @@ Version 2, 2026-12-24 (qits-5011). It replaces the version with a gateway and a 
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
-**A gateway is a node with a public address.** Every node connects directly to every node it can reach; two
-nodes that cannot reach each other go through a gateway. There can be several, and none is special or
+**A gateway is a node with a recorded public address.** At first every pair of nodes goes through a gateway.
+**Direct connections** between two nodes are defined by people and agents (section 8), and take their
+traffic off the gateways. There can be several gateways, and none is special or
 active. This is not the single gateway of version 1: a gateway is an ordinary node with its own key, and has
 no identity of its own kind, no door and no fixed address.
 
-**Not decided yet:** how nodes report where they can be reached, and how an agent chooses a path. What is
-written here holds in either case.
+**Not decided yet,** as it is being tested: how an agent notices that a direct connection does not work, or
+works again, and which gateway it takes when there are several. The rule itself is in section 8.3.
 
 ## 1. Who talks to whom
 
@@ -45,7 +46,7 @@ written here holds in either case.
   value that the agent does not know is skipped, so that port stays closed. A later field may narrow
   an entry (for example to some sources), and an old agent must not open more than was meant.
 - **Unknown values:** an entry of `peers` with an unknown `role`, or of `endpoints` with an unknown
-  `kind`, is skipped. The rest of the list is used.
+  `kind`, is skipped. In a request to the control service an unknown value is a `400`. The rest of the list is used.
 - **`version`** is `1`. A reader that finds another number refuses the document and keeps its last
   one. It changes only when an old reader would do something wrong.
 - A document that is not valid JSON, lacks a required field, or breaks a limit is refused as a whole,
@@ -87,6 +88,16 @@ The answer to a join, and what each agent reads.
           "host": "public.ubuntu-16gb-fsn1-1.nodes.example.org" }
       ],
       "revision": 40
+    },
+    {
+      "id": "0198c0de-0000-7000-8000-000000000003",
+      "name": "nas",
+      "address": "100.97.0.2",
+      "publicKey": "bm9kZS1rZXktb2YtbmFzLTAwMDAwMDAwMDAwMDAwMDA=",
+      "role": "node",
+      "endpoints": [],
+      "direct": { "caller": "0198c0de-0000-7000-8000-000000000002", "address": "192.168.1.5", "port": 27812 },
+      "revision": 42
     }
   ]
 }
@@ -104,8 +115,8 @@ The answer to a join, and what each agent reads.
 | `self.address`, `peers[].address` | string | IPv4 address inside `network.cidr`. Unique in the list |
 | `self.publicKey`, `peers[].publicKey` | string, 44 characters | WireGuard. Unique in the list |
 | `self.role`, `peers[].role` | string | `gateway` or `node`. A gateway is a node with a recorded public address (section 6) |
-| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where the node can be dialled, best first. Today only a gateway has any: its public addresses. They have one port, and its agent listens on it |
-| `endpoints[].kind` | string | `public` or `lan`. `lan` is not sent yet |
+| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where every node can dial it. Only a gateway has any: its public addresses. They have one port, and its agent listens on it. What an agent reports (section 4.5) is never here |
+| `endpoints[].kind` | string | `public` |
 | `endpoints[].address` | string | IPv4 or IPv6 literal |
 | `endpoints[].port` | integer, 1 to 65535 | UDP |
 | `endpoints[].host` | string, optional, at most 253 characters | A full name for the same endpoint. Used when `address` stopped answering |
@@ -114,6 +125,10 @@ The answer to a join, and what each agent reads.
 | `allowedPorts[].port` | integer, 1 to 65535 | |
 | `self.memoryLimitMb` | integer, 64 to 4096 | The memory in MiB that the node's agent may use, 128 unless an admin chose another. Only in `self`. The agent (qits-5013) sizes its packet buffers from it and has its service manager enforce it. A smaller value may cost throughput, never correctness. A change is a change of the list. An agent that does not know the field ignores it; one that finds it missing uses 128 |
 | `peers` | array, 0 to 253 | Every other joined node, sorted by address |
+| `peers[].direct` | object, optional | The direct connection that is defined with this peer (section 8). Without the field there is none |
+| `direct.caller` | string | The id of the node that dials: `self.id` or the peer's |
+| `direct.address` | string | IPv4 or IPv6 literal. Where the caller dials the other one |
+| `direct.port` | integer, 1 to 65535 | UDP |
 | `peers[].revision` | integer | The `revision` at which this entry last changed. Compare for equality only |
 
 - **A list is always whole.** A peer that is missing is removed, also when `peers` is empty.
@@ -189,6 +204,58 @@ starts with its stored list, before it asks anybody.
 | `/nodes/api/agent`, all callers together, before a signature is checked | 50 a second, 300 at once |
 | each node | 1 a second, 10 at once |
 
+### 4.5 `PUT /nodes/api/agent/report`
+
+What the agent says of its machine and of its ways to the peers. It is whole each time and replaces the last
+one. The body is at most 512 KiB.
+
+```json
+{
+  "port": 27812,
+  "wsl2Nat": false,
+  "addresses": [
+    { "address": "192.168.1.20", "interface": "enp3s0", "kind": "lan" },
+    { "address": "2a01:4f8:c17:1::20", "interface": "enp3s0", "kind": "public" }
+  ],
+  "paths": [
+    { "peer": "0198c0de-0000-7000-8000-000000000001", "way": "gateway",
+      "gateway": "0198c0de-0000-7000-8000-000000000001", "since": "2026-12-24T09:00:00Z" },
+    { "peer": "0198c0de-0000-7000-8000-000000000003", "way": "gateway",
+      "gateway": "0198c0de-0000-7000-8000-000000000001", "since": "2026-12-24T10:30:00Z",
+      "problem": "no answer from 192.168.1.5:27812" }
+  ]
+}
+```
+
+| Field | Type | Meaning and limits |
+|---|---|---|
+| `port` | integer, 1 to 65535 | The UDP port that the agent listens on. A gateway listens on its recorded port. Another node chooses one and keeps it over restarts |
+| `wsl2Nat` | boolean | The machine is a WSL2 in its default mode. No other machine can reach its addresses, so it can only call out. They are reported all the same |
+| `addresses` | array, 0 to 32 | Each address once. Leave out loopback, link-local, Docker's bridges, tunnels and this network. Loopback, link-local, multicast and this network are refused |
+| `addresses[].address` | string | IPv4 or IPv6 literal |
+| `addresses[].interface` | string, 1 to 64 printable characters | The name of the network interface |
+| `addresses[].kind` | string | `lan`: private (RFC 1918, `fc00::/7`). `public`: as section 6 takes one, others are refused. `other`: any else, for example `100.64.0.0/10` |
+| `paths` | array, 0 to 253 | One entry for each peer of the list. An entry to or through a node that is not in the network is ignored |
+| `paths[].peer` | string | The peer's `id` |
+| `paths[].way` | string | `direct`: by the defined direct connection, whoever called. `gateway`: through a gateway; also when that gateway is the peer or this node itself. `none`: they do not reach each other |
+| `paths[].gateway` | string | The gateway's `id`. Required with way `gateway`, refused with another |
+| `paths[].since` | string | Since when the packets go this way |
+| `paths[].problem` | string, optional, 1 to 200 printable characters | Why the defined direct connection is not in use, for people. Left out when none is defined or it is in use. That the called side cannot dial back is **no** problem |
+
+- **When:** after the start, after each join, on every change, and every 10 minutes without one. Changes
+  within 5 s go together.
+- A report alone changes no peer list, except that a new `port` moves the direct connections that dial it.
+- A join and a removal forget the report. An old machine's addresses are not the new one's.
+
+| Status | Meaning |
+|---|---|
+| `204` | taken over |
+| `400` `invalid-request` | a field breaks its limits. The last report stays. The agent logs the message and does not repeat the same report |
+| `401`, `429` | section 4.1 |
+
+While the control service is down the agent keeps only the newest report, and sends it with the pauses of
+section 4.2.
+
 ## 5. Joining: `POST /join`
 
 Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
@@ -247,6 +314,7 @@ node's whole list, 0 to 8 entries. A joined node with an entry is a gateway.
 
 - The entries are the node's `endpoints`. A change reaches the agents like every other.
 - At most 46 nodes have public addresses (`409` `too-many-gateways`), because of the limit in section 7.
+- **Only this makes a gateway.** An address of kind `public` that an agent reports does not.
 - They can be recorded before the node joins. They stay when it is removed.
 - They have no purpose and no protocol. The public ingress is reached at the same addresses by the name
   `public.<node>`, and its port is its own matter.
@@ -270,3 +338,46 @@ first, so a deployed service wins over a node of the same name.
   section 2. After each of them qits-dns keeps the names it has, and so it does while the control service
   is down.
 - qits-dns reads every 3 minutes. No event tells it earlier.
+
+## 8. Direct connections
+
+"Node A calls node B at address X." Defined through the page, the CLI or the API, never by the service alone.
+
+### 8.1 The rules
+
+- **One direction is enough.** Only one of the two has to be able to call the other. Once the connection is up,
+  traffic flows both ways. Example: a WSL2 node calls a container on the NAS, which cannot call back. That the
+  other direction fails is normal: no error, no warning, and the connection is up.
+- **At most one for each pair.** Defining one in the other direction replaces it.
+- **It gives no rights.** `allowedPorts` stay as they are.
+- **The port** is the one that the called node reports, and moves with it, unless one was given: a container
+  may publish another.
+- When the called node stops reporting the address, the entry stays and is marked `no-longer-reported`. Nothing
+  is deleted.
+- It outlives a removal and a new join of either node, and goes with the node's target.
+
+### 8.2 The API
+
+| Call | Result |
+|---|---|
+| `GET /nodes/api/direct-connections` | all of them, oldest first |
+| `PUT /nodes/api/direct-connections/<caller>/<callee>` `{"address": "192.168.1.5", "port": 27812}` | `200` with the connection. `port` is optional |
+| `DELETE /nodes/api/direct-connections/<one>/<other>` | `204`, in either order. `404` `no-direct-connection` |
+| `GET /nodes/api/nodes/<node>/paths` | which way the node's packets take to each peer, from section 4.5 |
+
+Nodes are given by name or id. All of it is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`,
+`qits:desk` and `qits:agent`. The last two may only use an address that the callee reports now, else `409`
+`address-not-reported`. Any address that section 4.5 takes is open to the admin roles.
+
+A connection has `caller` and `callee` (`id`, `target`), `address`, `port` (as given, or `null`), `dialledPort`
+(in use; `null` while the callee has reported none, and then no peer list has the connection), `addressState`
+(`reported`, `no-longer-reported`, or `free` for one that was not reported when it was defined), `definedBy` and
+`definedAt`.
+
+### 8.3 What the agents do
+
+- Both ends get it as `direct` in their entry of the other. The caller dials `address` and `port`. The other
+  one waits for the call and must not take it for a fault that it cannot dial back.
+- **Falling back is the agent's rule:** while a defined direct connection does not work, the pair's packets go
+  through a gateway, and as soon as it works they go direct again. Nobody is asked, and nothing is deleted.
+- How an agent notices either is open, see the top.
