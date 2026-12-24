@@ -41,10 +41,10 @@ type State struct {
 	// List is the last good peer list as it came, and ETag its version. Without a list the machine has not joined.
 	List json.RawMessage `json:"list,omitempty"`
 	ETag string          `json:"etag,omitempty"`
-	// Hosts are the last addresses of the control service's names, for when the DNS does not answer. Addresses are those
-	// of URL, from an agent that knew no other name.
-	Hosts     map[string][]netip.Addr `json:"hosts,omitempty"`
-	Addresses []netip.Addr            `json:"addresses,omitempty"`
+	// Addresses are the last ones of the control service, for when the DNS does not answer: of the name in URL, and
+	// OtherAddresses of its other name (control.OtherWay).
+	Addresses      []netip.Addr `json:"addresses,omitempty"`
+	OtherAddresses []netip.Addr `json:"otherAddresses,omitempty"`
 	// Results are those of the tests that the list asks for.
 	Results []control.TestResult `json:"results,omitempty"`
 }
@@ -66,12 +66,6 @@ func Load(dir string) (*State, error) {
 	// The library's error can have a part of the content in it.
 	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize || checkURL(s.URL) != nil {
 		return nil, fmt.Errorf("%s is damaged, or of another version: join again with a new token to replace it", File(dir))
-	}
-	if len(s.Addresses) > 0 {
-		if u, err := url.Parse(s.URL); err == nil && s.Hosts == nil {
-			s.Hosts = map[string][]netip.Addr{u.Hostname(): s.Addresses}
-		}
-		s.Addresses = nil
 	}
 	return s, nil
 }
@@ -116,6 +110,23 @@ func (s *State) list() (*control.List, error) {
 		return nil, err
 	}
 	return control.ParseList(s.List, key)
+}
+
+// addressesOf is where the state keeps the addresses of a name of the control service.
+func (s *State) addressesOf(host string) *[]netip.Addr {
+	if u, err := url.Parse(s.URL); err == nil && u.Hostname() == host {
+		return &s.Addresses
+	}
+	return &s.OtherAddresses
+}
+
+// known are the addresses of each name.
+func (s *State) known() map[string][]netip.Addr {
+	known := map[string][]netip.Addr{}
+	for _, host := range control.Names(s.URL) {
+		known[host] = *s.addressesOf(host)
+	}
+	return known
 }
 
 // checkURL takes https and a host only: the join token and the signed calls go there.

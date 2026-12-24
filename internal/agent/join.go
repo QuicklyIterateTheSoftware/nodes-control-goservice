@@ -77,10 +77,11 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 			}
 		}
 		if state.URL != j.URL {
-			state.Hosts = nil
+			state.Addresses, state.OtherAddresses = nil, nil
 		}
 		state.Audience = j.Audience
 		state.URL, state.List, state.ETag, state.Results, state.Token = j.URL, raw, "", nil, tokenHash(j.Token)
+		state.Audience = state.audience() // always there, for an older agent that is put back
 		return l, state.Save(j.StateDir)
 	}
 }

@@ -144,16 +144,8 @@ func Run(ctx context.Context, o Options) error {
 	o.Limit(memory.Soft)
 
 	if o.HTTP == nil {
-		o.HTTP = HTTPClient(state.Hosts, func(host string, now []netip.Addr) {
-			a.save(func(s *State) {
-				hosts := map[string][]netip.Addr{host: now}
-				for _, name := range control.Names(s.URL) {
-					if had := s.Hosts[name]; name != host && had != nil {
-						hosts[name] = had
-					}
-				}
-				s.Hosts = hosts
-			})
+		o.HTTP = HTTPClient(state.known(), func(host string, now []netip.Addr) {
+			a.save(func(s *State) { *s.addressesOf(host) = now })
 		})
 	}
 	a.client = &control.Client{

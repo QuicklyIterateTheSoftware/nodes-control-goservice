@@ -1,9 +1,7 @@
 package agent_test
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -88,28 +86,5 @@ func TestAMachineWithoutATunnel(t *testing.T) {
 	// A line with the private address works as well: with the same token, and the same keys.
 	if _, err := agent.Join(t.Context(), agent.Joining{StateDir: b.dir, URL: service, Token: token, HTTP: p.http()}); err != nil {
 		t.Error(err)
-	}
-}
-
-// The addresses of an older agent's state are those of its URL.
-func TestTheStateOfAnOlderAgent(t *testing.T) {
-	p := newPlace(t, "laptop")
-	b := p.box("laptop", "192.168.1.20", "198.51.100.1")
-	b.join()
-	raw, err := os.ReadFile(agent.File(b.dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var state map[string]any
-	_ = json.Unmarshal(raw, &state)
-	delete(state, "hosts")
-	state["addresses"] = []string{"10.0.0.9"}
-	raw, _ = json.Marshal(state)
-	if err := os.WriteFile(agent.File(b.dir), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := agent.Load(b.dir)
-	if err != nil || len(s.Hosts) != 1 || len(s.Hosts[strings.TrimPrefix(service, "https://")]) != 1 || s.Addresses != nil {
-		t.Errorf("%v %v, %v", s.Hosts, s.Addresses, err)
 	}
 }
