@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/netip"
 	"slices"
 	"testing"
@@ -181,13 +180,8 @@ func both(t testing.TB, a, b *node, way string, within time.Duration) time.Durat
 
 // onLoopback adds a node with a real socket.
 func (w *world) onLoopback(n byte, name string, gateway bool) *node {
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		w.t.Fatal(err)
-	}
 	a := w.add(n, name, "", "", false)
-	a.machine, a.port = nil, c.LocalAddr().(*net.UDPAddr).Port
-	_ = c.Close()
+	a.machine, a.port = nil, agenttest.FreePort(w.t)
 	if gateway {
 		a.Gateway = true
 		a.Endpoints = []control.Endpoint{{AddrPort: a.at()}}

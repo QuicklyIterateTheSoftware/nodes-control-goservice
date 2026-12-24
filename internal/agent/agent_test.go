@@ -28,7 +28,16 @@ import (
 )
 
 // Whole agents, with the real control service over a test database, on machines in memory.
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	if raw := os.Getenv(childEnv); raw != "" { // memory_test.go
+		if err := child(raw); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	testkit.Main(m)
+}
 
 const service = "https://nodes." + testkit.Domain
 
