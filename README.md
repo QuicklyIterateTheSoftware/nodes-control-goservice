@@ -148,8 +148,14 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 `systemd=true` in `/etc/wsl.conf`.
 
 **Releases.** Each release publishes the agent as the daemons `nodes-agent-linux-amd64` and `nodes-agent-linux-arm64`
-(`.config/qits/release.yml`), with the release as its version.
+(`.config/qits/release.yml`), with the release as its version, and after them the script as `nodes-join`.
 
+- **These three are public**, without a sign-in, at `https://public.qits.<domain>/artifacts/public/cli/<name>/latest` and
+  `/<version>`; with `.json` behind it, what the file is (qits-artifacts-goservice, qits-4986). So a machine without any
+  tunnel gets them, and nothing in them may be a secret.
+- `docker/join-script.sh` writes the version and the checksums of both programs into the released script. It downloads the
+  program of that version, never the newest one, so the two fit while another release is published. It knows no
+  address: the control service and the place of the files come from the environment.
 - The service reads the newest ones from qits-artifacts (`internal/programs`) and has them in memory. Its own image
   contains neither the agent nor a version, so a release that changes only the agent gives the same image, and
   qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of the service.
