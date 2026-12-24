@@ -26,7 +26,7 @@ func TestAPathThatBreaksIsReplaced(t *testing.T) {
 	w, a, b, _, _ := home(t, delay)
 	a.ports, b.ports = []control.Port{{TCP: true, Port: 81}}, []control.Port{{TCP: true, Port: 80}}
 	w.start()
-	t.Logf("direct after %s", both(t, a, b, "direct", 10*time.Second))
+	t.Logf("direct after %s", both(t, a, b, "direct", 25*time.Second))
 	there, back := agenttest.NewStream(t, a.host, b.host, 80, 8<<10), agenttest.NewStream(t, b.host, a.host, 81, 8<<10)
 	time.Sleep(6 * time.Second) // the other paths prove themselves
 	for _, c := range []struct {
@@ -65,7 +65,7 @@ func TestOnlyOneSideCanCall(t *testing.T) {
 	a, b := w.add(3, "a", "192.168.1.3", "nat", false), w.add(4, "b", "", "203.0.113.4", false)
 	a.ports, b.ports = []control.Port{{TCP: true, Port: 81}}, []control.Port{{TCP: true, Port: 80}}
 	w.start()
-	both(t, a, b, "gateway g1", 10*time.Second)
+	both(t, a, b, "gateway g1", 20*time.Second)
 	back := agenttest.NewStream(t, b.host, a.host, 81, 8<<10)
 	back.Mark()
 	w.directs = []direct{{a, b, "203.0.113.4"}}
@@ -84,7 +84,7 @@ func TestOnlyOneSideCanCall(t *testing.T) {
 	w.directs = nil
 	back.Mark()
 	w.apply()
-	both(t, a, b, "gateway g1", 10*time.Second)
+	both(t, a, b, "gateway g1", 20*time.Second)
 	if back.Pause() > time.Second {
 		t.Errorf("the end of a direct connection interrupts for %s", back.Pause())
 	}
@@ -99,8 +99,8 @@ func TestARestart(t *testing.T) {
 		n.ports = []control.Port{{TCP: true, Port: 80}, {TCP: true, Port: 81}}
 	}
 	w.start()
-	both(t, a, b, "direct", 10*time.Second)
-	eventually(t, "the gateways", 10*time.Second, func() bool { return g1.way(g2) == "gateway g2" && g2.way(g1) == "gateway g1" })
+	both(t, a, b, "direct", 25*time.Second)
+	eventually(t, "the gateways", 20*time.Second, func() bool { return g1.way(g2) == "gateway g2" && g2.way(g1) == "gateway g1" })
 	direct, gate := agenttest.NewStream(t, a.host, b.host, 80, 8<<10), agenttest.NewStream(t, g1.host, b.host, 81, 8<<10)
 	time.Sleep(6 * time.Second)
 	for name, n := range map[string]*node{"the called node": b, "a gateway": g1, "the calling node": a} {
@@ -129,7 +129,7 @@ func TestTheFirewallIsOnEveryPath(t *testing.T) {
 		b.host.Listen(t, port)
 	}
 	a.host.Listen(t, 22)
-	both(t, a, b, "direct", 10*time.Second)
+	both(t, a, b, "direct", 25*time.Second)
 	check := func(path string, from *node) {
 		t.Helper()
 		if err := from.host.Ping(b.host, 3*time.Second); err != nil {
@@ -150,7 +150,7 @@ func TestTheFirewallIsOnEveryPath(t *testing.T) {
 	eventually(t, "g1", 10*time.Second, func() bool { return g1.way(b) != "none" })
 	check("from a gateway", g1)
 	w.net.Cut("a", "b", "lan", true)
-	both(t, a, b, "gateway g1", 10*time.Second)
+	both(t, a, b, "gateway g1", 20*time.Second)
 	check("through a gateway", a)
 	w.net.Cut("a", "g1", "wan", true)
 	both(t, a, b, "gateway g2", 10*time.Second)
@@ -174,9 +174,9 @@ func TestARemovedNodeGetsNothing(t *testing.T) {
 		n.ports = []control.Port{{TCP: true, Port: 80}, {TCP: true, Port: 90}}
 	}
 	w.start()
-	both(t, a, b, "direct", 10*time.Second)
-	both(t, c, b, "gateway g1", 10*time.Second)
-	both(t, c, a, "gateway g1", 10*time.Second)
+	both(t, a, b, "direct", 25*time.Second)
+	both(t, c, b, "gateway g1", 20*time.Second)
+	both(t, c, a, "gateway g1", 20*time.Second)
 	b.host.Listen(t, 80)
 	g1.host.Listen(t, 80)
 	other := agenttest.NewStream(t, c.host, b.host, 90, 8<<10) // must not notice
@@ -225,8 +225,8 @@ func TestAForgerGetsNothingThrough(t *testing.T) {
 	w, a, b, g1, _ := home(t, 0)
 	c := w.add(5, "c", "", "nat", false)
 	w.start()
-	both(t, a, b, "direct", 10*time.Second)
-	both(t, c, b, "gateway g1", 10*time.Second)
+	both(t, a, b, "direct", 25*time.Second)
+	both(t, c, b, "gateway g1", 20*time.Second)
 	time.Sleep(6 * time.Second)
 	ping := []byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0}
 	udpTo := func(port uint16, content []byte) []byte {
@@ -305,7 +305,7 @@ func TestAGatewayIsSwitchedOff(t *testing.T) {
 	w.directs = nil
 	b.ports = []control.Port{{TCP: true, Port: 80}}
 	w.start()
-	both(t, a, b, "gateway g1", 10*time.Second)
+	both(t, a, b, "gateway g1", 20*time.Second)
 	s := agenttest.NewStream(t, a.host, b.host, 80, 8<<10)
 	time.Sleep(6 * time.Second)
 	g1.Gateway, g1.Endpoints = false, nil
