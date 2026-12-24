@@ -1486,7 +1486,7 @@ func (c GetAgentPeersCall) HasIfNoneMatch() bool {
 }
 
 // Prefer is the header parameter Prefer. wait=<seconds>, 0 to 50: how long to wait for a
-// change. Needs If-None-Match.
+// change. Needs If-None-Match. The public address ignores it and answers at once.
 func (c GetAgentPeersCall) Prefer() string { return c.isGetAgentPeersCall.Text("header", "Prefer") }
 
 // HasPrefer reports whether the call has the parameter Prefer, be it empty.

@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math/big"
+	random "math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -39,6 +40,8 @@ const (
 	together     = 5 * time.Second // changes within it are one report
 	repeated     = 10 * time.Minute
 	look         = 30 * time.Second // how often the machine's addresses are read
+	// publicPause is between two questions at the public address, where no call waits for a change.
+	publicPause = 45 * time.Second
 )
 
 // Options are what an Agent runs with. The last ones are for tests; nil is the real thing.
@@ -56,6 +59,8 @@ type Options struct {
 	// Addresses and WSL2NAT are what this machine says of itself.
 	WSL2NAT   func() bool
 	Addresses func(network netip.Prefix) []control.ReportedAddress
+	// PublicPause and PrivateAgain are how often an agent at the public address asks, and tries the private one.
+	PublicPause, PrivateAgain time.Duration
 }
 
 // ErrRestart says that the agent has to start again, for example with another memory limit.
@@ -68,8 +73,10 @@ type Status struct {
 	Address string `json:"address"`
 	Gateway bool   `json:"gateway"`
 	// Service is how the last call went: ok, or what is wrong.
-	Service     string            `json:"service"`
-	Refused     bool              `json:"refused"`
+	Service string `json:"service"`
+	Refused bool   `json:"refused"`
+	// URL is the address of the control service in use.
+	URL         string            `json:"url,omitempty"`
 	LastContact time.Time         `json:"lastContact"`
 	Paths       []control.Path    `json:"paths"`
 	Names       map[string]string `json:"names"`
@@ -112,6 +119,9 @@ func Run(ctx context.Context, o Options) error {
 	if o.Addresses == nil {
 		o.Addresses = machine.Addresses
 	}
+	if o.PublicPause == 0 {
+		o.PublicPause = publicPause
+	}
 	state, err := Load(o.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNotJoined
@@ -134,10 +144,20 @@ func Run(ctx context.Context, o Options) error {
 	o.Limit(memory.Soft)
 
 	if o.HTTP == nil {
-		o.HTTP = HTTPClient(state.Addresses, func(now []netip.Addr) { a.save(func(s *State) { s.Addresses = now }) })
+		o.HTTP = HTTPClient(state.Hosts, func(host string, now []netip.Addr) {
+			a.save(func(s *State) {
+				hosts := map[string][]netip.Addr{host: now}
+				for _, name := range control.Names(s.URL) {
+					if had := s.Hosts[name]; name != host && had != nil {
+						hosts[name] = had
+					}
+				}
+				s.Hosts = hosts
+			})
+		})
 	}
 	a.client = &control.Client{
-		Base: state.URL, Audience: state.audience(), HTTP: o.HTTP, Now: o.Now, ID: a.list.Self.ID, Key: ed25519.NewKeyFromSeed(state.Signing),
+		Base: state.URL, PrivateAgain: o.PrivateAgain, Audience: state.audience(), HTTP: o.HTTP, Now: o.Now, ID: a.list.Self.ID, Key: ed25519.NewKeyFromSeed(state.Signing),
 	}
 	o.Log.Info("start", "version", o.Version, "node", a.list.Self.String(), "address", a.list.Self.Addr.String(), "peers", len(a.list.Peers), "memoryMiB", limit>>20)
 
@@ -308,6 +328,7 @@ func (a *agent) called(err error, pause *time.Duration) time.Duration {
 	refused := control.Is(err, http.StatusUnauthorized, control.AgentRefused)
 	a.mu.Lock()
 	before := a.status.Service
+	a.status.URL = a.client.Way()
 	a.status.Refused = refused
 	switch {
 	case err == nil:
@@ -389,6 +410,12 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 			continue
 		}
 		if l == nil { // unchanged. A service that does not wait is not asked all the time.
+			if control.Public(a.client.Way()) {
+				if !wait(ctx, a.o.PublicPause+random.N(a.o.PublicPause/4)) {
+					return
+				}
+				continue
+			}
 			if time.Since(asked) < control.MaxWait-firstPause && !wait(ctx, firstPause) {
 				return
 			}

@@ -50,14 +50,14 @@ func TestCallingWithoutADNS(t *testing.T) {
 		}
 		return nil
 	}
-	var kept []netip.Addr
-	c := httpClient(nil, func(a []netip.Addr) { kept = a }, lookup, roots)
+	kept := map[string][]netip.Addr{}
+	c := httpClient(nil, func(host string, a []netip.Addr) { kept[host] = a }, lookup, roots)
 	fail = errors.New("no DNS")
 	if err := get(c, "example.com"); err == nil {
 		t.Error("a name without an address")
 	}
 	fail = nil
-	if err := get(c, "example.com"); err != nil || len(kept) != 1 || kept[0] != here[0] {
+	if err := get(c, "example.com"); err != nil || len(kept["example.com"]) != 1 || kept["example.com"][0] != here[0] {
 		t.Fatalf("%v, kept %v", err, kept)
 	}
 	fail = errors.New("no DNS")
@@ -67,6 +67,7 @@ func TestCallingWithoutADNS(t *testing.T) {
 	if err := get(httpClient(kept, nil, lookup, roots), "example.com"); err != nil {
 		t.Errorf("the last address after a start: %v", err)
 	}
+	kept["nodes-control.example.net"] = here
 	var wrong *tls.CertificateVerificationError
 	if err := get(httpClient(kept, nil, lookup, roots), "nodes-control.example.net"); !errors.As(err, &wrong) {
 		t.Errorf("another name than the certificate's: %v", err)

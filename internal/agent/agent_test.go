@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -31,6 +32,9 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 
 const service = "https://nodes." + testkit.Domain
 
+// outside is the service's public address.
+const outside = testkit.PublicURL
+
 // place is a network of machines with one control service.
 type place struct {
 	*testkit.Env
@@ -38,6 +42,11 @@ type place struct {
 	net  *agenttest.Internet
 	down atomic.Bool // the control service
 	lose atomic.Bool // the next answer
+
+	noTunnel  atomic.Bool // nobody reaches the private address
+	noIngress atomic.Bool // the public address answers with an error of its own
+	public    string
+	seen      sync.Map // the addresses that were called
 }
 
 // RoundTrip is the way to the service, whose name and certificate do not exist here.
@@ -45,10 +54,23 @@ func (p *place) RoundTrip(r *http.Request) (*http.Response, error) {
 	if p.down.Load() {
 		return nil, errors.New("connection refused")
 	}
-	if !strings.HasPrefix(r.URL.String(), service+"/") {
+	at := p.URL
+	switch {
+	case strings.HasPrefix(r.URL.String(), service+"/"):
+		p.seen.Store(service, true)
+		if p.noTunnel.Load() {
+			return nil, errors.New("i/o timeout")
+		}
+	case strings.HasPrefix(r.URL.String(), outside+"/"):
+		p.seen.Store(outside, true)
+		if p.noIngress.Load() {
+			return &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"1"}}, Body: io.NopCloser(strings.NewReader("503 the service of this path is not connected\n")), Request: r}, nil
+		}
+		at = p.public
+	default:
 		return nil, fmt.Errorf("a call to %s", r.URL)
 	}
-	to, err := url.Parse(p.URL)
+	to, err := url.Parse(at)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +112,7 @@ func (l *lines) String() string              { l.mu.Lock(); defer l.mu.Unlock();
 
 func newPlace(t *testing.T, targets ...string) *place {
 	p := &place{Env: testkit.Start(t), t: t, net: agenttest.New(time.Millisecond)}
+	p.public = p.Public(t, nil)
 	p.Sync(t, targets...)
 	return p
 }
@@ -131,6 +154,7 @@ func (b *box) on() *box {
 			Addresses: func(netip.Prefix) []control.ReportedAddress {
 				return []control.ReportedAddress{{Address: b.lan, Interface: "eth0", Kind: "lan"}}
 			},
+			PublicPause: time.Second, PrivateAgain: 5 * time.Second,
 		})
 	}()
 	return b
@@ -392,9 +416,11 @@ func TestJoining(t *testing.T) {
 	// The answer is lost: the same command works a second time.
 	token := p.Token(t, "laptop")
 	p.lose.Store(true)
+	p.noIngress.Store(true)
 	if _, err := join(service, token); err == nil {
 		t.Error("a lost answer is no error")
 	}
+	p.noIngress.Store(false)
 	first, err := join(service, token)
 	if err != nil {
 		t.Fatalf("the same join again: %v", err)

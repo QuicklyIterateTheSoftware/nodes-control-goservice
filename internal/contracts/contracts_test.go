@@ -292,6 +292,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"too many joins": func() map[string]any {
 			network()
 			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			e.Token(t, "spare") // replaces it: only joins with a token that does not work are counted
 			e.now.Store(e.busy)
 			return out
 		},

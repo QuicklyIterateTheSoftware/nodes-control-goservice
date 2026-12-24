@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -12,17 +13,18 @@ import (
 	"time"
 )
 
-// HTTPClient calls the control service. It resolves the service's name for each connection, and keeps the addresses
-// that worked: when no DNS answers, as after a start without a network that is complete, it dials the last ones. The
+// HTTPClient calls the control service. It resolves a name of the service for each connection, and keeps the addresses
+// of each name that worked: when no DNS answers, as after a start without a network that is complete, it dials the last ones. The
 // certificate is checked against the name either way. It follows no redirect and uses no proxy: the token of a join
 // goes to the named service, and to nobody else.
-func HTTPClient(known []netip.Addr, keep func([]netip.Addr)) *http.Client {
+func HTTPClient(known map[string][]netip.Addr, keep func(host string, addrs []netip.Addr)) *http.Client {
 	return httpClient(known, keep, net.DefaultResolver.LookupNetIP, nil)
 }
 
-func httpClient(known []netip.Addr, keep func([]netip.Addr), lookup func(ctx context.Context, network, host string) ([]netip.Addr, error), roots *x509.CertPool) *http.Client {
+func httpClient(known map[string][]netip.Addr, keep func(host string, addrs []netip.Addr), lookup func(ctx context.Context, network, host string) ([]netip.Addr, error), roots *x509.CertPool) *http.Client {
 	dialer := net.Dialer{Timeout: 10 * time.Second}
-	last := known
+	last := map[string][]netip.Addr{} // of dial, which is never called twice at once
+	maps.Copy(last, known)
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -32,27 +34,26 @@ func httpClient(known []netip.Addr, keep func([]netip.Addr), lookup func(ctx con
 		addrs, err := lookup(asking, "ip", host)
 		cancel()
 		if err != nil || len(addrs) == 0 {
-			if len(last) == 0 {
+			if len(last[host]) == 0 {
 				return nil, errors.Join(err, errors.New("no address of the control service is known"))
 			}
-			addrs = last
+			addrs = last[host]
 		}
 		var errs []error
 		for _, a := range addrs {
 			c, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
 			if err == nil {
 				slices.SortFunc(addrs, netip.Addr.Compare)
-				if keep != nil && !slices.Equal(addrs, last) {
-					keep(addrs)
+				if keep != nil && !slices.Equal(addrs, last[host]) {
+					keep(host, addrs)
 				}
-				last = addrs
+				last[host] = addrs
 				return c, nil
 			}
 			errs = append(errs, err)
 		}
 		return nil, errors.Join(errs...)
 	}
-	// One connection at a time: dial is not called twice at once, except for a report during a wait.
 	one := make(chan struct{}, 1)
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

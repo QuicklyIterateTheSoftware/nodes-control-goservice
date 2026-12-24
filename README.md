@@ -41,12 +41,25 @@ repository too, see [The agent](#the-agent).
   address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
   seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
 
-`POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
-but are reachable from the private network only. qits-5016 makes them public, and has to:
+## What is public
 
-- decide whether `GET /join/...`, the script and the agent, becomes public without a sign-in;
-- set a limit for each client at the ingress, for calls and for open downloads. The service sees no client address: its
-  limits count all callers together, so one stranger could keep the others from downloading or joining.
+Through the public ingress, at `https://nodes.public.<domain>:8443` (qits-5016), so that a machine joins and an agent
+works without any tunnel:
+
+- **Six calls, and nothing else**: the script, the agent for two platforms, the join, the peer list and the report.
+  `internal/server/public.go` has the list. They are on a mux of their own, without the operations that need a sign-in,
+  and everything else is a `404`. `.config/qits/endpoints.yml` declares the two prefixes.
+- **Who may call them:** the script and the agent are no secrets. The join needs its token, and a used, expired, replaced,
+  malformed or unknown one gets the same answer. The calls of an agent are signed. `Authorization` does not even arrive.
+- **Limits** (`internal/server/limits.go`): the public ingress holds one client address to 50 calls a second and 8 at
+  once. It passes no address on, but a pseudonym, `Public-Ingress-Client`, and downloads are counted by it: 8 MB each, 5
+  at once and then one in 20 seconds. **It needs a public-ingress-goservice that sends this header.** Without it all
+  clients count as one, and one stranger can keep others from downloading. Wrong tokens and signatures
+  have a limit of their own, which takes nothing from good ones.
+- **Nobody waits there** for a change of the list: agents ask about every 50 seconds instead.
+- The ingress ends the TLS, so it sees join tokens and peer lists of the machines that use this address.
+- The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
+  network has the service without it.
 
 ## Settings
 
@@ -55,6 +68,9 @@ but are reachable from the private network only. qits-5016 makes them public, an
 | `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
+
+`QITS_PUBLIC_ENDPOINT_HOST` and `QITS_PUBLIC_ENDPOINT_PORT` come from the deployer with `endpoints.yml`; without them
+nothing is public.
 
 `QITS_DOMAIN` and `QITS_ENVIRONMENT` come from the deployer and have no default.
 
@@ -88,7 +104,12 @@ contract; the pact in `pacts/` holds it to the golden masters.
 
 A machine becomes a node, or gets the newest agent, with one line:
 
-    curl -fsSL https://nodes.<domain>/join/sh | sudo sh
+    curl -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh
+
+In the private network `https://nodes.<domain>/join/sh` does the same. The script goes on with the address it came from,
+and the agent changes between the two by itself (`internal/agent/control/way.go`): so a node that joined through a tunnel
+goes on without it. That needs an agent of a release with qits-5016. An older one gets it with the same line, and nothing
+entered for the token.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 

@@ -56,7 +56,7 @@ func (d Deps) getJoinScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = strings.NewReplacer(
-		"{{URL}}", "https://nodes."+d.Nodes.Domain, "{{AUDIENCE}}", d.Nodes.AgentAudience(), "{{DOMAIN}}", d.Nodes.Domain,
+		"{{URL}}", d.url(), "{{AUDIENCE}}", d.Nodes.AgentAudience(), "{{DOMAIN}}", d.Nodes.Domain,
 		"{{VERSION}}", amd64.Version, "{{SHA256_AMD64}}", amd64.SHA256, "{{SHA256_ARM64}}", arm64.SHA256,
 	).WriteString(w, joinScript)
 }
@@ -72,7 +72,7 @@ func (d Deps) getAgentProgram(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "60")
 		problem(w, http.StatusServiceUnavailable, noProgram)
 		return
-	case !d.Limits.download():
+	case !d.mayDownload(r):
 		w.Header().Set("Retry-After", "5")
 		problem(w, http.StatusTooManyRequests, apigen.Problem{Code: "rate-limited", Message: "too many downloads, try again"})
 		return

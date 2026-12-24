@@ -1,8 +1,7 @@
 # How qits-deployments deploys nodes-control (qits-5011), which owns nodes.<domain>, the landing host
 # of the project nodes.
 #
-# There is no endpoints.yml: nothing here is public yet. POST /join and /nodes/api/agent become public
-# with qits-5016.
+# endpoints.yml beside it says what is public.
 application: nodes-control
 host: landing
 routes: /nodes, /join

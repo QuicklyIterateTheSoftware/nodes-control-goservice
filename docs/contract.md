@@ -28,8 +28,19 @@ How the agents build and choose the paths between them is in section 10. The con
 - The agent gets the control service's URL with its join and stores it as a **name**. It resolves the
   name for each new connection and checks the certificate against it. This must work while the tunnel is
   down: neither the connection nor the DNS question may depend on the tunnel.
-- `/join` and `/nodes/api/agent` are meant for the public host. Until qits-5016 they are reachable from the
-  private network only.
+- **The control service has two addresses** with the same calls for an agent:
+
+  | Address | Reachable | |
+  |---|---|---|
+  | `https://nodes.<domain>` | in the platform's private network | everything |
+  | `https://nodes.public.<domain>:8443` | from everywhere, through the public ingress | only the six calls of a new machine and of an agent: `GET /join/sh`, `GET /join/nodes-agent/linux-amd64` and `linux-arm64`, `POST /join`, `GET /nodes/api/agent/peers`, `PUT /nodes/api/agent/report`. Everything else is `404` |
+
+  **An agent that knows one knows the other**, by these two forms of the name, and by nothing else. When the control
+  service does not answer at the one in use, the agent makes the same call at the other one, with a new token, before
+  it counts as a failure, and stays with the one that worked. From the public one it tries the private one every 10
+  minutes. An answer with a `code` of this contract, a refusal too, is the control service's own and is
+  never asked for again at the other address. An answer without one, for example the `503` of the ingress, is none. The
+  join does the same. `aud` in section 4.1 is the same at both.
 
 | What | Value |
 |---|---|
@@ -195,7 +206,9 @@ The list of section 3. Two optional headers:
 
 - `If-None-Match: <the ETag of the last answer>`. The `ETag` is a hash of the document.
 - `Prefer: wait=<seconds>`, 0 to 50. With `If-None-Match`, the answer waits that long for a change. A
-  larger number counts as 50. Without `If-None-Match` it answers at once.
+  larger number counts as 50. Without `If-None-Match` it answers at once. **The public address ignores `Prefer`** and
+  always answers at once: the ingress has 32 places for the service, and 8 for one client. An agent there asks every
+  45 to 56 s, so a change arrives within a minute.
 
 | Status | Meaning | The agent |
 |---|---|---|
@@ -218,8 +231,11 @@ starts with its stored list, before it asks anybody.
 
 | Calls | Limit |
 |---|---|
-| `POST /join`, all callers together | 5 a second, 20 at once |
-| `GET /join/nodes-agent/<platform>`, all callers together | 1 a second, 10 at once |
+| `POST /join`, all calls together that are refused as `token-refused` | 5 a second, 20 at once. Beyond it they get `429`. A join with a good token is not counted, so strangers cannot keep a machine from joining |
+| `GET /join/nodes-agent/<platform>` at the private address, all callers together | 1 a second, 10 at once |
+| `GET /join/nodes-agent/<platform>` at the public address, each client | 1 in 20 s, 5 at once. A client is what the ingress says in `Public-Ingress-Client`, a pseudonym of an IPv4 address or an IPv6 `/56`. Without that header all are one client |
+| the same, all clients together | 1 a second, 20 at once |
+| at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 8 that run at the same time. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
@@ -310,7 +326,7 @@ Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 | `400` `invalid-request` | the body is no JSON object, or a key is none | unchanged |
 | `403` `token-refused` | used, expired, unknown, replaced or malformed: always the same answer | - |
 | `409` `key-in-use` | one of the keys belongs to another node: make new keys | unchanged |
-| `429` `rate-limited` | try again after `Retry-After` | unchanged |
+| `429` `rate-limited` | instead of `token-refused`, when there were too many of them: try again after `Retry-After` | - |
 | `503` `unavailable` | the control service cannot work now, for example without its database: try again | unchanged |
 | `503` `network-full` | no free address | unchanged |
 

@@ -158,8 +158,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Probes: &probes, Log: log})
-	handler := ingress.Wrap(api, ingressOptions(cfg, holder, validator, tokens, log))
+	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Probes: &probes, Log: log}
+	handler := ingress.Wrap(server.New(deps), ingressOptions(cfg, holder, validator, tokens, log))
 
 	plain, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -187,7 +187,17 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	if listening != nil {
 		listening(plain.Addr(), secure)
 	}
-	return tlsserve.Serve(ctx, handler, opts)
+	publicCtx, stopPublic := context.WithCancel(ctx)
+	defer stopPublic()
+	public := servePublic(publicCtx, deps, tokens, log)
+	err = tlsserve.Serve(ctx, handler, opts)
+	stopPublic()
+	select {
+	case <-public:
+	case <-time.After(publicWait):
+		log.Warn("the public calls did not end in time")
+	}
+	return err
 }
 
 // openEvents is the eventstream's own database, migrated.

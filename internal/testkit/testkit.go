@@ -122,6 +122,18 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	return srv.URL
 }
 
+// PublicURL is what the service says that its public address is.
+const PublicURL = "https://nodes.public." + Domain + ":8443"
+
+// Public starts what the public ingress reaches, and is its URL.
+func (e *Env) Public(t testing.TB, limits *server.Limits) string {
+	t.Helper()
+	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	srv := httptest.NewServer(server.Public(server.Deps{Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: limits, Programs: e.Store, Log: log}, PublicURL))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 // Reset goes back to an empty network and a qits-system without targets.
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()

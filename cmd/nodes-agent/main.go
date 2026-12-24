@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
@@ -31,7 +32,7 @@ var client *http.Client
 
 const usage = `nodes-agent makes this machine a node of the network.
 
-  nodes-agent join --url https://nodes.<domain>
+  nodes-agent join --url https://nodes.public.<domain>:8443
         joins, or joins again, starts the service, and says whether the node works. It reads the join token from the standard input,
         or from the file of --token-file. A token on the command line would be visible to everybody.
   nodes-agent status
@@ -379,6 +380,9 @@ func show(out io.Writer, st *agent.Status) {
 		role = "gateway"
 	}
 	fmt.Fprintf(out, "%s  %s  %s  agent %s\ncontrol service: %s\n", st.Node, st.Address, role, st.Version, st.Service)
+	if control.Public(st.URL) {
+		fmt.Fprintln(out, "  over its public address; a change of the network arrives here within a minute")
+	}
 	if !st.LastContact.IsZero() {
 		fmt.Fprintf(out, "last contact: %s\n", st.LastContact.Format(time.RFC3339))
 	}

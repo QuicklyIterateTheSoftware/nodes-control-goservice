@@ -70,8 +70,10 @@ func Is(err error, status int, code string) bool {
 
 // Client calls the control service.
 type Client struct {
-	// Base is the service's URL, without a slash at its end.
+	// Base is the service's URL, without a slash at its end: the address to begin with (way.go).
 	Base string
+	// PrivateAgain is for tests; 0 is the real thing.
+	PrivateAgain time.Duration
 	// Audience is whom the agent's tokens are for: nodes-control.<domain>.
 	Audience string
 	// HTTP must not follow redirects.
@@ -86,6 +88,9 @@ type Client struct {
 	mu sync.Mutex
 	// skew is what to add to this machine's clock to have the service's.
 	skew time.Duration
+	// way is the address that worked last, and tried when the private one was tried last.
+	way   string
+	tried time.Time
 }
 
 // Join sends a join token with the public halves of the two keys. The answer is the node's peer list, as it came.
@@ -95,24 +100,27 @@ func (c *Client) Join(ctx context.Context, token, publicKey, signingKey string) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/join", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	r.Header.Set("Content-Type", "application/json")
-	_, raw, err := c.send(r, http.StatusOK)
+	var raw []byte
+	err = c.reach(ctx, func(base string) error {
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/join", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		r.Header.Set("Content-Type", "application/json")
+		_, raw, err = c.send(r, http.StatusOK)
+		return err
+	})
 	return raw, err
 }
 
 // Peers reads the peer list, as it came, and its ETag. With the ETag of the last one it waits up to wait for a
-// change; the list is nil when there was none.
+// change; the list is nil when there was none. At the public address nobody waits: it answers at once.
 func (c *Client) Peers(ctx context.Context, etag string, wait time.Duration) (raw []byte, newETag string, err error) {
 	header := http.Header{}
 	if etag != "" {
 		header.Set("If-None-Match", etag)
-		header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
 	} else {
 		wait = 0
 	}
@@ -136,7 +144,12 @@ func (c *Client) Report(ctx context.Context, report Report) error {
 // signed makes a call with a new token. It repeats it once when only the token was wrong and a new one can help.
 func (c *Client) signed(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	for try := 0; ; try++ {
-		res, raw, err := c.once(ctx, method, path, body, header, wait, good...)
+		var res *http.Response
+		var raw []byte
+		err := c.reach(ctx, func(base string) (err error) {
+			res, raw, err = c.once(ctx, method, base, path, body, header, wait, good...)
+			return err
+		})
 		var refusal *Refusal
 		if try > 0 || !errors.As(err, &refusal) || refusal.Status != http.StatusUnauthorized {
 			return res, raw, err
@@ -163,7 +176,7 @@ func (c *Client) Skew() time.Duration {
 	return c.skew
 }
 
-func (c *Client) once(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
+func (c *Client) once(ctx context.Context, method, base, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	now := c.Now().Add(c.Skew())
 	var content []byte
 	if body != nil {
@@ -183,13 +196,19 @@ func (c *Client) once(ctx context.Context, method, path string, body func(now ti
 	if err != nil {
 		return nil, nil, err
 	}
+	if Public(base) {
+		wait = 0
+	}
 	ctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
 	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(content))
+	r, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(content))
 	if err != nil {
 		return nil, nil, err
 	}
 	r.Header = header.Clone()
+	if wait > 0 {
+		r.Header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
+	}
 	r.Header.Set("Nodes-Agent-Token", token)
 	return c.send(r, good...)
 }

@@ -41,8 +41,10 @@ type State struct {
 	// List is the last good peer list as it came, and ETag its version. Without a list the machine has not joined.
 	List json.RawMessage `json:"list,omitempty"`
 	ETag string          `json:"etag,omitempty"`
-	// Addresses are the last ones of the control service, for when the DNS does not answer.
-	Addresses []netip.Addr `json:"addresses,omitempty"`
+	// Hosts are the last addresses of the control service's names, for when the DNS does not answer. Addresses are those
+	// of URL, from an agent that knew no other name.
+	Hosts     map[string][]netip.Addr `json:"hosts,omitempty"`
+	Addresses []netip.Addr            `json:"addresses,omitempty"`
 	// Results are those of the tests that the list asks for.
 	Results []control.TestResult `json:"results,omitempty"`
 }
@@ -64,6 +66,12 @@ func Load(dir string) (*State, error) {
 	// The library's error can have a part of the content in it.
 	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize || checkURL(s.URL) != nil {
 		return nil, fmt.Errorf("%s is damaged, or of another version: join again with a new token to replace it", File(dir))
+	}
+	if len(s.Addresses) > 0 {
+		if u, err := url.Parse(s.URL); err == nil && s.Hosts == nil {
+			s.Hosts = map[string][]netip.Addr{u.Hostname(): s.Addresses}
+		}
+		s.Addresses = nil
 	}
 	return s, nil
 }
@@ -114,21 +122,20 @@ func (s *State) list() (*control.List, error) {
 func checkURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("the control service is given as https://nodes.<domain>")
+		return errors.New("the control service is given as https://nodes.<domain> or https://nodes.public.<domain>:8443")
 	}
 	return nil
 }
 
-// audience is whom the agent's tokens are for: nodes-control.<domain>, while the service is reached at
-// nodes.<domain>, the project's own host.
+// audience is whom the agent's tokens are for: nodes-control.<domain>, at whichever address the service is reached.
 func (s *State) audience() string {
 	if s.Audience != "" {
 		return s.Audience
 	}
-	u, _ := url.Parse(s.URL)
-	if domain, ok := strings.CutPrefix(u.Hostname(), "nodes."); ok {
+	if domain := control.Domain(s.URL); domain != "" {
 		return "nodes-control." + domain
 	}
+	u, _ := url.Parse(s.URL)
 	return u.Hostname()
 }
 

@@ -39,7 +39,7 @@ It takes a snapshot, watches the old tunnel, joins, and compares.
 | `... REACHES NO OTHER NODE` | expected on machines 2 to 4 until the next block of their section |
 | `... HAS NOT REACHED THE CONTROL SERVICE`, `THE AGENT DOES NOT RUN` | `sudo journalctl -u nodes-agent -n 50`, then the way back |
 | `goes on as it was`, `everything was taken off again` | it failed, and changed nothing for good. The reason is above it |
-| `STOP` | nothing was changed. Without the control service: it is reached through the old tunnel until qits-5016 |
+| `STOP` | nothing was changed. Without the control service: these blocks reach it through the old tunnel. Without one, the public address does it: `W=https://nodes.public.wohlben.eu:8443`, and leave out the check of `/nodes/q/health/ready`, which is private |
 | `Changed on this machine besides nodes0: NOTHING` | the old tunnel was not touched. Docker or a DHCP lease may show lines of their own; a line with `qits0`, `MainPID` or `100.96.` means: the way back |
 | `OLD TUNNEL FAILED` more than once | the way back |
 | `nodes0:unmanaged`, `nodes0:connected (externally)`, or no such line | good. Anything else: NetworkManager can take the address away. The way back |

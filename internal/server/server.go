@@ -41,6 +41,8 @@ type Deps struct {
 	Programs Programs
 	Probes   *health.Registry
 	Log      *slog.Logger
+
+	public string // the URL at the public ingress; empty in the private network
 }
 
 // Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.
@@ -263,14 +265,14 @@ func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	var list apigen.PeerList
-	err := error(nodes.ErrRateLimited)
-	if d.Limits.join() {
-		var body apigen.Join
-		if body, err = call.Body(maxBody); err != nil {
-			err = unreadable(err)
-		} else {
-			list, err = d.Nodes.Join(ctx, body.Token, nodes.Keys{Tunnel: body.PublicKey, Signing: body.SigningKey})
-		}
+	body, err := call.Body(maxBody)
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		list, err = d.Nodes.Join(ctx, body.Token, nodes.Keys{Tunnel: body.PublicKey, Signing: body.SigningKey})
+	}
+	if errors.Is(err, nodes.ErrTokenRefused) && !d.Limits.refusedJoin() {
+		err = nodes.ErrRateLimited
 	}
 	if err == nil {
 		return apigen.Join200(list).With("Cache-Control", "no-store"), nil

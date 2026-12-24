@@ -77,7 +77,7 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 			}
 		}
 		if state.URL != j.URL {
-			state.Addresses = nil
+			state.Hosts = nil
 		}
 		state.Audience = j.Audience
 		state.URL, state.List, state.ETag, state.Results, state.Token = j.URL, raw, "", nil, tokenHash(j.Token)
