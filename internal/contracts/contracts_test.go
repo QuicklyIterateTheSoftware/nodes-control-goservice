@@ -291,6 +291,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"path":              entitydocs.Domain("listNodePaths"),
 			"direct_connection": entitydocs.Domain("listDirectConnections", "putDirectConnection"),
 			"suggestion":        entitydocs.Domain("listSuggestions"),
+			"announcement":      entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
 			"test":              entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
 			"public_address":    view,
 			"allowed_port":      view,

@@ -493,8 +493,9 @@ A suggestion has `id`, `caller` and `callee` (`id`, `target`), `address`, `port`
 
 ### 9.4 The event
 
-`NodeDirectConnectionSuggested`, once for each new suggestion, on the platform's event bus. All fields are always
-there:
+`NodeDirectConnectionSuggested`, for each new suggestion, on the platform's event bus. A pair is announced at the same
+address at most once in 24 hours, so a link that comes and goes makes one event a day, though the suggestion comes
+and goes in the list. All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",

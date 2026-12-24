@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -165,7 +166,7 @@ func (s situation) peerTests(node string) map[string]*apigen.PeerTest {
 }
 
 // resuggest ends a write: it brings the tests in the peer lists and the open suggestions up to date with
-// what was written. before are the tests from before it. The answer is what is suggested now and was not.
+// what was written. before are the tests from before it. The answer is what is suggested now and is to be announced.
 func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]apigen.Suggestion, error) {
 	s, err := readSituation(ctx, t.Queries)
 	if err != nil {
@@ -232,7 +233,13 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 				return nil, err
 			}
 			row.ID = id.String()
-			fresh = append(fresh, row.ID)
+			news, err := n.isNews(ctx, t, c.pair(), row.Address)
+			if err != nil {
+				return nil, err
+			}
+			if news {
+				fresh = append(fresh, row.ID)
+			}
 		}
 		if err := t.PutSuggestion(ctx, row); err != nil {
 			return nil, err
@@ -243,6 +250,18 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 	}
 	all, err := suggestions(ctx, t.Queries)
 	return slices.DeleteFunc(all, func(g apigen.Suggestion) bool { return !slices.Contains(fresh, g.ID) }), err
+}
+
+// announceEvery is how often a pair is announced at one address, at most.
+const announceEvery = 24 * time.Hour
+
+// isNews reports whether a pair was not announced at this address lately, and notes that it is now.
+func (n *Nodes) isNews(ctx context.Context, t *tx, pair call, address netip.Addr) (bool, error) {
+	if err := t.DeleteAnnouncementsUntil(ctx, n.now().Add(-announceEvery)); err != nil {
+		return false, err
+	}
+	added, err := t.InsertAnnouncement(ctx, store.InsertAnnouncementParams{OneID: pair.caller, OtherID: pair.callee, Address: address, AnnouncedAt: n.now()})
+	return added > 0, err
 }
 
 // direction is who calls in a pair. One direction is enough. When both work, a gateway is called, as it

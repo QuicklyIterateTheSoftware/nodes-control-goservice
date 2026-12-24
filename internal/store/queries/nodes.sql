@@ -157,3 +157,9 @@ DELETE FROM suggestion WHERE id = $1;
 UPDATE suggestion SET state = $2, decided_by = sqlc.arg(by)::text, decided_at = sqlc.arg(at)::timestamptz,
   settled = ARRAY(SELECT address FROM reported_address WHERE node_id IN (caller_id, callee_id))
 WHERE id = $1;
+
+-- name: DeleteAnnouncementsUntil :exec
+DELETE FROM announcement WHERE announced_at <= $1;
+
+-- name: InsertAnnouncement :execrows
+INSERT INTO announcement (one_id, other_id, address, announced_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING;

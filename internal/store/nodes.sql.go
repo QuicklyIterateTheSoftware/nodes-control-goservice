@@ -54,6 +54,15 @@ func (q *Queries) DeleteAllowedPorts(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteAnnouncementsUntil = `-- name: DeleteAnnouncementsUntil :exec
+DELETE FROM announcement WHERE announced_at <= $1
+`
+
+func (q *Queries) DeleteAnnouncementsUntil(ctx context.Context, announcedAt time.Time) error {
+	_, err := q.db.Exec(ctx, deleteAnnouncementsUntil, announcedAt)
+	return err
+}
+
 const deleteDirectConnection = `-- name: DeleteDirectConnection :execrows
 DELETE FROM direct_connection
 WHERE caller_id = $1 AND callee_id = $2 OR caller_id = $2 AND callee_id = $1
@@ -283,6 +292,30 @@ type InsertAllowedPortParams struct {
 func (q *Queries) InsertAllowedPort(ctx context.Context, arg InsertAllowedPortParams) error {
 	_, err := q.db.Exec(ctx, insertAllowedPort, arg.NodeID, arg.Protocol, arg.Port)
 	return err
+}
+
+const insertAnnouncement = `-- name: InsertAnnouncement :execrows
+INSERT INTO announcement (one_id, other_id, address, announced_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+`
+
+type InsertAnnouncementParams struct {
+	OneID       string
+	OtherID     string
+	Address     netip.Addr
+	AnnouncedAt time.Time
+}
+
+func (q *Queries) InsertAnnouncement(ctx context.Context, arg InsertAnnouncementParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAnnouncement,
+		arg.OneID,
+		arg.OtherID,
+		arg.Address,
+		arg.AnnouncedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertDirectConnection = `-- name: InsertDirectConnection :exec

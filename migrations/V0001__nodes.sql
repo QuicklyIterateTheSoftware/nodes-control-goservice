@@ -132,3 +132,13 @@ CREATE TABLE suggestion (
   CHECK ((state = 'open') = (decided_at IS NULL) AND (state = 'open') = (decided_by IS NULL))
 );
 CREATE UNIQUE INDEX suggestion_open ON suggestion (least(caller_id, callee_id), greatest(caller_id, callee_id)) WHERE state = 'open';
+
+-- When a suggestion of a pair at an address was announced last, for a day: a link that comes and goes is told
+-- once. one_id is the lower id.
+CREATE TABLE announcement (
+  one_id       uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  other_id     uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address      inet NOT NULL,
+  announced_at timestamptz NOT NULL,
+  PRIMARY KEY (one_id, other_id, address)
+);

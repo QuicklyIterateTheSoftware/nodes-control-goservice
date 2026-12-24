@@ -36,7 +36,8 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **One event,** `NodeDirectConnectionSuggested`, for each new suggestion.
+- **One event,** `NodeDirectConnectionSuggested`, for a new suggestion, at most once a day for a pair at one
+  address.
 
 `POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
 but are reachable from the private network only. qits-5016 makes them public.

@@ -40,6 +40,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Announcement",
+      "table": "announcement",
+      "marking": "technical",
+      "reason": "when a suggestion was announced, for a day: a link that comes and goes is told once",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DirectConnection",
       "table": "direct_connection",
       "marking": "domain",

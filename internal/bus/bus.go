@@ -25,7 +25,7 @@ const (
 	TargetRenamed = "TargetRenamed"
 )
 
-// DirectConnectionSuggested is published once for each new suggestion.
+// DirectConnectionSuggested is published for a new suggestion.
 const DirectConnectionSuggested = "NodeDirectConnectionSuggested"
 
 // suggested is its payload (docs/contract.md).

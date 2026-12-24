@@ -21,6 +21,13 @@ type AllowedPort struct {
 	Port     int32
 }
 
+type Announcement struct {
+	OneID       string
+	OtherID     string
+	Address     netip.Addr
+	AnnouncedAt time.Time
+}
+
 type DirectConnection struct {
 	CallerID    string
 	CalleeID    string

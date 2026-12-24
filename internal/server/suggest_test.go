@@ -256,7 +256,7 @@ func TestASuggestionComesAndGoes(t *testing.T) {
 		t.Errorf("its address is gone: %s", got)
 	}
 	h.reports(3, "nas", both)
-	events(2)
+	events(1) // 192.168.1.5, which came twice
 
 	// Dismissed: also for the other address, which was known.
 	id := suggestions(t, h.Env)[0].ID
@@ -340,4 +340,33 @@ func TestTimesThatNobodyCanRead(t *testing.T) {
 	send(report("2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z"), 204)
 	h.Must(t, admin, "GET", "/nodes/api/suggestions", nil, nil)
 	h.Must(t, admin, "GET", "/nodes/api/nodes/laptop/paths", nil, nil)
+}
+
+// A link that comes and goes is told once a day, not each time.
+func TestAnAlternatingLinkIsToldOnceADay(t *testing.T) {
+	h := atHome(t)
+	h.reports(3, "nas", "lan 192.168.1.5, lan 192.168.1.6")
+	flap := func(address string, want int) {
+		t.Helper()
+		h.reports(2, "laptop", "lan 192.168.1.20", result{3, address, 0})
+		if got := open(t, h.Env); got != "" {
+			t.Errorf("open: %s", got)
+		}
+		h.reports(2, "laptop", "lan 192.168.1.20", result{3, address, 900})
+		if got := open(t, h.Env); got != "laptop>nas "+address {
+			t.Errorf("open: %s", got)
+		}
+		if got := len(h.Events.Take()); got != want {
+			t.Errorf("%s: %d events, want %d", address, got, want)
+		}
+	}
+	flap("192.168.1.5", 1)
+	flap("192.168.1.5", 0)
+	flap("192.168.1.6", 1) // another address is news
+	flap("192.168.1.5", 0)
+	h.Clock.Add(23 * time.Hour)
+	flap("192.168.1.5", 0)
+	h.Clock.Add(time.Hour)
+	flap("192.168.1.5", 1)
+	flap("192.168.1.5", 0)
 }
