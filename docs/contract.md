@@ -6,7 +6,7 @@ author of qits-5011: one of them is wrong.
 
 **A gateway is a node with a recorded public address.** At first every pair of nodes goes through a gateway.
 **Direct connections** between two nodes are defined by people and agents (section 8), and take their
-traffic off the gateways. There can be several gateways, and none is special or
+traffic off the gateways. The service tests which would work and suggests them (section 9). There can be several gateways, and none is special or
 active. This is not the single gateway of version 1: a gateway is an ordinary node with its own key, and has
 no identity of its own kind, no door and no fixed address.
 
@@ -98,6 +98,16 @@ The answer to a join, and what each agent reads.
       "endpoints": [],
       "direct": { "caller": "0198c0de-0000-7000-8000-000000000002", "address": "192.168.1.5", "port": 27812 },
       "revision": 42
+    },
+    {
+      "id": "0198c0de-0000-7000-8000-000000000004",
+      "name": "box",
+      "address": "100.97.0.4",
+      "publicKey": "bm9kZS1rZXktb2YtYm94LTAwMDAwMDAwMDAwMDAwMDA=",
+      "role": "node",
+      "endpoints": [],
+      "test": { "addresses": ["192.168.1.6"], "port": 27812 },
+      "revision": 41
     }
   ]
 }
@@ -129,6 +139,9 @@ The answer to a join, and what each agent reads.
 | `direct.caller` | string | The id of the node that dials: `self.id` or the peer's |
 | `direct.address` | string | IPv4 or IPv6 literal. Where the caller dials the other one |
 | `direct.port` | integer, 1 to 65535 | UDP |
+| `peers[].test` | object, optional | Ask this peer whether it answers (section 9.2). Without the field nothing is to be tested. Never together with `direct` |
+| `test.addresses` | array, 1 to 32 | IPv4 or IPv6 literals, all of them reported by the peer |
+| `test.port` | integer, 1 to 65535 | UDP, the port that the peer reports |
 | `peers[].revision` | integer | The `revision` at which this entry last changed. Compare for equality only |
 
 - **A list is always whole.** A peer that is missing is removed, also when `peers` is empty.
@@ -223,6 +236,10 @@ one. The body is at most 512 KiB.
     { "peer": "0198c0de-0000-7000-8000-000000000003", "way": "gateway",
       "gateway": "0198c0de-0000-7000-8000-000000000001", "since": "2026-12-24T10:30:00Z",
       "problem": "no answer from 192.168.1.5:27812" }
+  ],
+  "tests": [
+    { "peer": "0198c0de-0000-7000-8000-000000000004", "address": "192.168.1.6", "port": 27812,
+      "roundTripMicros": 850, "testedAt": "2026-12-24T10:00:00Z" }
   ]
 }
 ```
@@ -231,7 +248,7 @@ one. The body is at most 512 KiB.
 |---|---|---|
 | `port` | integer, 1 to 65535 | The UDP port that the agent listens on. A gateway listens on its recorded port. Another node chooses one and keeps it over restarts |
 | `wsl2Nat` | boolean | The machine is a WSL2 in its default mode. No other machine can reach its addresses, so it can only call out. They are reported all the same |
-| `addresses` | array, 0 to 32 | Each address once. Leave out loopback, link-local, Docker's bridges, tunnels and this network. Loopback, link-local, multicast and this network are refused |
+| `addresses` | array, 0 to 32 | Each address once. Leave out loopback, link-local, Docker's bridges, tunnels, this network, and IPv6 addresses that change by themselves (privacy extensions): each new one makes new tests. Loopback, link-local, multicast and this network are refused |
 | `addresses[].address` | string | IPv4 or IPv6 literal |
 | `addresses[].interface` | string, 1 to 64 printable characters | The name of the network interface |
 | `addresses[].kind` | string | `lan`: private (RFC 1918, `fc00::/7`). `public`: as section 6 takes one, others are refused. `other`: any else, for example `100.64.0.0/10` |
@@ -241,10 +258,15 @@ one. The body is at most 512 KiB.
 | `paths[].gateway` | string | The gateway's `id`. Required with way `gateway`, refused with another |
 | `paths[].since` | string | Since when the packets go this way |
 | `paths[].problem` | string, optional, 1 to 200 printable characters | Why the defined direct connection is not in use, for people. Left out when none is defined or it is in use. That the called side cannot dial back is **no** problem |
+| `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Used only from a gateway |
+| `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
+| `tests[].peer`, `.address`, `.port` | | As in the peer list |
+| `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
+| `tests[].testedAt` | string | When |
 
 - **When:** after the start, after each join, on every change, and every 10 minutes without one. Changes
   within 5 s go together.
-- A report alone changes no peer list, except that a new `port` moves the direct connections that dial it.
+- A report changes the peer lists only where it changes a `direct` or a `test`.
 - A join and a removal forget the report. An old machine's addresses are not the new one's.
 
 | Status | Meaning |
@@ -341,7 +363,7 @@ first, so a deployed service wins over a node of the same name.
 
 ## 8. Direct connections
 
-"Node A calls node B at address X." Defined through the page, the CLI or the API, never by the service alone.
+"Node A calls node B at address X." Defined through the page, the CLI or the API, never by the service alone: what it suggests (section 9) has to be accepted.
 
 ### 8.1 The rules
 
@@ -381,3 +403,104 @@ A connection has `caller` and `callee` (`id`, `target`), `address`, `port` (as g
 - **Falling back is the agent's rule:** while a defined direct connection does not work, the pair's packets go
   through a gateway, and as soon as it works they go direct again. Nobody is asked, and nothing is deleted.
 - How an agent notices either is open, see the top.
+
+## 9. Suggested direct connections
+
+The service asks agents to test each other, and suggests the direct connections that would work. It makes none.
+
+### 9.1 Which pairs
+
+Two nodes without a direct connection, both of which have reported. The caller tests of the other's addresses:
+
+- those of kind `public`, unless the other is a gateway, which every node dials already;
+- the rest only when both have **the same outside address**: the one a gateway sees (`paths[].seenAt`), or the
+  recorded one of a gateway. For IPv6 the same /64 counts. Elsewhere a private address belongs to a stranger;
+- none of a node with `wsl2Nat`: nobody can reach them. It still tests the others.
+
+Each direction is asked for by itself, as `test` in the caller's entry of the other.
+
+### 9.2 The test
+
+One UDP question and one answer, outside the tunnels, from the caller's WireGuard port to `test.port`, which is the
+other's WireGuard port. So a test that passes shows that WireGuard gets through too. Both agents share that port
+with WireGuard: its messages begin with the byte 1, 2, 3 or 4, and these with `0xf1`.
+
+Question and answer have 96 bytes each. Numbers are big-endian, ids are the 16 bytes of the UUID.
+
+| Bytes | Content |
+|---|---|
+| 0 to 7 | `0xf1` and `nodes-q` for a question, `nodes-a` for an answer |
+| 8 to 23 | the sender's id |
+| 24 to 39 | the receiver's id |
+| 40 to 55 | 16 random bytes, new for each question. The answer repeats them |
+| 56 to 63 | the time of the question in milliseconds since 1970. The answer repeats it |
+| 64 to 95 | HMAC-SHA256 of bytes 0 to 63 |
+
+The key of the HMAC is HKDF-SHA256 (no salt, info `qits nodes test v1`, 32 bytes) of the X25519 secret of the own
+WireGuard private key and the peer's `publicKey`. Both sides get the same one, and nobody else can.
+
+**The asking agent**
+
+- asks only the addresses in `test`, and nobody else. No broadcast and no multicast: WSL2 and containers do not get
+  them;
+- asks at once when a peer, an address or a port is new in a `test`, and otherwise once an hour, with some random
+  delay. It keeps the results on disk with its list, so that a restart is no reason to ask again;
+- sends up to 3 questions, 1 s apart, and stops at the first answer. The test passed when an answer came within 2 s of
+  its question: from the address that was asked, with that question's random bytes and time, and a right HMAC. The
+  round trip is that of this question;
+- drops the results that are no longer asked for, and sends the rest in its next report.
+
+**The asked agent** answers to the address and port the question came from, when all of this holds, and is silent
+otherwise:
+
+- the sender is in its peer list, the receiver is itself, and the HMAC is right;
+- the time is at most 120 s away from its own;
+- it has not answered these random bytes before (remember them for 5 minutes);
+- it has sent this sender at most 5 answers in the last second.
+
+It answers whether or not its own list has a `test` for the sender.
+
+For checking an implementation: with the private keys 32 times `01` (A) and 32 times `02` (B), the key is
+`4f4266d92c8088425ceb537cc35cc11c06a730167a567bd859b316d8fa031567`. A question from A, id
+`0198c0de-0000-7000-8000-000000000002`, to B, id `0198c0de-0000-7000-8000-000000000003`, with the random bytes 16
+times `03` and the time 1767600000000 has the HMAC
+`1ff86457be50cc44eabcbfcdaa9157311c7bda680ab2b34a233b678671178cd8`, and its answer
+`5abaa60579894db8d3fb492c896d1f068f36a68bf4c45879cdacdb999af0502d`.
+
+### 9.3 A suggestion
+
+- **One direction is enough,** as in section 8.1. As soon as a test passes in either direction, that side is suggested
+  as the caller. That the other direction fails is normal, and nobody is told.
+- When both pass, there is still one suggestion. A gateway is the called side, as it does not change networks. Else
+  the node with the lower id calls. An open suggestion changes its caller accordingly, without a new event.
+- With several addresses the fastest is suggested first, and stays while it passes.
+- It is **open** until it is `accepted` or `dismissed`. An open one disappears when its test fails, its address is
+  no longer reported, or the pair gets a direct connection by hand.
+- **Accepting** defines the direct connection, without a port of its own.
+- **After a decision** the pair is tested again, and suggested again, only at an address that neither of the two
+  reported at the time. This also holds when an accepted connection is deleted later.
+
+| Call | Result |
+|---|---|
+| `GET /nodes/api/suggestions` | all of them, newest first, the decided ones too |
+| `POST /nodes/api/suggestions/<id>/accept` | `200` with the direct connection |
+| `POST /nodes/api/suggestions/<id>/dismiss` | `200` with the suggestion |
+
+`404` `unknown-suggestion`, `409` `suggestion-not-open`. The roles are the five of section 8.2.
+
+A suggestion has `id`, `caller` and `callee` (`id`, `target`), `address`, `port`, `roundTripMicros`, `testedAt`,
+`state`, `createdAt`, `decidedBy` and `decidedAt`.
+
+### 9.4 The event
+
+`NodeDirectConnectionSuggested`, once for each new suggestion, on the platform's event bus. All fields are always
+there:
+
+```json
+{ "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
+  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "ws-proof",
+  "calleeId": "0198c0de-0000-7000-8000-000000000003", "calleeName": "nas",
+  "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850 }
+```
+
+The names are those of the targets. Read the suggestion before you act on the event: it can have changed or be gone.
