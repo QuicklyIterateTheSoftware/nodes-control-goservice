@@ -15,6 +15,7 @@ import (
 const (
 	maxReportedAddresses = 32
 	maxPaths             = 253
+	maxTests             = 2048
 	maxInterface         = 64
 	maxProblem           = 200
 )
@@ -91,7 +92,46 @@ func reportedPaths(node string, in []apigen.ReportedPath) ([]store.InsertPathPar
 		if p.Problem != "" {
 			row.Problem = &p.Problem
 		}
+		if p.SeenAt != "" {
+			seen, err := netip.ParseAddr(p.SeenAt)
+			if err != nil || seen.Zone() != "" || seen.Is4In6() {
+				return nil, Invalid("%.80q is no address", p.SeenAt)
+			}
+			row.SeenAt = &seen
+		}
 		out = append(out, row)
+	}
+	return out, nil
+}
+
+func reportedTests(node string, in []apigen.ReportedTest) ([]store.InsertTestParams, error) {
+	if len(in) > maxTests {
+		return nil, Invalid("%d tests, more than %d", len(in), maxTests)
+	}
+	type at struct {
+		peer    string
+		address netip.Addr
+	}
+	seen := map[at]bool{}
+	var out []store.InsertTestParams
+	for _, r := range in {
+		address, err := netip.ParseAddr(r.Address)
+		if err != nil || address.Zone() != "" || address.Is4In6() {
+			return nil, Invalid("%.80q is no address", r.Address)
+		}
+		if err := validPort(r.Port); err != nil {
+			return nil, err
+		}
+		switch {
+		case r.RoundTripMicros != nil && *r.RoundTripMicros < 1:
+			return nil, Invalid("roundTripMicros is %d; it is left out when no answer came", *r.RoundTripMicros)
+		case r.TestedAt.IsZero():
+			return nil, Invalid("testedAt is missing")
+		case seen[at{r.Peer, address}]:
+			return nil, Invalid("the test of %.80q at %s is listed twice", r.Peer, address)
+		}
+		seen[at{r.Peer, address}] = true
+		out = append(out, store.InsertTestParams{NodeID: node, PeerID: r.Peer, Address: address, Port: r.Port, RoundTripMicros: r.RoundTripMicros, TestedAt: r.TestedAt})
 	}
 	return out, nil
 }
@@ -107,6 +147,10 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		return err
 	}
 	paths, err := reportedPaths(agent.id, report.Paths)
+	if err != nil {
+		return err
+	}
+	tests, err := reportedTests(agent.id, report.Tests)
 	if err != nil {
 		return err
 	}
@@ -154,6 +198,17 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 				return err
 			}
 		}
+		if err := t.DeleteTests(ctx, agent.id); err != nil {
+			return err
+		}
+		for _, row := range tests {
+			if _, known := joined[row.PeerID]; !known || row.PeerID == agent.id {
+				continue
+			}
+			if err := t.InsertTest(ctx, row); err != nil {
+				return err
+			}
+		}
 		if self.ListenPort != nil && *self.ListenPort == report.Port {
 			return nil
 		}
@@ -191,10 +246,13 @@ func (t *tx) touch(ctx context.Context, nodes ...string) error {
 	return nil
 }
 
-// forget drops what the agent of a node reported, and what others reported of their ways to or through
+// forget drops what the agent of a node reported, and what others reported of it and of their ways through
 // it: another machine has its keys now, or none.
 func (t *tx) forget(ctx context.Context, node string) error {
 	if err := t.DeleteReportedAddresses(ctx, node); err != nil {
+		return err
+	}
+	if err := t.DeleteTestsWith(ctx, node); err != nil {
 		return err
 	}
 	return t.DeletePathsWith(ctx, node)
@@ -221,7 +279,11 @@ func (n *Nodes) Paths(ctx context.Context, target string) ([]apigen.NodePath, er
 			if err != nil {
 				return err
 			}
-			v := apigen.NodePath{Peer: refs[p.PeerID], Way: way, Gateway: nil, Since: p.Since, Problem: p.Problem}
+			v := apigen.NodePath{Peer: refs[p.PeerID], Way: way, Gateway: nil, Since: p.Since, Problem: p.Problem, SeenAt: nil}
+			if p.SeenAt != nil {
+				seen := p.SeenAt.String()
+				v.SeenAt = &seen
+			}
 			if p.GatewayID != nil {
 				gateway := refs[*p.GatewayID]
 				v.Gateway = &gateway

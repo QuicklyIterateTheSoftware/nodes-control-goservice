@@ -86,6 +86,8 @@ type Nodes struct {
 	Now    func() time.Time
 	Random io.Reader
 	Log    *slog.Logger
+	// Announce tells the platform of a new suggestion.
+	Announce func(context.Context, apigen.Suggestion)
 
 	changes changes
 	syncing sync.Mutex
@@ -126,7 +128,15 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	if t.network, err = t.LockNetwork(ctx); err != nil {
 		return err
 	}
+	was, err := readSituation(ctx, t.Queries)
+	if err != nil {
+		return err
+	}
 	if err := do(t); err != nil {
+		return err
+	}
+	fresh, err := n.resuggest(ctx, t, was.asks())
+	if err != nil {
 		return err
 	}
 	if err := dbtx.Commit(ctx); err != nil {
@@ -134,6 +144,9 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	}
 	if t.revision != 0 {
 		n.changes.tell()
+	}
+	for _, suggestion := range fresh {
+		n.Announce(ctx, suggestion)
 	}
 	return nil
 }
@@ -420,13 +433,15 @@ func validPort(port int32) error {
 
 var shared = netip.MustParsePrefix("100.64.0.0/10")
 
+func isPublic(a netip.Addr) bool { return a.IsGlobalUnicast() && !a.IsPrivate() && !shared.Contains(a) }
+
 // publicAddress reads an address that the internet can reach.
 func publicAddress(raw string) (netip.Addr, error) {
 	a, err := netip.ParseAddr(raw)
 	if err != nil || a.Zone() != "" || a.Is4In6() {
 		return a, Invalid("%.80q is no address", raw)
 	}
-	if !a.IsGlobalUnicast() || a.IsPrivate() || shared.Contains(a) {
+	if !isPublic(a) {
 		return a, Invalid("%s is no public address", a)
 	}
 	return a, nil

@@ -141,32 +141,34 @@ func (n *Nodes) Connect(ctx context.Context, caller, callee, address string, por
 		if !reported && !by.AnyAddress {
 			return ErrNotReported
 		}
-		if err := n.connect(ctx, t, store.InsertDirectConnectionParams{
+		out, err = n.connect(ctx, t, store.InsertDirectConnectionParams{
 			CallerID: from.ID, CalleeID: to.ID, Address: dial, Port: port, WasReported: reported, DefinedBy: by.Subject, DefinedAt: n.now(),
-		}); err != nil {
-			return err
-		}
-		all, err := directConnections(ctx, t.Queries)
-		if err != nil {
-			return err
-		}
-		out = all[slices.IndexFunc(all, func(d apigen.DirectConnection) bool { return d.Caller.ID == from.ID && d.Callee.ID == to.ID })]
-		return nil
+		})
+		return err
 	})
 	return out, err
 }
 
 // connect stores the one direct connection of a pair.
-func (n *Nodes) connect(ctx context.Context, t *tx, row store.InsertDirectConnectionParams) error {
+func (n *Nodes) connect(ctx context.Context, t *tx, row store.InsertDirectConnectionParams) (out apigen.DirectConnection, err error) {
 	if _, err := t.DeleteDirectConnection(ctx, store.DeleteDirectConnectionParams{One: row.CallerID, Other: row.CalleeID}); err != nil {
-		return err
+		return out, err
 	}
 	if err := t.InsertDirectConnection(ctx, row); err != nil {
-		return err
+		return out, err
 	}
 	n.Log.InfoContext(ctx, "a direct connection is defined", "caller", row.CallerID, "callee", row.CalleeID, "address", row.Address,
 		"port", row.Port, "reported", row.WasReported, "by", row.DefinedBy)
-	return t.touch(ctx, row.CallerID, row.CalleeID)
+	if err := t.touch(ctx, row.CallerID, row.CalleeID); err != nil {
+		return out, err
+	}
+	all, err := directConnections(ctx, t.Queries)
+	if err != nil {
+		return out, err
+	}
+	return all[slices.IndexFunc(all, func(d apigen.DirectConnection) bool {
+		return d.Caller.ID == row.CallerID && d.Callee.ID == row.CalleeID
+	})], nil
 }
 
 // Disconnect ends the direct connection of two nodes, whoever of them calls.

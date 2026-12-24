@@ -106,6 +106,9 @@ type AgentReport struct {
 	Addresses []ReportedAddress `json:"addresses"`
 	// One for each peer. A peer that is not in the network is ignored.
 	Paths []ReportedPath `json:"paths"`
+	// The last result of every test it was asked for (docs/contract.md). One that is not asked
+	// for is ignored.
+	Tests []ReportedTest `json:"tests,omitempty"`
 }
 
 // AllowedPort: A port that the other nodes may open on a node.
@@ -377,6 +380,8 @@ type NodePath struct {
 	Since   time.Time `json:"since"`
 	// Why a direct connection that is defined is not in use, for people.
 	Problem *string `json:"problem"`
+	// The outside address the peer has, as this node sees it. Gateways report it.
+	SeenAt *string `json:"seenAt"`
 }
 
 // NodeRef is the document's schema.
@@ -451,6 +456,7 @@ type Peer struct {
 	Role      PeerRole    `json:"role"`
 	Endpoints []Endpoint  `json:"endpoints"`
 	Direct    *DirectPeer `json:"direct,omitempty"`
+	Test      *PeerTest   `json:"test,omitempty"`
 	// The revision at which this entry last changed.
 	Revision int64 `json:"revision"`
 }
@@ -518,6 +524,13 @@ type PeerSelf struct {
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+}
+
+// PeerTest: Where the agent is to ask this peer, outside the tunnels, whether it answers.
+type PeerTest struct {
+	Addresses []string `json:"addresses"`
+	// UDP, the peer's own port.
+	Port int32 `json:"port"`
 }
 
 // Problem is the document's schema.
@@ -605,6 +618,82 @@ type ReportedPath struct {
 	// Why a direct connection that is defined is not in use, for people, at most 200 characters.
 	// Only then.
 	Problem string `json:"problem,omitempty"`
+	// From a gateway, the address that the peer's packets come from.
+	SeenAt string `json:"seenAt,omitempty"`
+}
+
+// ReportedTest is the document's schema.
+type ReportedTest struct {
+	// The id of the peer that was asked.
+	Peer string `json:"peer"`
+	// Where it was asked.
+	Address string `json:"address"`
+	Port    int32  `json:"port"`
+	// How long the answer took, in microseconds. Left out when none came, which is no error.
+	RoundTripMicros *int32    `json:"roundTripMicros,omitempty"`
+	TestedAt        time.Time `json:"testedAt"`
+}
+
+// Suggestion: A direct connection that a test showed to work, in the one direction that it
+// needs.
+type Suggestion struct {
+	ID     string  `json:"id"`
+	Caller NodeRef `json:"caller"`
+	Callee NodeRef `json:"callee"`
+	// Where the caller got an answer from the callee.
+	Address string `json:"address"`
+	Port    int32  `json:"port"`
+	// The round trip of the last test, in microseconds.
+	RoundTripMicros int32           `json:"roundTripMicros"`
+	TestedAt        time.Time       `json:"testedAt"`
+	State           SuggestionState `json:"state"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	// The subject of who accepted or dismissed it.
+	DecidedBy *string    `json:"decidedBy"`
+	DecidedAt *time.Time `json:"decidedAt"`
+}
+
+// SuggestionState is the document's schema.
+type SuggestionState struct{ isSuggestionState string }
+
+// The values of SuggestionState. There are no others: the zero SuggestionState is no value, and is not written.
+var (
+	SuggestionStateOpen      = SuggestionState{"open"}
+	SuggestionStateAccepted  = SuggestionState{"accepted"}
+	SuggestionStateDismissed = SuggestionState{"dismissed"}
+)
+
+// ParseSuggestionState is the SuggestionState that s names, or an *apicall.EnumError.
+func ParseSuggestionState(s string) (SuggestionState, error) {
+	switch s {
+	case "open":
+		return SuggestionStateOpen, nil
+	case "accepted":
+		return SuggestionStateAccepted, nil
+	case "dismissed":
+		return SuggestionStateDismissed, nil
+	}
+	return SuggestionState{}, &apicall.EnumError{Enum: "SuggestionState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SuggestionState.
+func (e SuggestionState) String() string { return e.isSuggestionState }
+
+// IsZero reports whether e is no value.
+func (e SuggestionState) IsZero() bool { return e == SuggestionState{} }
+
+// MarshalText refuses the zero SuggestionState.
+func (e SuggestionState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SuggestionState"}
+	}
+	return []byte(e.isSuggestionState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SuggestionState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSuggestionState(string(text))
+	return err
 }
 
 // OpJoin is the operation join.
@@ -1159,6 +1248,117 @@ func DeleteDirectConnection404(body Problem) DeleteDirectConnectionAnswer {
 	return DeleteDirectConnectionAnswer{apicall.JSON(404, body)}
 }
 
+// OpListSuggestions is the operation listSuggestions.
+var OpListSuggestions = apicall.Operation{ID: "listSuggestions", Pattern: "GET /nodes/api/suggestions"}
+
+// ListSuggestionsCall is a call of listSuggestions.
+type ListSuggestionsCall struct{ isListSuggestionsCall apicall.Call }
+
+// ListSuggestionsAnswer is an answer of listSuggestions. Only the functions below make one.
+type ListSuggestionsAnswer struct{ isListSuggestionsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListSuggestionsAnswer) With(name, value string) ListSuggestionsAnswer {
+	return ListSuggestionsAnswer{a.isListSuggestionsAnswer.With(name, value)}
+}
+
+// ListSuggestions200 answers 200. The newest first, the decided ones too
+func ListSuggestions200(body []Suggestion) ListSuggestionsAnswer {
+	return ListSuggestionsAnswer{apicall.JSON(200, body)}
+}
+
+// ListSuggestions401 answers 401. Not signed in
+func ListSuggestions401() ListSuggestionsAnswer { return ListSuggestionsAnswer{apicall.Empty(401)} }
+
+// ListSuggestions403 answers 403. The caller has none of the roles
+func ListSuggestions403() ListSuggestionsAnswer { return ListSuggestionsAnswer{apicall.Empty(403)} }
+
+// OpAcceptSuggestion is the operation acceptSuggestion.
+var OpAcceptSuggestion = apicall.Operation{ID: "acceptSuggestion", Pattern: "POST /nodes/api/suggestions/{suggestion}/accept"}
+
+// AcceptSuggestionCall is a call of acceptSuggestion.
+type AcceptSuggestionCall struct{ isAcceptSuggestionCall apicall.Call }
+
+// Suggestion is the path parameter suggestion. Its id.
+func (c AcceptSuggestionCall) Suggestion() string {
+	return c.isAcceptSuggestionCall.Text("path", "suggestion")
+}
+
+// AcceptSuggestionAnswer is an answer of acceptSuggestion. Only the functions below make one.
+type AcceptSuggestionAnswer struct{ isAcceptSuggestionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a AcceptSuggestionAnswer) With(name, value string) AcceptSuggestionAnswer {
+	return AcceptSuggestionAnswer{a.isAcceptSuggestionAnswer.With(name, value)}
+}
+
+// AcceptSuggestion200 answers 200. The direct connection
+func AcceptSuggestion200(body DirectConnection) AcceptSuggestionAnswer {
+	return AcceptSuggestionAnswer{apicall.JSON(200, body)}
+}
+
+// AcceptSuggestion401 answers 401. Not signed in
+func AcceptSuggestion401() AcceptSuggestionAnswer { return AcceptSuggestionAnswer{apicall.Empty(401)} }
+
+// AcceptSuggestion403 answers 403. The caller has none of the roles
+func AcceptSuggestion403() AcceptSuggestionAnswer { return AcceptSuggestionAnswer{apicall.Empty(403)} }
+
+// AcceptSuggestion404 answers 404. unknown-suggestion: there is none, or its test has failed
+// since
+func AcceptSuggestion404(body Problem) AcceptSuggestionAnswer {
+	return AcceptSuggestionAnswer{apicall.JSON(404, body)}
+}
+
+// AcceptSuggestion409 answers 409. suggestion-not-open: it was accepted or dismissed before
+func AcceptSuggestion409(body Problem) AcceptSuggestionAnswer {
+	return AcceptSuggestionAnswer{apicall.JSON(409, body)}
+}
+
+// OpDismissSuggestion is the operation dismissSuggestion.
+var OpDismissSuggestion = apicall.Operation{ID: "dismissSuggestion", Pattern: "POST /nodes/api/suggestions/{suggestion}/dismiss"}
+
+// DismissSuggestionCall is a call of dismissSuggestion.
+type DismissSuggestionCall struct{ isDismissSuggestionCall apicall.Call }
+
+// Suggestion is the path parameter suggestion. Its id.
+func (c DismissSuggestionCall) Suggestion() string {
+	return c.isDismissSuggestionCall.Text("path", "suggestion")
+}
+
+// DismissSuggestionAnswer is an answer of dismissSuggestion. Only the functions below make one.
+type DismissSuggestionAnswer struct{ isDismissSuggestionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DismissSuggestionAnswer) With(name, value string) DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{a.isDismissSuggestionAnswer.With(name, value)}
+}
+
+// DismissSuggestion200 answers 200. The suggestion
+func DismissSuggestion200(body Suggestion) DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{apicall.JSON(200, body)}
+}
+
+// DismissSuggestion401 answers 401. Not signed in
+func DismissSuggestion401() DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{apicall.Empty(401)}
+}
+
+// DismissSuggestion403 answers 403. The caller has none of the roles
+func DismissSuggestion403() DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{apicall.Empty(403)}
+}
+
+// DismissSuggestion404 answers 404. unknown-suggestion: there is none, or its test has failed
+// since
+func DismissSuggestion404(body Problem) DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{apicall.JSON(404, body)}
+}
+
+// DismissSuggestion409 answers 409. suggestion-not-open: it was accepted or dismissed before
+func DismissSuggestion409(body Problem) DismissSuggestionAnswer {
+	return DismissSuggestionAnswer{apicall.JSON(409, body)}
+}
+
 // OpGetAgentPeers is the operation getAgentPeers.
 var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /nodes/api/agent/peers"}
 
@@ -1399,6 +1599,36 @@ func RegisterDirectConnections(mux apicall.Mux, h DirectConnectionsEndpoints, ga
 	mux.Handle(OpDeleteDirectConnection.Pattern, gate(OpDeleteDirectConnection, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DeleteDirectConnection(ctx, DeleteDirectConnectionCall{c})
 		return a.isDeleteDirectConnectionAnswer, err
+	}, options...)))
+}
+
+// SuggestionsEndpoints are the operations of the tag Suggestions.
+type SuggestionsEndpoints interface {
+	// ListSuggestions answers GET /nodes/api/suggestions.
+	// The direct connections that the service suggests
+	ListSuggestions(ctx context.Context, call ListSuggestionsCall) (ListSuggestionsAnswer, error)
+	// AcceptSuggestion answers POST /nodes/api/suggestions/{suggestion}/accept.
+	// Make the direct connection that is suggested
+	AcceptSuggestion(ctx context.Context, call AcceptSuggestionCall) (AcceptSuggestionAnswer, error)
+	// DismissSuggestion answers POST /nodes/api/suggestions/{suggestion}/dismiss.
+	// Turn a suggestion down
+	DismissSuggestion(ctx context.Context, call DismissSuggestionCall) (DismissSuggestionAnswer, error)
+}
+
+// RegisterSuggestions registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterSuggestions(mux apicall.Mux, h SuggestionsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListSuggestions.Pattern, gate(OpListSuggestions, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListSuggestions(ctx, ListSuggestionsCall{c})
+		return a.isListSuggestionsAnswer, err
+	}, options...)))
+	mux.Handle(OpAcceptSuggestion.Pattern, gate(OpAcceptSuggestion, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.AcceptSuggestion(ctx, AcceptSuggestionCall{c})
+		return a.isAcceptSuggestionAnswer, err
+	}, options...)))
+	mux.Handle(OpDismissSuggestion.Pattern, gate(OpDismissSuggestion, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DismissSuggestion(ctx, DismissSuggestionCall{c})
+		return a.isDismissSuggestionAnswer, err
 	}, options...)))
 }
 

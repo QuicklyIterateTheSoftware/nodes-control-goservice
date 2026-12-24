@@ -54,6 +54,11 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) 
 	if err != nil {
 		return none, err
 	}
+	tests, err := readSituation(ctx, q)
+	if err != nil {
+		return none, err
+	}
+	test := tests.peerTests(id)
 	self := joined[at]
 	role, endpoints := n.endpoints(self, addresses)
 	out := apigen.PeerList{
@@ -65,7 +70,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) 
 	for _, node := range slices.Delete(joined, at, at+1) {
 		role, endpoints := n.endpoints(node, addresses)
 		out.Peers = append(out.Peers, apigen.Peer{ID: node.ID, Name: node.Name, Address: node.Address.String(),
-			PublicKey: *node.PublicKey, Role: role, Endpoints: endpoints, Direct: directs[node.ID], Revision: node.Revision})
+			PublicKey: *node.PublicKey, Role: role, Endpoints: endpoints, Direct: directs[node.ID], Test: test[node.ID], Revision: node.Revision})
 	}
 	return out, nil
 }

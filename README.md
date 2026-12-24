@@ -25,6 +25,9 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
   that the called node does not report.
+- **Suggestions** (`internal/nodes/suggest.go`): agents test the addresses that others report, where that can work, and
+  a direct connection that passed in one direction is suggested. The same roles accept or dismiss it. Every write
+  works out the tests and the open suggestions again.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
@@ -33,7 +36,7 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **No events.** The service publishes none.
+- **One event,** `NodeDirectConnectionSuggested`, for each new suggestion.
 
 `POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
 but are reachable from the private network only. qits-5016 makes them public.

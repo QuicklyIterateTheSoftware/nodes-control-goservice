@@ -136,6 +136,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	if err != nil {
 		return err
 	}
+	network.Announce = bus.Announce(stream, log)
 	go stream.Run(ctx)
 	go network.Watch(ctx, time.Second)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)

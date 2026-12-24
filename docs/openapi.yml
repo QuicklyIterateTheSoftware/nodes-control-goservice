@@ -37,6 +37,11 @@ components:
           maxItems: 253
           description: One for each peer. A peer that is not in the network is ignored.
           items: { $ref: "#/components/schemas/ReportedPath" }
+        tests:
+          type: array
+          maxItems: 2048
+          description: "The last result of every test it was asked for (docs/contract.md). One that is not asked for is ignored."
+          items: { $ref: "#/components/schemas/ReportedTest" }
     AllowedPort:
       type: object
       required: [protocol, port]
@@ -185,7 +190,7 @@ components:
       description: "not-a-dns-label: the target's name cannot be a DNS name. in-use: another node still has it."
     NodePath:
       type: object
-      required: [peer, way, gateway, since, problem]
+      required: [peer, way, gateway, since, problem, seenAt]
       description: "How a node's packets reach a peer, as its agent reported it."
       properties:
         peer: { $ref: "#/components/schemas/NodeRef" }
@@ -196,6 +201,7 @@ components:
           - type: "null"
         since: { type: string, format: date-time }
         problem: { type: [string, "null"], description: "Why a direct connection that is defined is not in use, for people." }
+        seenAt: { type: [string, "null"], description: "The outside address the peer has, as this node sees it. Gateways report it." }
     NodeRef:
       type: object
       required: [id, target]
@@ -230,6 +236,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Endpoint" }
         direct: { $ref: "#/components/schemas/DirectPeer" }
+        test: { $ref: "#/components/schemas/PeerTest" }
         revision: { type: integer, format: int64, description: The revision at which this entry last changed. }
     PeerList:
       type: object
@@ -265,6 +272,15 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+    PeerTest:
+      type: object
+      required: [addresses, port]
+      description: "Where the agent is to ask this peer, outside the tunnels, whether it answers."
+      properties:
+        addresses:
+          type: array
+          items: { type: string }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "UDP, the peer's own port." }
     Problem:
       type: object
       required: [code, message]
@@ -307,6 +323,35 @@ components:
         gateway: { type: string, description: "The id of the gateway, with way gateway and only then." }
         since: { type: string, format: date-time, description: Since when it is this way. }
         problem: { type: string, description: "Why a direct connection that is defined is not in use, for people, at most 200 characters. Only then." }
+        seenAt: { type: string, description: "From a gateway, the address that the peer's packets come from." }
+    ReportedTest:
+      type: object
+      required: [peer, address, port, testedAt]
+      properties:
+        peer: { type: string, description: "The id of the peer that was asked." }
+        address: { type: string, description: Where it was asked. }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        roundTripMicros: { type: integer, format: int32, minimum: 1, description: "How long the answer took, in microseconds. Left out when none came, which is no error." }
+        testedAt: { type: string, format: date-time }
+    Suggestion:
+      type: object
+      required: [id, caller, callee, address, port, roundTripMicros, testedAt, state, createdAt, decidedBy, decidedAt]
+      description: "A direct connection that a test showed to work, in the one direction that it needs."
+      properties:
+        id: { type: string }
+        caller: { $ref: "#/components/schemas/NodeRef" }
+        callee: { $ref: "#/components/schemas/NodeRef" }
+        address: { type: string, description: Where the caller got an answer from the callee. }
+        port: { type: integer, format: int32 }
+        roundTripMicros: { type: integer, format: int32, description: "The round trip of the last test, in microseconds." }
+        testedAt: { type: string, format: date-time }
+        state: { $ref: "#/components/schemas/SuggestionState" }
+        createdAt: { type: string, format: date-time }
+        decidedBy: { type: [string, "null"], description: The subject of who accepted or dismissed it. }
+        decidedAt: { type: [string, "null"], format: date-time }
+    SuggestionState:
+      type: string
+      enum: [open, accepted, dismissed]
 paths:
   /join:
     post:
@@ -750,6 +795,89 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node, or no-direct-connection: the two have none"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/suggestions:
+    get:
+      summary: The direct connections that the service suggests
+      operationId: listSuggestions
+      tags: [Suggestions]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: The newest first, the decided ones too
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Suggestion" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/suggestions/{suggestion}/accept:
+    post:
+      summary: Make the direct connection that is suggested
+      description: It is defined as if by hand, with the port that the callee reports.
+      operationId: acceptSuggestion
+      tags: [Suggestions]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: suggestion
+        in: path
+        required: true
+        description: Its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The direct connection
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectConnection" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-suggestion: there is none, or its test has failed since"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "suggestion-not-open: it was accepted or dismissed before"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/suggestions/{suggestion}/dismiss:
+    post:
+      summary: Turn a suggestion down
+      description: >-
+        The pair is not tested again and gets no new suggestion, until one of the two reports an address that it
+        does not report now.
+      operationId: dismissSuggestion
+      tags: [Suggestions]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: suggestion
+        in: path
+        required: true
+        description: Its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The suggestion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suggestion" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-suggestion: there is none, or its test has failed since"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "suggestion-not-open: it was accepted or dismissed before"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

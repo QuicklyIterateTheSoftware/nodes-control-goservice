@@ -76,9 +76,13 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListDirectConnections:  readers,
 		apigen.OpPutDirectConnection:    readers, // they open no port; who says to use any address
 		apigen.OpDeleteDirectConnection: readers,
+		apigen.OpListSuggestions:        readers,
+		apigen.OpAcceptSuggestion:       readers,
+		apigen.OpDismissSuggestion:      readers,
 	})
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(mux, d, apicall.Open, d.failed, wire)
@@ -92,8 +96,8 @@ var (
 
 // status is the status of each refusal.
 var status = map[string]int{
-	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404,
-	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409,
+	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404,
+	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "suggestion-not-open": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503,
 }
 
@@ -376,6 +380,30 @@ func (d Deps) DeleteDirectConnection(ctx context.Context, call apigen.DeleteDire
 		return refused(err, problems[apigen.DeleteDirectConnectionAnswer]{404: apigen.DeleteDirectConnection404})
 	}
 	return apigen.DeleteDirectConnection204(), nil
+}
+
+func (d Deps) ListSuggestions(ctx context.Context, _ apigen.ListSuggestionsCall) (none apigen.ListSuggestionsAnswer, _ error) {
+	list, err := d.Nodes.Suggestions(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListSuggestions200(list), nil
+}
+
+func (d Deps) AcceptSuggestion(ctx context.Context, call apigen.AcceptSuggestionCall) (apigen.AcceptSuggestionAnswer, error) {
+	direct, err := d.Nodes.Accept(ctx, call.Suggestion(), by(ctx))
+	if err != nil {
+		return refused(err, problems[apigen.AcceptSuggestionAnswer]{404: apigen.AcceptSuggestion404, 409: apigen.AcceptSuggestion409})
+	}
+	return apigen.AcceptSuggestion200(direct), nil
+}
+
+func (d Deps) DismissSuggestion(ctx context.Context, call apigen.DismissSuggestionCall) (apigen.DismissSuggestionAnswer, error) {
+	suggestion, err := d.Nodes.Dismiss(ctx, call.Suggestion(), by(ctx))
+	if err != nil {
+		return refused(err, problems[apigen.DismissSuggestionAnswer]{404: apigen.DismissSuggestion404, 409: apigen.DismissSuggestion409})
+	}
+	return apigen.DismissSuggestion200(suggestion), nil
 }
 
 // waitOf reads "wait=<seconds>" of a Prefer header (RFC 7240). Other preferences are left alone.

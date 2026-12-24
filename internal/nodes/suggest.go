@@ -1,0 +1,343 @@
+package nodes
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+// The refusals of suggestions.
+var (
+	ErrUnknownSuggestion = refusal("unknown-suggestion", "no such suggestion: its test may have failed since")
+	ErrNotOpen           = refusal("suggestion-not-open", "the suggestion was accepted or dismissed before")
+)
+
+// call is one direction between two nodes.
+type call struct{ caller, callee string }
+
+// pair is the same for both directions.
+func (c call) pair() call { return call{min(c.caller, c.callee), max(c.caller, c.callee)} }
+
+// ask is where a caller is to test whether a callee answers.
+type ask struct {
+	addresses []netip.Addr
+	port      int32
+}
+
+func (a ask) equal(b ask) bool { return a.port == b.port && slices.Equal(a.addresses, b.addresses) }
+
+// situation is what decides which nodes test each other.
+type situation struct {
+	nodes       []store.Node // that have joined and reported
+	gateways    map[string]bool
+	outside     map[string][]netip.Prefix
+	reported    map[string][]store.ReportedAddress
+	connected   map[call]bool // by pair
+	settled     map[call][]netip.Addr
+	suggestions []store.Suggestion
+}
+
+func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
+	s := situation{gateways: map[string]bool{}, outside: map[string][]netip.Prefix{}, reported: map[string][]store.ReportedAddress{},
+		connected: map[call]bool{}, settled: map[call][]netip.Addr{}}
+	nodes, err := q.ListNodes(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, node := range nodes {
+		if node.Address != nil && node.ListenPort != nil {
+			s.nodes = append(s.nodes, node)
+		}
+	}
+	recorded, err := q.ListPublicAddresses(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, a := range recorded {
+		s.gateways[a.NodeID] = true
+		s.outside[a.NodeID] = append(s.outside[a.NodeID], site(a.Address))
+	}
+	seen, err := q.ListSeen(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, a := range seen {
+		if isPublic(a.SeenAt) { // else it is an address translation of the gateway's own machine, which all have
+			s.outside[a.PeerID] = append(s.outside[a.PeerID], site(a.SeenAt))
+		}
+	}
+	reported, err := q.ListReportedAddresses(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, a := range reported {
+		s.reported[a.NodeID] = append(s.reported[a.NodeID], a)
+	}
+	directs, err := q.ListDirectConnections(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, d := range directs {
+		s.connected[call{d.CallerID, d.CalleeID}.pair()] = true
+	}
+	s.suggestions, err = q.ListSuggestions(ctx)
+	for _, g := range s.suggestions {
+		pair := call{g.CallerID, g.CalleeID}.pair()
+		s.settled[pair] = append(s.settled[pair], g.Settled...)
+	}
+	return s, err
+}
+
+// site is what the machines behind one router share: its IPv4 address, or the IPv6 network it hands out.
+func site(a netip.Addr) netip.Prefix {
+	bits := 32
+	if a.Is6() {
+		bits = 64
+	}
+	prefix, _ := a.Prefix(bits)
+	return prefix
+}
+
+// ask is where caller is to test callee, without addresses when it is not to. A private address is tried
+// only behind the same router: elsewhere it is a stranger's. The public address of a gateway needs no
+// test, as every node dials it already.
+func (s situation) ask(caller, callee store.Node) ask {
+	c := call{caller.ID, callee.ID}
+	if c.caller == c.callee || callee.Wsl2Nat || s.connected[c.pair()] {
+		return ask{}
+	}
+	together := slices.ContainsFunc(s.outside[c.caller], func(p netip.Prefix) bool { return slices.Contains(s.outside[c.callee], p) })
+	out := ask{port: *callee.ListenPort}
+	for _, a := range s.reported[c.callee] {
+		wanted := together
+		if a.Kind == apigen.AddressKindPublic.String() {
+			wanted = !s.gateways[c.callee]
+		}
+		if wanted && !slices.Contains(s.settled[c.pair()], a.Address) {
+			out.addresses = append(out.addresses, a.Address)
+		}
+	}
+	if out.addresses == nil {
+		return ask{}
+	}
+	return out
+}
+
+// asks are all tests there are to make.
+func (s situation) asks() map[call]ask {
+	out := map[call]ask{}
+	for _, caller := range s.nodes {
+		for _, callee := range s.nodes {
+			if a := s.ask(caller, callee); a.addresses != nil {
+				out[call{caller.ID, callee.ID}] = a
+			}
+		}
+	}
+	return out
+}
+
+// peerTests are the tests that the agent of node is asked for, by the peer's id.
+func (s situation) peerTests(node string) map[string]*apigen.PeerTest {
+	out := map[string]*apigen.PeerTest{}
+	at := slices.IndexFunc(s.nodes, func(n store.Node) bool { return n.ID == node })
+	if at < 0 {
+		return out
+	}
+	for _, peer := range s.nodes {
+		a := s.ask(s.nodes[at], peer)
+		if a.addresses == nil {
+			continue
+		}
+		addresses := make([]string, 0, len(a.addresses))
+		for _, address := range a.addresses {
+			addresses = append(addresses, address.String())
+		}
+		out[peer.ID] = &apigen.PeerTest{Addresses: addresses, Port: a.port}
+	}
+	return out
+}
+
+// resuggest ends a write: it brings the tests in the peer lists and the open suggestions up to date with
+// what was written. before are the tests from before it. The answer is what is suggested now and was not.
+func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]apigen.Suggestion, error) {
+	s, err := readSituation(ctx, t.Queries)
+	if err != nil {
+		return nil, err
+	}
+	asks := s.asks()
+	for c, a := range asks {
+		if !a.equal(before[c]) {
+			if err := t.touch(ctx, c.callee); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for c := range before {
+		if _, still := asks[c]; !still {
+			if err := t.touch(ctx, c.callee); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	tests, err := t.ListPassedTests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	passed := map[call][]store.Test{}
+	for _, test := range tests {
+		c := call{test.NodeID, test.PeerID}
+		if a := asks[c]; a.port == test.Port && slices.Contains(a.addresses, test.Address) {
+			passed[c] = append(passed[c], test)
+		}
+	}
+	open := map[call]store.Suggestion{}
+	for _, g := range s.suggestions {
+		if g.State != apigen.SuggestionStateOpen.String() {
+			continue
+		}
+		c := call{g.CallerID, g.CalleeID}
+		if len(passed[c]) == 0 && len(passed[call{c.callee, c.caller}]) == 0 {
+			if err := t.DeleteSuggestion(ctx, g.ID); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		open[c.pair()] = g
+	}
+	var fresh []string
+	for c, found := range passed {
+		if c != s.direction(c.pair(), passed) {
+			continue
+		}
+		best := found[0] // the fastest, but one that is suggested already stays
+		old, known := open[c.pair()]
+		for _, test := range found {
+			if known && test.Address == old.Address {
+				best = test
+			}
+		}
+		row := store.PutSuggestionParams{ID: old.ID, CallerID: c.caller, CalleeID: c.callee, Address: best.Address, Port: best.Port,
+			RoundTripMicros: *best.RoundTripMicros, TestedAt: best.TestedAt, CreatedAt: n.now()}
+		if !known {
+			id, err := uuid.NewRandomFromReader(n.Random)
+			if err != nil {
+				return nil, err
+			}
+			row.ID = id.String()
+			fresh = append(fresh, row.ID)
+		}
+		if err := t.PutSuggestion(ctx, row); err != nil {
+			return nil, err
+		}
+	}
+	if fresh == nil {
+		return nil, nil
+	}
+	all, err := suggestions(ctx, t.Queries)
+	return slices.DeleteFunc(all, func(g apigen.Suggestion) bool { return !slices.Contains(fresh, g.ID) }), err
+}
+
+// direction is who calls in a pair. One direction is enough. When both work, a gateway is called, as it
+// stays where it is, and else the node with the lower id calls.
+func (s situation) direction(pair call, passed map[call][]store.Test) call {
+	back := call{pair.callee, pair.caller}
+	switch {
+	case len(passed[pair]) == 0:
+		return back
+	case len(passed[back]) == 0:
+		return pair
+	case s.gateways[pair.caller] && !s.gateways[pair.callee]:
+		return back
+	}
+	return pair
+}
+
+// Suggestions are all there are, the newest first.
+func (n *Nodes) Suggestions(ctx context.Context) (out []apigen.Suggestion, err error) {
+	err = n.read(ctx, func(q *store.Queries) error {
+		out, err = suggestions(ctx, q)
+		return err
+	})
+	return out, err
+}
+
+func suggestions(ctx context.Context, q *store.Queries) ([]apigen.Suggestion, error) {
+	refs, err := references(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListSuggestions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []apigen.Suggestion{}
+	for _, g := range rows {
+		state, err := apigen.ParseSuggestionState(g.State)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, apigen.Suggestion{ID: g.ID, Caller: refs[g.CallerID], Callee: refs[g.CalleeID], Address: g.Address.String(), Port: g.Port,
+			RoundTripMicros: g.RoundTripMicros, TestedAt: g.TestedAt, State: state, CreatedAt: g.CreatedAt, DecidedBy: g.DecidedBy, DecidedAt: g.DecidedAt})
+	}
+	return out, nil
+}
+
+// decide ends an open suggestion.
+func (n *Nodes) decide(ctx context.Context, t *tx, id string, state apigen.SuggestionState, by string) (store.Suggestion, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return store.Suggestion{}, ErrUnknownSuggestion
+	}
+	row, err := t.GetSuggestion(ctx, parsed.String())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrUnknownSuggestion
+	}
+	if err != nil {
+		return row, err
+	}
+	if row.State != apigen.SuggestionStateOpen.String() {
+		return row, ErrNotOpen
+	}
+	n.Log.InfoContext(ctx, "a suggestion is decided", "suggestion", row.ID, "state", state, "caller", row.CallerID, "callee", row.CalleeID, "address", row.Address, "by", by)
+	return row, t.DecideSuggestion(ctx, store.DecideSuggestionParams{ID: row.ID, State: state.String(), By: by, At: n.now()})
+}
+
+// Accept makes the direct connection of a suggestion.
+func (n *Nodes) Accept(ctx context.Context, id, by string) (out apigen.DirectConnection, err error) {
+	err = n.write(ctx, func(t *tx) error {
+		row, err := n.decide(ctx, t, id, apigen.SuggestionStateAccepted, by)
+		if err != nil {
+			return err
+		}
+		out, err = n.connect(ctx, t, store.InsertDirectConnectionParams{
+			CallerID: row.CallerID, CalleeID: row.CalleeID, Address: row.Address, Port: nil, WasReported: true, DefinedBy: by, DefinedAt: n.now(),
+		})
+		return err
+	})
+	return out, err
+}
+
+// Dismiss turns a suggestion down. It holds for every address that the two nodes report now.
+func (n *Nodes) Dismiss(ctx context.Context, id, by string) (out apigen.Suggestion, err error) {
+	err = n.write(ctx, func(t *tx) error {
+		row, err := n.decide(ctx, t, id, apigen.SuggestionStateDismissed, by)
+		if err != nil {
+			return err
+		}
+		all, err := suggestions(ctx, t.Queries)
+		if err != nil {
+			return err
+		}
+		out = all[slices.IndexFunc(all, func(g apigen.Suggestion) bool { return g.ID == row.ID })]
+		return nil
+	})
+	return out, err
+}
