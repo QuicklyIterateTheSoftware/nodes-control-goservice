@@ -170,6 +170,25 @@ func (e *Env) Join(t testing.TB, target, name string) {
 	e.Must(t, "", "POST", "/join", JoinBody(e.Token(t, target), name), nil)
 }
 
+// Report sends what the agent of node on the machine name reports: it listens on port and has addresses.
+// paths are its ways to the peers.
+func (e *Env) Report(t testing.TB, node, name string, port int, addresses []string, paths ...map[string]any) {
+	t.Helper()
+	e.Must(t, "", "PUT", "/nodes/api/agent/report", ReportBody(port, addresses, paths...), nil, e.Agent(t, node, name)...)
+}
+
+// ReportBody is an agent's report.
+func ReportBody(port int, addresses []string, paths ...map[string]any) map[string]any {
+	list := []any{}
+	for _, a := range addresses {
+		list = append(list, map[string]any{"address": a, "interface": "eth0", "kind": "lan"})
+	}
+	if paths == nil {
+		paths = []map[string]any{}
+	}
+	return map[string]any{"port": port, "wsl2Nat": false, "addresses": list, "paths": paths}
+}
+
 // JoinBody is the join request of the machine name.
 func JoinBody(token, name string) map[string]any {
 	return map[string]any{"token": token, "publicKey": Key(name), "signingKey": SigningKey(name)}

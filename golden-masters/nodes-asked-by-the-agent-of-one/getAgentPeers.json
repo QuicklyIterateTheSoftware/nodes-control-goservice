@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 5,
+  "revision": 6,
   "network": {
     "cidr": "100.97.0.0/24",
     "mtu": 1380
@@ -35,7 +35,12 @@
           "host": "public.platform.nodes.example.org"
         }
       ],
-      "revision": 3
+      "direct": {
+        "caller": "00000000-0000-4000-8000-000000000001",
+        "address": "192.168.1.5",
+        "port": 27812
+      },
+      "revision": 6
     }
   ]
 }

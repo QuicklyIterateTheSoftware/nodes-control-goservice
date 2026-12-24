@@ -38,13 +38,25 @@ type node struct {
 	PublicAddresses                       []map[string]any
 	AllowedPorts                          []port
 	MemoryLimitMb                         int
+	Report                                *struct {
+		ReportedAt time.Time
+		Port       int
+		Wsl2Nat    bool
+		Addresses  []struct{ Address, Interface, Kind string }
+	}
 }
 
 type peer struct {
 	ID, Address, PublicKey, Role string
 	Name                         *string
 	Endpoints                    []map[string]any
+	Direct                       *direct
 	Revision                     int64
+}
+
+type direct struct {
+	Caller, Address string
+	Port            int
 }
 
 type list struct {

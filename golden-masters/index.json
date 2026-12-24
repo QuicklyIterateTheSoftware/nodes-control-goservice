@@ -208,8 +208,10 @@
       "name": "nodes, asked by an admin",
       "slug": "nodes-asked-by-an-admin",
       "params": {
+        "address": "192.168.1.5",
         "authorization": "Bearer contract-qits-admin",
-        "node": "laptop"
+        "node": "laptop",
+        "other": "platform"
       },
       "dependsOn": [],
       "operations": [
@@ -347,6 +349,74 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listNodePaths",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/paths",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listNodePaths.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listDirectConnections",
+          "method": "GET",
+          "path": "/nodes/api/direct-connections",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listDirectConnections.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putDirectConnection",
+          "method": "PUT",
+          "path": "/nodes/api/direct-connections/{node}/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "address": "{address}",
+            "port": 27813
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putDirectConnection.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteDirectConnection",
+          "method": "DELETE",
+          "path": "/nodes/api/direct-connections/{node}/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -367,6 +437,40 @@
           },
           "status": 200,
           "file": "nodes-asked-by-the-agent-of-one/getAgentPeers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentReport",
+          "method": "PUT",
+          "path": "/nodes/api/agent/report",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "port": 27812,
+            "wsl2Nat": false,
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [
+              {
+                "peer": "0198c0de-0000-7000-8000-000000000001",
+                "way": "direct",
+                "since": "2026-01-05T08:00:00Z"
+              }
+            ]
+          },
+          "status": 204,
+          "file": null,
           "frozen": {
             "ids": [],
             "instants": [],

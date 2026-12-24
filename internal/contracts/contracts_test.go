@@ -76,18 +76,24 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		}
 		return out
 	}
-	// platform is a gateway, laptop is a node with an open port, and spare has not joined.
+	// platform is a gateway, laptop is a node with an open port that calls it at home, and spare has not
+	// joined.
 	network := func() {
 		e.Sync(t, "platform", "laptop", "spare")
 		e.Gateway(t, "platform")
 		e.Join(t, "platform", "platform")
 		e.Join(t, "laptop", "laptop")
 		e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", `{"ports":[{"protocol":"tcp","port":22}]}`, nil)
+		e.Report(t, testkit.ID(1), "platform", 27812, []string{"192.168.1.5"})
+		e.Report(t, testkit.ID(2), "laptop", 27812, []string{"192.168.1.20"}, map[string]any{
+			"peer": testkit.ID(1), "way": "gateway", "gateway": testkit.ID(1), "since": e.Clock.Now(), "problem": "no answer from 192.168.1.5:27812",
+		})
+		e.Must(t, testkit.Admin, "PUT", "/nodes/api/direct-connections/laptop/platform", `{"address":"192.168.1.5"}`, nil)
 	}
 	return map[string]func() map[string]any{
 		"nodes, asked by an admin": func() map[string]any {
 			network()
-			return params(admin, "node", "laptop")
+			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
 		},
 		"a target that has not joined, asked by an admin": func() map[string]any {
 			network()
@@ -246,12 +252,15 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		DSN:   pgtest.DSN(t),
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
-			"network":        entitydocs.Domain("getAgentPeers", "join"),
-			"node":           view,
-			"public_address": view,
-			"allowed_port":   view,
-			"agent_token":    entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
-			"join_token":     entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"network":           entitydocs.Domain("getAgentPeers", "join"),
+			"node":              view,
+			"reported_address":  view,
+			"path":              entitydocs.Domain("listNodePaths"),
+			"direct_connection": entitydocs.Domain("listDirectConnections", "putDirectConnection"),
+			"public_address":    view,
+			"allowed_port":      view,
+			"agent_token":       entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
+			"join_token":        entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
 		},
 	}
 }

@@ -6,7 +6,7 @@
   "address": "100.97.0.2",
   "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
   "joinedAt": "2026-01-01T00:00:00Z",
-  "lastContactAt": null,
+  "lastContactAt": "2026-01-01T00:00:00Z",
   "joinTokenExpiresAt": null,
   "publicAddresses": [],
   "allowedPorts": [
@@ -19,5 +19,17 @@
       "port": 53
     }
   ],
-  "memoryLimitMb": 128
+  "memoryLimitMb": 128,
+  "report": {
+    "reportedAt": "2026-01-01T00:00:00Z",
+    "port": 27812,
+    "wsl2Nat": false,
+    "addresses": [
+      {
+        "address": "192.168.1.20",
+        "interface": "eth0",
+        "kind": "lan"
+      }
+    ]
+  }
 }

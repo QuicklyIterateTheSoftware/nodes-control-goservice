@@ -10,5 +10,6 @@
   "joinTokenExpiresAt": null,
   "publicAddresses": [],
   "allowedPorts": [],
-  "memoryLimitMb": 128
+  "memoryLimitMb": 128,
+  "report": null
 }
