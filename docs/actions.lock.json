@@ -160,6 +160,17 @@
         }
       ]
     },
-    "nodes suggestions list": {}
+    "nodes suggestions list": {},
+    "nodes update retry": {
+      "args": [
+        {
+          "names": [
+            "--skip"
+          ],
+          "type": "boolean"
+        }
+      ]
+    },
+    "nodes update show": {}
   }
 }

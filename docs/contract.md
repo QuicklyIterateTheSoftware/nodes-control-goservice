@@ -21,6 +21,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
+| runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
@@ -678,3 +679,51 @@ the last change, and a reader that reads again after each event ends with the pr
 - It collects what several callers did. The person or cause in its envelope is that of the call that sent it, not of
   every change.
 - An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
+
+## 12. Updates of the agent
+
+An agent never updates by itself. The runner of qits-system, which is on every target, does it. It never installs an agent
+where there is none, and never starts one that somebody stopped.
+
+**The build.** A release names itself in `nodes-agent version`, and what it was made of in the text
+`nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
+change the agent, so nothing restarts for one. A program without that text counts by its own SHA-256.
+
+**The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
+
+```json
+{ "platform": "linux-amd64", "installed": "<build>", "platformHost": false,
+  "failed": { "offeredAt": "2026-12-24T09:00:00Z", "reason": "it did not stay up and was put back" } }
+```
+
+`failed` is `null`, or the offer that the runner could not carry out, for as long as it gets no other one.
+
+| `state` | The runner |
+|---|---|
+| `current` | does nothing. After an update it asks until `confirmed`, which is when the new agent has reported |
+| `wait` | asks again later. `reason` says for whom it waits |
+| `install` | downloads the program, compares its SHA-256 with `sha256`, installs it, and puts the old one back when it does not stay up. It does nothing when it has failed with this same `offeredAt` |
+
+With `expectReport` the old agent called the control service lately. When the new one is not `confirmed` within 2 minutes in
+which **the runner itself reached the control service all the time**, the old one is put back as well. While the service
+does not answer the runner, nothing is put back for that reason.
+
+**The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
+to install holds up all others until its agent has reported the new version. Nobody waits for a node whose runner has
+not asked for 15 minutes, unless it was told to install.
+
+**The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
+goes on:
+
+- when an admin says to try again: `POST /nodes/api/agent-rollout/retry`. The node gets a new offer, the others still wait;
+- when an admin skips the node: the same call with `{ "skip": true }`;
+- by itself, with the next release that has another build;
+- when the node is removed from the network.
+
+**A skipped node** holds up nobody for this build, and `GET /nodes/api/agent-rollout` shows it as `skipped`. It comes after
+all others: when its runner asks and nobody else is to update or is at it, it gets a new offer by itself, and from then on
+the others wait for it as for any node. So a laptop that was switched off updates when it is back, and a node that fails
+each time stops only what comes after all the others. Of several skipped nodes, the one that was skipped last comes last.
+
+**The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
+that the oldest supported release reads (`internal/agent/oldstate_test.go`).

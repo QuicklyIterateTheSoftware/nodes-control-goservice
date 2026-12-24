@@ -152,6 +152,274 @@ func (e *AgentPinReason) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// AgentUpdate is the document's schema.
+type AgentUpdate struct {
+	State AgentUpdateState `json:"state"`
+	// With install: the release.
+	Version *string `json:"version"`
+	// With install: its build, which is the same in every release that does not change the agent.
+	Build *string `json:"build"`
+	// With install: the SHA-256 of the program at /join/nodes-agent/{platform}.
+	Sha256 *string `json:"sha256"`
+	// With install: names this offer. A runner that failed with it does not try again, until
+	// there is another offer.
+	OfferedAt *time.Time `json:"offeredAt"`
+	// With install: the node's agent called here lately. So when the new one does not
+	// (confirmed), although the runner reaches this service, it is put back.
+	ExpectReport bool `json:"expectReport"`
+	// With current: the agent that was installed last has reported here, or none was.
+	Confirmed bool `json:"confirmed"`
+	// With wait: for whom, for people.
+	Reason *string `json:"reason"`
+}
+
+// AgentUpdateAsk is the document's schema.
+type AgentUpdateAsk struct {
+	Platform AgentPlatform `json:"platform"`
+	// The build that the installed program names, or its SHA-256 when it names none.
+	Installed string `json:"installed"`
+	// The runner is on the platform's own machine. It is the last one to update.
+	PlatformHost bool `json:"platformHost"`
+	// The offer that the runner could not carry out, as long as it has no other
+	Failed *AgentUpdateFailure `json:"failed"`
+}
+
+// AgentUpdateFailure is the document's schema.
+type AgentUpdateFailure struct {
+	// The offer.
+	OfferedAt time.Time `json:"offeredAt"`
+	// For people: one line of printable characters.
+	Reason string `json:"reason"`
+}
+
+// AgentRollout is the document's schema.
+type AgentRollout struct {
+	State AgentRolloutState `json:"state"`
+	// The newest release of the agent.
+	Version *string `json:"version"`
+	// Its build, which is the same in every release that does not change the agent.
+	Build *string `json:"build"`
+	// The node that holds up all others
+	StoppedBy *AgentRolloutStop `json:"stoppedBy"`
+	// Every node that has joined, in the order in which they update
+	Nodes []AgentRolloutNode `json:"nodes"`
+}
+
+// AgentRolloutNode is the document's schema.
+type AgentRolloutNode struct {
+	Node  NodeRef               `json:"node"`
+	State AgentRolloutNodeState `json:"state"`
+	// What its agent last reported.
+	AgentVersion *string `json:"agentVersion"`
+	// The build that its runner last found there.
+	Installed *string `json:"installed"`
+	// When its runner last asked; null when it never did.
+	AskedAt *time.Time `json:"askedAt"`
+}
+
+// AgentRolloutNodeState: current: it has the newest build. waiting: its turn comes.
+// installing: it was told to install it. skipped: so it was, and an admin let the others go
+// on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so
+// nobody waits for it.
+type AgentRolloutNodeState struct{ isAgentRolloutNodeState string }
+
+// The values of AgentRolloutNodeState. There are no others: the zero AgentRolloutNodeState is no value, and is not written.
+var (
+	AgentRolloutNodeStateCurrent    = AgentRolloutNodeState{"current"}
+	AgentRolloutNodeStateWaiting    = AgentRolloutNodeState{"waiting"}
+	AgentRolloutNodeStateInstalling = AgentRolloutNodeState{"installing"}
+	AgentRolloutNodeStateSkipped    = AgentRolloutNodeState{"skipped"}
+	AgentRolloutNodeStateUnknown    = AgentRolloutNodeState{"unknown"}
+)
+
+// ParseAgentRolloutNodeState is the AgentRolloutNodeState that s names, or an *apicall.EnumError.
+func ParseAgentRolloutNodeState(s string) (AgentRolloutNodeState, error) {
+	switch s {
+	case "current":
+		return AgentRolloutNodeStateCurrent, nil
+	case "waiting":
+		return AgentRolloutNodeStateWaiting, nil
+	case "installing":
+		return AgentRolloutNodeStateInstalling, nil
+	case "skipped":
+		return AgentRolloutNodeStateSkipped, nil
+	case "unknown":
+		return AgentRolloutNodeStateUnknown, nil
+	}
+	return AgentRolloutNodeState{}, &apicall.EnumError{Enum: "AgentRolloutNodeState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentRolloutNodeState.
+func (e AgentRolloutNodeState) String() string { return e.isAgentRolloutNodeState }
+
+// IsZero reports whether e is no value.
+func (e AgentRolloutNodeState) IsZero() bool { return e == AgentRolloutNodeState{} }
+
+// MarshalText refuses the zero AgentRolloutNodeState.
+func (e AgentRolloutNodeState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentRolloutNodeState"}
+	}
+	return []byte(e.isAgentRolloutNodeState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentRolloutNodeState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentRolloutNodeState(string(text))
+	return err
+}
+
+// AgentRolloutRetry is the document's schema.
+type AgentRolloutRetry struct {
+	// Go on without the node that has stopped the update. It updates after the others.
+	Skip *bool `json:"skip,omitempty"`
+}
+
+// AgentRolloutState: current: every node whose runner asks has the newest build, except
+// skipped ones. running: they update, one after the other. stopped: one has failed, and all
+// others wait. unavailable: no release has been read, or the newest names no build.
+type AgentRolloutState struct{ isAgentRolloutState string }
+
+// The values of AgentRolloutState. There are no others: the zero AgentRolloutState is no value, and is not written.
+var (
+	AgentRolloutStateCurrent     = AgentRolloutState{"current"}
+	AgentRolloutStateRunning     = AgentRolloutState{"running"}
+	AgentRolloutStateStopped     = AgentRolloutState{"stopped"}
+	AgentRolloutStateUnavailable = AgentRolloutState{"unavailable"}
+)
+
+// ParseAgentRolloutState is the AgentRolloutState that s names, or an *apicall.EnumError.
+func ParseAgentRolloutState(s string) (AgentRolloutState, error) {
+	switch s {
+	case "current":
+		return AgentRolloutStateCurrent, nil
+	case "running":
+		return AgentRolloutStateRunning, nil
+	case "stopped":
+		return AgentRolloutStateStopped, nil
+	case "unavailable":
+		return AgentRolloutStateUnavailable, nil
+	}
+	return AgentRolloutState{}, &apicall.EnumError{Enum: "AgentRolloutState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentRolloutState.
+func (e AgentRolloutState) String() string { return e.isAgentRolloutState }
+
+// IsZero reports whether e is no value.
+func (e AgentRolloutState) IsZero() bool { return e == AgentRolloutState{} }
+
+// MarshalText refuses the zero AgentRolloutState.
+func (e AgentRolloutState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentRolloutState"}
+	}
+	return []byte(e.isAgentRolloutState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentRolloutState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentRolloutState(string(text))
+	return err
+}
+
+// AgentRolloutStop is the document's schema.
+type AgentRolloutStop struct {
+	Node NodeRef `json:"node"`
+	// When it was told to install the build.
+	Since   time.Time `json:"since"`
+	Version string    `json:"version"`
+	Build   string    `json:"build"`
+	// The build that its runner last found there.
+	Installed string `json:"installed"`
+	// What went wrong, for people.
+	Reason string `json:"reason"`
+}
+
+// AgentUpdateState: current: the newest build is installed. install: install this one now.
+// wait: ask again later.
+type AgentUpdateState struct{ isAgentUpdateState string }
+
+// The values of AgentUpdateState. There are no others: the zero AgentUpdateState is no value, and is not written.
+var (
+	AgentUpdateStateCurrent = AgentUpdateState{"current"}
+	AgentUpdateStateInstall = AgentUpdateState{"install"}
+	AgentUpdateStateWait    = AgentUpdateState{"wait"}
+)
+
+// ParseAgentUpdateState is the AgentUpdateState that s names, or an *apicall.EnumError.
+func ParseAgentUpdateState(s string) (AgentUpdateState, error) {
+	switch s {
+	case "current":
+		return AgentUpdateStateCurrent, nil
+	case "install":
+		return AgentUpdateStateInstall, nil
+	case "wait":
+		return AgentUpdateStateWait, nil
+	}
+	return AgentUpdateState{}, &apicall.EnumError{Enum: "AgentUpdateState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentUpdateState.
+func (e AgentUpdateState) String() string { return e.isAgentUpdateState }
+
+// IsZero reports whether e is no value.
+func (e AgentUpdateState) IsZero() bool { return e == AgentUpdateState{} }
+
+// MarshalText refuses the zero AgentUpdateState.
+func (e AgentUpdateState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentUpdateState"}
+	}
+	return []byte(e.isAgentUpdateState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentUpdateState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentUpdateState(string(text))
+	return err
+}
+
+// AgentPlatform is the document's schema.
+type AgentPlatform struct{ isAgentPlatform string }
+
+// The values of AgentPlatform. There are no others: the zero AgentPlatform is no value, and is not written.
+var (
+	AgentPlatformLinuxAmd64 = AgentPlatform{"linux-amd64"}
+	AgentPlatformLinuxArm64 = AgentPlatform{"linux-arm64"}
+)
+
+// ParseAgentPlatform is the AgentPlatform that s names, or an *apicall.EnumError.
+func ParseAgentPlatform(s string) (AgentPlatform, error) {
+	switch s {
+	case "linux-amd64":
+		return AgentPlatformLinuxAmd64, nil
+	case "linux-arm64":
+		return AgentPlatformLinuxArm64, nil
+	}
+	return AgentPlatform{}, &apicall.EnumError{Enum: "AgentPlatform", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentPlatform.
+func (e AgentPlatform) String() string { return e.isAgentPlatform }
+
+// IsZero reports whether e is no value.
+func (e AgentPlatform) IsZero() bool { return e == AgentPlatform{} }
+
+// MarshalText refuses the zero AgentPlatform.
+func (e AgentPlatform) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentPlatform"}
+	}
+	return []byte(e.isAgentPlatform), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentPlatform) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentPlatform(string(text))
+	return err
+}
+
 // AgentPins: The versions of the agent in use, in the form of qits-system's GET
 // /system/api/pins.
 type AgentPins struct {
@@ -1078,6 +1346,131 @@ func PutAllowedPorts404(body Problem) PutAllowedPortsAnswer {
 	return PutAllowedPortsAnswer{apicall.JSON(404, body)}
 }
 
+// OpAskAgentUpdate is the operation askAgentUpdate.
+var OpAskAgentUpdate = apicall.Operation{ID: "askAgentUpdate", Pattern: "POST /nodes/api/nodes/{node}/agent-update"}
+
+// AskAgentUpdateCall is a call of askAgentUpdate.
+type AskAgentUpdateCall struct{ isAskAgentUpdateCall apicall.Call }
+
+// Node is the path parameter node. The id of the node's target.
+func (c AskAgentUpdateCall) Node() string { return c.isAskAgentUpdateCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c AskAgentUpdateCall) Body(limit int64) (AgentUpdateAsk, error) {
+	return apicall.Body[AgentUpdateAsk](c.isAskAgentUpdateCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c AskAgentUpdateCall) ContentType() string { return c.isAskAgentUpdateCall.ContentType() }
+
+// AskAgentUpdateAnswer is an answer of askAgentUpdate. Only the functions below make one.
+type AskAgentUpdateAnswer struct{ isAskAgentUpdateAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a AskAgentUpdateAnswer) With(name, value string) AskAgentUpdateAnswer {
+	return AskAgentUpdateAnswer{a.isAskAgentUpdateAnswer.With(name, value)}
+}
+
+// AskAgentUpdate200 answers 200. What to do
+func AskAgentUpdate200(body AgentUpdate) AskAgentUpdateAnswer {
+	return AskAgentUpdateAnswer{apicall.JSON(200, body)}
+}
+
+// AskAgentUpdate400 answers 400. invalid-request: the message says what is wrong
+func AskAgentUpdate400(body Problem) AskAgentUpdateAnswer {
+	return AskAgentUpdateAnswer{apicall.JSON(400, body)}
+}
+
+// AskAgentUpdate401 answers 401. Not signed in
+func AskAgentUpdate401() AskAgentUpdateAnswer { return AskAgentUpdateAnswer{apicall.Empty(401)} }
+
+// AskAgentUpdate403 answers 403. The caller has none of the roles
+func AskAgentUpdate403() AskAgentUpdateAnswer { return AskAgentUpdateAnswer{apicall.Empty(403)} }
+
+// AskAgentUpdate404 answers 404. unknown-node: the target has not joined, or the caller is
+// not its runner
+func AskAgentUpdate404(body Problem) AskAgentUpdateAnswer {
+	return AskAgentUpdateAnswer{apicall.JSON(404, body)}
+}
+
+// AskAgentUpdate503 answers 503. unavailable: no release has been read yet, or the newest
+// names no build
+func AskAgentUpdate503(body Problem) AskAgentUpdateAnswer {
+	return AskAgentUpdateAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetAgentRollout is the operation getAgentRollout.
+var OpGetAgentRollout = apicall.Operation{ID: "getAgentRollout", Pattern: "GET /nodes/api/agent-rollout"}
+
+// GetAgentRolloutCall is a call of getAgentRollout.
+type GetAgentRolloutCall struct{ isGetAgentRolloutCall apicall.Call }
+
+// GetAgentRolloutAnswer is an answer of getAgentRollout. Only the functions below make one.
+type GetAgentRolloutAnswer struct{ isGetAgentRolloutAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetAgentRolloutAnswer) With(name, value string) GetAgentRolloutAnswer {
+	return GetAgentRolloutAnswer{a.isGetAgentRolloutAnswer.With(name, value)}
+}
+
+// GetAgentRollout200 answers 200. The update
+func GetAgentRollout200(body AgentRollout) GetAgentRolloutAnswer {
+	return GetAgentRolloutAnswer{apicall.JSON(200, body)}
+}
+
+// GetAgentRollout401 answers 401. Not signed in
+func GetAgentRollout401() GetAgentRolloutAnswer { return GetAgentRolloutAnswer{apicall.Empty(401)} }
+
+// GetAgentRollout403 answers 403. The caller has none of the roles
+func GetAgentRollout403() GetAgentRolloutAnswer { return GetAgentRolloutAnswer{apicall.Empty(403)} }
+
+// OpRetryAgentRollout is the operation retryAgentRollout.
+var OpRetryAgentRollout = apicall.Operation{ID: "retryAgentRollout", Pattern: "POST /nodes/api/agent-rollout/retry"}
+
+// RetryAgentRolloutCall is a call of retryAgentRollout.
+type RetryAgentRolloutCall struct{ isRetryAgentRolloutCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c RetryAgentRolloutCall) Body(limit int64) (*AgentRolloutRetry, error) {
+	return apicall.OptionalBody[AgentRolloutRetry](c.isRetryAgentRolloutCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RetryAgentRolloutCall) ContentType() string { return c.isRetryAgentRolloutCall.ContentType() }
+
+// RetryAgentRolloutAnswer is an answer of retryAgentRollout. Only the functions below make one.
+type RetryAgentRolloutAnswer struct{ isRetryAgentRolloutAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RetryAgentRolloutAnswer) With(name, value string) RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{a.isRetryAgentRolloutAnswer.With(name, value)}
+}
+
+// RetryAgentRollout200 answers 200. The update, as it goes on
+func RetryAgentRollout200(body AgentRollout) RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.JSON(200, body)}
+}
+
+// RetryAgentRollout400 answers 400. invalid-request: the message says what is wrong
+func RetryAgentRollout400(body Problem) RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.JSON(400, body)}
+}
+
+// RetryAgentRollout401 answers 401. Not signed in
+func RetryAgentRollout401() RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.Empty(401)}
+}
+
+// RetryAgentRollout403 answers 403. The caller has none of the roles
+func RetryAgentRollout403() RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.Empty(403)}
+}
+
+// RetryAgentRollout409 answers 409. not-stopped: no node has stopped the update
+func RetryAgentRollout409(body Problem) RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutMemoryLimit is the operation putMemoryLimit.
 var OpPutMemoryLimit = apicall.Operation{ID: "putMemoryLimit", Pattern: "PUT /nodes/api/nodes/{node}/memory-limit"}
 
@@ -1626,6 +2019,15 @@ type NodesEndpoints interface {
 	// PutAllowedPorts answers PUT /nodes/api/nodes/{node}/allowed-ports.
 	// Say which ports the other nodes may open on a node
 	PutAllowedPorts(ctx context.Context, call PutAllowedPortsCall) (PutAllowedPortsAnswer, error)
+	// AskAgentUpdate answers POST /nodes/api/nodes/{node}/agent-update.
+	// What the runner of a node is to do about the agent there
+	AskAgentUpdate(ctx context.Context, call AskAgentUpdateCall) (AskAgentUpdateAnswer, error)
+	// GetAgentRollout answers GET /nodes/api/agent-rollout.
+	// How far the update of the agents is, and what has stopped it
+	GetAgentRollout(ctx context.Context, call GetAgentRolloutCall) (GetAgentRolloutAnswer, error)
+	// RetryAgentRollout answers POST /nodes/api/agent-rollout/retry.
+	// Let the node that has stopped the update try again, or go on without it
+	RetryAgentRollout(ctx context.Context, call RetryAgentRolloutCall) (RetryAgentRolloutAnswer, error)
 	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
 	// Say how much memory the agent of a node may use
 	PutMemoryLimit(ctx context.Context, call PutMemoryLimitCall) (PutMemoryLimitAnswer, error)
@@ -1667,6 +2069,18 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutAllowedPorts.Pattern, gate(OpPutAllowedPorts, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAllowedPorts(ctx, PutAllowedPortsCall{c})
 		return a.isPutAllowedPortsAnswer, err
+	}, options...)))
+	mux.Handle(OpAskAgentUpdate.Pattern, gate(OpAskAgentUpdate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.AskAgentUpdate(ctx, AskAgentUpdateCall{c})
+		return a.isAskAgentUpdateAnswer, err
+	}, options...)))
+	mux.Handle(OpGetAgentRollout.Pattern, gate(OpGetAgentRollout, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetAgentRollout(ctx, GetAgentRolloutCall{c})
+		return a.isGetAgentRolloutAnswer, err
+	}, options...)))
+	mux.Handle(OpRetryAgentRollout.Pattern, gate(OpRetryAgentRollout, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RetryAgentRollout(ctx, RetryAgentRolloutCall{c})
+		return a.isRetryAgentRolloutAnswer, err
 	}, options...)))
 	mux.Handle(OpPutMemoryLimit.Pattern, gate(OpPutMemoryLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutMemoryLimit(ctx, PutMemoryLimitCall{c})

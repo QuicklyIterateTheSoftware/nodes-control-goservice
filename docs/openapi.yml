@@ -24,6 +24,8 @@ x-qits-action-groups:
     - "`qits network-access nodes` and `qits swarm nodes` are about other networks."
   nodes direct:
     summary: "Direct connections: two nodes that reach each other without a gateway."
+  nodes update:
+    summary: "The update of the agents to the newest release, which the runners on the nodes do one after the other."
   nodes suggestions:
     summary: Direct connections that the service found to work and nobody has defined yet.
 components:
@@ -58,6 +60,86 @@ components:
       type: string
       enum: [RUNNING]
       description: "RUNNING: the node's agent last reported this version."
+    AgentUpdate:
+      type: object
+      required: [state, version, build, sha256, offeredAt, expectReport, confirmed, reason]
+      properties:
+        state: { $ref: "#/components/schemas/AgentUpdateState" }
+        version: { type: [string, "null"], description: "With install: the release." }
+        build: { type: [string, "null"], description: "With install: its build, which is the same in every release that does not change the agent." }
+        sha256: { type: [string, "null"], description: "With install: the SHA-256 of the program at /join/nodes-agent/{platform}." }
+        offeredAt: { type: [string, "null"], format: date-time, description: "With install: names this offer. A runner that failed with it does not try again, until there is another offer." }
+        expectReport: { type: boolean, description: "With install: the node's agent called here lately. So when the new one does not (confirmed), although the runner reaches this service, it is put back." }
+        confirmed: { type: boolean, description: "With current: the agent that was installed last has reported here, or none was." }
+        reason: { type: [string, "null"], description: "With wait: for whom, for people." }
+    AgentUpdateAsk:
+      type: object
+      required: [platform, installed, platformHost, failed]
+      properties:
+        platform: { $ref: "#/components/schemas/AgentPlatform" }
+        installed: { type: string, minLength: 64, maxLength: 64, pattern: "^[0-9a-f]{64}$", description: "The build that the installed program names, or its SHA-256 when it names none." }
+        platformHost: { type: boolean, description: The runner is on the platform's own machine. It is the last one to update. }
+        failed:
+          description: The offer that the runner could not carry out, as long as it has no other
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdateFailure" }, { type: "null" }]
+    AgentUpdateFailure:
+      type: object
+      required: [offeredAt, reason]
+      properties:
+        offeredAt: { type: string, format: date-time, description: The offer. }
+        reason: { type: string, minLength: 1, maxLength: 200, description: "For people: one line of printable characters." }
+    AgentRollout:
+      type: object
+      required: [state, version, build, stoppedBy, nodes]
+      properties:
+        state: { $ref: "#/components/schemas/AgentRolloutState" }
+        version: { type: [string, "null"], description: The newest release of the agent. }
+        build: { type: [string, "null"], description: "Its build, which is the same in every release that does not change the agent." }
+        stoppedBy:
+          description: The node that holds up all others
+          anyOf: [{ $ref: "#/components/schemas/AgentRolloutStop" }, { type: "null" }]
+        nodes:
+          type: array
+          description: Every node that has joined, in the order in which they update
+          items: { $ref: "#/components/schemas/AgentRolloutNode" }
+    AgentRolloutNode:
+      type: object
+      required: [node, state, agentVersion, installed, askedAt]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        state: { $ref: "#/components/schemas/AgentRolloutNodeState" }
+        agentVersion: { type: [string, "null"], description: What its agent last reported. }
+        installed: { type: [string, "null"], description: The build that its runner last found there. }
+        askedAt: { type: [string, "null"], format: date-time, description: "When its runner last asked; null when it never did." }
+    AgentRolloutNodeState:
+      type: string
+      enum: [current, waiting, installing, skipped, unknown]
+      description: "current: it has the newest build. waiting: its turn comes. installing: it was told to install it. skipped: so it was, and an admin let the others go on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so nobody waits for it."
+    AgentRolloutRetry:
+      type: object
+      properties:
+        skip: { type: boolean, description: "Go on without the node that has stopped the update. It updates after the others." }
+    AgentRolloutState:
+      type: string
+      enum: [current, running, stopped, unavailable]
+      description: "current: every node whose runner asks has the newest build, except skipped ones. running: they update, one after the other. stopped: one has failed, and all others wait. unavailable: no release has been read, or the newest names no build."
+    AgentRolloutStop:
+      type: object
+      required: [node, since, version, build, installed, reason]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        since: { type: string, format: date-time, description: When it was told to install the build. }
+        version: { type: string }
+        build: { type: string }
+        installed: { type: string, description: The build that its runner last found there. }
+        reason: { type: string, description: "What went wrong, for people." }
+    AgentUpdateState:
+      type: string
+      enum: [current, install, wait]
+      description: "current: the newest build is installed. install: install this one now. wait: ask again later."
+    AgentPlatform:
+      type: string
+      enum: [linux-amd64, linux-arm64]
     AgentPins:
       type: object
       required: [generatedAt, pins]
@@ -796,6 +878,125 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/agent-update:
+    post:
+      summary: What the runner of a node is to do about the agent there
+      description: >-
+        The runner of qits-system on the machine asks every 5 minutes. The nodes update one after the other, gateways after
+        the rest and the platform host last. A node that was told to install holds up all others until its agent has
+        reported from the new build: so a failure stops it for all, until a release has another build.
+      operationId: askAgentUpdate
+      tags: [Nodes]
+      x-qits-no-action: "Only the runner of the node itself may ask."
+      security:
+      - SecurityScheme: ["qits:target-runner"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The id of the node's target.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentUpdateAsk" }
+      responses:
+        "200":
+          description: What to do
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUpdate" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: the target has not joined, or the caller is not its runner"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: no release has been read yet, or the newest names no build"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent-rollout:
+    get:
+      summary: How far the update of the agents is, and what has stopped it
+      operationId: getAgentRollout
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes update show
+        summary: "Show how far the update of the agents is: the newest release, and the node that has stopped it, with the reason."
+        notes:
+        - The table counts the nodes. -o json lists them, in the order in which they update.
+        examples:
+        - qits nodes update show
+        - qits nodes update show -o json
+        output:
+          columns: &rollout [state, version, stoppedBy.node.target, stoppedBy.since, stoppedBy.reason, nodes, build]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: The update
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRollout" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/agent-rollout/retry:
+    post:
+      summary: Let the node that has stopped the update try again, or go on without it
+      description: >-
+        It is told once more to install the same build, and the others still wait for it. With skip they do not: the others
+        update, and the skipped node after them, as soon as its runner asks.
+      operationId: retryAgentRollout
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes update retry
+        summary: Let the node that has stopped the update of the agents try again, or go on without it.
+        notes:
+        - "Without --skip the others wait until it has succeeded. `qits nodes update show` names the node."
+        - "With --skip the others update now. The skipped node comes last, and by itself: as soon as its runner asks and nobody else is updating."
+        examples:
+        - qits nodes update retry
+        - qits nodes update retry --skip
+        args:
+          body.skip: { option: --skip }
+        output:
+          columns: *rollout
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRolloutRetry" }
+      responses:
+        "200":
+          description: The update, as it goes on
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRollout" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "409":
+          description: "not-stopped: no node has stopped the update"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -94,6 +94,7 @@ type Nodes struct {
 	changes changes
 	syncing sync.Mutex
 	pokes   chan struct{}
+	stalls  sync.Map // the updates whose standstill was logged
 }
 
 // New makes n ready for use.

@@ -61,6 +61,15 @@ func (q *Queries) DecideSuggestion(ctx context.Context, arg DecideSuggestionPara
 	return err
 }
 
+const deleteAgentUpdate = `-- name: DeleteAgentUpdate :exec
+DELETE FROM agent_update WHERE node_id = $1
+`
+
+func (q *Queries) DeleteAgentUpdate(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteAgentUpdate, nodeID)
+	return err
+}
+
 const deleteAllowedPorts = `-- name: DeleteAllowedPorts :exec
 DELETE FROM allowed_port WHERE node_id = $1
 `
@@ -509,6 +518,43 @@ func (q *Queries) LeaveNode(ctx context.Context, id string) error {
 	return err
 }
 
+const listAgentUpdates = `-- name: ListAgentUpdates :many
+SELECT node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at FROM agent_update
+`
+
+func (q *Queries) ListAgentUpdates(ctx context.Context) ([]AgentUpdate, error) {
+	rows, err := q.db.Query(ctx, listAgentUpdates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentUpdate
+	for rows.Next() {
+		var i AgentUpdate
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.AskedAt,
+			&i.Installed,
+			&i.PlatformHost,
+			&i.WantedBuild,
+			&i.WantedAt,
+			&i.OfferedBuild,
+			&i.OfferedVersion,
+			&i.OfferedAt,
+			&i.Problem,
+			&i.Silent,
+			&i.SkippedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentVersions = `-- name: ListAgentVersions :many
 SELECT agent_version::text AS version, target_name FROM node WHERE agent_version IS NOT NULL ORDER BY version, target_name
 `
@@ -858,6 +904,48 @@ func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 	var i Network
 	err := row.Scan(&i.One, &i.Revision, &i.ToldAt)
 	return i, err
+}
+
+const putAgentUpdate = `-- name: PutAgentUpdate :exec
+INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = excluded.installed, platform_host = excluded.platform_host,
+  wanted_build = excluded.wanted_build, wanted_at = excluded.wanted_at, offered_build = excluded.offered_build,
+  offered_version = excluded.offered_version, offered_at = excluded.offered_at,
+  problem = excluded.problem, silent = excluded.silent, skipped_at = excluded.skipped_at
+`
+
+type PutAgentUpdateParams struct {
+	NodeID         string
+	AskedAt        time.Time
+	Installed      string
+	PlatformHost   bool
+	WantedBuild    string
+	WantedAt       time.Time
+	OfferedBuild   *string
+	OfferedVersion *string
+	OfferedAt      *time.Time
+	Problem        *string
+	Silent         bool
+	SkippedAt      *time.Time
+}
+
+func (q *Queries) PutAgentUpdate(ctx context.Context, arg PutAgentUpdateParams) error {
+	_, err := q.db.Exec(ctx, putAgentUpdate,
+		arg.NodeID,
+		arg.AskedAt,
+		arg.Installed,
+		arg.PlatformHost,
+		arg.WantedBuild,
+		arg.WantedAt,
+		arg.OfferedBuild,
+		arg.OfferedVersion,
+		arg.OfferedAt,
+		arg.Problem,
+		arg.Silent,
+		arg.SkippedAt,
+	)
+	return err
 }
 
 const putJoinToken = `-- name: PutJoinToken :exec

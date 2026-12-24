@@ -125,7 +125,14 @@ the node works. `status`, `install` and `uninstall` are the other commands. It n
 - The service reads the newest ones from qits-artifacts (`internal/programs`) and has them in memory. Its own image
   contains neither the agent nor a version, so a release that changes only the agent gives the same image, and
   qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of the service.
-- An agent never updates by itself, and a release of the service restarts none.
+- An agent never updates by itself. The runner of qits-system on the machine updates it, one node after the other, and
+  only to another **build**: the checksum of the agent without its version, which `docker/Dockerfile` writes into the
+  program. So a release that does not change the agent restarts none. `internal/nodes/update.go` has the order and stops
+  at the first failure; `qits nodes update show` says why, and `qits nodes update retry` tries again,
+  or with `--skip` goes on without that node
+  ([contract](docs/contract.md), section 12).
+- The runner may put an old agent back, but never its state. So the oldest supported release has to read the newest
+  state: `internal/agent/oldstate_test.go`.
 - `docker/agent.Dockerfile`, for a machine whose services all run in Docker, is not released: qits-release takes from
   a repository that is deployed only the image that is deployed.
 

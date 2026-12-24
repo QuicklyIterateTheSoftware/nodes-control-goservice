@@ -39,13 +39,21 @@ RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/nodes-control-goserv
 
 # --- the nodes' agent, a file per architecture --------------------------------------------------
 FROM build AS agent
+# The build mark is the checksum of the agent without a version, so a release that does not change it has the same one,
+# and no node restarts its agent (cmd/nodes-agent, qits-5018).
 # The version: the build argument, or the file that the release writes (.config/qits/release-steps.yml).
 ARG QITS_VERSION
 RUN set -eu; \
     version="${QITS_VERSION:-$(cat version 2>/dev/null || echo dev)}"; \
     for arch in amd64 arm64; do \
-      GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version" \
+      GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags '-s -w' -o "/plain/$arch" ./cmd/nodes-agent; \
+    done; \
+    build="$(cat /plain/amd64 /plain/arm64 | sha256sum | cut -d' ' -f1)"; \
+    for arch in amd64 arm64; do \
+      GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
+        -ldflags "-s -w -X main.version=$version -X main.build=nodes-agent-build:$build" \
         -o "/agent/$arch/out/nodes-agent" ./cmd/nodes-agent; \
+      grep -aq "nodes-agent-build:$build" "/agent/$arch/out/nodes-agent"; \
     done; \
     test "$("/agent/$(go env GOHOSTARCH)/out/nodes-agent" version)" = "$version"
 
