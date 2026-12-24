@@ -4,10 +4,12 @@
 package udp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -87,10 +89,21 @@ func (*Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 }
 
 func listen(network string, port int) (*net.UDPConn, error) {
-	c, err := net.ListenUDP(network, &net.UDPAddr{Port: port})
+	// Without "do not fragment", as the kernel's WireGuard does it: a line with a small MTU then costs fragments,
+	// and not the packet.
+	var refused error
+	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		return errors.Join(raw.Control(func(fd uintptr) {
+			if network == "udp4" {
+				refused = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MTU_DISCOVER, syscall.IP_PMTUDISC_DONT)
+			}
+		}), refused)
+	}}
+	p, err := config.ListenPacket(context.Background(), network, ":"+strconv.Itoa(port))
 	if err != nil {
 		return nil, err
 	}
+	c := p.(*net.UDPConn)
 	_ = c.SetReadBuffer(kernelBuffer)
 	_ = c.SetWriteBuffer(kernelBuffer)
 	return c, nil

@@ -21,6 +21,7 @@ type Internet struct {
 	mu      sync.Mutex
 	at      map[netip.AddrPort]*mapping
 	cut     map[[2]string]bool
+	limit   map[[2]string]int
 	mapped  uint16
 	watch   func(from, to string, b []byte)
 	nothing atomic.Int64
@@ -35,7 +36,7 @@ type mapping struct {
 
 // New returns an empty network.
 func New(delay time.Duration) *Internet {
-	return &Internet{Delay: delay, at: map[netip.AddrPort]*mapping{}, cut: map[[2]string]bool{}, mapped: 40000}
+	return &Internet{Delay: delay, at: map[netip.AddrPort]*mapping{}, cut: map[[2]string]bool{}, limit: map[[2]string]int{}, mapped: 40000}
 }
 
 // Machine is a machine with one UDP socket.
@@ -75,6 +76,13 @@ func (n *Internet) Cut(from, to, where string, cut bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.cut[[2]string{from + ">" + to, where}] = cut
+}
+
+// Limit makes a machine's line at "lan" or "wan" lose, without a word, IPv4 packets of more bytes, in both directions.
+func (n *Internet) Limit(name, where string, bytes int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.limit[[2]string{name, where}] = bytes
 }
 
 // Watch shows all datagrams.
@@ -136,6 +144,11 @@ func (m *Machine) send(b []byte, to netip.AddrPort) {
 	}
 	if n.cut[[2]string{m.Name + ">" + there.to.Name, where}] {
 		return
+	}
+	for _, name := range []string{m.Name, there.to.Name} {
+		if most := n.limit[[2]string{name, where}]; most > 0 && len(b)+28 > most {
+			return
+		}
 	}
 	if n.watch != nil {
 		n.watch(m.Name, there.to.Name, b)

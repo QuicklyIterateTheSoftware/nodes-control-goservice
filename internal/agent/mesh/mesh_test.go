@@ -68,7 +68,7 @@ func TestOnlyOneSideCanCall(t *testing.T) {
 	both(t, a, b, "gateway g1", 20*time.Second)
 	back := agenttest.NewStream(t, b.host, a.host, 81, 8<<10)
 	back.Mark()
-	w.directs = []direct{{a, b, "203.0.113.4"}}
+	w.directs = []direct{{a, b, "203.0.113.4:27812"}}
 	w.apply()
 	t.Logf("direct after %s, silence %s", both(t, a, b, "direct", 15*time.Second), back.Pause())
 	if back.Pause() > time.Second {
@@ -238,7 +238,6 @@ func TestAForgerGetsNothingThrough(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	in := func(n *node) uint64 { return n.mesh.Counts().Received }
 	base := map[*node]uint64{a: in(a), b: in(b), c: in(c), g1: in(g1)}
-	forwarded := g1.mesh.Counts().Forwarded
 
 	// To the gateway and to b, in every tunnel that reaches them.
 	out, inside := a.mesh.outside, a.mesh.via[1].Load()
@@ -263,10 +262,12 @@ func TestAForgerGetsNothingThrough(t *testing.T) {
 		"an address without a node from out": raw(17, innerAddr(1, 3), addr("10.0.0.1"), udpTo(innerPort, wireguardLike)),
 	} {
 		a.mesh.throw(out, p)
-		if len(p) <= MaxMTU {
+		if name != "a node, unencrypted by a gateway" { // which is the honest way in there
 			a.mesh.throw(inside, p)
 		}
-		_ = name
+		if name != "another's inner address" && g1.mesh.pass(p) {
+			t.Errorf("the gateway passes on %s", name)
+		}
 	}
 	v6 := make([]byte, 60)
 	v6[0] = 0x60
@@ -283,9 +284,15 @@ func TestAForgerGetsNothingThrough(t *testing.T) {
 			t.Errorf("%s took %d packets", n.Name, got)
 		}
 	}
-	// Only the probes of the paths go through meanwhile: a few each second.
-	if got := g1.mesh.Counts().Forwarded - forwarded; got > 40 {
-		t.Errorf("the gateway passed on %d", got)
+	// That one is stopped earlier: WireGuard at the gateway ties the inner address to the key, too. The probes of the
+	// paths go through meanwhile, some 30 a second.
+	forwarded := g1.mesh.Counts().Forwarded
+	for range 1000 {
+		a.mesh.throw(out, raw(17, innerAddr(1, 5), innerAddr(1, 4), udpTo(innerPort, wireguardLike)))
+	}
+	time.Sleep(time.Second)
+	if got := g1.mesh.Counts().Forwarded - forwarded; got > 200 {
+		t.Errorf("the gateway passed on %d packets with another node's address", got)
 	}
 	// The kernel of a sends for others, too: a machine that forwards, or a program with a raw socket.
 	refused := a.mesh.Counts().Refused
@@ -315,6 +322,7 @@ func TestAGatewayIsSwitchedOff(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	forwarded := g1.mesh.Counts().Forwarded
 	both(t, a, b, "gateway g2", 10*time.Second)
+	time.Sleep(4 * time.Second) // TCP waits longer after each loss
 	if g1.mesh.Counts().Forwarded != forwarded {
 		t.Error("it still passes packets on")
 	}
@@ -325,4 +333,122 @@ func TestAGatewayIsSwitchedOff(t *testing.T) {
 		t.Errorf("silence of %s", s.Pause())
 	}
 	end(t, s)
+}
+
+// Lines that lose large packets without a word. Every packet of 1280 bytes has 1340 on a direct line, and 1400 on the
+// way to a gateway.
+func TestALineThatLosesLargePackets(t *testing.T) {
+	t.Parallel()
+	t.Run("1400 is enough for every path", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, _, _ := home(t, delay)
+		b.ports = []control.Port{{TCP: true, Port: 80}}
+		w.net.Limit("a", "wan", 1400)
+		w.net.Limit("a", "lan", 1400)
+		w.start()
+		both(t, a, b, "direct", 25*time.Second)
+		s := agenttest.NewStream(t, a.host, b.host, 80, 32<<10)
+		time.Sleep(5 * time.Second)
+		w.net.Cut("a", "b", "lan", true)
+		both(t, a, b, "gateway g1", 10*time.Second)
+		time.Sleep(5 * time.Second) // TCP waits longer after each loss, and begins slowly
+		before := s.Received()
+		time.Sleep(2 * time.Second)
+		if got := s.Received() - before; got < 1<<20 {
+			t.Errorf("%d bytes through the gateway", got)
+		}
+		end(t, s)
+	})
+	t.Run("a direct line of 1300 is not used", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, _, _ := home(t, delay)
+		b.ports = []control.Port{{TCP: true, Port: 80}}
+		w.net.Limit("a", "lan", 1300)
+		w.start()
+		both(t, a, b, "gateway g1", 25*time.Second)
+		time.Sleep(4 * time.Second)
+		s := agenttest.NewStream(t, a.host, b.host, 80, 32<<10)
+		time.Sleep(8 * time.Second) // time enough to go back to the direct one
+		if way := a.way(b); way != "gateway g1" || s.Pause() > time.Second || s.Received() < 4<<20 {
+			t.Errorf("%s, silence of %s, %d bytes", way, s.Pause(), s.Received())
+		}
+		for _, p := range a.mesh.Paths() {
+			if p.Peer == b.ID && p.Problem != "only small packets get through to 192.168.1.4:27812" {
+				t.Errorf("the problem is told as %q", p.Problem)
+			}
+		}
+		end(t, s)
+	})
+	t.Run("when the only line has 1300, small packets go on", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, _, _ := home(t, delay)
+		w.directs = nil
+		w.net.Limit("a", "wan", 1300)
+		w.start()
+		both(t, a, b, "gateway g1", 25*time.Second)
+		time.Sleep(5 * time.Second)
+		for range 10 {
+			if err := a.host.Ping(b.host, 2*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+}
+
+// On every path, each peer is taken with its own address only: a node, a gateway, and the one in the middle.
+func TestNobodyPosesAsAnother(t *testing.T) {
+	t.Parallel()
+	w, a, b, g1, g2 := home(t, 0)
+	w.start()
+	both(t, a, b, "direct", 25*time.Second)
+	for _, from := range w.nodes {
+		for _, to := range w.nodes {
+			if from != to {
+				eventually(t, from.Name+" to "+to.Name, 20*time.Second, func() bool {
+					for _, w := range *from.mesh.peers[to.N()].Load().ways.Load() {
+						if !func() bool { from.mesh.mu.Lock(); defer from.mesh.mu.Unlock(); return w.alive }() {
+							return false
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	ping := []byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0}
+	tried := 0
+	for _, from := range w.nodes {
+		for _, to := range w.nodes {
+			for _, way := range *from.mesh.peersOf(to) {
+				before := to.mesh.Counts().Received
+				honest := raw(1, from.Addr, to.Addr, ping)
+				from.mesh.throw(way.t, honest)
+				eventually(t, "the honest one", 2*time.Second, func() bool { return to.mesh.Counts().Received > before })
+				time.Sleep(20 * time.Millisecond) // and its answer
+				before = to.mesh.Counts().Received
+				for _, posed := range w.nodes {
+					if posed != from {
+						from.mesh.throw(way.t, raw(1, posed.Addr, to.Addr, ping))
+						tried++
+					}
+				}
+				time.Sleep(30 * time.Millisecond)
+				if got := to.mesh.Counts().Received - before; got != 0 {
+					t.Errorf("%s poses as another at %s, gate %d: %d packets", from.Name, to.Name, way.t.gate, got)
+				}
+			}
+		}
+	}
+	if tried < 60 {
+		t.Errorf("only %d tries", tried)
+	}
+	_, _ = g1, g2
+}
+
+func (m *Mesh) peersOf(n *node) *[]*way {
+	if p := m.peers[n.N()].Load(); p != nil {
+		return p.ways.Load()
+	}
+	return &[]*way{}
 }

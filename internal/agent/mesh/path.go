@@ -19,6 +19,8 @@ const (
 	// misses in a row and a path is dead, proofs in a row and it works again.
 	misses = 3
 	proofs = 10
+	// onlySmall long questions lost, with answers to the short ones between, and a way is left to any that works.
+	onlySmall = 2
 	// recall is after how many ticks a dead path is called again, at the next address.
 	recall = 10
 	// patient is how long the one that is to be called waits before it calls itself: two calls at once delay each
@@ -68,6 +70,8 @@ type way struct {
 
 	alive        bool
 	missed, good int
+	long         bool // the last question was as long as a packet can be
+	small        int  // how many long ones in a row were lost while short ones had answers
 	asking       bool // a question is out
 	asked        time.Time
 	dead         int // ticks since it is dead
@@ -83,12 +87,25 @@ type place struct {
 	host string
 }
 
-// probe sends a question or an answer over the way.
-func (m *Mesh) probe(p *peer, w *way, kind byte, number uint32) {
-	const n = ipHeader + 5
+// shortProbe is a probe without padding, as an IPv4 packet.
+const shortProbe = ipHeader + 5
+
+// ask sends a question over the way. While the way has not proved itself, every second one is as long as a packet can
+// be: a line that loses those never gets its answers in a row, and is used only when nothing else answers at all.
+func (m *Mesh) ask(p *peer, w *way) {
+	number, n := w.number.Add(1), shortProbe
+	if w.long = !w.alive && number%2 == 0; w.long {
+		n = MaxMTU
+	}
+	m.probe(p, w, 'q', number, n)
+}
+
+// probe sends a question or an answer of n bytes in all.
+func (m *Mesh) probe(p *peer, w *way, kind byte, number uint32, n int) {
 	q := m.pool.get(&p.share, n)
 	if q != nil {
 		header(q.b[:], n, protocolProbe, m.addr, p.addr)
+		clear(q.b[shortProbe:n])
 		q.b[ipHeader] = kind
 		binary.BigEndian.PutUint32(q.b[ipHeader+1:], number)
 	}
@@ -98,14 +115,14 @@ func (m *Mesh) probe(p *peer, w *way, kind byte, number uint32) {
 // probed takes a probe that came from p through t.
 func (m *Mesh) probed(p *peer, t *tunnel, b []byte) {
 	w := p.at(t.gate)
-	if w == nil || len(b) != ipHeader+5 {
+	if w == nil || len(b) < shortProbe || len(b) > MaxMTU {
 		return
 	}
 	number := binary.BigEndian.Uint32(b[ipHeader+1:])
 	switch b[ipHeader] {
 	case 'q':
 		w.spoken.Store(time.Now().UnixNano())
-		m.probe(p, w, 'a', number)
+		m.probe(p, w, 'a', number, len(b))
 	case 'a':
 		if w.number.Load()-number < misses {
 			w.heard.Store(true)
@@ -123,8 +140,15 @@ func (m *Mesh) step(p *peer, count int, now time.Time) {
 		if w.asking {
 			if w.heard.Swap(false) {
 				w.missed, w.good = 0, w.good+1
+				if w.long {
+					w.small = 0
+				}
 			} else {
-				w.missed, w.good = w.missed+1, 0
+				if w.missed, w.good = w.missed+1, 0; w.missed >= misses {
+					w.small = 0
+				} else if w.long && w.missed == 1 {
+					w.small++
+				}
 			}
 		} else {
 			w.missed, w.good = misses, 0
@@ -153,7 +177,7 @@ func (m *Mesh) step(p *peer, count int, now time.Time) {
 		}
 		spoken := now.Sub(time.Unix(0, w.spoken.Load())) < spoke
 		if w.asking = w.calls && !now.Before(w.from) || spoken; w.asking {
-			m.probe(p, w, 'q', w.number.Add(1))
+			m.ask(p, w)
 		}
 	}
 }
@@ -164,7 +188,7 @@ func (m *Mesh) choose(p *peer, now time.Time) {
 	lost := current == nil || !current.alive && current.missed >= misses
 	want := current
 	for _, w := range ways {
-		if w.alive || lost && w.good > 0 || w == current && !lost {
+		if w.alive || lost && w.good > 0 || w == current && !lost && w.small < onlySmall {
 			want = w
 			break
 		}
@@ -251,7 +275,7 @@ func (m *Mesh) tryDirect() {
 			defer m.mu.Unlock()
 			if m.peers[p.addr[3]].Load() == p && p.at(0) == w {
 				w.t.setEndpoint(p.key, w.direct)
-				m.probe(p, w, 'q', w.number.Add(1))
+				m.ask(p, w)
 				m.changed()
 			}
 		}()

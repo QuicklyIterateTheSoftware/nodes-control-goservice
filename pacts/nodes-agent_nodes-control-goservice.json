@@ -2291,6 +2291,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [
               {
                 "peer": "0198c0de-0000-7000-8000-000000000001",
@@ -2375,6 +2376,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 27812,
             "wsl2Nat": false
@@ -2489,6 +2491,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 27812,
             "wsl2Nat": false
@@ -2613,6 +2616,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 0,
             "wsl2Nat": false
@@ -2727,6 +2731,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 27812,
             "wsl2Nat": false
@@ -2853,6 +2858,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 27812,
             "wsl2Nat": false
@@ -2967,6 +2973,7 @@
                 "kind": "lan"
               }
             ],
+            "agentVersion": "2026.1224.93000",
             "paths": [],
             "port": 27812,
             "tests": [

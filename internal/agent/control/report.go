@@ -4,8 +4,8 @@ import "time"
 
 // Report is what an agent says of its machine and of its ways to the peers (section 4.5 of the contract).
 type Report struct {
-	// AgentVersion is the version that this program was built with.
-	AgentVersion string            `json:"agentVersion,omitempty"`
+	// AgentVersion is the version that this program was built with: that of a release, or "dev".
+	AgentVersion string            `json:"agentVersion"`
 	Port         int               `json:"port"`
 	WSL2NAT      bool              `json:"wsl2Nat"`
 	Addresses    []ReportedAddress `json:"addresses"`
@@ -44,4 +44,26 @@ type TestResult struct {
 	Port            int       `json:"port"`
 	RoundTripMicros int64     `json:"roundTripMicros,omitempty"` // 0 when no answer came
 	TestedAt        time.Time `json:"testedAt"`
+}
+
+// fitted has only times that the control service takes. A machine without a clock of its own begins at 1970, and
+// what it noted then is reported as now.
+func (r Report) fitted(now time.Time) Report {
+	fit := func(t time.Time) time.Time {
+		if t = t.UTC(); t.Year() < 2000 || t.Year() > 2100 {
+			t = now.UTC()
+		}
+		return t.Truncate(time.Second)
+	}
+	if r.AgentVersion == "" {
+		r.AgentVersion = "dev"
+	}
+	r.Paths, r.Tests = append([]Path{}, r.Paths...), append([]TestResult(nil), r.Tests...)
+	for i := range r.Paths {
+		r.Paths[i].Since = fit(r.Paths[i].Since)
+	}
+	for i := range r.Tests {
+		r.Tests[i].TestedAt = fit(r.Tests[i].TestedAt)
+	}
+	return r
 }

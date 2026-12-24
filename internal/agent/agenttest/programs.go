@@ -41,7 +41,7 @@ type Cable struct {
 // NewHost starts one with an address in the nodes' network.
 func NewHost(t testing.TB, addr netip.Addr) *Host {
 	t.Helper()
-	dev, stackNet, err := netstack.CreateNetTUN([]netip.Addr{addr}, nil, 1360)
+	dev, stackNet, err := netstack.CreateNetTUN([]netip.Addr{addr}, nil, 1280)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +61,7 @@ func NewHost(t testing.TB, addr netip.Addr) *Host {
 			}
 			select {
 			case c.packets <- append([]byte(nil), bufs[0][:sizes[0]]...):
-			case <-t.Context().Done():
-				return
+			case <-t.Context().Done(): // lost: a stack that cannot send holds its locks
 			}
 		}
 	}()

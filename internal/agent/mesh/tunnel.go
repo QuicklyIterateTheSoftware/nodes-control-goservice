@@ -70,13 +70,17 @@ func logger(log *slog.Logger) *device.Logger {
 	return &device.Logger{
 		Verbosef: device.DiscardLogf,
 		Errorf: func(format string, args ...any) {
+			message := fmt.Sprintf(format, args...)
+			if strings.Contains(message, "no known endpoint") {
+				return // a node that calls, and has not called yet
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if time.Since(last[format]) < 10*time.Second {
 				left[format]++
 				return
 			}
-			log.Warn("WireGuard: "+fmt.Sprintf(format, args...), "notLogged", left[format])
+			log.Warn("WireGuard: "+message, "notLogged", left[format])
 			last[format], left[format] = time.Now(), 0
 		},
 	}

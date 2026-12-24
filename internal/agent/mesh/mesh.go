@@ -191,7 +191,7 @@ func (m *Mesh) fromKernel() {
 }
 
 func (m *Mesh) depart(b []byte, now time.Time) {
-	if !whole(b) || [4]byte(b[12:16]) != m.addr {
+	if !whole(b) || len(b) > MaxMTU || [4]byte(b[12:16]) != m.addr {
 		m.refused.Add(1) // IPv6, or a packet of another network that the machine passes on
 		return
 	}
@@ -542,7 +542,9 @@ func (m *Mesh) Paths() []control.Path {
 		}
 		if p.Direct != nil && r.Way != control.WayDirect {
 			r.Problem = "no answer from " + p.Direct.At.String()
-			if p.Direct.Caller != m.id {
+			if outside.small >= onlySmall {
+				r.Problem = "only small packets get through to " + p.Direct.At.String()
+			} else if p.Direct.Caller != m.id {
 				r.Problem = "no call from " + p.String()
 			}
 		}

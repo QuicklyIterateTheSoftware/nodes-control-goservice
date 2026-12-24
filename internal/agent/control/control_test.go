@@ -133,6 +133,15 @@ func TestTheCallsAgainstTheService(t *testing.T) {
 		t.Errorf("a wrong report: %v", err)
 	}
 
+	// A machine without a clock begins at 1970: after the refusal it knows the time, and no path is that old.
+	report.Port = 27812
+	c.Now = func() time.Time { return time.Unix(100, 0) }
+	report.Paths = []control.Path{{Peer: testkit.ID(2), Way: control.WayNone, Since: time.Unix(50, 0)}}
+	report.Tests = []control.TestResult{{Peer: testkit.ID(2), Address: "192.168.1.5", Port: 27812, TestedAt: time.Unix(60, 0)}}
+	if err := c.Report(ctx, report); err != nil {
+		t.Errorf("without a clock: %v", err)
+	}
+
 	// The machine's clock is wrong by an hour: the answer tells the time, and the call is made again.
 	real := e.Clock.Now
 	c.Now = func() time.Time { return real().Add(-time.Hour) }

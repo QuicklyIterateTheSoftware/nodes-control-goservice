@@ -128,16 +128,13 @@ func (c *Client) Peers(ctx context.Context, etag string, wait time.Duration) (ra
 
 // Report sends what the agent says of its machine and its paths.
 func (c *Client) Report(ctx context.Context, report Report) error {
-	body, err := json.Marshal(report)
-	if err != nil {
-		return err
-	}
-	_, _, err = c.signed(ctx, http.MethodPut, "/nodes/api/agent/report", body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusNoContent)
+	body := func(now time.Time) ([]byte, error) { return json.Marshal(report.fitted(now)) }
+	_, _, err := c.signed(ctx, http.MethodPut, "/nodes/api/agent/report", body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusNoContent)
 	return err
 }
 
 // signed makes a call with a new token. It repeats it once when only the token was wrong and a new one can help.
-func (c *Client) signed(ctx context.Context, method, path string, body []byte, header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
+func (c *Client) signed(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	for try := 0; ; try++ {
 		res, raw, err := c.once(ctx, method, path, body, header, wait, good...)
 		var refusal *Refusal
@@ -166,8 +163,15 @@ func (c *Client) Skew() time.Duration {
 	return c.skew
 }
 
-func (c *Client) once(ctx context.Context, method, path string, body []byte, header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
+func (c *Client) once(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	now := c.Now().Add(c.Skew())
+	var content []byte
+	if body != nil {
+		var err error
+		if content, err = body(now); err != nil {
+			return nil, nil, err
+		}
+	}
 	id := make([]byte, 24)
 	if _, err := rand.Read(id); err != nil {
 		return nil, nil, err
@@ -181,7 +185,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, hea
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
 	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
+	r, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(content))
 	if err != nil {
 		return nil, nil, err
 	}

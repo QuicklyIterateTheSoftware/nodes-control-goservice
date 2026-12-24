@@ -23,8 +23,9 @@ const (
 	// wireguard is what a WireGuard packet has around its content.
 	wireguard = 32
 
-	// MaxMTU is the largest packet between two nodes: through a gateway and over IPv6 it has 1500 bytes.
-	MaxMTU = 1360
+	// MaxMTU is the largest packet between two nodes. Through a gateway it has 1400 bytes on the line, and 1420 over
+	// IPv6: that fits through PPPoE, DS-Lite and most mobile networks.
+	MaxMTU = 1280
 	// outerMTU is the largest packet in a tunnel to a gateway for that.
 	outerMTU = MaxMTU + wireguard + udpHeader + ipHeader
 )
@@ -83,7 +84,7 @@ type share struct {
 type pkt struct {
 	owner *share
 	n     int
-	b     [1536]byte
+	b     [1408]byte
 }
 
 func (p *pkt) bytes() []byte { return p.b[:p.n] }

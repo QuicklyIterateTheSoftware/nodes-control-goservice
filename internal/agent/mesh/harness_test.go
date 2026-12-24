@@ -6,10 +6,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"slices"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -20,6 +23,7 @@ type world struct {
 	t       testing.TB
 	net     *agenttest.Internet
 	limit   int64
+	memory  *Memory // instead of the limit
 	nodes   []*node
 	directs []direct
 	lists   int64
@@ -27,14 +31,15 @@ type world struct {
 
 type direct struct {
 	caller, callee *node
-	at             string
+	at             string // with the port
 }
 
 type node struct {
 	control.Node
 	private []byte
 	ports   []control.Port
-	machine *agenttest.Machine
+	machine *agenttest.Machine // nil: a UDP socket on the loopback address
+	port    int
 	host    *agenttest.Host
 	mesh    *Mesh
 	removed bool
@@ -50,7 +55,7 @@ func (w *world) add(n byte, name, lan, wan string, gateway bool) *node {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	a := &node{private: key.Bytes()}
+	a := &node{private: key.Bytes(), port: 27812}
 	a.Node = control.Node{
 		ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", n), Name: name, Addr: netip.AddrFrom4([4]byte{100, 97, 0, n}),
 		Key: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()),
@@ -82,7 +87,7 @@ func (w *world) list(a *node) *control.List {
 		p := control.Peer{Node: b.Node}
 		for _, d := range w.directs {
 			if d.caller == a && d.callee == b || d.caller == b && d.callee == a {
-				p.Direct = &control.Direct{Caller: d.caller.ID, At: netip.MustParseAddrPort(d.at + ":27812")}
+				p.Direct = &control.Direct{Caller: d.caller.ID, At: netip.MustParseAddrPort(d.at)}
 			}
 		}
 		l.Peers = append(l.Peers, p)
@@ -100,8 +105,15 @@ func (w *world) start(nodes ...*node) {
 		if err != nil {
 			w.t.Fatal(err)
 		}
+		if w.memory != nil {
+			memory = *w.memory
+		}
+		var bind conn.Bind
+		if a.machine != nil {
+			bind = a.machine
+		}
 		a.mesh, err = Start(Options{
-			PrivateKey: a.private, Port: 27812, Memory: memory, TUN: a.host.TUN.Plug(), Bind: a.machine, Now: time.Now,
+			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now,
 			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
 		}, w.list(a))
 		if err != nil {
@@ -167,6 +179,26 @@ func both(t testing.TB, a, b *node, way string, within time.Duration) time.Durat
 	return took
 }
 
+// onLoopback adds a node with a real socket.
+func (w *world) onLoopback(n byte, name string, gateway bool) *node {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	a := w.add(n, name, "", "", false)
+	a.machine, a.port = nil, c.LocalAddr().(*net.UDPAddr).Port
+	_ = c.Close()
+	if gateway {
+		a.Gateway = true
+		a.Endpoints = []control.Endpoint{{AddrPort: a.at()}}
+	}
+	return a
+}
+
+func (a *node) at() netip.AddrPort {
+	return netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(a.port))
+}
+
 // home is two gateways, and two nodes at one place that have a direct connection. a calls b.
 func home(t testing.TB, delay time.Duration) (w *world, a, b, g1, g2 *node) {
 	w = newWorld(t, delay)
@@ -174,6 +206,6 @@ func home(t testing.TB, delay time.Duration) (w *world, a, b, g1, g2 *node) {
 	g2 = w.add(2, "g2", "", "203.0.113.2", true)
 	a = w.add(3, "a", "192.168.1.3", "nat", false)
 	b = w.add(4, "b", "192.168.1.4", "nat", false)
-	w.directs = []direct{{a, b, "192.168.1.4"}}
+	w.directs = []direct{{a, b, "192.168.1.4:27812"}}
 	return
 }
