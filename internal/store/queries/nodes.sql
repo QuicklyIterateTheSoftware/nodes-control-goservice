@@ -186,3 +186,16 @@ ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = ex
 
 -- name: DeleteAgentUpdate :exec
 DELETE FROM agent_update WHERE node_id = $1;
+
+-- name: PutUntold :exec
+INSERT INTO untold (node_id, change, hurry) VALUES ($1, $2, $3)
+ON CONFLICT (node_id, change) DO UPDATE SET hurry = untold.hurry OR excluded.hurry;
+
+-- name: CountUntold :one
+SELECT count(*) AS untold, count(*) FILTER (WHERE hurry) AS hurried FROM untold;
+
+-- name: TakeUntold :many
+DELETE FROM untold RETURNING node_id, change;
+
+-- name: SetToldAt :exec
+UPDATE network SET told_at = sqlc.arg(at)::timestamptz;

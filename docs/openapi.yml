@@ -5,6 +5,9 @@
 openapi: 3.1.0
 info:
   title: nodes-control API
+  description: >-
+    The event NodesChanged says which nodes to read again: after joins, removals, reports of other paths, and every
+    write here. There is at most one in 5 seconds, and one a minute while only agents report something. docs/contract.md, section 11.
   version: "0"
 x-qits-subtrees:
   /nodes/q/:

@@ -408,7 +408,9 @@ func setUp(env *platform) func(*testing.T, string) map[string]any {
 		}
 		env.Reset(t)
 		env.now.Store(env.usual)
-		return enter()
+		params := enter()
+		env.Quiet(t)
+		return params
 	}
 }
 
@@ -583,6 +585,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"direct_connection": entitydocs.Domain("listDirectConnections", "putDirectConnection"),
 			"suggestion":        entitydocs.Domain("listSuggestions"),
 			"announcement":      entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
+			"untold":            entitydocs.Technical("which nodes changed since the last NodesChanged, until the next one"),
 			"test":              entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
 			"public_address":    view,
 			"allowed_port":      view,

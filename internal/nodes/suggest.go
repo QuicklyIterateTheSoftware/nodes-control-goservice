@@ -265,6 +265,9 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 			if err := t.DeleteSuggestion(ctx, g.ID); err != nil {
 				return nil, err
 			}
+			if err := t.tell(ctx, changeSuggestions, c.caller, c.callee); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		open[c.pair()] = g
@@ -299,6 +302,11 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 		}
 		if err := t.PutSuggestion(ctx, row); err != nil {
 			return nil, err
+		}
+		if !known || old.CallerID != row.CallerID || old.Address != row.Address || old.Port != row.Port { // not for each new measurement
+			if err := t.tell(ctx, changeSuggestions, c.caller, c.callee); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if fresh == nil {
@@ -385,6 +393,9 @@ func (n *Nodes) decide(ctx context.Context, t *tx, id string, state apigen.Sugge
 		return row, ErrNotOpen
 	}
 	n.Log.InfoContext(ctx, "a suggestion is decided", "suggestion", row.ID, "state", state, "caller", row.CallerID, "callee", row.CalleeID, "address", row.Address, "by", by)
+	if err := t.tell(ctx, changeSuggestions, row.CallerID, row.CalleeID); err != nil {
+		return row, err
+	}
 	return row, t.DecideSuggestion(ctx, store.DecideSuggestionParams{ID: row.ID, State: state.String(), By: by, At: n.now()})
 }
 

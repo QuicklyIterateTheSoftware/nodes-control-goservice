@@ -22,6 +22,22 @@ func (q *Queries) BumpRevision(ctx context.Context) (int64, error) {
 	return revision, err
 }
 
+const countUntold = `-- name: CountUntold :one
+SELECT count(*) AS untold, count(*) FILTER (WHERE hurry) AS hurried FROM untold
+`
+
+type CountUntoldRow struct {
+	Untold  int64
+	Hurried int64
+}
+
+func (q *Queries) CountUntold(ctx context.Context) (CountUntoldRow, error) {
+	row := q.db.QueryRow(ctx, countUntold)
+	var i CountUntoldRow
+	err := row.Scan(&i.Untold, &i.Hurried)
+	return i, err
+}
+
 const decideSuggestion = `-- name: DecideSuggestion :exec
 UPDATE suggestion SET state = $2, decided_by = $3::text, decided_at = $4::timestamptz,
   settled = ARRAY(SELECT address FROM reported_address WHERE node_id IN (caller_id, callee_id))
@@ -202,13 +218,13 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 }
 
 const getNetwork = `-- name: GetNetwork :one
-SELECT one, revision FROM network
+SELECT one, revision, told_at FROM network
 `
 
 func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 	row := q.db.QueryRow(ctx, getNetwork)
 	var i Network
-	err := row.Scan(&i.One, &i.Revision)
+	err := row.Scan(&i.One, &i.Revision, &i.ToldAt)
 	return i, err
 }
 
@@ -879,13 +895,13 @@ func (q *Queries) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
 }
 
 const lockNetwork = `-- name: LockNetwork :one
-SELECT one, revision FROM network FOR UPDATE
+SELECT one, revision, told_at FROM network FOR UPDATE
 `
 
 func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 	row := q.db.QueryRow(ctx, lockNetwork)
 	var i Network
-	err := row.Scan(&i.One, &i.Revision)
+	err := row.Scan(&i.One, &i.Revision, &i.ToldAt)
 	return i, err
 }
 
@@ -1001,6 +1017,22 @@ func (q *Queries) PutTarget(ctx context.Context, arg PutTargetParams) error {
 	return err
 }
 
+const putUntold = `-- name: PutUntold :exec
+INSERT INTO untold (node_id, change, hurry) VALUES ($1, $2, $3)
+ON CONFLICT (node_id, change) DO UPDATE SET hurry = untold.hurry OR excluded.hurry
+`
+
+type PutUntoldParams struct {
+	NodeID string
+	Change string
+	Hurry  bool
+}
+
+func (q *Queries) PutUntold(ctx context.Context, arg PutUntoldParams) error {
+	_, err := q.db.Exec(ctx, putUntold, arg.NodeID, arg.Change, arg.Hurry)
+	return err
+}
+
 const setLastContact = `-- name: SetLastContact :exec
 UPDATE node SET last_contact_at = $2::timestamptz
 WHERE id = $1 AND (last_contact_at IS NULL OR last_contact_at < $3::timestamptz)
@@ -1088,6 +1120,44 @@ func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
 		arg.Version,
 	)
 	return err
+}
+
+const setToldAt = `-- name: SetToldAt :exec
+UPDATE network SET told_at = $1::timestamptz
+`
+
+func (q *Queries) SetToldAt(ctx context.Context, at time.Time) error {
+	_, err := q.db.Exec(ctx, setToldAt, at)
+	return err
+}
+
+const takeUntold = `-- name: TakeUntold :many
+DELETE FROM untold RETURNING node_id, change
+`
+
+type TakeUntoldRow struct {
+	NodeID string
+	Change string
+}
+
+func (q *Queries) TakeUntold(ctx context.Context) ([]TakeUntoldRow, error) {
+	rows, err := q.db.Query(ctx, takeUntold)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TakeUntoldRow
+	for rows.Next() {
+		var i TakeUntoldRow
+		if err := rows.Scan(&i.NodeID, &i.Change); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const useAgentToken = `-- name: UseAgentToken :execrows

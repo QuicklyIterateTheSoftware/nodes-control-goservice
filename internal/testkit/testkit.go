@@ -102,7 +102,7 @@ func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
-		Announce: bus.Announce(e.Events, log),
+		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log),
 	})
 	e.Reset(t)
 	e.URL = e.Serve(t, e.Nodes, limits)
@@ -132,8 +132,16 @@ func (e *Env) Reset(t testing.TB) {
 	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
 	e.Random.reset()
-	e.Events.Take()
+	e.Quiet(t)
 	e.Store.Release("2026.1224.93000")
+}
+
+// Quiet forgets every change so far, as if it had been told long ago.
+func (e *Env) Quiet(t testing.TB) {
+	t.Helper()
+	e.Exec(t, "DELETE FROM untold")
+	e.Exec(t, "UPDATE network SET told_at = NULL")
+	e.Events.Take()
 }
 
 // Exec runs one statement on the service's database.
@@ -386,11 +394,11 @@ func (s *Events) Publish(_ context.Context, e eventstream.Event) (string, error)
 	return "", nil
 }
 
-// Take is what was published since the last call.
-func (s *Events) Take() []eventstream.Event {
+// Take is what was published since the last call, of the events with one of names when there are any.
+func (s *Events) Take(names ...string) []eventstream.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.sent
+	out := slices.DeleteFunc(s.sent, func(e eventstream.Event) bool { return names != nil && !slices.Contains(names, e.Name) })
 	s.sent = nil
 	return out
 }

@@ -21,7 +21,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
-| runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 11), and the download above | its token of the platform, with the role `qits:target-runner` |
+| runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
@@ -617,7 +617,54 @@ themselves: `allowedPorts` do not apply, and no machine sees them.
 
 A pair without traffic costs about 100 bytes a second for each path and side.
 
-## 11. Updates of the agent
+## 11. The event of changed nodes
+
+`NodesChanged`, on the platform's event bus, for whoever shows the nodes: it says when to read them again. The agents
+do not need it.
+
+```json
+{ "nodes": [
+    { "nodeId": "0198c0de-0000-7000-8000-000000000002", "changes": ["paths", "report"] },
+    { "nodeId": "0198c0de-0000-7000-8000-000000000003", "changes": ["settings"] } ] }
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `nodes` | array, 1 or more | Each changed node once |
+| `nodes[].nodeId` | string | The node's `id`. After `deleted` the control service does not know it any more |
+| `nodes[].changes` | array of strings, 1 or more | What changed, each once, in alphabetical order. More names can come: treat one that you do not know as any change |
+
+| Change | When |
+|---|---|
+| `name` | the target is new, or it or the node has another name |
+| `invitation` | a join token is made or taken back. Its end by time is not told: the node has `joinTokenExpiresAt` |
+| `joined` | a machine has joined, also in place of another one |
+| `removed` | the node is out of the network. It stays in the list |
+| `deleted` | its target is deleted, and the node with it |
+| `settings` | its allowed ports, public addresses or memory limit were written |
+| `report` | its agent reports another version, port, address or `wsl2Nat` |
+| `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
+| `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
+| `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
+
+`lastContactAt` and `reportedAt` change all the time and are not told.
+
+**How often.** The first change after a quiet time is told at once. After that:
+
+- there is **at most one event in 5 seconds** for the whole network, whatever happens;
+- while only agents report something, such as a path that flaps, there is **at most one in 60 seconds**.
+
+What happens in between is collected and told together at the end of that time. So the last event always comes after
+the last change, and a reader that reads again after each event ends with the present state.
+
+- The event has no names, addresses or values: read `GET /nodes/api/nodes` and what else you show. A change of one node
+  can show at others: a removed one is missing in their paths.
+- It can name a change that was undone since, and one more than once.
+- It collects what several callers did. The person or cause in its envelope is that of the call that sent it, not of
+  every change.
+- An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
+
+## 12. Updates of the agent
 
 An agent never updates by itself. The runner of qits-system, which is on every target, does it. It never installs an agent
 where there is none, and never starts one that somebody stopped.

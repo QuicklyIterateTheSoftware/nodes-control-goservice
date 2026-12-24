@@ -1,4 +1,4 @@
-// Package bus listens to the events of qits-system, and tells the platform of new suggestions.
+// Package bus listens to the events of qits-system, and tells the platform of changed nodes and new suggestions.
 package bus
 
 import (
@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
 
@@ -56,6 +57,32 @@ func Announce(to Publisher, log *slog.Logger) func(context.Context, apigen.Sugge
 		})
 		if err != nil {
 			log.ErrorContext(ctx, "a new suggestion cannot be announced", "suggestion", s.ID, "error", err)
+		}
+	}
+}
+
+// NodesChanged is published when somebody who shows the nodes has to read them again.
+const NodesChanged = "NodesChanged"
+
+// changed is its payload (docs/contract.md). It has no names and no addresses.
+type changed struct {
+	Nodes []changedNode `json:"nodes"`
+}
+
+type changedNode struct {
+	NodeID  string   `json:"nodeId"`
+	Changes []string `json:"changes"`
+}
+
+// Changed publishes which nodes have changed.
+func Changed(to Publisher, log *slog.Logger) func(context.Context, []nodes.Changes) {
+	return func(ctx context.Context, all []nodes.Changes) {
+		payload := changed{Nodes: make([]changedNode, 0, len(all))}
+		for _, c := range all {
+			payload.Nodes = append(payload.Nodes, changedNode{NodeID: c.Node, Changes: c.What})
+		}
+		if _, err := to.Publish(ctx, eventstream.Event{Name: NodesChanged, Description: fmt.Sprintf("changed nodes: %d", len(all)), Payload: payload}); err != nil {
+			log.ErrorContext(ctx, "changes of nodes cannot be told", "nodes", len(all), "error", err)
 		}
 	}
 }
