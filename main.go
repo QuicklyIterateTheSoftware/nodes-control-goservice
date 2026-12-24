@@ -221,8 +221,7 @@ func ingressOptions(
 	}
 	o := ingress.Options{CORS: cfg.CORS, Domain: cfg.Domain}
 	if cfg.Gate {
-		o.Gate = &auth.Normalizer{Validator: validator, Client: tokens, Log: log}
-		o.Session = &auth.SessionGate{Client: tokens, Log: log}
+		o = o.Gated(validator, tokens, log)
 	}
 	return o
 }

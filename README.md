@@ -61,5 +61,11 @@ gotestsum --junitfile .qits-reports/go-root.xml -- -coverprofile=.qits-reports/g
 ```
 
 The tests start their own Postgres. `internal/contracts` needs the native pact library and the `qits`
-CLI, signed in. It rewrites the golden masters, entity documents and pacts with
-`QITS_GOLDEN_UPDATE=true`.
+CLI, signed in, or `QITS_DEPLOYED_PACTS_DIR` with the pacts of the consumers. It rewrites the golden
+masters, entity documents and pacts with `QITS_GOLDEN_UPDATE=true`.
+
+Consumers build their pacts from the golden masters only. So each answer of `docs/openapi.yml` has a
+recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
+new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
+have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
+`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs.
