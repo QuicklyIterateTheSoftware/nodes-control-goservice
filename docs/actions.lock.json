@@ -161,7 +161,16 @@
       ]
     },
     "nodes suggestions list": {},
-    "nodes update retry": {},
+    "nodes update retry": {
+      "args": [
+        {
+          "names": [
+            "--skip"
+          ],
+          "type": "boolean"
+        }
+      ]
+    },
     "nodes update show": {}
   }
 }

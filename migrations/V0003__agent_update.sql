@@ -12,5 +12,6 @@ CREATE TABLE agent_update (
   offered_at      timestamptz,                    -- names the offer: another one when an admin says to try again
   problem         text,                           -- why the runner could not carry out that offer
   silent          boolean NOT NULL DEFAULT false, -- its agent did not call before either, so nobody waits for its report
+  skipped_at      timestamptz,                    -- when an admin let the others go on without it
   CHECK ((offered_build IS NULL) = (offered_version IS NULL) AND (offered_build IS NULL) = (offered_at IS NULL))
 );

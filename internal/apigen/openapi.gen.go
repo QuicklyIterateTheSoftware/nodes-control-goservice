@@ -218,8 +218,9 @@ type AgentRolloutNode struct {
 }
 
 // AgentRolloutNodeState: current: it has the newest build. waiting: its turn comes.
-// installing: it was told to install it. unknown: its runner has not asked in the last 15
-// minutes, so nobody waits for it.
+// installing: it was told to install it. skipped: so it was, and an admin let the others go
+// on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so
+// nobody waits for it.
 type AgentRolloutNodeState struct{ isAgentRolloutNodeState string }
 
 // The values of AgentRolloutNodeState. There are no others: the zero AgentRolloutNodeState is no value, and is not written.
@@ -227,6 +228,7 @@ var (
 	AgentRolloutNodeStateCurrent    = AgentRolloutNodeState{"current"}
 	AgentRolloutNodeStateWaiting    = AgentRolloutNodeState{"waiting"}
 	AgentRolloutNodeStateInstalling = AgentRolloutNodeState{"installing"}
+	AgentRolloutNodeStateSkipped    = AgentRolloutNodeState{"skipped"}
 	AgentRolloutNodeStateUnknown    = AgentRolloutNodeState{"unknown"}
 )
 
@@ -239,6 +241,8 @@ func ParseAgentRolloutNodeState(s string) (AgentRolloutNodeState, error) {
 		return AgentRolloutNodeStateWaiting, nil
 	case "installing":
 		return AgentRolloutNodeStateInstalling, nil
+	case "skipped":
+		return AgentRolloutNodeStateSkipped, nil
 	case "unknown":
 		return AgentRolloutNodeStateUnknown, nil
 	}
@@ -265,9 +269,15 @@ func (e *AgentRolloutNodeState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// AgentRolloutState: current: every node whose runner asks has the newest build. running:
-// they update, one after the other. stopped: one has failed, and all others wait.
-// unavailable: no release has been read, or the newest names no build.
+// AgentRolloutRetry is the document's schema.
+type AgentRolloutRetry struct {
+	// Go on without the node that has stopped the update. It updates after the others.
+	Skip *bool `json:"skip,omitempty"`
+}
+
+// AgentRolloutState: current: every node whose runner asks has the newest build, except
+// skipped ones. running: they update, one after the other. stopped: one has failed, and all
+// others wait. unavailable: no release has been read, or the newest names no build.
 type AgentRolloutState struct{ isAgentRolloutState string }
 
 // The values of AgentRolloutState. There are no others: the zero AgentRolloutState is no value, and is not written.
@@ -1420,6 +1430,14 @@ var OpRetryAgentRollout = apicall.Operation{ID: "retryAgentRollout", Pattern: "P
 // RetryAgentRolloutCall is a call of retryAgentRollout.
 type RetryAgentRolloutCall struct{ isRetryAgentRolloutCall apicall.Call }
 
+// Body is the call's body, of at most limit bytes.
+func (c RetryAgentRolloutCall) Body(limit int64) (*AgentRolloutRetry, error) {
+	return apicall.OptionalBody[AgentRolloutRetry](c.isRetryAgentRolloutCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RetryAgentRolloutCall) ContentType() string { return c.isRetryAgentRolloutCall.ContentType() }
+
 // RetryAgentRolloutAnswer is an answer of retryAgentRollout. Only the functions below make one.
 type RetryAgentRolloutAnswer struct{ isRetryAgentRolloutAnswer apicall.Answer }
 
@@ -1431,6 +1449,11 @@ func (a RetryAgentRolloutAnswer) With(name, value string) RetryAgentRolloutAnswe
 // RetryAgentRollout200 answers 200. The update, as it goes on
 func RetryAgentRollout200(body AgentRollout) RetryAgentRolloutAnswer {
 	return RetryAgentRolloutAnswer{apicall.JSON(200, body)}
+}
+
+// RetryAgentRollout400 answers 400. invalid-request: the message says what is wrong
+func RetryAgentRollout400(body Problem) RetryAgentRolloutAnswer {
+	return RetryAgentRolloutAnswer{apicall.JSON(400, body)}
 }
 
 // RetryAgentRollout401 answers 401. Not signed in
@@ -2003,7 +2026,7 @@ type NodesEndpoints interface {
 	// How far the update of the agents is, and what has stopped it
 	GetAgentRollout(ctx context.Context, call GetAgentRolloutCall) (GetAgentRolloutAnswer, error)
 	// RetryAgentRollout answers POST /nodes/api/agent-rollout/retry.
-	// Let the node that has stopped the update try again
+	// Let the node that has stopped the update try again, or go on without it
 	RetryAgentRollout(ctx context.Context, call RetryAgentRolloutCall) (RetryAgentRolloutAnswer, error)
 	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
 	// Say how much memory the agent of a node may use

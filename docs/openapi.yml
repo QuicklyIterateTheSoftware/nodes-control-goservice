@@ -113,12 +113,16 @@ components:
         askedAt: { type: [string, "null"], format: date-time, description: "When its runner last asked; null when it never did." }
     AgentRolloutNodeState:
       type: string
-      enum: [current, waiting, installing, unknown]
-      description: "current: it has the newest build. waiting: its turn comes. installing: it was told to install it. unknown: its runner has not asked in the last 15 minutes, so nobody waits for it."
+      enum: [current, waiting, installing, skipped, unknown]
+      description: "current: it has the newest build. waiting: its turn comes. installing: it was told to install it. skipped: so it was, and an admin let the others go on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so nobody waits for it."
+    AgentRolloutRetry:
+      type: object
+      properties:
+        skip: { type: boolean, description: "Go on without the node that has stopped the update. It updates after the others." }
     AgentRolloutState:
       type: string
       enum: [current, running, stopped, unavailable]
-      description: "current: every node whose runner asks has the newest build. running: they update, one after the other. stopped: one has failed, and all others wait. unavailable: no release has been read, or the newest names no build."
+      description: "current: every node whose runner asks has the newest build, except skipped ones. running: they update, one after the other. stopped: one has failed, and all others wait. unavailable: no release has been read, or the newest names no build."
     AgentRolloutStop:
       type: object
       required: [node, since, version, build, installed, reason]
@@ -951,30 +955,44 @@ paths:
         "403": { description: The caller has none of the roles }
   /nodes/api/agent-rollout/retry:
     post:
-      summary: Let the node that has stopped the update try again
+      summary: Let the node that has stopped the update try again, or go on without it
       description: >-
-        It is told once more to install the same build. The others still wait for it. A node that cannot come back is
-        removed from the network instead.
+        It is told once more to install the same build, and the others still wait for it. With skip they do not: the others
+        update, and the skipped node after them, as soon as its runner asks.
       operationId: retryAgentRollout
       tags: [Nodes]
       x-qits-action:
         version: 1
         command: nodes update retry
-        summary: Let the node that has stopped the update of the agents try again.
+        summary: Let the node that has stopped the update of the agents try again, or go on without it.
         notes:
-        - "The others wait until it has succeeded. `qits nodes remove` takes out a node that cannot come back, and the others go on."
+        - "Without --skip the others wait until it has succeeded. `qits nodes update show` names the node."
+        - "With --skip the others update now. The skipped node comes last, and by itself: as soon as its runner asks and nobody else is updating."
         examples:
         - qits nodes update retry
+        - qits nodes update retry --skip
+        args:
+          body.skip: { option: --skip }
         output:
           columns: *rollout
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRolloutRetry" }
       responses:
         "200":
           description: The update, as it goes on
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AgentRollout" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "409":

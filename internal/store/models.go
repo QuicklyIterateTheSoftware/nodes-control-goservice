@@ -27,6 +27,7 @@ type AgentUpdate struct {
 	OfferedAt      *time.Time
 	Problem        *string
 	Silent         bool
+	SkippedAt      *time.Time
 }
 
 type AllowedPort struct {

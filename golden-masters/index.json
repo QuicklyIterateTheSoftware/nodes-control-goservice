@@ -2138,6 +2138,25 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "retryAgentRollout",
+          "method": "POST",
+          "path": "/nodes/api/agent-rollout/retry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "skip": "yes"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/retryAgentRollout.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3332,6 +3351,39 @@
           },
           "status": 200,
           "file": "an-update-of-the-agents-that-has-stopped-asked-by-an-admin/retryAgentRollout.json",
+          "frozen": {
+            "ids": [
+              "$.nodes[*].node.id"
+            ],
+            "instants": [
+              "$.nodes[*].askedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an update of the agents that has stopped, asked by an admin to go on without that node",
+      "slug": "an-update-of-the-agents-that-has-stopped-asked-by-an-admin-to-go-on-without-that-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "retryAgentRollout",
+          "method": "POST",
+          "path": "/nodes/api/agent-rollout/retry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "skip": true
+          },
+          "status": 200,
+          "file": "an-update-of-the-agents-that-has-stopped-asked-by-an-admin-to-go-on-without-that-node/retryAgentRollout.json",
           "frozen": {
             "ids": [
               "$.nodes[*].node.id"

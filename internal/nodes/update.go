@@ -38,6 +38,8 @@ type UpdateAsk struct {
 // rollout is the update of all nodes to the newest build. They update one after the other, the gateways after the rest
 // and the platform host last. A node that was told to install a build holds up all others until its agent has reported
 // from there. So the first failure ends it for all, until there is another build or an admin says to try again.
+//
+// An admin can also skip that node: then the others go on, and it comes after all of them, as if it had not been told yet.
 type rollout struct {
 	newest Release
 	now    time.Time
@@ -74,6 +76,8 @@ func readRollout(ctx context.Context, q *store.Queries, newest Release, now time
 func (r *rollout) sort(gateway map[string]bool) {
 	last := func(m store.Node) int {
 		switch {
+		case r.skipped(m):
+			return 3
 		case r.rows[m.ID].PlatformHost:
 			return 2
 		case gateway[m.ID]:
@@ -82,7 +86,11 @@ func (r *rollout) sort(gateway map[string]bool) {
 		return 0
 	}
 	slices.SortFunc(r.nodes, func(a, b store.Node) int {
-		return cmp.Or(cmp.Compare(last(a), last(b)), a.Address.Compare(*b.Address))
+		c := cmp.Compare(last(a), last(b))
+		if c == 0 && r.skipped(a) { // the one that failed last comes last, or it would hold up the other skipped ones for ever
+			c = r.rows[a.ID].SkippedAt.Compare(*r.rows[b.ID].SkippedAt)
+		}
+		return cmp.Or(c, a.Address.Compare(*b.Address))
 	})
 }
 
@@ -93,6 +101,9 @@ func (r *rollout) under(m store.Node) bool {
 		(row.Installed != r.newest.Build || !row.Silent && older(deref(m.AgentVersion), deref(row.OfferedVersion)))
 }
 
+// skipped reports whether the others go on without a node that was told to install the newest build.
+func (r *rollout) skipped(m store.Node) bool { return r.under(m) && r.rows[m.ID].SkippedAt != nil }
+
 // asks reports whether the runner of a node has asked lately.
 func (r *rollout) asks(m store.Node) bool {
 	row, ok := r.rows[m.ID]
@@ -102,7 +113,7 @@ func (r *rollout) asks(m store.Node) bool {
 // holder is the node that holds up all others, with the reason when it has failed.
 func (r *rollout) holder() (_ *store.Node, failed string) {
 	for i, m := range r.nodes {
-		if !r.under(m) {
+		if !r.under(m) || r.skipped(m) {
 			continue
 		}
 		row := r.rows[m.ID]
@@ -173,7 +184,7 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 				return wait("the runner of %s has not asked yet", m.TargetName) // it may have none
 			}
 		}
-		if row.OfferedBuild == nil || *row.OfferedBuild != newest.Build {
+		if row.OfferedBuild == nil || *row.OfferedBuild != newest.Build || row.SkippedAt != nil {
 			row.OfferedBuild, row.OfferedVersion = &newest.Build, &newest.Version
 			offer(&row, now)
 			row.Silent = self.LastContactAt == nil || now.Sub(*self.LastContactAt) >= lately
@@ -188,7 +199,7 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 	})
 	if err == nil && failed != "" {
 		if _, said := n.stalls.LoadOrStore(stopped.ID+" "+newest.Build, true); !said {
-			n.Log.WarnContext(ctx, "the update of the agents has stopped. `qits nodes update retry` tries again",
+			n.Log.WarnContext(ctx, "the update of the agents has stopped. `qits nodes update retry` tries again, and with --skip the others go on without it",
 				"node", stopped.TargetName, "version", newest.Version, "reason", failed)
 		}
 	}
@@ -201,7 +212,7 @@ func offer(row *store.AgentUpdate, now time.Time) {
 	if row.OfferedAt != nil && !at.After(*row.OfferedAt) {
 		at = row.OfferedAt.Add(time.Second)
 	}
-	row.OfferedAt, row.Problem = &at, nil
+	row.OfferedAt, row.Problem, row.SkippedAt = &at, nil, nil
 }
 
 // asked notes the question of a runner.
@@ -252,6 +263,8 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 		}
 		if newest != nil {
 			switch {
+			case r.skipped(m):
+				v.State = apigen.AgentRolloutNodeStateSkipped
 			case r.under(m):
 				v.State, out.State = apigen.AgentRolloutNodeStateInstalling, apigen.AgentRolloutStateRunning
 			case ok && row.Installed == is.Build:
@@ -274,8 +287,8 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 	return out, nil
 }
 
-// RetryAgentRollout lets the node that has stopped the update try again.
-func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, by string) (out apigen.AgentRollout, err error) {
+// RetryAgentRollout lets the node that has stopped the update try again, or with skip the others go on without it.
+func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, skip bool, by string) (out apigen.AgentRollout, err error) {
 	if newest == nil {
 		return out, ErrNotStopped
 	}
@@ -290,7 +303,11 @@ func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, by strin
 			return ErrNotStopped
 		}
 		row := r.rows[m.ID]
-		offer(&row, r.now)
+		if skip {
+			row.SkippedAt = &r.now
+		} else {
+			offer(&row, r.now)
+		}
 		if err := t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row)); err != nil {
 			return err
 		}
@@ -300,7 +317,7 @@ func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, by strin
 		return err
 	})
 	if err == nil {
-		n.Log.InfoContext(ctx, "the update of the agents goes on", "node", name, "version", newest.Version, "by", by)
+		n.Log.InfoContext(ctx, "the update of the agents goes on", "node", name, "skipped", skip, "version", newest.Version, "by", by)
 	}
 	return out, err
 }

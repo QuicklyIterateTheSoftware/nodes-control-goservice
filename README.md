@@ -106,7 +106,8 @@ the node works. `status`, `install` and `uninstall` are the other commands. It n
 - An agent never updates by itself. The runner of qits-system on the machine updates it, one node after the other, and
   only to another **build**: the checksum of the agent without its version, which `docker/Dockerfile` writes into the
   program. So a release that does not change the agent restarts none. `internal/nodes/update.go` has the order and stops
-  at the first failure; `qits nodes update show` says why, and `qits nodes update retry` tries again
+  at the first failure; `qits nodes update show` says why, and `qits nodes update retry` tries again,
+  or with `--skip` goes on without that node
   ([contract](docs/contract.md), section 12).
 - The runner may put an old agent back, but never its state. So the oldest supported release has to read the newest
   state: `internal/agent/oldstate_test.go`.

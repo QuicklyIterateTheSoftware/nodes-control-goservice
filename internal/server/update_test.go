@@ -272,3 +272,113 @@ func TestOnlyItsRunnerAsksForANode(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+func (m *machines) skip() (out rolling) {
+	m.t.Helper()
+	m.Must(m.t, admin, "POST", "/nodes/api/agent-rollout/retry", map[string]any{"skip": true}, &out)
+	return out
+}
+
+func (r rolling) states() string {
+	var out []string
+	for _, n := range r.Nodes {
+		out = append(out, n.Node.Target+" "+n.State)
+	}
+	return r.State + ": " + strings.Join(out, ", ")
+}
+
+func (m *machines) shows(want string) {
+	m.t.Helper()
+	if got := m.rollout().states(); got != want {
+		m.t.Errorf("%s, want %s", got, want)
+	}
+}
+
+func TestTheOthersGoOnWithoutASkippedNode(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	offer := m.wants("laptop", "install", "").OfferedAt
+	m.Refused(t, 409, "not-stopped", admin, "POST", "/nodes/api/agent-rollout/retry", map[string]any{"skip": true}) // it is at work
+	m.Clock.Add(16 * time.Minute)                                                                                   // and switched off
+	m.wants("nas", "wait", "laptop was told")
+	if r := m.skip(); r.StoppedBy != nil || r.states() != "running: nas waiting, platform unknown, laptop skipped" {
+		t.Errorf("%s %+v", r.states(), r.StoppedBy)
+	}
+	m.Refused(t, 409, "not-stopped", admin, "POST", "/nodes/api/agent-rollout/retry", nil)
+
+	// It comes back in the middle, and still they update one at a time.
+	m.reports("nas", before)
+	m.reports("platform", before)
+	m.wants("nas", "install", "")
+	m.wants("laptop", "wait", "nas was told")
+	m.updates("nas")
+	m.ask("platform")
+	m.shows("running: nas current, platform installing, laptop skipped")
+	m.wants("laptop", "wait", "platform was told")
+	m.Clock.Add(14 * 24 * time.Hour)
+	m.updates("platform")
+	m.shows("current: nas current, platform current, laptop skipped")
+
+	m.reports("laptop", before)
+	u := m.wants("laptop", "install", "")
+	if !u.OfferedAt.After(*offer) {
+		t.Error("the new offer has the name of the old one")
+	}
+	m.shows("running: laptop installing, nas current, platform current")
+	m.updates("laptop")
+	m.shows("current: laptop current, nas current, platform current")
+}
+
+// A node that is there but fails each time comes last, also after another skipped one.
+func TestASkippedNodeThatFailsAgainHoldsUpNoOtherSkippedOne(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	fails := func(name string) {
+		t.Helper()
+		m.failed[name] = map[string]any{"offeredAt": m.wants(name, "install", "").OfferedAt, "reason": "it did not stay up"}
+		m.ask(name)
+		if r := m.rollout(); r.StoppedBy == nil || r.StoppedBy.Node.Target != name {
+			t.Fatalf("%s has not stopped it: %s", name, r.states())
+		}
+		m.skip()
+		m.Clock.Add(time.Minute)
+	}
+	fails("laptop")
+	m.wants("laptop", "wait", "turn of") // not at once again
+	fails("nas")
+	m.ask("laptop")
+	m.updates("platform")
+	fails("laptop")
+	m.wants("laptop", "wait", "turn of nas")
+	delete(m.failed, "nas")
+	m.updates("nas")
+	m.wants("laptop", "install", "")
+
+	// Another build knows of no skipped node.
+	fails("laptop")
+	m.Store.Release("2026.1226.1")
+	for name := range idOf {
+		m.ask(name)
+	}
+	m.wants("laptop", "install", "")
+}
+
+func TestASkippedNodeThatReportsAfterAllIsCurrent(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	m.wants("laptop", "install", "")
+	m.installed["laptop"] = testkit.Build(next)
+	m.ask("laptop")
+	m.Clock.Add(16 * time.Minute)
+	m.skip()
+	if u := m.wants("laptop", "current", ""); u.Confirmed {
+		t.Error("confirmed without a report")
+	}
+	m.reports("laptop", next)
+	if u := m.wants("laptop", "current", ""); !u.Confirmed {
+		t.Error("not confirmed")
+	}
+	for _, body := range []any{map[string]any{"skip": "yes"}, []int{1}} {
+		m.Refused(t, 400, "invalid-request", admin, "POST", "/nodes/api/agent-rollout/retry", body)
+	}
+}

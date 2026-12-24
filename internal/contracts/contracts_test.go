@@ -185,6 +185,13 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			"platform": "linux-amd64", "installed": testkit.Build(installed), "platformHost": false, "failed": failed}, &out)
 		return out
 	}
+	stopped := func() {
+		network()
+		ask(1, testkit.AgentVersion, nil)
+		e.Store.Release(newer)
+		offer := ask(2, testkit.AgentVersion, nil)
+		ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
+	}
 	return map[string]func() map[string]any{
 		"a new release of the agent, asked by the runner of a node": func() map[string]any {
 			network()
@@ -215,14 +222,8 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Store.Release("")
 			return asks(testkit.AgentVersion)
 		},
-		"an update of the agents that has stopped, asked by an admin": func() map[string]any {
-			network()
-			ask(1, testkit.AgentVersion, nil)
-			e.Store.Release(newer)
-			offer := ask(2, testkit.AgentVersion, nil)
-			ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
-			return params(admin)
-		},
+		"an update of the agents that has stopped, asked by an admin":                            func() map[string]any { stopped(); return params(admin) },
+		"an update of the agents that has stopped, asked by an admin to go on without that node": func() map[string]any { stopped(); return params(admin) },
 
 		// Refused before the operation: by the gate without a credential, by the roles with one.
 		"nodes, asked without a sign-in": func() map[string]any {

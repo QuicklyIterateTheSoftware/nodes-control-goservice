@@ -22,6 +22,7 @@ erDiagram
     boolean platform_host "not null"
     text problem
     boolean silent "not null"
+    timestamptz skipped_at
     timestamptz wanted_at "not null"
     text wanted_build "not null"
   }

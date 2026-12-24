@@ -700,8 +700,14 @@ not asked for 15 minutes, unless it was told to install.
 goes on:
 
 - when an admin says to try again: `POST /nodes/api/agent-rollout/retry`. The node gets a new offer, the others still wait;
+- when an admin skips the node: the same call with `{ "skip": true }`;
 - by itself, with the next release that has another build;
 - when the node is removed from the network.
+
+**A skipped node** holds up nobody for this build, and `GET /nodes/api/agent-rollout` shows it as `skipped`. It comes after
+all others: when its runner asks and nobody else is to update or is at it, it gets a new offer by itself, and from then on
+the others wait for it as for any node. So a laptop that was switched off updates when it is back, and a node that fails
+each time stops only what comes after all the others. Of several skipped nodes, the one that was skipped last comes last.
 
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).

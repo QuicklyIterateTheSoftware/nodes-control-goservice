@@ -69,10 +69,18 @@ func (d Deps) GetAgentRollout(ctx context.Context, _ apigen.GetAgentRolloutCall)
 	return apigen.GetAgentRollout200(out), nil
 }
 
-func (d Deps) RetryAgentRollout(ctx context.Context, _ apigen.RetryAgentRolloutCall) (apigen.RetryAgentRolloutAnswer, error) {
-	out, err := d.Nodes.RetryAgentRollout(ctx, d.newest(), by(ctx))
+func (d Deps) RetryAgentRollout(ctx context.Context, call apigen.RetryAgentRolloutCall) (apigen.RetryAgentRolloutAnswer, error) {
+	refuse := func(err error) (apigen.RetryAgentRolloutAnswer, error) {
+		return refused(err, problems[apigen.RetryAgentRolloutAnswer]{400: apigen.RetryAgentRollout400, 409: apigen.RetryAgentRollout409})
+	}
+	body, err := call.Body(maxBody)
 	if err != nil {
-		return refused(err, problems[apigen.RetryAgentRolloutAnswer]{409: apigen.RetryAgentRollout409})
+		return refuse(unreadable(err))
+	}
+	skip := body != nil && body.Skip != nil && *body.Skip
+	out, err := d.Nodes.RetryAgentRollout(ctx, d.newest(), skip, by(ctx))
+	if err != nil {
+		return refuse(err)
 	}
 	return apigen.RetryAgentRollout200(out), nil
 }
