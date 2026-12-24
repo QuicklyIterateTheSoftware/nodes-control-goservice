@@ -85,6 +85,7 @@ CREATE TABLE path (
   gateway_id uuid REFERENCES node (id) ON DELETE CASCADE,
   since      timestamptz NOT NULL,
   problem    text,                         -- why a direct connection that is defined is not in use
+  seen_at    inet,                         -- the outside address the peer has, as this node sees it
   PRIMARY KEY (node_id, peer_id),
   CHECK ((way = 'gateway') = (gateway_id IS NOT NULL))
 );
@@ -102,3 +103,32 @@ CREATE TABLE direct_connection (
   CHECK (caller_id <> callee_id)
 );
 CREATE UNIQUE INDEX direct_connection_pair ON direct_connection (least(caller_id, callee_id), greatest(caller_id, callee_id));
+
+-- What a node's agent measured when it asked a peer at an address it reports, outside the tunnels.
+CREATE TABLE test (
+  node_id           uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  peer_id           uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address           inet NOT NULL,
+  port              integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  round_trip_micros integer CHECK (round_trip_micros > 0), -- null: no answer
+  tested_at         timestamptz NOT NULL,
+  PRIMARY KEY (node_id, peer_id, address)
+);
+
+-- Direct connections that a test showed to work. One is made only by accepting it.
+CREATE TABLE suggestion (
+  id                uuid PRIMARY KEY,
+  caller_id         uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  callee_id         uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address           inet NOT NULL,
+  port              integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  round_trip_micros integer NOT NULL,
+  tested_at         timestamptz NOT NULL,
+  created_at        timestamptz NOT NULL,
+  state             text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'accepted', 'dismissed')),
+  decided_by        text,
+  decided_at        timestamptz,
+  settled           inet[] NOT NULL DEFAULT '{}', -- what both nodes reported at the decision: it holds for these addresses
+  CHECK ((state = 'open') = (decided_at IS NULL) AND (state = 'open') = (decided_by IS NULL))
+);
+CREATE UNIQUE INDEX suggestion_open ON suggestion (least(caller_id, callee_id), greatest(caller_id, callee_id)) WHERE state = 'open';

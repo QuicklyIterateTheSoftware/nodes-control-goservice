@@ -22,6 +22,29 @@ func (q *Queries) BumpRevision(ctx context.Context) (int64, error) {
 	return revision, err
 }
 
+const decideSuggestion = `-- name: DecideSuggestion :exec
+UPDATE suggestion SET state = $2, decided_by = $3::text, decided_at = $4::timestamptz,
+  settled = ARRAY(SELECT address FROM reported_address WHERE node_id IN (caller_id, callee_id))
+WHERE id = $1
+`
+
+type DecideSuggestionParams struct {
+	ID    string
+	State string
+	By    string
+	At    time.Time
+}
+
+func (q *Queries) DecideSuggestion(ctx context.Context, arg DecideSuggestionParams) error {
+	_, err := q.db.Exec(ctx, decideSuggestion,
+		arg.ID,
+		arg.State,
+		arg.By,
+		arg.At,
+	)
+	return err
+}
+
 const deleteAllowedPorts = `-- name: DeleteAllowedPorts :exec
 DELETE FROM allowed_port WHERE node_id = $1
 `
@@ -115,6 +138,33 @@ func (q *Queries) DeleteReportedAddresses(ctx context.Context, nodeID string) er
 	return err
 }
 
+const deleteSuggestion = `-- name: DeleteSuggestion :exec
+DELETE FROM suggestion WHERE id = $1
+`
+
+func (q *Queries) DeleteSuggestion(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteSuggestion, id)
+	return err
+}
+
+const deleteTests = `-- name: DeleteTests :exec
+DELETE FROM test WHERE node_id = $1
+`
+
+func (q *Queries) DeleteTests(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteTests, nodeID)
+	return err
+}
+
+const deleteTestsWith = `-- name: DeleteTestsWith :exec
+DELETE FROM test WHERE node_id = $1 OR peer_id = $1
+`
+
+func (q *Queries) DeleteTestsWith(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteTestsWith, nodeID)
+	return err
+}
+
 const getJoinToken = `-- name: GetJoinToken :one
 SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at FROM join_token WHERE token_hash = $1
 `
@@ -196,6 +246,30 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 	return i, err
 }
 
+const getSuggestion = `-- name: GetSuggestion :one
+SELECT id, caller_id, callee_id, address, port, round_trip_micros, tested_at, created_at, state, decided_by, decided_at, settled FROM suggestion WHERE id = $1
+`
+
+func (q *Queries) GetSuggestion(ctx context.Context, id string) (Suggestion, error) {
+	row := q.db.QueryRow(ctx, getSuggestion, id)
+	var i Suggestion
+	err := row.Scan(
+		&i.ID,
+		&i.CallerID,
+		&i.CalleeID,
+		&i.Address,
+		&i.Port,
+		&i.RoundTripMicros,
+		&i.TestedAt,
+		&i.CreatedAt,
+		&i.State,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.Settled,
+	)
+	return i, err
+}
+
 const insertAllowedPort = `-- name: InsertAllowedPort :exec
 INSERT INTO allowed_port (node_id, protocol, port) VALUES ($1, $2, $3)
 `
@@ -239,7 +313,7 @@ func (q *Queries) InsertDirectConnection(ctx context.Context, arg InsertDirectCo
 }
 
 const insertPath = `-- name: InsertPath :exec
-INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem) VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem, seen_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertPathParams struct {
@@ -249,6 +323,7 @@ type InsertPathParams struct {
 	GatewayID *string
 	Since     time.Time
 	Problem   *string
+	SeenAt    *netip.Addr
 }
 
 func (q *Queries) InsertPath(ctx context.Context, arg InsertPathParams) error {
@@ -259,6 +334,7 @@ func (q *Queries) InsertPath(ctx context.Context, arg InsertPathParams) error {
 		arg.GatewayID,
 		arg.Since,
 		arg.Problem,
+		arg.SeenAt,
 	)
 	return err
 }
@@ -295,6 +371,31 @@ func (q *Queries) InsertReportedAddress(ctx context.Context, arg InsertReportedA
 		arg.Address,
 		arg.Interface,
 		arg.Kind,
+	)
+	return err
+}
+
+const insertTest = `-- name: InsertTest :exec
+INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertTestParams struct {
+	NodeID          string
+	PeerID          string
+	Address         netip.Addr
+	Port            int32
+	RoundTripMicros *int32
+	TestedAt        time.Time
+}
+
+func (q *Queries) InsertTest(ctx context.Context, arg InsertTestParams) error {
+	_, err := q.db.Exec(ctx, insertTest,
+		arg.NodeID,
+		arg.PeerID,
+		arg.Address,
+		arg.Port,
+		arg.RoundTripMicros,
+		arg.TestedAt,
 	)
 	return err
 }
@@ -476,8 +577,39 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 	return items, nil
 }
 
+const listPassedTests = `-- name: ListPassedTests :many
+SELECT node_id, peer_id, address, port, round_trip_micros, tested_at FROM test WHERE round_trip_micros IS NOT NULL ORDER BY round_trip_micros, address
+`
+
+func (q *Queries) ListPassedTests(ctx context.Context) ([]Test, error) {
+	rows, err := q.db.Query(ctx, listPassedTests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Test
+	for rows.Next() {
+		var i Test
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.PeerID,
+			&i.Address,
+			&i.Port,
+			&i.RoundTripMicros,
+			&i.TestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPaths = `-- name: ListPaths :many
-SELECT node_id, peer_id, way, gateway_id, since, problem FROM path WHERE node_id = $1
+SELECT node_id, peer_id, way, gateway_id, since, problem, seen_at FROM path WHERE node_id = $1
 `
 
 func (q *Queries) ListPaths(ctx context.Context, nodeID string) ([]Path, error) {
@@ -496,6 +628,7 @@ func (q *Queries) ListPaths(ctx context.Context, nodeID string) ([]Path, error) 
 			&i.GatewayID,
 			&i.Since,
 			&i.Problem,
+			&i.SeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -560,6 +693,73 @@ func (q *Queries) ListReportedAddresses(ctx context.Context) ([]ReportedAddress,
 	return items, nil
 }
 
+const listSeen = `-- name: ListSeen :many
+SELECT DISTINCT peer_id, seen_at::inet AS seen_at FROM path
+WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address)
+`
+
+type ListSeenRow struct {
+	PeerID string
+	SeenAt netip.Addr
+}
+
+func (q *Queries) ListSeen(ctx context.Context) ([]ListSeenRow, error) {
+	rows, err := q.db.Query(ctx, listSeen)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSeenRow
+	for rows.Next() {
+		var i ListSeenRow
+		if err := rows.Scan(&i.PeerID, &i.SeenAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSuggestions = `-- name: ListSuggestions :many
+SELECT id, caller_id, callee_id, address, port, round_trip_micros, tested_at, created_at, state, decided_by, decided_at, settled FROM suggestion ORDER BY created_at DESC, id
+`
+
+func (q *Queries) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
+	rows, err := q.db.Query(ctx, listSuggestions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Suggestion
+	for rows.Next() {
+		var i Suggestion
+		if err := rows.Scan(
+			&i.ID,
+			&i.CallerID,
+			&i.CalleeID,
+			&i.Address,
+			&i.Port,
+			&i.RoundTripMicros,
+			&i.TestedAt,
+			&i.CreatedAt,
+			&i.State,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.Settled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockNetwork = `-- name: LockNetwork :one
 SELECT one, revision FROM network FOR UPDATE
 `
@@ -593,6 +793,37 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.CreatedBy,
 		arg.ExpiresAt,
 		arg.MemoryLimitMb,
+	)
+	return err
+}
+
+const putSuggestion = `-- name: PutSuggestion :exec
+INSERT INTO suggestion (id, caller_id, callee_id, address, port, round_trip_micros, tested_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (id) DO UPDATE SET caller_id = excluded.caller_id, callee_id = excluded.callee_id, address = excluded.address,
+  port = excluded.port, round_trip_micros = excluded.round_trip_micros, tested_at = excluded.tested_at
+`
+
+type PutSuggestionParams struct {
+	ID              string
+	CallerID        string
+	CalleeID        string
+	Address         netip.Addr
+	Port            int32
+	RoundTripMicros int32
+	TestedAt        time.Time
+	CreatedAt       time.Time
+}
+
+func (q *Queries) PutSuggestion(ctx context.Context, arg PutSuggestionParams) error {
+	_, err := q.db.Exec(ctx, putSuggestion,
+		arg.ID,
+		arg.CallerID,
+		arg.CalleeID,
+		arg.Address,
+		arg.Port,
+		arg.RoundTripMicros,
+		arg.TestedAt,
+		arg.CreatedAt,
 	)
 	return err
 }

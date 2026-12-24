@@ -111,7 +111,7 @@ DELETE FROM path WHERE node_id = $1;
 DELETE FROM path WHERE node_id = $1 OR peer_id = $1 OR gateway_id = $1;
 
 -- name: InsertPath :exec
-INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem) VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem, seen_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: ListDirectConnections :many
 SELECT * FROM direct_connection ORDER BY defined_at, caller_id, callee_id;
@@ -122,3 +122,38 @@ WHERE caller_id = sqlc.arg(one) AND callee_id = sqlc.arg(other) OR caller_id = s
 
 -- name: InsertDirectConnection :exec
 INSERT INTO direct_connection (caller_id, callee_id, address, port, was_reported, defined_by, defined_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: ListSeen :many
+SELECT DISTINCT peer_id, seen_at::inet AS seen_at FROM path
+WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address);
+
+-- name: DeleteTests :exec
+DELETE FROM test WHERE node_id = $1;
+
+-- name: DeleteTestsWith :exec
+DELETE FROM test WHERE node_id = $1 OR peer_id = $1;
+
+-- name: InsertTest :exec
+INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListPassedTests :many
+SELECT * FROM test WHERE round_trip_micros IS NOT NULL ORDER BY round_trip_micros, address;
+
+-- name: ListSuggestions :many
+SELECT * FROM suggestion ORDER BY created_at DESC, id;
+
+-- name: GetSuggestion :one
+SELECT * FROM suggestion WHERE id = $1;
+
+-- name: PutSuggestion :exec
+INSERT INTO suggestion (id, caller_id, callee_id, address, port, round_trip_micros, tested_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (id) DO UPDATE SET caller_id = excluded.caller_id, callee_id = excluded.callee_id, address = excluded.address,
+  port = excluded.port, round_trip_micros = excluded.round_trip_micros, tested_at = excluded.tested_at;
+
+-- name: DeleteSuggestion :exec
+DELETE FROM suggestion WHERE id = $1;
+
+-- name: DecideSuggestion :exec
+UPDATE suggestion SET state = $2, decided_by = sqlc.arg(by)::text, decided_at = sqlc.arg(at)::timestamptz,
+  settled = ARRAY(SELECT address FROM reported_address WHERE node_id IN (caller_id, callee_id))
+WHERE id = $1;

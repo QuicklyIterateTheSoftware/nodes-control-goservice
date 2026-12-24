@@ -69,6 +69,7 @@ type Path struct {
 	GatewayID *string
 	Since     time.Time
 	Problem   *string
+	SeenAt    *netip.Addr
 }
 
 type PublicAddress struct {
@@ -82,4 +83,28 @@ type ReportedAddress struct {
 	Address   netip.Addr
 	Interface string
 	Kind      string
+}
+
+type Suggestion struct {
+	ID              string
+	CallerID        string
+	CalleeID        string
+	Address         netip.Addr
+	Port            int32
+	RoundTripMicros int32
+	TestedAt        time.Time
+	CreatedAt       time.Time
+	State           string
+	DecidedBy       *string
+	DecidedAt       *time.Time
+	Settled         []netip.Addr
+}
+
+type Test struct {
+	NodeID          string
+	PeerID          string
+	Address         netip.Addr
+	Port            int32
+	RoundTripMicros *int32
+	TestedAt        time.Time
 }
