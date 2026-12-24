@@ -20,9 +20,9 @@ const (
 	MinLimit = 64 << 20
 	// room is the least between the soft limit and the limit, for what Go does not count: the kernel's socket
 	// buffers and page tables.
-	room = 14 << 20
+	room = 16 << 20
 	// base is what the agent needs without packets: the runtime, and 253 nodes on every path.
-	base = 30 << 20
+	base = 34 << 20
 )
 
 // Memory is how an agent divides its memory limit.

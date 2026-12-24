@@ -109,10 +109,15 @@ the node works. `status`, `install` and `uninstall` are the other commands. It n
   sealed packets between nodes of its list.
 - `internal/agent/firewall`: the allowed ports, checked on what leaves the tunnels, before the kernel sees it. So
   neither Docker's published ports nor a firewall of the machine can open or close them.
+  A part of a TCP connection that this machine does not know is refused, except in the first 10 minutes after a start:
+  so connections go on when the agent restarts.
 - `internal/agent/machine`: what it reads and changes of the machine: the interface with its address, nothing else. No
   DNS, no firewall, no forwarding, no route of its own.
 - `internal/agent/service`: the systemd unit. It runs as a user of its own with `CAP_NET_ADMIN` only.
 - `internal/agent/wireguard`: a copy of wireguard-go with bounded buffers; its README has the reasons.
+
+A node needs a clock that is right. When it goes back, the other nodes refuse its handshakes until it is ahead again,
+as with every WireGuard, and the control service refuses its calls.
 
 The tests need no root and no network: whole agents run on machines in memory (`internal/agent/agenttest`), with the
 real service on a test database.
