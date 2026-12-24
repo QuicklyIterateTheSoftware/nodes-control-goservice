@@ -114,3 +114,59 @@ func TestTheUnitHasOneRight(t *testing.T) {
 		t.Error("another command as root")
 	}
 }
+
+// Taking it off has to work on each machine that has it, whatever has become of the machine since.
+func TestUninstallAlwaysWorks(t *testing.T) {
+	const wants = "etc/systemd/system/multi-user.target.wants"
+	for _, c := range []struct {
+		name string
+		lost string
+		want []string
+	}{
+		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent.service", "revert nodes-agent.service", "daemon-reload"}},
+		{"systemd is off, as in a WSL2", "run/systemd", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json"} {
+				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(root, wants, "nodes-agent.service")
+			if err := os.Symlink("/etc/systemd/system/nodes-agent.service", link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(root, c.lost)); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			s := Service{Root: root, Systemctl: func(args ...string) error {
+				calls = append(calls, strings.Join(args, " "))
+				if args[0] == "disable" {
+					return os.Remove(link)
+				}
+				if c.want == nil {
+					return errors.New("System has not been booted with systemd as init system")
+				}
+				return nil
+			}}
+			if err := s.Uninstall(); err != nil {
+				t.Error(err)
+			}
+			if !slices.Equal(calls, c.want) {
+				t.Errorf("systemctl %q", calls)
+			}
+			for _, left := range tree(t, root) {
+				if strings.Contains(left, "nodes-agent") {
+					t.Errorf("left behind: %s", left)
+				}
+			}
+		})
+	}
+}

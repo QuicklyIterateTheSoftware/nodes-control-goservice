@@ -335,9 +335,6 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 }
 
 func uninstall(out io.Writer, s service.Service) error {
-	if err := s.Possible(); err != nil {
-		return err
-	}
 	if err := s.Uninstall(); err != nil {
 		return err
 	}

@@ -56,9 +56,14 @@ func (s Service) StateDir() string { return s.path("/var/lib/private/nodes-agent
 // RuntimeDir has the status.
 func (s Service) RuntimeDir() string { return s.path("/run/nodes-agent") }
 
+func (s Service) systemdRuns() bool {
+	_, err := os.Stat(s.path("/run/systemd/system"))
+	return err == nil
+}
+
 // Possible reports why this machine cannot have the service, or nil.
 func (s Service) Possible() error {
-	if _, err := os.Stat(s.path("/run/systemd/system")); err != nil {
+	if !s.systemdRuns() {
 		if s.WSL2 {
 			return errors.New("systemd is off in this WSL2, so nothing could start the agent. Nothing was changed. To switch it on, add these two lines to /etc/wsl.conf:\n\n  [boot]\n  systemd=true\n\nThen run `wsl --shutdown` on Windows (it ends everything that runs in WSL), open the machine again, and repeat")
 		}
@@ -147,10 +152,15 @@ func (s Service) Limit(mib int) error {
 	return s.systemctl("set-property", "--runtime", Unit, fmt.Sprintf("MemoryMax=%dM", mib))
 }
 
-// Uninstall removes the service and everything that belongs to it. The tunnel device goes with the process.
+// Uninstall removes the service and everything that belongs to it. The tunnel device goes with the process. It asks for
+// nothing that only a running agent needs, so not for Possible. Without a systemd the agent does not run as a service.
 func (s Service) Uninstall() error {
+	if s.Root == "" && os.Geteuid() != 0 {
+		return errors.New("this needs root. Nothing was changed")
+	}
 	var errs []error
-	if s.Installed() {
+	systemd := s.systemdRuns()
+	if systemd && s.Installed() {
 		errs = append(errs, s.systemctl("disable", "--now", Unit))
 		if errs[0] != nil {
 			return errs[0] // it may still run: nothing is taken away from under it
@@ -158,11 +168,13 @@ func (s Service) Uninstall() error {
 		errs = append(errs, s.systemctl("revert", Unit))
 	}
 	for _, p := range []string{
-		s.unitFile(), s.unitFile() + ".d", s.path("/run/systemd/system.control/" + Unit + ".d"), s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(), s.Binary(),
+		s.path("/etc/systemd/system/multi-user.target.wants/" + Unit), s.unitFile(), s.unitFile() + ".d", s.path("/run/systemd/system.control/" + Unit + ".d"), s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(), s.Binary(),
 	} {
 		errs = append(errs, os.RemoveAll(p))
 	}
-	errs = append(errs, s.systemctl("daemon-reload"))
+	if systemd {
+		errs = append(errs, s.systemctl("daemon-reload"))
+	}
 	return errors.Join(errs...)
 }
 

@@ -51,6 +51,12 @@ func TestTheCommands(t *testing.T) {
 	if code, out := call("", "uninstall"); code != 0 {
 		t.Errorf("%d %s", code, out)
 	}
+	for _, lost := range []string{"dev/net/tun", "run/systemd"} {
+		_ = os.RemoveAll(filepath.Join(root, lost))
+		if code, out := call("", "uninstall"); code != 0 {
+			t.Errorf("uninstall without /%s: %d %s", lost, code, out)
+		}
+	}
 }
 
 func TestTheStatus(t *testing.T) {
