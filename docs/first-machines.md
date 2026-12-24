@@ -14,6 +14,7 @@ Each machine has its own section, with a block to copy for each phase. The old t
 
 - **Owner, at the machine:** every block marked so. They use `sudo`.
 - **Owner, signed in with `qits`, anywhere:** `qits nodes invite`. It shows the token once, so an agent does not run it.
+  **`qits update` before the first one:** an older CLI does not have the command.
 - **Desk:** the maintenance window, the direct connections, the public address. The owner can do these too.
 
 **Not before** a release of `qits` has `qits nodes` (qits-5015), and the desk has said go for this machine. Leave a machine
@@ -39,7 +40,7 @@ It takes a snapshot, watches the old tunnel, joins, and compares.
 | `... REACHES NO OTHER NODE` | expected on machines 2 to 4 until the next block of their section |
 | `... HAS NOT REACHED THE CONTROL SERVICE`, `THE AGENT DOES NOT RUN` | `sudo journalctl -u nodes-agent -n 50`, then the way back |
 | `goes on as it was`, `everything was taken off again` | it failed, and changed nothing for good. The reason is above it |
-| `STOP` | nothing was changed. Without the control service: these blocks reach it through the old tunnel. Without one, the public address does it: `W=https://nodes.public.wohlben.eu:8443`, and leave out the check of `/nodes/q/health/ready`, which is private |
+| `STOP` | nothing was changed. Without the control service: these blocks reach it through the old tunnel. **A machine without that tunnel** joins at the public address with one line: `curl -fsSL https://nodes.public.wohlben.eu:8443/join/sh \| sudo sh` |
 | `Changed on this machine besides nodes0: NOTHING` | the old tunnel was not touched. Docker or a DHCP lease may show lines of their own; a line with `qits0`, `MainPID` or `100.96.` means: the way back |
 | `OLD TUNNEL FAILED` more than once | the way back |
 | `nodes0:unmanaged`, `nodes0:connected (externally)`, or no such line | good. Anything else: NetworkManager can take the address away. The way back |
@@ -49,17 +50,12 @@ It takes a snapshot, watches the old tunnel, joins, and compares.
 
 It runs releases, no workspaces.
 
-**Desk:** drain, and wait as in rule 3.
-
-```sh
-qits targets maintenance start --target qits-laptop --until 4h --reason 'joins the nodes network, with a restart (qits-5019)'
-qits targets usage
-qits release-request preparers
-```
+The join needs no maintenance window: it touches nothing that runs. Only the restart after it does.
 
 **Owner, signed in with `qits`:** the token.
 
 ```sh
+qits update
 qits nodes invite --node qits-laptop
 ```
 
@@ -87,7 +83,15 @@ sudo ufw status 2>/dev/null | grep '^Status'
 )
 ```
 
-Then `sudo reboot`, wait two minutes, and look:
+**Desk:** before the restart, drain, and wait as in rule 3.
+
+```sh
+qits targets maintenance start --target qits-laptop --until 4h --reason 'a restart after it joined the nodes network (qits-5019)'
+qits targets usage
+qits release-request preparers
+```
+
+**Owner, at the machine:** `sudo reboot`, wait two minutes, and look:
 
 ```sh
 (

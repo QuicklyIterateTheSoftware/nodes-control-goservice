@@ -108,8 +108,9 @@ A machine becomes a node, or gets the newest agent, with one line:
 
 In the private network `https://nodes.<domain>/join/sh` does the same. The script goes on with the address it came from,
 and the agent changes between the two by itself (`internal/agent/control/way.go`): so a node that joined through a tunnel
-goes on without it. That needs an agent of a release with qits-5016. An older one gets it with the same line, and nothing
-entered for the token.
+goes on without it. That needs an agent of a release with qits-5016. The runner of qits-system brings it to a node that has
+joined (**Releases** below). Only where no runner runs, or it does not reach the service, somebody runs the same line
+there and enters nothing for the token.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
