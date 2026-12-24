@@ -2,7 +2,8 @@
 
 The control service of the project `nodes`, at `https://nodes.<domain>` (qits-5011): which machines
 are in the WireGuard network `100.97.0.0/24`, with which key, address and name, and how a machine
-joins. It moves no packet: the agents on the nodes do that, from the peer list they read here.
+joins. It moves no packet: the agents on the nodes do that, from the peer list they read here. The agent is in this
+repository too, see [The agent](#the-agent).
 
 [docs/contract.md](docs/contract.md) is the contract with the agents and qits-dns.
 `docs/openapi.yml` has every operation and who may call it.
@@ -69,3 +70,31 @@ recording, which a test checks, and all of them are recorded and verified throug
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
 `contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs.
+
+## The agent
+
+`cmd/nodes-agent` runs on every node, on Linux with amd64 or arm64. It shares no package with the service, only the
+contract; the pact in `pacts/` holds it to the golden masters. Build a release with its version, which it reports:
+
+    CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=<release>" ./cmd/nodes-agent
+
+`nodes-agent join --url https://nodes-control.<domain>` reads the join token from its standard input, and installs the
+systemd service. `status`, `install` (another version) and `uninstall` are the other commands. For containers see
+`docker/agent.Dockerfile`.
+
+- `internal/agent`: the run. The tunnels start from the saved list and never depend on the service: a node that is
+  refused keeps them, says so in its status and log, and asks again every minute.
+- `internal/agent/control`: the only code that calls the service.
+- `internal/agent/mesh`: the paths. Between two nodes there is one end-to-end WireGuard tunnel for each way (direct, and
+  through each gateway), all in one process behind the one interface `nodes0`. Questions of its own find out which way
+  works, and a change of the way is only a change of the tunnel that the next packet takes. A gateway forwards only
+  sealed packets between nodes of its list.
+- `internal/agent/firewall`: the allowed ports, checked on what leaves the tunnels, before the kernel sees it. So
+  neither Docker's published ports nor a firewall of the machine can open or close them.
+- `internal/agent/machine`: what it reads and changes of the machine: the interface with its address, nothing else. No
+  DNS, no firewall, no forwarding, no route of its own.
+- `internal/agent/service`: the systemd unit. It runs as a user of its own with `CAP_NET_ADMIN` only.
+- `internal/agent/wireguard`: a copy of wireguard-go with bounded buffers; its README has the reasons.
+
+The tests need no root and no network: whole agents run on machines in memory (`internal/agent/agenttest`), with the
+real service on a test database.

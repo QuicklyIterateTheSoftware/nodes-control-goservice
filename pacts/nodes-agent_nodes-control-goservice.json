@@ -96,7 +96,7 @@
           "content": {
             "network": {
               "cidr": "100.97.0.0/24",
-              "mtu": 1360
+              "mtu": 1280
             },
             "peers": [
               {
@@ -1153,7 +1153,7 @@
           "content": {
             "network": {
               "cidr": "100.97.0.0/24",
-              "mtu": 1360
+              "mtu": 1280
             },
             "peers": [
               {
@@ -1203,7 +1203,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"081e5715eaf9e4ae8f530c2fb76a1e40\""
+            "\"bf1c12031217d5c948c86bb21f91069a\""
           ]
         },
         "matchingRules": {
@@ -1875,7 +1875,7 @@
           "name": "nodes, asked by the agent of one that has the list already",
           "params": {
             "agentToken": "contract-agent-of-laptop",
-            "etag": "081e5715eaf9e4ae8f530c2fb76a1e40"
+            "etag": "bf1c12031217d5c948c86bb21f91069a"
           }
         }
       ],
@@ -1894,7 +1894,7 @@
         },
         "headers": {
           "If-None-Match": [
-            "\"081e5715eaf9e4ae8f530c2fb76a1e40\""
+            "\"bf1c12031217d5c948c86bb21f91069a\""
           ],
           "Nodes-Agent-Token": [
             "contract-agent-of-laptop"
@@ -1987,7 +1987,7 @@
           "content": {
             "network": {
               "cidr": "100.97.0.0/24",
-              "mtu": 1360
+              "mtu": 1280
             },
             "peers": [
               {
@@ -2033,7 +2033,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"72205dff6db2c01973ece9a21095802c\""
+            "\"747c3aea11f820cfcac540befc00da5b\""
           ]
         },
         "matchingRules": {

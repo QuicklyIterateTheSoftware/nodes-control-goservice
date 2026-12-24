@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/blake2s"
+	"golang.zx2c4.com/wireguard/tun"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -64,6 +65,9 @@ func (q *quiet) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	}
 	return len(bufs), nil
 }
+
+// Events has none.
+func (*quiet) Events() <-chan tun.Event { return nil }
 
 func child(limit int64) error {
 	in := bufio.NewReader(os.Stdin)

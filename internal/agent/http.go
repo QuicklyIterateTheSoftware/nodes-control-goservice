@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -16,6 +17,10 @@ import (
 // certificate is checked against the name either way. It follows no redirect and uses no proxy: the token of a join
 // goes to the named service, and to nobody else.
 func HTTPClient(known []netip.Addr, keep func([]netip.Addr)) *http.Client {
+	return httpClient(known, keep, net.DefaultResolver.LookupNetIP, nil)
+}
+
+func httpClient(known []netip.Addr, keep func([]netip.Addr), lookup func(ctx context.Context, network, host string) ([]netip.Addr, error), roots *x509.CertPool) *http.Client {
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 	last := known
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -24,7 +29,7 @@ func HTTPClient(known []netip.Addr, keep func([]netip.Addr)) *http.Client {
 			return nil, err
 		}
 		asking, cancel := context.WithTimeout(ctx, 5*time.Second)
-		addrs, err := net.DefaultResolver.LookupNetIP(asking, "ip", host)
+		addrs, err := lookup(asking, "ip", host)
 		cancel()
 		if err != nil || len(addrs) == 0 {
 			if len(last) == 0 {
@@ -61,7 +66,7 @@ func HTTPClient(known []netip.Addr, keep func([]netip.Addr)) *http.Client {
 				defer func() { <-one }()
 				return dial(ctx, network, address)
 			},
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 			TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 2 * time.Minute, MaxIdleConns: 4,
 			MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
 		},
