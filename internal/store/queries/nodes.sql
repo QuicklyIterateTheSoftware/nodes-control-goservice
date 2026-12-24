@@ -199,3 +199,9 @@ DELETE FROM untold RETURNING node_id, change;
 
 -- name: SetToldAt :exec
 UPDATE network SET told_at = sqlc.arg(at)::timestamptz;
+
+-- name: GetServiceKey :one
+SELECT seed FROM service_key;
+
+-- name: PutServiceKey :execrows
+INSERT INTO service_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING;

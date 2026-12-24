@@ -69,7 +69,9 @@ func TestCallingWithoutADNS(t *testing.T) {
 	}
 	kept["nodes-control.example.net"] = here
 	var wrong *tls.CertificateVerificationError
-	if err := get(httpClient(kept, nil, lookup, roots), "nodes-control.example.net"); !errors.As(err, &wrong) {
+	fail, here = nil, append([]netip.Addr{netip.MustParseAddr("127.0.0.9")}, here...)
+	keep := func(host string, a []netip.Addr) { t.Errorf("%v of a DNS that lies are kept for %s", a, host) }
+	if err := get(httpClient(kept, keep, lookup, roots), "nodes-control.example.net"); !errors.As(err, &wrong) {
 		t.Errorf("another name than the certificate's: %v", err)
 	}
 	if len(asked) != 3 {

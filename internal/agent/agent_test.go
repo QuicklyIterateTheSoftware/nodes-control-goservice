@@ -46,7 +46,8 @@ type place struct {
 	noTunnel  atomic.Bool // nobody reaches the private address
 	noIngress atomic.Bool // the public address answers with an error of its own
 	public    string
-	seen      sync.Map // the addresses that were called
+	between   atomic.Pointer[func(*http.Response)] // what the public ingress makes of an answer
+	seen      sync.Map                             // the addresses that were called
 }
 
 // RoundTrip is the way to the service, whose name and certificate do not exist here.
@@ -77,6 +78,9 @@ func (p *place) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.URL.Scheme, r.URL.Host, r.Host = to.Scheme, to.Host, ""
 	res, err := http.DefaultTransport.RoundTrip(r)
+	if change := p.between.Load(); err == nil && change != nil && at == p.public {
+		(*change)(res)
+	}
 	if err == nil && p.lose.Swap(false) {
 		_ = res.Body.Close()
 		return nil, errors.New("connection reset")

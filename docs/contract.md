@@ -40,8 +40,10 @@ How the agents build and choose the paths between them is in section 10. The con
   service does not answer at the one in use, the agent makes the same call at the other one, with a new token, before
   it counts as a failure, and stays with the one that worked. From the public one it tries the private one every 10
   minutes. An answer with a `code` of this contract, a refusal too, is the control service's own and is
-  never asked for again at the other address. An answer without one, for example the `503` of the ingress, is none. The
-  join does the same. `aud` in section 4.1 is the same at both.
+  never asked for again at the other address. An answer without one, for example the `503` of the ingress, is none, and at
+  the public address one without the service's signature is none either (section 4.6). `aud` in section 4.1 is the same at both.
+- **An agent without the service's key uses the private address only** (section 4.6). **A join** goes only to the address
+  that it was started with: whoever chose the private one does not want the token to pass the ingress.
 
 | What | Value |
 |---|---|
@@ -179,6 +181,13 @@ Not `Authorization`: the platform's own sign-in check reads that one, and refuse
 | `aud` | `nodes-control.<domain>`. A name, not an address: it stays when the service moves |
 | `iat`, `exp` | both required. `exp` is at most 120 s after `iat`; use 60 s |
 | `jti` | 16 to 64 characters of `A-Z a-z 0-9 _ -`, random, new for each call |
+| `htm` | the method, `GET` or `PUT` |
+| `htu` | the path without a query, `/nodes/api/agent/peers` or `/nodes/api/agent/report` |
+| `body` | the SHA-256 of the exact body, base64url without padding; without a body that of nothing |
+
+- **`htm`, `htu` and `body` make the token good for one call only.** They are required at the public address. At the private
+  one an agent from before 2026-12-24's version of this contract leaves out all three; with any of them all have to be right.
+  A call that they do not fit is `agent-refused`, and the token is used.
 
 - The clock of the node may be wrong by 60 s in either direction.
 - **A token works once.** A call that is repeated needs a new one. Used ones are remembered until they
@@ -208,13 +217,13 @@ The list of section 3. Two optional headers:
 - `If-None-Match: <the ETag of the last answer>`. The `ETag` is a hash of the document.
 - `Prefer: wait=<seconds>`, 0 to 50. With `If-None-Match`, the answer waits that long for a change. A
   larger number counts as 50. Without `If-None-Match` it answers at once. **The public address ignores `Prefer`** and
-  always answers at once: the ingress has 32 places for the service, and 8 for one client. An agent there asks every
+  always answers at once: the ingress runs 16 calls of the service at once, and 4 of one client. An agent there asks every
   45 to 56 s, so a change arrives within a minute.
 
 | Status | Meaning | The agent |
 |---|---|---|
 | `200` | the list, with its `ETag` | checks it, stores it on disk, applies the differences without a restart |
-| `304` | nothing changed, no body | nothing |
+| `304` | nothing changed, no body. The `ETag` is the one asked with | nothing. With another `ETag` than its own it takes the answer for none: somebody between has changed the question |
 | `400` `invalid-request` | a header has the wrong form | |
 | `401`, `429` | section 4.1 | |
 
@@ -235,8 +244,9 @@ starts with its stored list, before it asks anybody.
 | `POST /join`, all calls together that are refused as `token-refused` | 5 a second, 20 at once. Beyond it they get `429`. A join with a good token is not counted, so strangers cannot keep a machine from joining |
 | `GET /join/nodes-agent/<platform>` at the private address, all callers together | 1 a second, 10 at once |
 | `GET /join/nodes-agent/<platform>` at the public address, each client | 1 in 20 s, 5 at once. A client is what the ingress says in `Public-Ingress-Client`, a pseudonym of an IPv4 address or an IPv6 `/56`. Without that header all are one client |
-| the same, all clients together | 1 a second, 20 at once |
-| at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 8 that run at the same time. Beyond it `429` or `503`, without a `code` |
+| the same, downloads that run at the same time | 4, and 1 of each client. Beyond it `429`; this one is not counted above. There is no rate for all clients together, because a few could use that up for all others |
+| the same, too slow | after 10 s a download needs 64 KiB a second on average, or the connection ends |
+| at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
@@ -305,7 +315,45 @@ one. The body is at most 512 KiB.
 While the control service is down the agent keeps only the newest report, and sends it with the pauses of
 section 4.2.
 
+### 4.6 The signature of the answers
+
+The public ingress ends the TLS, so it could say anything in the control service's name. Therefore the control service
+signs every answer to `POST /join`, `GET /nodes/api/agent/peers` and `PUT /nodes/api/agent/report`, a refusal and a `304`
+too, with an Ed25519 key of its own that the ingress never has:
+
+    Answer-Signature: <JWT, alg EdDSA>
+
+| Claim | Value |
+|---|---|
+| `iss` | `nodes-control.<domain>`, the `aud` of section 4.1 |
+| `req` | the request it answers: the SHA-256 of the whole `Nodes-Agent-Token`, or of the exact body of a join |
+| `status` | the status, a number |
+| `body` | the SHA-256 of the exact body; without one that of nothing |
+| `tag` | the `ETag`, or `""` |
+| `iat` | when, in seconds. For people: no reader decides by it |
+
+The hashes are base64url without padding.
+
+- **At the public address** an agent takes an answer only when the signature is by the key that it knows and all of `iss`,
+  `req`, `status`, `body` and `tag` fit. Every other answer is none, as if the service were down: no list, no refusal, no
+  `serverTime`, no `Retry-After` of it counts.
+- **An old answer cannot be shown again**, nor one for another node: `req` names a token that was made for this one
+  call. So nobody compares times, and a service that was restored from a backup is believed at once.
+- **At the private address** the certificate says who answers. The signature is there, but it is not needed: a service from
+  before has none. There, and only there, the service names its public key in `Nodes-Service-Key: <43 characters
+  base64url>`, and the agent keeps the last one it heard.
+- **The key comes to a new node with its join token** (section 5), so from the admin and not through the ingress. An agent
+  from before has none until it hears it at the private address, and until then it does not use the public one.
+- **A new key of the service** reaches an agent at the private address at its next call. An agent that has only the public
+  one keeps its tunnels and its last list, and has to join again with a new token.
+- The download and the script are not signed. Whoever joins through the ingress trusts it for them.
+
 ## 5. Joining: `POST /join`
+
+**What `POST /nodes/api/join-tokens` gives is `qits_node_<43 characters>.<43 characters>`:** the secret, a dot, and the
+control service's public key (section 4.6), base64url. A person copies it as one. The agent cuts it at the dot, keeps the key
+and sends the secret alone. The service ignores what comes after a dot, because an agent from before sends all of it. A
+token without a key works at the private address only.
 
 Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 

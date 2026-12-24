@@ -239,7 +239,7 @@ components:
       type: object
       required: [token, expiresAt, node]
       properties:
-        token: { type: string, description: The token. It is shown this once and stored nowhere. }
+        token: { type: string, description: "The token: a secret, a dot, and the public key of this service, which the new node checks answers with. Copy all of it. It is shown this once and stored nowhere." }
         expiresAt: { type: string, format: date-time }
         node: { $ref: "#/components/schemas/Node" }
     JoinTokenRequest:
@@ -514,7 +514,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /join/sh:
     get:
-      summary: "The script that makes a machine a node: curl -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh"
+      summary: "The script that makes a machine a node: curl --proto '=https' -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh"
       description: It downloads the agent, checks it against the SHA-256 that it names, and runs its join.
       operationId: getJoinScript
       tags: [Joining]
@@ -1389,7 +1389,7 @@ paths:
       - name: Nodes-Agent-Token
         in: header
         required: true
-        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once, for this call."
         schema: { type: string }
       - name: If-None-Match
         in: header
@@ -1433,7 +1433,7 @@ paths:
       - name: Nodes-Agent-Token
         in: header
         required: true
-        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once, for this call."
         schema: { type: string }
       requestBody:
         required: true

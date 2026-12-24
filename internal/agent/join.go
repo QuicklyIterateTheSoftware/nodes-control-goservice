@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -38,7 +40,15 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 	if j.HTTP == nil {
 		j.HTTP = HTTPClient(nil, nil)
 	}
-	c := &control.Client{Base: j.URL, HTTP: j.HTTP, Now: time.Now}
+	token, serviceKey, err := splitToken(j.Token)
+	if err != nil {
+		return nil, err
+	}
+	if serviceKey == nil && control.Public(j.URL) {
+		return nil, errors.New("this join token does not name the key of the control service, so it works at the private address only: make a new one with `qits nodes invite`")
+	}
+	c := &control.Client{Base: j.URL, Audience: (&State{URL: j.URL, Audience: j.Audience}).audience(), HTTP: j.HTTP, Now: time.Now}
+	c.Trust(serviceKey)
 	for try := 0; ; try++ {
 		if state == nil { // none yet, or a damaged one: this is how it is replaced
 			state, err = newState(j.URL)
@@ -56,7 +66,7 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		if err != nil {
 			return nil, err
 		}
-		raw, err := c.Join(ctx, j.Token, wireguard, signing)
+		raw, err := c.Join(ctx, token, wireguard, signing)
 		if control.Is(err, http.StatusConflict, control.KeyInUse) && try == 0 {
 			state = nil
 			continue
@@ -81,9 +91,23 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		}
 		state.Audience = j.Audience
 		state.URL, state.List, state.ETag, state.Results, state.Token = j.URL, raw, "", nil, tokenHash(j.Token)
+		state.ServiceKey = c.ServiceKey()
 		state.Audience = state.audience() // always there, for an older agent that is put back
 		return l, state.Save(j.StateDir)
 	}
+}
+
+// splitToken takes a join token apart: the secret, and the control service's public key after a dot, which is for this
+// machine alone. A token of before has none.
+func splitToken(token string) (secret string, key ed25519.PublicKey, err error) {
+	secret, text, ok := strings.Cut(token, ".")
+	if !ok {
+		return token, nil, nil
+	}
+	if key, err = control.ParseKey(text); err != nil {
+		return "", nil, errors.New("the join token is not complete: copy all of it")
+	}
+	return secret, key, nil
 }
 
 func tokenHash(token string) string {

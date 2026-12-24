@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,7 +151,12 @@ func Run(ctx context.Context, o Options) error {
 	}
 	a.client = &control.Client{
 		Base: state.URL, PrivateAgain: o.PrivateAgain, Audience: state.audience(), HTTP: o.HTTP, Now: o.Now, ID: a.list.Self.ID, Key: ed25519.NewKeyFromSeed(state.Signing),
+		Learned: func(key ed25519.PublicKey) {
+			a.save(func(s *State) { s.ServiceKey = key })
+			o.Log.Info("the control service's key is another one than was known here", "key", base64.RawURLEncoding.EncodeToString(key))
+		},
 	}
+	a.client.Trust(state.ServiceKey)
 	o.Log.Info("start", "version", o.Version, "node", a.list.Self.String(), "address", a.list.Self.Addr.String(), "peers", len(a.list.Peers), "memoryMiB", limit>>20)
 
 	lists := make(chan *control.List)

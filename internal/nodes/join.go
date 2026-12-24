@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,11 @@ const (
 )
 
 const tokenPrefix = "qits_node_"
+
+// keySeparator is between the secret of a join token and the service's public key. The key is for the agent, which
+// checks with it that the control service has answered, and nobody else. It keeps it to itself: only an agent of before
+// sends it along.
+const keySeparator = "."
 
 // tokenForm is the prefix and 32 random bytes in base64url.
 var tokenForm = regexp.MustCompile(`^` + tokenPrefix + `[A-Za-z0-9_-]{43}$`)
@@ -56,6 +62,10 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	} else if err != nil {
 		return apigen.JoinToken{}, err
 	}
+	key, err := n.ServiceKey(ctx)
+	if err != nil {
+		return apigen.JoinToken{}, err
+	}
 	raw := make([]byte, 32)
 	if _, err := io.ReadFull(n.Random, raw); err != nil {
 		return apigen.JoinToken{}, err
@@ -71,7 +81,7 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}
-	return apigen.JoinToken{Token: token, ExpiresAt: expires, Node: node}, nil
+	return apigen.JoinToken{Token: token + keySeparator + keyText(key), ExpiresAt: expires, Node: node}, nil
 }
 
 // Uninvite takes a node's join token back.
@@ -117,6 +127,7 @@ func (n *Nodes) Join(ctx context.Context, token string, keys Keys) (list apigen.
 	if !validKey(keys.Tunnel) || !validKey(keys.Signing) {
 		return list, errKey
 	}
+	token, _, _ = strings.Cut(token, keySeparator)
 	if !tokenForm.MatchString(token) {
 		return list, ErrTokenRefused
 	}

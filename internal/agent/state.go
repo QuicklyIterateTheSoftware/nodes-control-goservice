@@ -45,6 +45,9 @@ type State struct {
 	// OtherAddresses of its other name (control.OtherWay).
 	Addresses      []netip.Addr `json:"addresses,omitempty"`
 	OtherAddresses []netip.Addr `json:"otherAddresses,omitempty"`
+	// ServiceKey is the control service's public key. Without it the agent uses the private address only. It comes with the
+	// join token, or from that address.
+	ServiceKey []byte `json:"serviceKey,omitempty"`
 	// Results are those of the tests that the list asks for.
 	Results []control.TestResult `json:"results,omitempty"`
 }
@@ -66,6 +69,9 @@ func Load(dir string) (*State, error) {
 	// The library's error can have a part of the content in it.
 	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize || checkURL(s.URL) != nil {
 		return nil, fmt.Errorf("%s is damaged, or of another version: join again with a new token to replace it", File(dir))
+	}
+	if len(s.ServiceKey) != ed25519.PublicKeySize {
+		s.ServiceKey = nil
 	}
 	return s, nil
 }

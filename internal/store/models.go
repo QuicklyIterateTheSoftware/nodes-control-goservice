@@ -109,6 +109,12 @@ type ReportedAddress struct {
 	Kind      string
 }
 
+type ServiceKey struct {
+	One       bool
+	Seed      []byte
+	CreatedAt time.Time
+}
+
 type Suggestion struct {
 	ID              string
 	CallerID        string

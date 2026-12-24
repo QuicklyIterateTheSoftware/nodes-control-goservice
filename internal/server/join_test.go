@@ -134,13 +134,14 @@ func TestTheScriptTriesAgain(t *testing.T) {
 	limits.Downloads.Allow()
 	e := testkit.StartLimited(t, limits)
 	_, script := fetch(t, e.URL+"/join/sh")
-	start := strings.Index(script, "  curl -fsSL --")
+	start := strings.Index(script, "  curl --proto '=https' -fsSL --")
 	end := strings.Index(script, " ||\n    die 'the download failed")
 	if start < 0 || end < start {
 		t.Fatal("the script has another form")
 	}
 	to := filepath.Join(t.TempDir(), "agent")
-	line := strings.ReplaceAll(script[start:end], "https://nodes."+testkit.Domain, e.URL)
+	line := strings.ReplaceAll(strings.Replace(script[start:end], " --proto '=https'", "", 1), // the service here has no certificate
+		"https://nodes."+testkit.Domain, e.URL)
 	cmd := exec.Command("sh", "-c", "platform=linux-amd64 file="+to+"\n"+line)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)

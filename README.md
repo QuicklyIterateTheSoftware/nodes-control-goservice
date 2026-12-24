@@ -52,14 +52,36 @@ works without any tunnel:
 - **Who may call them:** the script and the agent are no secrets. The join needs its token, and a used, expired, replaced,
   malformed or unknown one gets the same answer. The calls of an agent are signed. `Authorization` does not even arrive.
 - **Limits** (`internal/server/limits.go`): the public ingress holds one client address to 50 calls a second and 8 at
-  once. It passes no address on, but a pseudonym, `Public-Ingress-Client`, and downloads are counted by it: 8 MB each, 5
-  at once and then one in 20 seconds. **It needs a public-ingress-goservice that sends this header.** Without it all
+  once, of which 4 for this service, and runs 16 calls of this service at once. It passes no address on, but a pseudonym,
+  `Public-Ingress-Client`, and downloads are counted by it: 8 MB each, 5 and then one in 20 seconds, one at a time. **4
+  downloads run at once**, so the agents keep the other places, and one that is far too slow is ended. All clients
+  together have no rate of their own: some 20 of them could use it up and keep everybody else from it. **It needs a public-ingress-goservice that sends this header.** Without it all
   clients count as one, and one stranger can keep others from downloading. Wrong tokens and signatures
   have a limit of their own, which takes nothing from good ones.
 - **Nobody waits there** for a change of the list: agents ask about every 50 seconds instead.
-- The ingress ends the TLS, so it sees join tokens and peer lists of the machines that use this address.
+- **The ingress ends the TLS, but it cannot speak for the service.** Every answer to an agent is signed for that one
+  request (`internal/server/sign.go`), and an agent believes nothing else there. An agent's token is good for one call, with
+  its method, path and body. An agent without the service's key uses the private address only.
+- **What an ingress in wrong hands still can do:**
+  - see the peer lists and the reports of the machines that use this address;
+  - keep updates from them: they go on with the last list, and `nodes-agent status` says that there is no answer;
+  - at a **join** there, serve a script or an agent of its own, which then runs as root on that machine; or keep the join
+    token and join a machine of its own as that target. The real join then fails.
+- **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
+  platform's own network. After it they may use the public one: only the join trusts it.
 - The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
   network has the service without it.
+
+## The service's key
+
+The Ed25519 key that signs the answers is one row in the database, table `service_key`. The first use makes it, all tasks
+share it, and the backup of the database has it. It is not logged and in no answer; its public half is in every join token.
+
+- **After a restore** nothing has to be done: the key comes back with the database.
+- **To change it**, for example because a backup got into wrong hands, delete the row: `DELETE FROM service_key;`. The next
+  call makes a new one, and the log says so. Agents that reach the private address take it at their next call. Those with
+  the public address only keep their tunnels, say `not signed by the control service` in `nodes-agent status`, and have to
+  join again with a new token. Open join tokens have the old key: make new ones.
 
 ## Settings
 
@@ -104,7 +126,7 @@ contract; the pact in `pacts/` holds it to the golden masters.
 
 A machine becomes a node, or gets the newest agent, with one line:
 
-    curl -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh
+    curl --proto '=https' -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh
 
 In the private network `https://nodes.<domain>/join/sh` does the same. The script goes on with the address it came from,
 and the agent changes between the two by itself (`internal/agent/control/way.go`): so a node that joined through a tunnel

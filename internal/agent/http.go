@@ -23,6 +23,17 @@ func HTTPClient(known map[string][]netip.Addr, keep func(host string, addrs []ne
 
 func httpClient(known map[string][]netip.Addr, keep func(host string, addrs []netip.Addr), lookup func(ctx context.Context, network, host string) ([]netip.Addr, error), roots *x509.CertPool) *http.Client {
 	dialer := net.Dialer{Timeout: 10 * time.Second}
+	// shake checks the certificate, before an address counts as one that worked.
+	shake := func(ctx context.Context, c net.Conn, host string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		conn := tls.Client(c, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: host, NextProtos: []string{"h2", "http/1.1"}})
+		if err := conn.HandshakeContext(ctx); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
 	last := map[string][]netip.Addr{} // of dial, which is never called twice at once
 	maps.Copy(last, known)
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -43,6 +54,9 @@ func httpClient(known map[string][]netip.Addr, keep func(host string, addrs []ne
 		for _, a := range addrs {
 			c, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
 			if err == nil {
+				c, err = shake(ctx, c, host)
+			}
+			if err == nil {
 				slices.SortFunc(addrs, netip.Addr.Compare)
 				if keep != nil && !slices.Equal(addrs, last[host]) {
 					keep(host, addrs)
@@ -58,7 +72,7 @@ func httpClient(known map[string][]netip.Addr, keep func(host string, addrs []ne
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				select {
 				case one <- struct{}{}:
 				case <-ctx.Done():
@@ -67,8 +81,7 @@ func httpClient(known map[string][]netip.Addr, keep func(host string, addrs []ne
 				defer func() { <-one }()
 				return dial(ctx, network, address)
 			},
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
-			TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 2 * time.Minute, MaxIdleConns: 4,
+			IdleConnTimeout: 2 * time.Minute, MaxIdleConns: 4,
 			MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
 		},
 	}

@@ -140,6 +140,8 @@ func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	e.Exec(t, "DELETE FROM node")
 	e.Exec(t, "UPDATE network SET revision = 0")
+	e.Exec(t, "DELETE FROM service_key")
+	e.Exec(t, "INSERT INTO service_key (seed, created_at) VALUES ($1, now())", []byte(signer("the control service").Seed()))
 	e.System.Set()
 	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
@@ -231,8 +233,9 @@ func ReportBody(port int, addresses []string, paths ...map[string]any) map[strin
 	return map[string]any{"agentVersion": AgentVersion, "port": port, "wsl2Nat": false, "addresses": list, "paths": paths}
 }
 
-// JoinBody is the join request of the machine name.
+// JoinBody is the join request of the machine name. The service's key in the token stays on the machine.
 func JoinBody(token, name string) map[string]any {
+	token, _, _ = strings.Cut(token, ".")
 	return map[string]any{"token": token, "publicKey": Key(name), "signingKey": SigningKey(name)}
 }
 
@@ -269,6 +272,25 @@ func Sign(t testing.TB, name string, claims jwt.MapClaims) string {
 func (e *Env) Agent(t testing.TB, node, name string, more ...string) []string {
 	t.Helper()
 	return append([]string{"Nodes-Agent-Token", Sign(t, name, e.Claims(node))}, more...)
+}
+
+// Bound is Agent with a token that is for this call only, as an agent's are now.
+func (e *Env) Bound(t testing.TB, node, name, method, path, body string, more ...string) []string {
+	t.Helper()
+	claims := e.Claims(node)
+	claims["htm"], claims["htu"], claims["body"] = method, path, Sum([]byte(body))
+	return append([]string{"Nodes-Agent-Token", Sign(t, name, claims)}, more...)
+}
+
+// Sum is the SHA-256 of b as the tokens have it.
+func Sum(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// ServiceKey is the public key of the service.
+func ServiceKey() ed25519.PublicKey {
+	return signer("the control service").Public().(ed25519.PublicKey)
 }
 
 // Bearer is a token for a caller: "" nobody, a client, Admin, or a role.

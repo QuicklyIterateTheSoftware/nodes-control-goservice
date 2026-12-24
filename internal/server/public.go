@@ -37,14 +37,14 @@ var publicCalls = []string{
 // Public answers what comes through the public ingress, at url: publicCalls, and 404 to everything else. No
 // operation that needs a sign-in is on its mux, and no credential is read.
 //
-// Nobody waits here for a change of the list: the ingress has 32 places for this service, and 8 for one address, so
-// waiting agents would take them all. An agent asks again after a while instead.
+// Nobody waits here for a change of the list: the ingress runs 16 calls of this service at once, and 4 of one
+// address, so waiting agents would take them all. An agent asks again after a while instead.
 func Public(d Deps, url string) http.Handler {
 	d.public = url
 	mux := http.NewServeMux()
 	wire := apicall.Options{ContentLength: true}
-	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire)
-	apigen.RegisterJoining(mux, d, apicall.Open, d.failed, wire)
+	apigen.RegisterAgents(signing{mux, d}, d, apicall.Open, d.failed, wire)
+	apigen.RegisterJoining(signing{mux, d}, d, apicall.Open, d.failed, wire)
 	registerPrograms(mux, d)
 	api := httpx.Middleware(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +66,10 @@ func (d Deps) url() string {
 	return "https://nodes." + d.Nodes.Domain
 }
 
-func (d Deps) mayDownload(r *http.Request) bool {
+// mayDownload lets a download run until done is called, or says no.
+func (d Deps) mayDownload(r *http.Request) (done func(), ok bool) {
 	if d.public != "" {
 		return d.Limits.publicDownload(r.Header.Get(clientHeader))
 	}
-	return d.Limits.download()
+	return func() {}, d.Limits.download()
 }

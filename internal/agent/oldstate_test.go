@@ -55,6 +55,7 @@ func TestTheOldestSupportedReleaseReadsTheState(t *testing.T) {
 	s.Audience, s.Token, s.Port, s.List, s.ETag = "nodes-control.example.org", "a hash", 27812, json.RawMessage(`{"version":1}`), `"1"`
 	s.Addresses = []netip.Addr{netip.MustParseAddr("192.0.2.1")}
 	s.OtherAddresses = []netip.Addr{netip.MustParseAddr("192.0.2.3")}
+	s.ServiceKey = make([]byte, 32)
 	s.Results = []control.TestResult{{Peer: "a", Address: "192.0.2.2", Port: 1, RoundTripMicros: 5, TestedAt: time.Unix(1e9, 0).UTC()}}
 	for i := range reflect.TypeFor[State]().NumField() {
 		if reflect.ValueOf(*s).Field(i).IsZero() {

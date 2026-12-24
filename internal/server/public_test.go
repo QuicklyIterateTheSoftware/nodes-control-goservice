@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -97,13 +98,15 @@ func TestAMachineOutside(t *testing.T) {
 		t.Errorf("%d %s", res.StatusCode, script)
 	}
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
-	_, header, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(1), "laptop")...)
+	const peers = "/nodes/api/agent/peers"
+	_, header, _ := e.Call(t, "", "GET", peers, nil, e.Bound(t, testkit.ID(1), "laptop", "GET", peers, "")...)
 	start := time.Now()
-	status, _, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(1), "laptop", "If-None-Match", header.Get("ETag"), "Prefer", "wait=20")...)
+	status, _, _ := e.Call(t, "", "GET", peers, nil, e.Bound(t, testkit.ID(1), "laptop", "GET", peers, "", "If-None-Match", header.Get("ETag"), "Prefer", "wait=20")...)
 	if took := time.Since(start); status != 304 || took > 5*time.Second {
 		t.Errorf("%d after %s", status, took)
 	}
-	e.Report(t, testkit.ID(1), "laptop", 27812, nil)
+	report, _ := json.Marshal(testkit.ReportBody(27812, nil))
+	e.Must(t, "", "PUT", "/nodes/api/agent/report", string(report), nil, e.Bound(t, testkit.ID(1), "laptop", "PUT", "/nodes/api/agent/report", string(report))...)
 	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, "Nodes-Agent-Token", "junk")
 }
 
@@ -134,7 +137,7 @@ func TestAStrangerLearnsNothingOfATokenInPublic(t *testing.T) {
 	admin.Clock.Add(2 * time.Hour)
 	for what, token := range map[string]string{"used": used, "replaced": replaced, "expired": expired, "malformed": "x", "empty": ""} {
 		s, h, b := join(token, "another machine")
-		if s != status || b != body || len(h) != len(header) {
+		if s != status || b != body || h.Get("Nodes-Service-Key") != "" || len(h) != len(header) {
 			t.Errorf("%s: %d %s %s", what, s, h, b)
 		}
 	}
@@ -153,10 +156,9 @@ func TestStrangersDoNotKeepAMachineFromJoining(t *testing.T) {
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
 }
 
-// One client's downloads end, and another one still gets the agent, until all of them together are too many.
+// One client's downloads end, and every other one still gets the agent.
 func TestDownloadsOfOneClient(t *testing.T) {
 	limits := server.NewLimits()
-	limits.PublicDownloads = rate.NewLimiter(0, 8)
 	limits.PerClient = func() *rate.Limiter { return rate.NewLimiter(0, 5) }
 	e := testkit.Start(t)
 	private := e.URL
@@ -185,7 +187,7 @@ func TestDownloadsOfOneClient(t *testing.T) {
 		}
 		return n
 	}
-	if got := []int{count("greedy"), count("b"), count("c")}; !slices.Equal(got, []int{5, 3, 0}) {
+	if got := []int{count("greedy"), count("b"), count("c")}; !slices.Equal(got, []int{5, 5, 5}) {
 		t.Errorf("%d downloads", got)
 	}
 	if status := download(private, ""); status != 200 {

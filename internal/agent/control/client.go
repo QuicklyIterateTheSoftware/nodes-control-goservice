@@ -74,6 +74,8 @@ type Client struct {
 	Base string
 	// PrivateAgain is for tests; 0 is the real thing.
 	PrivateAgain time.Duration
+	// Learned is called with a key of the service that is another one than before.
+	Learned func(ed25519.PublicKey)
 	// Audience is whom the agent's tokens are for: nodes-control.<domain>.
 	Audience string
 	// HTTP must not follow redirects.
@@ -91,27 +93,29 @@ type Client struct {
 	// way is the address that worked last, and tried when the private one was tried last.
 	way   string
 	tried time.Time
+	// serviceKey is what the answers at the public address are signed with (answer.go).
+	serviceKey ed25519.PublicKey
 }
 
 // Join sends a join token with the public halves of the two keys. The answer is the node's peer list, as it came.
-// The same call again is harmless: a lost answer is asked for again with the same keys.
+// The same call again is harmless: a lost answer is asked for again with the same keys. It goes to Base only: whoever
+// chose the private address does not want the ingress to see the token.
 func (c *Client) Join(ctx context.Context, token, publicKey, signingKey string) ([]byte, error) {
 	body, err := json.Marshal(map[string]string{"token": token, "publicKey": publicKey, "signingKey": signingKey})
 	if err != nil {
 		return nil, err
 	}
-	var raw []byte
-	err = c.reach(ctx, func(base string) error {
-		ctx, cancel := context.WithTimeout(ctx, callTimeout)
-		defer cancel()
-		r, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/join", bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		r.Header.Set("Content-Type", "application/json")
-		_, raw, err = c.send(r, http.StatusOK)
-		return err
-	})
+	if Public(c.Base) && c.ServiceKey() == nil {
+		return nil, ErrNoKey
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/join", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	_, raw, err := c.send(r, sum64(body), http.StatusOK)
 	return raw, err
 }
 
@@ -129,6 +133,10 @@ func (c *Client) Peers(ctx context.Context, etag string, wait time.Duration) (ra
 		return nil, "", err
 	}
 	if res.StatusCode == http.StatusNotModified {
+		if tag := res.Header.Get("ETag"); tag != "" && tag != etag {
+			// The ingress has asked for a newer list than the one here, and would keep that back.
+			return nil, "", fmt.Errorf("the control service was asked for %s, not for %s", tag, etag)
+		}
 		return nil, etag, nil
 	}
 	return raw, res.Header.Get("ETag"), nil
@@ -190,8 +198,8 @@ func (c *Client) once(ctx context.Context, method, base, path string, body func(
 		return nil, nil, err
 	}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
-		"sub": strings.ToLower(c.ID), "aud": c.Audience, "iat": now.Unix(), "exp": now.Add(tokenLife).Unix(),
-		"jti": base64.RawURLEncoding.EncodeToString(id),
+		"sub": strings.ToLower(c.ID), "aud": c.Audience, "iat": now.Unix(), "exp": now.Add(tokenLife).Unix(), "jti": base64.RawURLEncoding.EncodeToString(id),
+		"htm": method, "htu": path, "body": sum64(content), // for this call, and no other
 	}).SignedString(c.Key)
 	if err != nil {
 		return nil, nil, err
@@ -210,11 +218,11 @@ func (c *Client) once(ctx context.Context, method, base, path string, body func(
 		r.Header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
 	}
 	r.Header.Set("Nodes-Agent-Token", token)
-	return c.send(r, good...)
+	return c.send(r, sum64([]byte(token)), good...)
 }
 
-// send reads the whole answer, and turns one with another status into a Refusal.
-func (c *Client) send(r *http.Request, good ...int) (*http.Response, []byte, error) {
+// send reads the whole answer to request, and turns one with another status into a Refusal.
+func (c *Client) send(r *http.Request, request string, good ...int) (*http.Response, []byte, error) {
 	r.Header.Set("Accept", "application/json")
 	res, err := c.HTTP.Do(r)
 	if err != nil {
@@ -224,6 +232,11 @@ func (c *Client) send(r *http.Request, good ...int) (*http.Response, []byte, err
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxList+1))
 	if err != nil {
 		return nil, nil, err
+	}
+	if !Public(r.URL.Scheme + "://" + r.URL.Host) {
+		c.learn(res.Header)
+	} else if err := c.verify(c.ServiceKey(), res, raw, request); err != nil {
+		return nil, nil, fmt.Errorf("the public address answered %d, but %w", res.StatusCode, err)
 	}
 	for _, status := range good {
 		if res.StatusCode == status {

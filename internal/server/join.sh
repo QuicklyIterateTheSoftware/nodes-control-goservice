@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes this machine a node of the network of {{DOMAIN}}, or brings the agent of one up to date:
 #
-#   curl -fsSL {{URL}}/join/sh | sudo sh
+#   curl --proto '=https' -fsSL {{URL}}/join/sh | sudo sh
 #
 # It downloads the agent, checks it, and starts `nodes-agent join`, which asks for the join token here on
 # the terminal, installs the systemd service and says at the end whether the node works.
@@ -16,7 +16,7 @@ die() {
 }
 
 main() {
-  [ "$(id -u)" = 0 ] || die 'this needs root: curl -fsSL {{URL}}/join/sh | sudo sh'
+  [ "$(id -u)" = 0 ] || die "this needs root: curl --proto '=https' -fsSL {{URL}}/join/sh | sudo sh"
   [ "$(uname -s)" = Linux ] || die 'the agent runs on Linux only.'
   case "$(uname -m)" in
     x86_64 | amd64) platform=linux-amd64 sum={{SHA256_AMD64}} ;;
@@ -31,7 +31,7 @@ main() {
   trap 'exit 1' HUP INT TERM
   # curl tries again by itself after a failure in between, also when the service is busy (429).
   echo 'Downloading the agent {{VERSION}} ...'
-  curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 --retry 5 "{{URL}}/join/nodes-agent/$platform" -o "$file" ||
+  curl --proto '=https' -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 --retry 5 "{{URL}}/join/nodes-agent/$platform" -o "$file" ||
     die 'the download failed. Nothing was changed.'
   printf '%s  %s\n' "$sum" "$file" | sha256sum -c - >/dev/null 2>&1 ||
     die 'the download is not the file that was released. Nothing was changed. Run the line again: a new release may have come in between.'

@@ -282,6 +282,17 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 	return i, err
 }
 
+const getServiceKey = `-- name: GetServiceKey :one
+SELECT seed FROM service_key
+`
+
+func (q *Queries) GetServiceKey(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getServiceKey)
+	var seed []byte
+	err := row.Scan(&seed)
+	return seed, err
+}
+
 const getSuggestion = `-- name: GetSuggestion :one
 SELECT id, caller_id, callee_id, address, port, round_trip_micros, tested_at, created_at, state, decided_by, decided_at, settled FROM suggestion WHERE id = $1
 `
@@ -972,6 +983,23 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.MemoryLimitMb,
 	)
 	return err
+}
+
+const putServiceKey = `-- name: PutServiceKey :execrows
+INSERT INTO service_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type PutServiceKeyParams struct {
+	Seed      []byte
+	CreatedAt time.Time
+}
+
+func (q *Queries) PutServiceKey(ctx context.Context, arg PutServiceKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, putServiceKey, arg.Seed, arg.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const putSuggestion = `-- name: PutSuggestion :exec

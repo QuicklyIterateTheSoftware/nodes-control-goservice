@@ -553,7 +553,8 @@ type Join struct {
 
 // JoinToken is the document's schema.
 type JoinToken struct {
-	// The token. It is shown this once and stored nowhere.
+	// The token: a secret, a dot, and the public key of this service, which the new node checks
+	// answers with. Copy all of it. It is shown this once and stored nowhere.
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	Node      Node      `json:"node"`
@@ -1862,7 +1863,7 @@ var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /node
 type GetAgentPeersCall struct{ isGetAgentPeersCall apicall.Call }
 
 // NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
-// with EdDSA (docs/contract.md). It works once.
+// with EdDSA (docs/contract.md). It works once, for this call.
 func (c GetAgentPeersCall) NodesAgentToken() string {
 	return c.isGetAgentPeersCall.Text("header", "Nodes-Agent-Token")
 }
@@ -1924,7 +1925,7 @@ var OpPutAgentReport = apicall.Operation{ID: "putAgentReport", Pattern: "PUT /no
 type PutAgentReportCall struct{ isPutAgentReportCall apicall.Call }
 
 // NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
-// with EdDSA (docs/contract.md). It works once.
+// with EdDSA (docs/contract.md). It works once, for this call.
 func (c PutAgentReportCall) NodesAgentToken() string {
 	return c.isPutAgentReportCall.Text("header", "Nodes-Agent-Token")
 }

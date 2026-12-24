@@ -80,10 +80,24 @@ func (c *Client) Way() string {
 }
 
 // reach makes a call at the address that worked last, and at the other one when the control service does not answer
-// there. An answer of the service itself counts, a refusal too: it is the same service.
+// there. An answer of the service itself counts, a refusal too: it is the same service. Without the service's key
+// there is only the private address.
 func (c *Client) reach(ctx context.Context, call func(base string) error) error {
 	at := c.Way()
 	other := OtherWay(at)
+	if c.ServiceKey() == nil {
+		switch {
+		case !Public(at):
+			return call(at)
+		case other == "":
+			return ErrNoKey
+		}
+		err := call(other)
+		if answered(err) {
+			c.settle(other)
+		}
+		return err
+	}
 	if other == "" {
 		return call(at)
 	}

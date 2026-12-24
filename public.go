@@ -12,7 +12,8 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 )
 
-// publicStreams are the calls served at once for the public ingress: as many as it forwards to one application.
+// publicStreams are the calls served at once for the public ingress. It forwards 16 on one session; a call that it has
+// just given up may still end here.
 const publicStreams = 32
 
 // publicWait is longer than publicclaim takes to release (1 s) and to drain (20 s), and shorter than a task has to
