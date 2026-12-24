@@ -2,10 +2,9 @@
 
 The control service of the project `nodes`, at `https://nodes.<domain>` (qits-5011): which machines
 are in the WireGuard network `100.97.0.0/24`, with which key, address and name, and how a machine
-joins. It moves no packet. The gateway (`nodes-gateway-goservice`) and the agents on the nodes do that,
-from the peer list they read here.
+joins. It moves no packet: the agents on the nodes do that, from the peer list they read here.
 
-[docs/contract.md](docs/contract.md) is the contract with the gateway, the agents and qits-dns.
+[docs/contract.md](docs/contract.md) is the contract with the agents and qits-dns.
 `docs/openapi.yml` has every operation and who may call it.
 
 - **A node is a target of qits-system**, by the target's id. Every target is listed, joined or not.
@@ -15,26 +14,24 @@ from the peer list they read here.
 - **Its name is the target's.** A name that is no DNS label, or that another node still has, gives no
   name: the node says so in `nameProblem`, and a warning is logged. It works without one.
 - **Joining.** An admin makes a token for one target: one use, an hour by default, and only its sha256
-  is stored. A new token replaces an open one. A join replaces the node's key and keeps its address. The
-  same token with the same key answers again until it expires, for a machine that lost the answer.
+  is stored. A new token replaces an open one. A join replaces the node's keys and keeps its address. The
+  same token with the same keys answers again until it expires, for a machine that lost the answer.
+- **Agents** sign each call with an Ed25519 key of their own, whose public half came with the join. Such a
+  token lives two minutes at most and works once. `internal/nodes/agent.go` has the checks.
+- **Routers** are nodes with a recorded public address of the purpose `router`. The network has up to
+  four, and starts without one.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
-- **Removing** a node takes its key, address, allowed ports, memory limit and token. Its public addresses stay: they
+- **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its public addresses stay: they
   say where the machine is, and the public ingress hangs on them.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
 - **No events.** The service publishes none.
 
-`POST /join` answers without a sign-in, but is reachable from the private network only. qits-5016
-makes it public.
-
-## First start
-
-1. The gateway reports its key by itself.
-2. An admin records the gateway's public address, on the node of the platform host, with the purpose
-   `relay`. Until then a join answers `not-ready`.
+`POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
+but are reachable from the private network only. qits-5016 makes them public.
 
 ## Settings
 
