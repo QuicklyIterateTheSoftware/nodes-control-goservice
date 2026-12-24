@@ -34,7 +34,7 @@ type Network struct {
 }
 
 // Default is the network of the platform.
-var Default = Network{CIDR: netip.MustParsePrefix("100.97.0.0/24"), MTU: 1380}
+var Default = Network{CIDR: netip.MustParsePrefix("100.97.0.0/24"), MTU: 1360}
 
 // free is the lowest address no node has.
 func (n Network) free(taken map[netip.Addr]bool) (netip.Addr, bool) {

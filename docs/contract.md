@@ -6,12 +6,11 @@ author of qits-5011: one of them is wrong.
 
 **A gateway is a node with a recorded public address.** At first every pair of nodes goes through a gateway.
 **Direct connections** between two nodes are defined by people and agents (section 8), and take their
-traffic off the gateways. The service tests which would work and suggests them (section 9). There can be several gateways, and none is special or
-active. This is not the single gateway of version 1: a gateway is an ordinary node with its own key, and has
-no identity of its own kind, no door and no fixed address.
+traffic off the gateways. The service tests which would work and suggests them (section 9). There can be
+several gateways, and none is special or active. This is not the single gateway of version 1: a gateway is an
+ordinary node with its own key, and has no identity of its own kind, no door and no fixed address.
 
-**Not decided yet,** as it is being tested: how an agent notices that a direct connection does not work, or
-works again, and which gateway it takes when there are several. The rule itself is in section 8.3.
+How the agents build and choose the paths between them is in section 10. The control service has no part in it.
 
 ## 1. Who talks to whom
 
@@ -34,7 +33,7 @@ works again, and which gateway it takes when there are several. The rule itself 
 |---|---|
 | Network | `100.97.0.0/24` |
 | Node addresses | `100.97.0.1` to `100.97.0.254`, lowest free first. No address has a special meaning |
-| MTU of the tunnel | `1380` |
+| MTU of the tunnel | `1360`: a packet through a gateway is encrypted twice, 60 bytes inside and 80 outside over IPv6, and 1360 is the most that fits into 1500 |
 
 ## 2. Rules for every JSON document here
 
@@ -65,7 +64,7 @@ The answer to a join, and what each agent reads.
 {
   "version": 1,
   "revision": 42,
-  "network": { "cidr": "100.97.0.0/24", "mtu": 1380 },
+  "network": { "cidr": "100.97.0.0/24", "mtu": 1360 },
   "self": {
     "id": "0198c0de-0000-7000-8000-000000000002",
     "name": "ws-proof",
@@ -117,8 +116,8 @@ The answer to a join, and what each agent reads.
 |---|---|---|
 | `version` | integer | `1` |
 | `revision` | integer, 0 to 2^53 - 1 | Changes with every change of the network. **Compare for equality only.** It rises, but after a restored database it can be lower |
-| `network.cidr` | string | IPv4 network |
-| `network.mtu` | integer, 1280 to 1500 | |
+| `network.cidr` | string | IPv4 network, always a `/24`: agents derive addresses from the last number of a node's address (section 10.2) |
+| `network.mtu` | integer, 1280 to 1500 | Agents use the smaller of this and 1360 |
 | `self` | object | The node that asks. An agent refuses a list whose `self.publicKey` is not its own |
 | `self.id`, `peers[].id` | string, 1 to 64 characters | The UUID of the node's target in qits-system. It stays after a rename |
 | `self.name`, `peers[].name` | string or null, at most 63 characters | A DNS label. `null` when the target's name is none, or is in use. For people and logs; nothing may depend on it |
@@ -180,6 +179,10 @@ Not `Authorization`: the platform's own sign-in check reads that one, and refuse
 | `401` | `clock-skew` | takes the difference to `serverTime` in the answer (RFC 3339) into account for its tokens, and tries again at once, one time |
 | `401` | `token-replayed` | signs a new token |
 | `429` | `rate-limited` | waits for the seconds in `Retry-After` |
+
+**A refused agent keeps its tunnels.** The refusal can come from a database that was restored to a time before
+the join, and that must not stop a network that works. It takes nothing from a removal: every other node drops
+the removed one from its own list, so nobody answers it any more.
 
 `clock-skew` comes only when the signature is right, so `agent-refused` says nothing about a node to
 others.
@@ -258,7 +261,7 @@ one. The body is at most 512 KiB.
 | `paths[].gateway` | string | The gateway's `id`. Required with way `gateway`, refused with another |
 | `paths[].since` | string | Since when the packets go this way. Its year is 2000 to 2100, in UTC |
 | `paths[].problem` | string, optional, 1 to 200 printable characters | Why the defined direct connection is not in use, for people. Left out when none is defined or it is in use. That the called side cannot dial back is **no** problem |
-| `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Used only from a gateway |
+| `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Only of a peer that calls it at its public address; left out for a direct connection and for a path through another gateway. Used only from a gateway, and only when it is a public address |
 | `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
 | `tests[].peer`, `.address`, `.port` | | As in the peer list |
 | `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
@@ -363,7 +366,8 @@ first, so a deployed service wins over a node of the same name.
 
 ## 8. Direct connections
 
-"Node A calls node B at address X." Defined through the page, the CLI or the API, never by the service alone: what it suggests (section 9) has to be accepted.
+"Node A calls node B at address X." Defined through the page, the CLI or the API, never by the service alone:
+what it suggests (section 9) has to be accepted.
 
 ### 8.1 The rules
 
@@ -404,7 +408,7 @@ A connection has `caller` and `callee` (`id`, `target`), `address`, `port` (as g
   one waits for the call and must not take it for a fault that it cannot dial back.
 - **Falling back is the agent's rule:** while a defined direct connection does not work, the pair's packets go
   through a gateway, and as soon as it works they go direct again. Nobody is asked, and nothing is deleted.
-- How an agent notices either is open, see the top.
+- How an agent notices either is in section 10.4.
 
 ## 9. Suggested direct connections
 
@@ -449,8 +453,10 @@ WireGuard private key and the peer's `publicKey`. Both sides get the same one, a
 
 **The asking agent**
 
-- asks only the addresses in `test`, and nobody else. No broadcast and no multicast: WSL2 and containers do not get
-  them;
+- asks only the addresses in `test`, and nobody else, with one exception: the caller of a direct connection may ask
+  `direct.address` at `direct.port`, to see that the direct address of a gateway works again while its public one is
+  in use. That is no result for a report, and it counts in the limits below. No broadcast and no multicast: WSL2 and
+  containers do not get them;
 - asks at once when a peer, an address or a port is new in a `test`, and otherwise once an hour, with some random
   delay. It keeps the results on disk with its list, so that a restart is no reason to ask again;
 - sends **at most 12 questions a minute for one peer,** whatever changes in its list, and at most 60 a minute in all.
@@ -515,3 +521,53 @@ and goes in the list. All fields are always there:
 ```
 
 The names are those of the targets. Read the suggestion before you act on the event: it can have changed or be gone.
+
+## 10. The paths between agents
+
+Rules between agents (qits-5013). The control service neither knows nor checks them; it only shows what the agents
+report of their paths.
+
+**One UDP port and one WireGuard key per node.** Everything below runs inside the agent. The machine sees one
+interface with `100.97.0.<n>/24` and one UDP port.
+
+### 10.1 Which path
+
+The first that works is used, by each side for itself:
+
+1. **Outside:** the defined direct connection, or, when one of the two is a gateway, its public address.
+2. **Through a gateway:** the first three gateways by address, without the two nodes themselves.
+
+In a report (section 4.5) the direct connection is way `direct`. The public address of a gateway is way `gateway`
+with that gateway's id, and a path through a gateway is way `gateway` with the id of the one in between.
+
+### 10.2 Through a gateway
+
+The two nodes have a WireGuard session of their own, so the gateway sees only encrypted packets. In the network of
+gateway `100.97.0.<g>`, node `100.97.0.<n>` has the address `100.98.<g>.<n>`, UDP port 27812. These addresses exist
+only inside the tunnel to that gateway and on no machine, so no agent reports them. A gateway passes on only IPv4/UDP
+to that port, between such addresses of joined nodes, with a WireGuard message inside.
+
+### 10.3 Who calls
+
+The caller sends the first handshake, and the keepalive every 25 s.
+
+| Path | Caller |
+|---|---|
+| direct | `direct.caller` |
+| node and gateway | the node |
+| two gateways, and every path through a gateway | the lower address. The other one starts by itself only after 2 s of silence, as two calls at once delay each other by 5 s or more |
+
+### 10.4 Is a path alive?
+
+Each side asks on every path, inside its tunnel: IPv4 protocol 253, with `q` or `a` (1 byte) and a number (4 bytes,
+big-endian) as content. The other side answers `a` with the same number on the same path. The agents handle these
+packets themselves: `allowedPorts` do not apply, and no machine sees them.
+
+- Every 500 ms while the pair had traffic in the last 30 s, otherwise every 5 s.
+- Three questions without an answer: dead. Ten answers in a row: works again. When the path in use is dead and no
+  other has proved itself, one answer is enough.
+- The called side of a direct connection asks only after it has heard the caller.
+- While its path is dead, the caller starts a new handshake every 5 s, and tries the peer's next address (`direct`,
+  then `endpoints`, then `host`).
+
+A pair without traffic costs about 100 bytes a second for each path and side.
