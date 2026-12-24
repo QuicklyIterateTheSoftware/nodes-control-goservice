@@ -44,7 +44,14 @@ func problem(w http.ResponseWriter, status int, p apigen.Problem) {
 	_ = json.NewEncoder(w).Encode(p)
 }
 
-// getJoinScript is what a new machine runs: it names the checksums of the programs it downloads.
+// joinLine is what a person pastes on the machine that is to join. The token stands between single quotes, and has no
+// character that ends them (nodes.Invite). Only this service says what the line is, so it can name other places later:
+// the script takes them from the environment (join.sh).
+func (d Deps) joinLine(token string) string {
+	return "curl -fsSL https://nodes." + d.Nodes.Domain + "/join/sh | sudo env QITS_NODES_TOKEN='" + token + "' sh"
+}
+
+// getJoinScript is what a new machine runs.
 func (d Deps) getJoinScript(w http.ResponseWriter, _ *http.Request) {
 	amd64, ok1 := d.program("linux-amd64")
 	arm64, ok2 := d.program("linux-arm64")

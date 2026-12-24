@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 		os.Exit(run([]string{"join", "--url", "https://nodes.example.org"}, os.Stdin, os.Stdout, os.Stderr,
 			service.Service{Root: root, Systemctl: func(...string) error { return nil }}))
 	}
+	look = quiet
 	testkit.Main(m)
 }
 

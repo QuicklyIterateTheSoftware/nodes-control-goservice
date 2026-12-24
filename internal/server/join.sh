@@ -1,11 +1,20 @@
 #!/bin/sh
-# Makes this machine a node of the network of {{DOMAIN}}, or brings the agent of one up to date:
+# Makes this machine a node of the network of {{DOMAIN}}, or brings the agent of one up to date. The whole line, with
+# the token, comes from `qits nodes invite --node <this machine>`:
 #
-#   curl -fsSL {{URL}}/join/sh | sudo sh
+#   curl -fsSL {{URL}}/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 #
-# It downloads the agent, checks it, and starts `nodes-agent join`, which asks for the join token here on
-# the terminal, installs the systemd service and says at the end whether the node works.
+# It downloads the agent, checks it, and starts `nodes-agent join`, which installs the systemd service, says at the end
+# whether the node works and whether anything else on the machine changed. Without a token it asks for one here.
 # To undo it: sudo nodes-agent uninstall
+#
+# THE TOKEN goes on in the environment only: never in a command line, never printed.
+#
+# It works as a plain file from another place too: the release fills in the version and the checksums, and the line
+# sets, beside the token:
+#   QITS_NODES_URL       the control service
+#   QITS_NODES_AUDIENCE  whom the agent's tokens are for, when the URL does not say it
+#   QITS_NODES_FILES     where the agent is, as nodes-agent-<platform>/<version>
 #
 # Everything is in main, called on the last line, so a download that is cut short runs nothing.
 set -eu
@@ -15,28 +24,56 @@ die() {
   exit 1
 }
 
+# For every download. curl tries again by itself after a failure in between, also when the service is busy (429).
+fetch() {
+  curl --proto '=https' -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 --retry 5 "$@"
+}
+
 main() {
-  [ "$(id -u)" = 0 ] || die 'this needs root: curl -fsSL {{URL}}/join/sh | sudo sh'
+  token="${QITS_NODES_TOKEN:-}"
+  unset QITS_NODES_TOKEN # no other program needs it
+  url="${QITS_NODES_URL:-}"
+  audience="${QITS_NODES_AUDIENCE:-}"
+  if [ -z "$url" ]; then
+    url='{{URL}}'
+    audience='{{AUDIENCE}}'
+  fi
+  version='{{VERSION}}'
+
+  [ "$(id -u)" = 0 ] || die 'this needs root: run the whole line again, with its "sudo". Nothing was changed.'
   [ "$(uname -s)" = Linux ] || die 'the agent runs on Linux only.'
   case "$(uname -m)" in
-    x86_64 | amd64) platform=linux-amd64 sum={{SHA256_AMD64}} ;;
-    aarch64 | arm64) platform=linux-arm64 sum={{SHA256_ARM64}} ;;
+    x86_64 | amd64) platform=linux-amd64 sum='{{SHA256_AMD64}}' ;;
+    aarch64 | arm64) platform=linux-arm64 sum='{{SHA256_ARM64}}' ;;
     *) die "there is no agent for $(uname -m)." ;;
   esac
-  ( : </dev/tty ) 2>/dev/null || die 'run it in a terminal: it asks for the join token.'
+  from="$url/join/nodes-agent/$platform"
+  [ -z "${QITS_NODES_FILES:-}" ] || from="$QITS_NODES_FILES/nodes-agent-$platform/$version"
+  case "$url $from" in
+    'https://'*' https://'*) ;;
+    *) die 'the line is not complete. Get it again with `qits nodes invite --node <this machine>`.' ;;
+  esac
+  case "$token" in
+    *[!A-Za-z0-9_.=+/-]*) die 'the token has a character that no token has. Copy the whole line again. Nothing was changed.' ;;
+  esac
+  [ -n "$token" ] || ( : </dev/tty ) 2>/dev/null ||
+    die 'there is no token, and no terminal to ask for it. Get the whole line with `qits nodes invite --node <this machine>`, and paste it on this machine.'
 
   mkdir -p /usr/local/bin
   file="$(mktemp /usr/local/bin/.nodes-agent.XXXXXX)"
   trap 'rm -f "$file"' EXIT
   trap 'exit 1' HUP INT TERM
-  # curl tries again by itself after a failure in between, also when the service is busy (429).
-  echo 'Downloading the agent {{VERSION}} ...'
-  curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 --retry 5 "{{URL}}/join/nodes-agent/$platform" -o "$file" ||
+  echo "Downloading the agent $version ..."
+  fetch "$from" -o "$file" ||
     die 'the download failed. Nothing was changed.'
   printf '%s  %s\n' "$sum" "$file" | sha256sum -c - >/dev/null 2>&1 ||
     die 'the download is not the file that was released. Nothing was changed. Run the line again: a new release may have come in between.'
   chmod 0755 "$file"
-  "$file" join --url '{{URL}}' --audience '{{AUDIENCE}}' </dev/tty
+  if [ -n "$token" ]; then
+    QITS_NODES_TOKEN="$token" "$file" join --url "$url" --audience "$audience" </dev/null
+  else
+    "$file" join --url "$url" --audience "$audience" </dev/tty
+  fi
 }
 
 main "$@"

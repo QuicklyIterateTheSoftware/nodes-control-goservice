@@ -259,6 +259,7 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
 			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 503: apigen.CreateJoinToken503})
 	}
+	token.Line = d.joinLine(token.Token)
 	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
 }
 
