@@ -23,7 +23,7 @@ func tree(t *testing.T, root string) (files []string) {
 
 func TestInstallAndUninstall(t *testing.T) {
 	root := t.TempDir()
-	for _, dir := range []string{"run/systemd/system", "etc/systemd/system", "usr/local/bin", "var/lib/private/another-service"} {
+	for _, dir := range []string{"dev/net", "run/systemd/system", "etc/systemd/system", "usr/local/bin", "var/lib/private/another-service"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -31,6 +31,11 @@ func TestInstallAndUninstall(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "nodes-agent")
 	_ = os.WriteFile(program, []byte("one"), 0o700)
 	_ = os.WriteFile(filepath.Join(root, "etc/systemd/system/other.service"), nil, 0o600)
+	s0 := Service{Root: root}
+	if err := s0.Possible(); err == nil || !strings.Contains(err.Error(), "tunnel device") {
+		t.Errorf("a machine without /dev/net/tun: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(root, "dev/net/tun"), nil, 0o600)
 	before := tree(t, root)
 	var calls []string
 	var fail error
@@ -38,6 +43,9 @@ func TestInstallAndUninstall(t *testing.T) {
 
 	if err := s.Possible(); err != nil {
 		t.Error(err)
+	}
+	if err := (Service{Root: t.TempDir(), WSL2: true}).Possible(); err == nil || !strings.Contains(err.Error(), "/etc/wsl.conf") {
+		t.Errorf("a WSL2 without systemd: %v", err)
 	}
 	if err := (Service{Root: t.TempDir()}).Possible(); err == nil {
 		t.Error("a machine without systemd is taken")

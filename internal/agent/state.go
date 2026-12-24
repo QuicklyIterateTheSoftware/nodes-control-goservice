@@ -27,6 +27,8 @@ type State struct {
 	Version int `json:"version"`
 	// URL is that of the control service, a name and not an address.
 	URL string `json:"url"`
+	// Audience is whom the agent's tokens are for, when it is another name than the one that URL gives.
+	Audience string `json:"audience,omitempty"`
 	// WireGuard is the private key of the tunnels, and Signing the seed of the key that signs the calls.
 	WireGuard []byte `json:"wireguard"`
 	Signing   []byte `json:"signing"`
@@ -115,9 +117,16 @@ func checkURL(raw string) error {
 	return nil
 }
 
-// audience is whom the agent's tokens are for: the service's name.
+// audience is whom the agent's tokens are for: nodes-control.<domain>, while the service is reached at
+// nodes.<domain>, the project's own host.
 func (s *State) audience() string {
+	if s.Audience != "" {
+		return s.Audience
+	}
 	u, _ := url.Parse(s.URL)
+	if domain, ok := strings.CutPrefix(u.Hostname(), "nodes."); ok {
+		return "nodes-control." + domain
+	}
 	return u.Hostname()
 }
 

@@ -19,6 +19,7 @@ type Config struct {
 	Gate        bool          // QITS_INGRESS_AUTH_ENABLED
 	CORS        bool          // QITS_INGRESS_CORS_ENABLED
 	SystemURL   string        // QITS_NODES_SYSTEM_URL
+	StoreURL    string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
 	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
 }
 
@@ -37,6 +38,7 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("QITS_ENVIRONMENT is not set")
 	}
 	c.SystemURL = strings.TrimRight(text("QITS_NODES_SYSTEM_URL", "https://system.qits."+c.Domain+"/system"), "/")
+	c.StoreURL = strings.TrimRight(text("QITS_NODES_ARTIFACTS_URL", "https://registry.qits."+c.Domain+"/artifacts"), "/")
 	for key, into := range map[string]*bool{
 		"QITS_INGRESS_TLS_ENABLED": &c.TLS, "QITS_INGRESS_AUTH_ENABLED": &c.Gate, "QITS_INGRESS_CORS_ENABLED": &c.CORS,
 	} {

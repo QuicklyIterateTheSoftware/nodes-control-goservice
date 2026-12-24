@@ -37,8 +37,10 @@ type Deps struct {
 	Auth   *auth.Validator
 	Nodes  *nodes.Nodes
 	Limits *Limits
-	Probes *health.Registry
-	Log    *slog.Logger
+	// Programs are the agent, for new machines; nil has none.
+	Programs Programs
+	Probes   *health.Registry
+	Log      *slog.Logger
 }
 
 // Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.
@@ -87,6 +89,7 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(mux, d, apicall.Open, d.failed, wire)
+	registerPrograms(mux, d)
 }
 
 // The roles, beside qits:system, which may call everything.

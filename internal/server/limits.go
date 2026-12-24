@@ -14,8 +14,8 @@ import (
 // signature is refused. So neither a node nor a stranger takes an agent's share. A refused call has cost
 // its check by then, which is one read and one signature: what bounds their number is the ingress.
 type Limits struct {
-	Joins, Refused *rate.Limiter
-	PerNode        func() *rate.Limiter // a new one for each node
+	Joins, Refused, Downloads *rate.Limiter
+	PerNode                   func() *rate.Limiter // a new one for each node
 
 	mu    sync.Mutex
 	nodes map[string]*rate.Limiter // of joined nodes only
@@ -25,13 +25,15 @@ type Limits struct {
 // at most 254 of them.
 func NewLimits() *Limits {
 	return &Limits{
-		Joins:   rate.NewLimiter(5, 20),
-		Refused: rate.NewLimiter(50, 300),
-		PerNode: func() *rate.Limiter { return rate.NewLimiter(1, 10) },
+		Joins:     rate.NewLimiter(5, 20),
+		Refused:   rate.NewLimiter(50, 300),
+		Downloads: rate.NewLimiter(1, 10), // of 8 MB each
+		PerNode:   func() *rate.Limiter { return rate.NewLimiter(1, 10) },
 	}
 }
 
 func (l *Limits) join() bool        { return l == nil || l.Joins.Allow() }
+func (l *Limits) download() bool    { return l == nil || l.Downloads.Allow() }
 func (l *Limits) refusedCall() bool { return l == nil || l.Refused.Allow() }
 
 func (l *Limits) callOf(node string) bool {

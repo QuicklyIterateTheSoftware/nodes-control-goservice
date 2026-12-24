@@ -1,4 +1,5 @@
-# nodes-control-goservice: one static Go binary on UBI minimal.
+# nodes-control-goservice: one static Go binary on UBI minimal. The targets `binary` and `sbom` are the nodes' agent,
+# for the release (.config/qits/release.yml).
 #
 # Build from the repository root:
 #
@@ -33,7 +34,26 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
+# No version goes in: a release that changes only the agent gives the same file, and the running task stays.
 RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/nodes-control-goservice .
+
+# --- the nodes' agent, a file per architecture --------------------------------------------------
+FROM build AS agent
+# The version: the build argument, or the file that the release writes (.config/qits/release-steps.yml).
+ARG QITS_VERSION
+RUN set -eu; \
+    version="${QITS_VERSION:-$(cat version 2>/dev/null || echo dev)}"; \
+    for arch in amd64 arm64; do \
+      GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version" \
+        -o "/agent/$arch/out/nodes-agent" ./cmd/nodes-agent; \
+    done; \
+    test "$("/agent/$(go env GOHOSTARCH)/out/nodes-agent" version)" = "$version"
+
+FROM scratch AS binary
+COPY --from=agent /agent /
+
+FROM scratch AS sbom
+COPY .sbom/agent/sbom.json /sbom.json
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6

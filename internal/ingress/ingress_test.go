@@ -13,6 +13,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/docs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
+	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -124,9 +125,16 @@ func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
 	}
 	var want, got []string
 	for path, operations := range spec.Paths {
+		paths := []string{path}
+		if before, ok := strings.CutSuffix(path, "{platform}"); ok {
+			paths = nil
+			for _, platform := range programs.Platforms {
+				paths = append(paths, before+platform)
+			}
+		}
 		for _, operation := range operations {
-			if operation.Open != "" && !slices.Contains(want, path) {
-				want = append(want, path)
+			if operation.Open != "" && !slices.Contains(want, paths[0]) {
+				want = append(want, paths...)
 			}
 		}
 	}

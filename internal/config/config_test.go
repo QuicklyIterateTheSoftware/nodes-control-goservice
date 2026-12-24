@@ -19,7 +19,8 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
-		SystemURL: "https://system.qits.example.test/system", SyncEvery: 3 * time.Minute,
+		SystemURL: "https://system.qits.example.test/system", StoreURL: "https://registry.qits.example.test/artifacts",
+		SyncEvery: 3 * time.Minute,
 	}
 	if c != want {
 		t.Fatalf("got %+v", c)

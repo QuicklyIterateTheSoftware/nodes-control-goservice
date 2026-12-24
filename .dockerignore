@@ -1,6 +1,8 @@
 .git
 .qits-reports
-.sbom
+.sbom/*
+!.sbom/agent
+out
 pacts
 golden-masters
 README.md

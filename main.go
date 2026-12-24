@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/config"
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
@@ -139,6 +140,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	network.Announce = bus.Announce(stream, log)
 	go stream.Run(ctx)
 	go network.Watch(ctx, time.Second)
+	agents := &programs.Programs{Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
+	go agents.Keep(ctx, 5*time.Minute)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 
 	var probes health.Registry
@@ -154,7 +157,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Probes: &probes, Log: log})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Probes: &probes, Log: log})
 	handler := ingress.Wrap(api, ingressOptions(cfg, holder, validator, tokens, log))
 
 	plain, err := net.Listen("tcp", cfg.Addr)
@@ -201,6 +204,13 @@ func openEvents(ctx context.Context) (*db.Pool, error) {
 		return nil, fmt.Errorf("migrate the eventstream database: %w", err)
 	}
 	return pool, nil
+}
+
+// artifactsHTTP has time for a program of 8 MB on a slow day.
+func artifactsHTTP(tokens httpx.TokenSource) *http.Client {
+	client := httpx.NewClient(tokens)
+	client.Timeout = 2 * time.Minute
+	return client
 }
 
 func systemHTTP(tokens httpx.TokenSource) *http.Client {

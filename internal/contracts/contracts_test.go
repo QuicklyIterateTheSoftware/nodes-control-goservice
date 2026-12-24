@@ -25,9 +25,11 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -81,7 +83,7 @@ func start(t *testing.T) (*platform, string) {
 	}
 	p.usual = at(p.URL)
 	none := rate.NewLimiter(0, 0)
-	p.busy = at(p.Serve(t, p.Nodes, &server.Limits{Joins: none, Refused: none, PerNode: func() *rate.Limiter { return none }}))
+	p.busy = at(p.Serve(t, p.Nodes, &server.Limits{Joins: none, Refused: none, PerNode: func() *rate.Limiter { return none }, Downloads: none}))
 	gone := testkit.OpenDB(t)
 	gone.Close()
 	p.broken = at(p.Serve(t, nodes.New(&nodes.Nodes{
@@ -257,6 +259,15 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 
 		// Joining.
+		"a release of the agent": func() map[string]any { return map[string]any{"platform": "linux-amd64"} },
+		"a release of the agent, downloaded too often": func() map[string]any {
+			e.now.Store(e.busy)
+			return map[string]any{"platform": "linux-amd64"}
+		},
+		"no release of the agent": func() map[string]any {
+			e.Store.Release("")
+			return map[string]any{"platform": "linux-amd64"}
+		},
 		"a join token of the first node": func() map[string]any {
 			e.Sync(t, "platform")
 			return testkit.JoinBody(e.Token(t, "platform"), "platform")
@@ -443,6 +454,16 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			return err
 		}
 	}
+	// The two calls for a program are one after the other in the client; each is recorded by itself.
+	program := func(operation string, call func(context.Context, *programs.Programs, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
+		return contracts.GoldenRow{
+			Trigger: contracts.OnSchedule("every 5 minutes"), State: "a daemon with two versions", OperationID: operation, Consumes: consumes,
+			Client: "internal/programs.Programs.get",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return call(ctx, &programs.Programs{Base: base + "/artifacts", HTTP: http.DefaultClient}, op)
+			},
+		}
+	}
 	list := row("a declared target", "listTargets", func(ctx context.Context, c *system.Client, _ contracts.Operation) error {
 		got, err := c.Targets(ctx)
 		if err == nil && (len(got) == 0 || got[0].ID == "" || got[0].Name == "") {
@@ -466,6 +487,19 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
 		}),
+		contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice").Pact(t, "nodes-control-goservice", nil,
+			program("listDaemonVersions", func(ctx context.Context, p *programs.Programs, op contracts.Operation) error {
+				version, _, err := p.List(ctx, op.Params["daemon"])
+				if err == nil && version != op.Params["version"] {
+					err = fmt.Errorf("the newest version is %q", version)
+				}
+				return err
+			}, "$.versions[*].version", "$.versions[*].digest"),
+			program("getDaemon", func(ctx context.Context, p *programs.Programs, op contracts.Operation) error {
+				_, err := p.Read(ctx, op.Params["daemon"], op.Params["version"])
+				return err
+			}),
+		),
 		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").Pact(t, "nodes-control-goservice", nil,
 			list,
 			row("a declared target", "getTarget", exists(true), "id"),

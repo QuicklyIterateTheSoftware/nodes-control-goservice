@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 )
 
@@ -25,8 +26,8 @@ var version = "dev"
 
 const usage = `nodes-agent makes this machine a node of the network.
 
-  nodes-agent join --url https://nodes-control.<domain>
-        joins, or joins again, and starts the service. It reads the join token from the standard input,
+  nodes-agent join --url https://nodes.<domain>
+        joins, or joins again, starts the service, and says whether the node works. It reads the join token from the standard input,
         or from the file of --token-file. A token on the command line would be visible to everybody.
   nodes-agent status
         shows how this node reaches the others. It ends with 1 when something is wrong.
@@ -41,7 +42,9 @@ const usage = `nodes-agent makes this machine a node of the network.
   nodes-agent version
 `
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, service.Service{})) }
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, service.Service{WSL2: machine.WSL2NAT()}))
+}
 
 func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) int {
 	if len(args) == 0 {
@@ -52,9 +55,10 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(errs)
 	flags.Usage = func() { fmt.Fprint(errs, usage) }
-	var url, tokenFile string
+	var url, audience, tokenFile string
 	if command == "join" {
 		flags.StringVar(&url, "url", "", "")
+		flags.StringVar(&audience, "audience", "", "")
 		flags.StringVar(&tokenFile, "token-file", "", "")
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
@@ -68,7 +72,7 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	var err error
 	switch command {
 	case "join":
-		err = join(ctx, url, tokenFile, in, out, s)
+		err = join(ctx, url, audience, tokenFile, in, out, s)
 	case "run":
 		err = start(ctx, slog.New(slog.NewTextHandler(errs, nil)))
 	case "status":
@@ -76,7 +80,7 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	case "limit":
 		err = limit(s)
 	case "install":
-		err = install(out, s)
+		err = install(ctx, out, s)
 	case "uninstall":
 		err = uninstall(out, s)
 	case "version":
@@ -94,40 +98,111 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	return 0
 }
 
-func join(ctx context.Context, url, tokenFile string, in io.Reader, out io.Writer, s service.Service) error {
+func join(ctx context.Context, url, audience, tokenFile string, in io.Reader, out io.Writer, s service.Service) error {
 	if err := s.Possible(); err != nil {
 		return err
 	}
-	if tokenFile != "" {
+	_, err := agent.MemoryLimit(s.StateDir())
+	joined := err == nil && s.Installed()
+	switch {
+	case tokenFile != "":
 		f, err := os.Open(tokenFile)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
 		in = f
-	} else {
-		fmt.Fprint(out, "Join token: ")
+	case joined:
+		fmt.Fprint(out, "This machine is a node already. Enter a new join token to join again,\nor nothing to keep it and only bring the program up to date: ")
+	default:
+		fmt.Fprint(out, "Join token (from `qits nodes invite`): ")
 	}
 	token, err := bufio.NewReader(io.LimitReader(in, 1024)).ReadString('\n')
 	if token = strings.TrimSpace(token); token == "" {
-		return errors.Join(errors.New("no join token"), ignoreEnd(err))
+		if joined && tokenFile == "" && ignoreEnd(err) == nil {
+			return install(ctx, out, s)
+		}
+		return errors.Join(errors.New("no join token. Nothing was changed"), ignoreEnd(err))
 	}
 	program, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	l, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Token: token, Before: s.Stop})
-	if err != nil {
-		if s.Installed() {
-			return errors.Join(err, errors.New("nothing has changed on this machine"))
+	if _, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, Before: s.Stop}); err != nil {
+		if joined {
+			return fmt.Errorf("%w\nThe node goes on as it was", err)
 		}
-		return err
+		return fmt.Errorf("%w\nThis machine is no node", err)
 	}
+	return begin(ctx, program, out, s)
+}
+
+// begin starts the service with program, and says whether the node works.
+func begin(ctx context.Context, program string, out io.Writer, s service.Service) error {
+	since := time.Now()
 	if err := s.Install(program); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "This machine is the node %s with the address %s. `nodes-agent status` shows the paths to the %d others.\n", l.Self, l.Self.Addr, len(l.Peers))
+	fmt.Fprintln(out, "The agent runs. Looking for the other nodes, up to a minute ...")
+	st := settled(ctx, s, since, time.Minute)
+	fmt.Fprintln(out)
+	works, verdict := judge(st)
+	if st != nil {
+		show(out, st)
+		fmt.Fprintln(out)
+	}
+	fmt.Fprintln(out, verdict)
+	if !works {
+		return errors.New("the node does not work yet. See `sudo nodes-agent status` and `journalctl -u nodes-agent`; `sudo nodes-agent uninstall` takes everything off again")
+	}
 	return nil
+}
+
+// settled waits until the agent that started at since reaches every node, and gives its last status at the end of
+// the time: a node may well be switched off.
+func settled(ctx context.Context, s service.Service, since time.Time, patience time.Duration) *agent.Status {
+	var last *agent.Status
+	for end := since.Add(patience); ; {
+		if st, err := read(s.RuntimeDir()); err == nil && !st.WrittenAt.Before(since) {
+			last = st
+			if st.Service == "ok" && reached(st) == len(st.Names)-1 {
+				return last
+			}
+		}
+		if ctx.Err() != nil || time.Now().After(end) {
+			return last
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func reached(st *agent.Status) (n int) {
+	for _, p := range st.Paths {
+		if p.Way != "none" {
+			n++
+		}
+	}
+	return n
+}
+
+// judge says in a sentence whether the node works.
+func judge(st *agent.Status) (bool, string) {
+	switch {
+	case st == nil:
+		return false, "THE AGENT DOES NOT RUN."
+	case st.Service != "ok":
+		return false, "THE NODE HAS NOT REACHED THE CONTROL SERVICE."
+	}
+	others, n := len(st.Names)-1, reached(st)
+	switch {
+	case others <= 0:
+		return true, "THIS NODE WORKS. It is the first one: there is nobody to reach yet."
+	case n == 0:
+		return false, "THIS NODE HAS JOINED, BUT REACHES NO OTHER NODE. A gateway has to be up, or a direct connection."
+	case n < others:
+		return true, fmt.Sprintf("THIS NODE WORKS. It reaches %d of %d other nodes; those without a path may be switched off.", n, others)
+	}
+	return true, fmt.Sprintf("THIS NODE WORKS. It reaches all %d other nodes.", others)
 }
 
 func ignoreEnd(err error) error {
@@ -176,7 +251,7 @@ func limit(s service.Service) error {
 	return s.Limit(mib)
 }
 
-func install(out io.Writer, s service.Service) error {
+func install(ctx context.Context, out io.Writer, s service.Service) error {
 	if err := s.Possible(); err != nil {
 		return err
 	}
@@ -187,11 +262,8 @@ func install(out io.Writer, s service.Service) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Install(program); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "nodes-agent %s runs.\n", version)
-	return nil
+	fmt.Fprintf(out, "Installing version %s; connections pause for some seconds.\n", version)
+	return begin(ctx, program, out, s)
 }
 
 func uninstall(out io.Writer, s service.Service) error {
@@ -205,28 +277,38 @@ func uninstall(out io.Writer, s service.Service) error {
 	return nil
 }
 
+func read(dir string) (*agent.Status, error) {
+	raw, err := os.ReadFile(agent.StatusFile(dir))
+	if err != nil {
+		return nil, err
+	}
+	st := &agent.Status{}
+	return st, json.Unmarshal(raw, st)
+}
+
 func status(out, errs io.Writer, s service.Service) int {
 	_, runtime := dirs()
 	if s.Installed() {
 		runtime = s.RuntimeDir()
 	}
-	raw, err := os.ReadFile(agent.StatusFile(runtime))
-	var st agent.Status
-	if err == nil {
-		err = json.Unmarshal(raw, &st)
-	}
+	st, err := read(runtime)
 	if err != nil {
 		fmt.Fprintln(errs, "nodes-agent: there is no status; does the agent run, and are you root?", err)
 		return 1
 	}
-	code := 0
 	if old := time.Since(st.WrittenAt); old > 2*time.Minute {
 		fmt.Fprintf(out, "THE AGENT DOES NOT RUN, or hangs: this is from %s ago.\n", old.Round(time.Second))
-		code = 1
+		show(out, st)
+		return 1
 	}
+	show(out, st)
 	if st.Refused {
-		code = 1
+		return 1
 	}
+	return 0
+}
+
+func show(out io.Writer, st *agent.Status) {
 	role := "node"
 	if st.Gateway {
 		role = "gateway"
@@ -248,5 +330,4 @@ func status(out, errs io.Writer, s service.Service) int {
 	}
 	c := st.Counts
 	fmt.Fprintf(out, "packets: %d sent, %d received, %d forwarded, %d blocked by the allowed ports, %d refused, %d lost\n", c.Sent, c.Received, c.Forwarded, c.Blocked, c.Refused, c.Busy)
-	return code
 }

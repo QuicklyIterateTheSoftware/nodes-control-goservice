@@ -28,6 +28,8 @@ type Service struct {
 	Root string
 	// Systemctl runs that command; nil is the real one.
 	Systemctl func(args ...string) error
+	// WSL2 says what kind of machine it is, for the advice.
+	WSL2 bool
 }
 
 func (s Service) systemctl(args ...string) error {
@@ -57,11 +59,19 @@ func (s Service) RuntimeDir() string { return s.path("/run/nodes-agent") }
 // Possible reports why this machine cannot have the service, or nil.
 func (s Service) Possible() error {
 	if _, err := os.Stat(s.path("/run/systemd/system")); err != nil {
-		return errors.New("systemd does not run here. In a WSL2 it can be switched on in /etc/wsl.conf ([boot] systemd=true); in a container use `nodes-agent run`")
+		if s.WSL2 {
+			return errors.New("systemd is off in this WSL2, so nothing could start the agent. Nothing was changed. To switch it on, add these two lines to /etc/wsl.conf:\n\n  [boot]\n  systemd=true\n\nThen run `wsl --shutdown` on Windows (it ends everything that runs in WSL), open the machine again, and repeat")
+		}
+		return errors.New("systemd does not run here, so nothing could start the agent. In a container use `nodes-agent run`")
 	}
 	if s.Root == "" && os.Geteuid() != 0 {
 		return errors.New("this needs root")
 	}
+	tun, err := os.OpenFile(s.path("/dev/net/tun"), os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("this machine can make no tunnel device: %w. Nothing was changed", err)
+	}
+	_ = tun.Close()
 	return nil
 }
 

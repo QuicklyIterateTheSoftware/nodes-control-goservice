@@ -5,3 +5,9 @@ exceptions:
     reason: the subtree of the health probes and the OpenAPI document
   - route: GET /q/openapi
     reason: serves the OpenAPI document
+  - route: /join/
+    reason: the subtree of what a new machine downloads, a script and a program, which are no JSON
+  - route: GET /join/sh
+    reason: answers a shell script, inside that subtree
+  - route: GET /join/nodes-agent/{platform}
+    reason: answers a program, inside that subtree

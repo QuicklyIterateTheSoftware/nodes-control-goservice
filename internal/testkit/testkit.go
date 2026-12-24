@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
@@ -80,6 +82,8 @@ type Env struct {
 	Idp    *Idp
 	// Events are what the service published.
 	Events *Events
+	// Store has the releases of the agent.
+	Store *Store
 
 	tokens atomic.Int64
 }
@@ -93,7 +97,7 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
@@ -112,7 +116,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	client := &auth.ClientCredentials{TokenURL: e.Idp.URL + "/token", ClientID: "dev-nodes-control", ClientSecret: "secret"}
 	var probes health.Registry
 	probes.AddReadiness("database", network.Pool.Ping)
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Probes: &probes, Log: log})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: e.Store, Probes: &probes, Log: log})
 	srv := httptest.NewServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -128,6 +132,7 @@ func (e *Env) Reset(t testing.TB) {
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
 	e.Random.reset()
 	e.Events.Take()
+	e.Store.Release("2026.1224.93000")
 }
 
 // Exec runs one statement on the service's database.
@@ -319,6 +324,28 @@ func (e *Env) Refused(t testing.TB, status int, code, caller, method, path strin
 	if got != status || problem.Code != code || problem.Message == "" {
 		t.Errorf("%s %s: %d %s, want %d %s", method, path, got, raw, status, code)
 	}
+}
+
+// Store has one release of the agent, which is a short text.
+type Store struct {
+	mu      sync.Mutex
+	version string
+}
+
+// Release makes version the newest; "" is a store that has not been read.
+func (s *Store) Release(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = version
+}
+
+// Get is that of programs.Programs.
+func (s *Store) Get(platform string) (programs.Program, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	content := []byte("nodes-agent " + s.version + " for " + platform + "\n")
+	sum := sha256.Sum256(content)
+	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Content: content}, s.version != ""
 }
 
 // Events keeps what is published.

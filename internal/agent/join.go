@@ -15,6 +15,8 @@ import (
 // Joining is what Join needs.
 type Joining struct {
 	StateDir, URL, Token string
+	// Audience is needed only when the URL does not say it.
+	Audience string
 	// HTTP is for tests; nil is the real thing.
 	HTTP *http.Client
 	// Before runs when the service has taken the join, right before the new state is saved: an agent that runs
@@ -77,6 +79,7 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		if state.URL != j.URL {
 			state.Addresses = nil
 		}
+		state.Audience = j.Audience
 		state.URL, state.List, state.ETag, state.Results, state.Token = j.URL, raw, "", nil, tokenHash(j.Token)
 		return l, state.Save(j.StateDir)
 	}

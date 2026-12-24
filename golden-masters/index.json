@@ -2619,6 +2619,114 @@
           }
         }
       ]
+    },
+    {
+      "name": "a release of the agent",
+      "slug": "a-release-of-the-agent",
+      "params": {
+        "platform": "linux-amd64"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentProgram",
+          "method": "GET",
+          "path": "/join/nodes-agent/{platform}",
+          "status": 200,
+          "responseHeaders": {
+            "Content-Type": "application/octet-stream"
+          },
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getJoinScript",
+          "method": "GET",
+          "path": "/join/sh",
+          "status": 200,
+          "responseHeaders": {
+            "Content-Type": "text/x-shellscript; charset=utf-8"
+          },
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a release of the agent, downloaded too often",
+      "slug": "a-release-of-the-agent-downloaded-too-often",
+      "params": {
+        "platform": "linux-amd64"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentProgram",
+          "method": "GET",
+          "path": "/join/nodes-agent/{platform}",
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "a-release-of-the-agent-downloaded-too-often/getAgentProgram.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no release of the agent",
+      "slug": "no-release-of-the-agent",
+      "params": {
+        "platform": "linux-amd64"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentProgram",
+          "method": "GET",
+          "path": "/join/nodes-agent/{platform}",
+          "status": 503,
+          "responseHeaders": {
+            "Retry-After": "60"
+          },
+          "file": "no-release-of-the-agent/getAgentProgram.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getJoinScript",
+          "method": "GET",
+          "path": "/join/sh",
+          "status": 503,
+          "responseHeaders": {
+            "Retry-After": "60"
+          },
+          "file": "no-release-of-the-agent/getJoinScript.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

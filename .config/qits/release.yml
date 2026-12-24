@@ -3,6 +3,12 @@ archetype: go-service
 
 artifacts:
   - { type: docker, name: qits/nodes-control, sbom: .sbom/sbom.json }
+  # The nodes' agent: a file per architecture, from the target `binary` of docker/Dockerfile. The service
+  # serves the newest one under /join/, so a machine needs no credential.
+  - { type: daemon, name: nodes-agent-linux-amd64, path: out/amd64, sbom: .sbom/agent/sbom.json }
+  - { type: daemon, name: nodes-agent-linux-arm64, path: out/arm64, sbom: .sbom/agent/sbom.json }
+  # No image of the agent (docker/agent.Dockerfile): qits-release takes from a repository that is deployed only the
+  # image that is deployed.
   - { type: docs, name: "@apidocs/nodes-control", path: docs/openapi.yml }
 
 contracts:
@@ -14,6 +20,7 @@ contracts:
   pacts:
     # The agent's, which is in this repository too.
     nodes-control-goservice: { packages: [maven] }
+    qits-artifacts-goservice: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }

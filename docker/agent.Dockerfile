@@ -1,6 +1,6 @@
 # nodes-agent for a machine whose services all run in Docker: one static Go binary on UBI minimal.
 #
-#     docker build -f docker/agent.Dockerfile --build-arg QITS_DOMAIN=<domain> --build-arg VERSION=<release> ...
+#     docker build -f docker/agent.Dockerfile --build-arg QITS_DOMAIN=<domain> --build-arg QITS_VERSION=<release> ...
 #
 # It runs with the network of the host, or of the one container that shall be the node, and one right:
 #
@@ -8,7 +8,7 @@
 #       --security-opt no-new-privileges --read-only --tmpfs /run/nodes-agent --device /dev/net/tun \
 #       --memory 128m --volume nodes-agent:/var/lib/nodes-agent \
 #       --volume <file with the join token>:/run/join-token:ro \
-#       --env NODES_AGENT_URL=https://nodes-control.<domain> --env NODES_AGENT_TOKEN_FILE=/run/join-token <image>
+#       --env NODES_AGENT_URL=https://nodes.<domain> --env NODES_AGENT_TOKEN_FILE=/run/join-token <image>
 #
 # The agent is root there without root's rights: Docker gives a right only to root.
 
@@ -40,8 +40,8 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
-ARG VERSION=dev
-RUN GOPROXY=off go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/nodes-agent ./cmd/nodes-agent
+ARG QITS_VERSION=dev
+RUN GOPROXY=off go build -trimpath -ldflags "-s -w -X main.version=$QITS_VERSION" -o /out/nodes-agent ./cmd/nodes-agent
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6

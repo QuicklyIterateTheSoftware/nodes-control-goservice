@@ -2,3 +2,6 @@
 .sbom/
 *.out
 /nodes-control-goservice
+/nodes-agent
+/out/
+/version

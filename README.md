@@ -49,6 +49,7 @@ but are reachable from the private network only. qits-5016 makes them public.
 | --- | --- |
 | `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
+| `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
 `QITS_DOMAIN` and `QITS_ENVIRONMENT` come from the deployer and have no default.
 
@@ -78,13 +79,26 @@ have fixed names there: `Bearer contract-qits-agent` is somebody with the role `
 ## The agent
 
 `cmd/nodes-agent` runs on every node, on Linux with amd64 or arm64. It shares no package with the service, only the
-contract; the pact in `pacts/` holds it to the golden masters. Build a release with its version, which it reports:
+contract; the pact in `pacts/` holds it to the golden masters.
 
-    CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=<release>" ./cmd/nodes-agent
+A machine becomes a node, or gets the newest agent, with one line:
 
-`nodes-agent join --url https://nodes-control.<domain>` reads the join token from its standard input, and installs the
-systemd service. `status`, `install` (another version) and `uninstall` are the other commands. For containers see
-`docker/agent.Dockerfile`.
+    curl -fsSL https://nodes.<domain>/join/sh | sudo sh
+
+The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
+`nodes-agent join`, which asks for the join token (`qits nodes invite`), installs the systemd service and says whether
+the node works. `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
+`systemd=true` in `/etc/wsl.conf`.
+
+**Releases.** Each release publishes the agent as the daemons `nodes-agent-linux-amd64` and `nodes-agent-linux-arm64`
+(`.config/qits/release.yml`), with the release as its version.
+
+- The service reads the newest ones from qits-artifacts (`internal/programs`) and has them in memory. Its own image
+  contains neither the agent nor a version, so a release that changes only the agent gives the same image, and
+  qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of the service.
+- An agent never updates by itself, and a release of the service restarts none.
+- `docker/agent.Dockerfile`, for a machine whose services all run in Docker, is not released: qits-release takes from
+  a repository that is deployed only the image that is deployed.
 
 - `internal/agent`: the run. The tunnels start from the saved list and never depend on the service: a node that is
   refused keeps them, says so in its status and log, and asks again every minute.

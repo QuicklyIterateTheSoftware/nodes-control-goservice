@@ -9,6 +9,8 @@ info:
 x-qits-subtrees:
   /nodes/q/:
     get: { operationId: probes, x-qits-open: Health probes and this document. }
+  /join/:
+    get: { operationId: joinFiles, x-qits-open: What a new machine downloads. Everything else here is a 404. }
 x-qits-action-groups:
   nodes:
     summary: "The machines of the network of the project nodes: list them, invite or remove one, and set its ports, public addresses and memory."
@@ -398,6 +400,51 @@ components:
       type: string
       enum: [open, accepted, dismissed]
 paths:
+  /join/nodes-agent/{platform}:
+    get:
+      summary: The newest release of the agent, for a machine that joins
+      operationId: getAgentProgram
+      tags: [Joining]
+      x-qits-in-subtree: answers a program, not JSON
+      x-qits-open: A new machine has no sign-in, and the program is no secret.
+      parameters:
+      - name: platform
+        in: path
+        required: true
+        schema: { type: string, enum: [linux-amd64, linux-arm64] }
+      responses:
+        "200":
+          description: The program. Its ETag is its SHA-256.
+          content:
+            application/octet-stream: {}
+        "429":
+          description: "rate-limited: too many downloads, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: no release has been read yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /join/sh:
+    get:
+      summary: "The script that makes a machine a node: curl -fsSL <url>/join/sh | sudo sh"
+      description: It downloads the agent, checks it against the SHA-256 that it names, and runs its join.
+      operationId: getJoinScript
+      tags: [Joining]
+      x-qits-in-subtree: answers a shell script, not JSON
+      x-qits-open: A new machine has no sign-in. The script asks for the join token.
+      responses:
+        "200":
+          description: The script
+          content:
+            text/x-shellscript: {}
+        "503":
+          description: "unavailable: no release has been read yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /join:
     post:
       summary: Join the network as the target a token was made for

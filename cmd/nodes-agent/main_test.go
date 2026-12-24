@@ -30,14 +30,17 @@ func TestTheCommands(t *testing.T) {
 	if code, out := call("", "version"); code != 0 || out != "dev\n" {
 		t.Errorf("%d %s", code, out)
 	}
-	if code, out := call("x\n", "join", "--url", "https://nodes-control.example.org"); code != 1 || !strings.Contains(out, "systemd") {
+	if code, out := call("x\n", "join", "--url", "https://nodes.example.org"); code != 1 || !strings.Contains(out, "systemd") {
 		t.Errorf("without systemd: %d %s", code, out)
 	}
-	_ = os.MkdirAll(filepath.Join(root, "run/systemd/system"), 0o755)
-	if code, out := call("\n", "join", "--url", "https://nodes-control.example.org"); code != 1 || !strings.Contains(out, "no join token") {
+	for _, dir := range []string{"run/systemd/system", "dev/net"} {
+		_ = os.MkdirAll(filepath.Join(root, dir), 0o755)
+	}
+	_ = os.WriteFile(filepath.Join(root, "dev/net/tun"), nil, 0o600)
+	if code, out := call("\n", "join", "--url", "https://nodes.example.org"); code != 1 || !strings.Contains(out, "no join token") {
 		t.Errorf("without a token: %d %s", code, out)
 	}
-	if code, out := call("secret-token\n", "join", "--url", "http://nodes-control.example.org"); code != 1 || strings.Contains(out, "secret-token") {
+	if code, out := call("secret-token\n", "join", "--url", "http://nodes.example.org"); code != 1 || strings.Contains(out, "secret-token") {
 		t.Errorf("without TLS: %d %s", code, out)
 	}
 	for _, command := range []string{"install", "limit"} {
@@ -73,5 +76,46 @@ func TestTheStatus(t *testing.T) {
 	st.Refused, st.WrittenAt = false, time.Now().Add(-time.Hour)
 	if code, out := show(st); code != 1 || !strings.Contains(out, "DOES NOT RUN") {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+func TestTheVerdict(t *testing.T) {
+	three := map[string]string{"1": "platform", "2": "laptop", "3": "nas"}
+	up, none := control.Path{Peer: "1", Way: "gateway"}, control.Path{Peer: "3", Way: "none"}
+	for _, c := range []struct {
+		st    *agent.Status
+		works bool
+		says  string
+	}{
+		{nil, false, "DOES NOT RUN"},
+		{&agent.Status{Service: "no answer: x", Names: three, Paths: []control.Path{up, up}}, false, "CONTROL SERVICE"},
+		{&agent.Status{Service: "ok", Names: map[string]string{"2": "laptop"}}, true, "first one"},
+		{&agent.Status{Service: "ok", Names: three, Paths: []control.Path{none, none}}, false, "NO OTHER NODE"},
+		{&agent.Status{Service: "ok", Names: three, Paths: []control.Path{up, none}}, true, "1 of 2"},
+		{&agent.Status{Service: "ok", Names: three, Paths: []control.Path{up, up}}, true, "all 2"},
+	} {
+		if works, says := judge(c.st); works != c.works || !strings.Contains(says, c.says) {
+			t.Errorf("%+v: %t %s", c.st, works, says)
+		}
+	}
+}
+
+// Only the agent that was just started counts: an old status says nothing.
+func TestSettled(t *testing.T) {
+	root := t.TempDir()
+	s := service.Service{Root: root}
+	_ = os.MkdirAll(s.RuntimeDir(), 0o755)
+	write := func(st agent.Status) {
+		raw, _ := json.Marshal(st)
+		_ = os.WriteFile(agent.StatusFile(s.RuntimeDir()), raw, 0o600)
+	}
+	since := time.Now()
+	write(agent.Status{Service: "ok", WrittenAt: since.Add(-time.Second), Names: map[string]string{"1": "a"}})
+	if st := settled(t.Context(), s, since, 0); st != nil {
+		t.Error("the status of the agent before is taken")
+	}
+	write(agent.Status{Service: "ok", WrittenAt: since.Add(time.Second), Names: map[string]string{"1": "a"}})
+	if st := settled(t.Context(), s, since, time.Minute); st == nil {
+		t.Error("no status")
 	}
 }

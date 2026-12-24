@@ -1,0 +1,14 @@
+# What this repository adds to the go-service archetype.
+publish:
+  # The platform builds the targets `binary` and `sbom` after this step, and tells them no version.
+  # The tag makes the SBOM name the module's version.
+  - name: version and SBOM of the agent
+    memory: 1000
+    script: |
+      printf '%s\n' "$QITS_VERSION" > version
+      tree=$(pwd -P)
+      copy=$(mktemp -d)/tree
+      git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 "file://$tree" "$copy"
+      git -C "$copy" tag "v$QITS_VERSION"
+      mkdir -p .sbom/agent
+      cyclonedx-gomod app -json -output "$tree/.sbom/agent/sbom.json" -main cmd/nodes-agent "$copy"

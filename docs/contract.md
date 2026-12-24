@@ -17,6 +17,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | From | To | Address | Proof of who asks |
 |---|---|---|---|
 | joining machine | control service | `POST /join` | a join token |
+| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing: neither is a secret |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
@@ -218,6 +219,7 @@ starts with its stored list, before it asks anybody.
 | Calls | Limit |
 |---|---|
 | `POST /join`, all callers together | 5 a second, 20 at once |
+| `GET /join/nodes-agent/<platform>`, all callers together | 1 a second, 10 at once |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 

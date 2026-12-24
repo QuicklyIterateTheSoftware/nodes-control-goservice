@@ -29,7 +29,7 @@ import (
 // Whole agents, with the real control service over a test database, on machines in memory.
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-const service = "https://nodes-control." + testkit.Domain
+const service = "https://nodes." + testkit.Domain
 
 // place is a network of machines with one control service.
 type place struct {
