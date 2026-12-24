@@ -1,0 +1,1050 @@
+{
+  "consumer": {
+    "name": "nodes-agent"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "join"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "call": "nodes-agent join",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "nodes-agent join: join",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a join token",
+          "params": {
+            "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+            "signingKey": "hbbeyooSVGSpSqyKD7jaTl9Hzkn3/2eB+KCxbYWEHR8=",
+            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+            "signingKey": "hbbeyooSVGSpSqyKD7jaTl9Hzkn3/2eB+KCxbYWEHR8=",
+            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.publicKey": {
+              "expression": "${publicKey}",
+              "type": "ProviderState"
+            },
+            "$.signingKey": {
+              "expression": "${signingKey}",
+              "type": "ProviderState"
+            },
+            "$.token": {
+              "expression": "${token}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.signingKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/join"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "network": {
+              "cidr": "100.97.0.0/24",
+              "mtu": 1360
+            },
+            "peers": [
+              {
+                "address": "100.97.0.1",
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "platform",
+                "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
+                "role": "gateway"
+              },
+              {
+                "address": "100.97.0.1",
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "platform",
+                "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
+                "role": "gateway"
+              }
+            ],
+            "revision": 7,
+            "self": {
+              "address": "100.97.0.3",
+              "allowedPorts": [],
+              "endpoints": [],
+              "id": "00000000-0000-4000-8000-000000000001",
+              "memoryLimitMb": 128,
+              "name": "spare",
+              "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+              "role": "node"
+            },
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.network.cidr": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.network.mtu": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.peers": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.peers[*].address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].role": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.self.address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.memoryLimitMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.self.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.role": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "join"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "call": "nodes-agent join",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "nodes-agent join: join (refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a join token that was used",
+          "params": {
+            "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA=",
+            "signingKey": "Hba55l/rzHM5Y1bQ2COHE4hFLFRIFOt04OIJqVfEyeY=",
+            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA=",
+            "signingKey": "Hba55l/rzHM5Y1bQ2COHE4hFLFRIFOt04OIJqVfEyeY=",
+            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.publicKey": {
+              "expression": "${publicKey}",
+              "type": "ProviderState"
+            },
+            "$.signingKey": {
+              "expression": "${signingKey}",
+              "type": "ProviderState"
+            },
+            "$.token": {
+              "expression": "${token}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.signingKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/join"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "token-refused",
+            "message": "the join token does not work: make a new one"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 403
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentPeers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: getAgentPeers",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/peers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "network": {
+              "cidr": "100.97.0.0/24",
+              "mtu": 1360
+            },
+            "peers": [
+              {
+                "address": "100.97.0.1",
+                "direct": {
+                  "address": "192.168.1.5",
+                  "caller": "00000000-0000-4000-8000-000000000001",
+                  "port": 27812
+                },
+                "endpoints": [
+                  {
+                    "address": "203.0.113.7",
+                    "host": "public.platform.nodes.example.org",
+                    "kind": "public",
+                    "port": 27812
+                  }
+                ],
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "platform",
+                "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
+                "role": "gateway"
+              }
+            ],
+            "revision": 6,
+            "self": {
+              "address": "100.97.0.2",
+              "allowedPorts": [
+                {
+                  "port": 22,
+                  "protocol": "tcp"
+                }
+              ],
+              "endpoints": [],
+              "id": "00000000-0000-4000-8000-000000000001",
+              "memoryLimitMb": 128,
+              "name": "laptop",
+              "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+              "role": "node"
+            },
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.network.cidr": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.network.mtu": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.peers": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.peers[*].address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].direct.address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].direct.caller": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].direct.port": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.peers[*].endpoints": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.peers[*].endpoints[*].address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].endpoints[*].host": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].endpoints[*].kind": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].endpoints[*].port": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.peers[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].publicKey": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.peers[*].role": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.self.address": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.allowedPorts": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.self.allowedPorts[*].port": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.self.allowedPorts[*].protocol": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.memoryLimitMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.self.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.self.role": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentPeers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: getAgentPeers (refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node that was removed, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/peers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "agent-refused",
+            "message": "no joined node has signed this: the node was removed or replaced, or the token is wrong"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentReport"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentReport",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [
+              {
+                "peer": "0198c0de-0000-7000-8000-000000000001",
+                "since": "2026-01-05T08:00:00Z",
+                "way": "direct"
+              }
+            ],
+            "port": 27812,
+            "wsl2Nat": false
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/report"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentReport"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentReport (with a test)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "two nodes at one place, asked by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [],
+            "port": 27812,
+            "tests": [
+              {
+                "address": "192.168.1.5",
+                "peer": "0198c0de-0000-7000-8000-000000000003",
+                "port": 27812,
+                "roundTripMicros": 850,
+                "testedAt": "2026-01-05T08:00:00Z"
+              }
+            ],
+            "wsl2Nat": false
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/report"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "nodes-control-goservice"
+  }
+}
