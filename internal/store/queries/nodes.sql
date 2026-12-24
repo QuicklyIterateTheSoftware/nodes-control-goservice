@@ -124,8 +124,9 @@ WHERE caller_id = sqlc.arg(one) AND callee_id = sqlc.arg(other) OR caller_id = s
 INSERT INTO direct_connection (caller_id, callee_id, address, port, was_reported, defined_by, defined_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: ListSeen :many
-SELECT DISTINCT peer_id, seen_at::inet AS seen_at FROM path
-WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address);
+SELECT node_id, peer_id, seen_at::inet AS seen_at FROM path
+WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address)
+ORDER BY node_id, peer_id;
 
 -- name: DeleteTests :exec
 DELETE FROM test WHERE node_id = $1;

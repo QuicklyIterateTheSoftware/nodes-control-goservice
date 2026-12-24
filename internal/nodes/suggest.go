@@ -38,7 +38,8 @@ func (a ask) equal(b ask) bool { return a.port == b.port && slices.Equal(a.addre
 type situation struct {
 	nodes       []store.Node // that have joined and reported
 	gateways    map[string]bool
-	outside     map[string][]netip.Prefix
+	recorded    map[string][]netip.Prefix // where gateways are
+	seen        map[string][]sighting     // where nodes are, as gateways say, in the order of the gateways
 	reported    map[string][]store.ReportedAddress
 	connected   map[call]bool // by pair
 	settled     map[call][]netip.Addr
@@ -46,7 +47,7 @@ type situation struct {
 }
 
 func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
-	s := situation{gateways: map[string]bool{}, outside: map[string][]netip.Prefix{}, reported: map[string][]store.ReportedAddress{},
+	s := situation{gateways: map[string]bool{}, recorded: map[string][]netip.Prefix{}, seen: map[string][]sighting{}, reported: map[string][]store.ReportedAddress{},
 		connected: map[call]bool{}, settled: map[call][]netip.Addr{}}
 	nodes, err := q.ListNodes(ctx)
 	if err != nil {
@@ -63,15 +64,21 @@ func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
 	}
 	for _, a := range recorded {
 		s.gateways[a.NodeID] = true
-		s.outside[a.NodeID] = append(s.outside[a.NodeID], site(a.Address))
+		s.recorded[a.NodeID] = append(s.recorded[a.NodeID], site(a.Address))
 	}
 	seen, err := q.ListSeen(ctx)
 	if err != nil {
 		return s, err
 	}
+	crowd := map[sighting]int{}
 	for _, a := range seen {
-		if isPublic(a.SeenAt) { // else it is an address translation of the gateway's own machine, which all have
-			s.outside[a.PeerID] = append(s.outside[a.PeerID], site(a.SeenAt))
+		crowd[sighting{a.NodeID, site(a.SeenAt)}]++
+	}
+	for _, a := range seen {
+		at := sighting{a.NodeID, site(a.SeenAt)}
+		// A private address is a translation on the gateway's own machine, which all nodes have.
+		if isPublic(a.SeenAt) && crowd[at] <= maxAtOnePlace {
+			s.seen[a.PeerID] = append(s.seen[a.PeerID], at)
 		}
 	}
 	reported, err := q.ListReportedAddresses(ctx)
@@ -96,6 +103,40 @@ func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
 	return s, err
 }
 
+// What a node says decides where others send packets, so there are bounds to it.
+const (
+	maxTested     = 4  // addresses of one node, of the public ones and of the others each
+	maxAtOnePlace = 32 // nodes; a gateway that sees more at one address is wrong, or they are strangers
+)
+
+// sighting is where a gateway sees a node.
+type sighting struct {
+	gateway string
+	place   netip.Prefix
+}
+
+// together reports whether two nodes are behind the same router. A gateway has to say so, and none may see
+// them apart: one gateway that is wrong is not enough against another one.
+func (s situation) together(a, b string) bool {
+	yes := false
+	for _, x := range s.seen[a] {
+		for _, y := range s.seen[b] {
+			if x.gateway != y.gateway || x.place.Addr().Is4() != y.place.Addr().Is4() {
+				continue
+			}
+			if x.place != y.place {
+				return false
+			}
+			yes = true
+		}
+	}
+	beside := func(gateway, node string) bool {
+		return slices.ContainsFunc(s.seen[node], func(x sighting) bool { return slices.Contains(s.recorded[gateway], x.place) })
+	}
+	return yes || beside(a, b) || beside(b, a) ||
+		slices.ContainsFunc(s.recorded[a], func(p netip.Prefix) bool { return slices.Contains(s.recorded[b], p) })
+}
+
 // site is what the machines behind one router share: its IPv4 address, or the IPv6 network it hands out.
 func site(a netip.Addr) netip.Prefix {
 	bits := 32
@@ -114,14 +155,17 @@ func (s situation) ask(caller, callee store.Node) ask {
 	if c.caller == c.callee || callee.Wsl2Nat || s.connected[c.pair()] {
 		return ask{}
 	}
-	together := slices.ContainsFunc(s.outside[c.caller], func(p netip.Prefix) bool { return slices.Contains(s.outside[c.callee], p) })
+	together := s.together(c.caller, c.callee)
 	out := ask{port: *callee.ListenPort}
+	count := map[bool]int{}
 	for _, a := range s.reported[c.callee] {
+		public := a.Kind == apigen.AddressKindPublic.String()
 		wanted := together
-		if a.Kind == apigen.AddressKindPublic.String() {
+		if public {
 			wanted = !s.gateways[c.callee]
 		}
-		if wanted && !slices.Contains(s.settled[c.pair()], a.Address) {
+		count[public]++
+		if wanted && count[public] <= maxTested && !slices.Contains(s.settled[c.pair()], a.Address) {
 			out.addresses = append(out.addresses, a.Address)
 		}
 	}

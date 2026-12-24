@@ -370,3 +370,76 @@ func TestAnAlternatingLinkIsToldOnceADay(t *testing.T) {
 	flap("192.168.1.5", 1)
 	flap("192.168.1.5", 0)
 }
+
+// What one node says decides where others send packets, so little of it is believed.
+func TestHowFarANodeIsBelieved(t *testing.T) {
+	h := atHome(t)
+	var public, private []string
+	for i := range 6 {
+		public = append(public, fmt.Sprint("public 198.51.100.", 10+i))
+		private = append(private, fmt.Sprint("lan 192.168.1.", 10+i))
+	}
+	h.reports(4, "far", strings.Join(public, ", "))
+	if got := h.asked(2, "laptop"); got != "nas 192.168.1.5; far 198.51.100.10,198.51.100.11,198.51.100.12,198.51.100.13" {
+		t.Errorf("public: %s", got)
+	}
+	h.reports(3, "nas", strings.Join(private, ", "))
+	h.reports(4, "far", "lan 192.168.1.5")
+	if got := h.asked(2, "laptop"); got != "nas 192.168.1.10,192.168.1.11,192.168.1.12,192.168.1.13" {
+		t.Errorf("private: %s", got)
+	}
+
+	// One gateway puts all nodes in one place. Another one that sees two of them apart is enough against it.
+	h.sees("198.51.100.1", "198.51.100.1", "198.51.100.1")
+	if got := h.asked(4, "far"); !strings.Contains(got, "laptop") || !strings.Contains(got, "nas") {
+		t.Errorf("one gateway: %s", got)
+	}
+	h.Sync(t, "hub", "laptop", "nas", "far", "hub2")
+	h.Must(t, admin, "PUT", "/nodes/api/nodes/hub2/public-addresses", `{"addresses":[{"address":"203.0.113.8","port":27812}]}`, nil)
+	h.Join(t, "hub2", "hub2")
+	at := func(peer int, seen string) map[string]any {
+		return map[string]any{"peer": testkit.ID(peer), "way": "none", "since": h.Clock.Now(), "seenAt": seen}
+	}
+	h.Report(t, testkit.ID(5), "hub2", 27812, nil, at(2, "198.51.100.1"), at(3, "198.51.100.1"), at(4, "198.51.100.2"))
+	if got := h.asked(4, "far"); got != "" {
+		t.Errorf("two gateways that differ: %s", got)
+	}
+	if got := h.asked(2, "laptop"); !strings.HasPrefix(got, "nas ") || strings.Contains(got, "far") {
+		t.Errorf("two gateways that agree: %s", got)
+	}
+	// Seen by IPv6 at one gateway and by IPv4 at the other: no contradiction.
+	h.Report(t, testkit.ID(5), "hub2", 27812, nil, at(2, "198.51.100.1"), at(3, "2001:db8::1"))
+	if got := h.asked(2, "laptop"); !strings.HasPrefix(got, "nas ") {
+		t.Errorf("two families: %s", got)
+	}
+}
+
+// More nodes at one outside address than one place has are no place.
+func TestACrowdIsNoPlace(t *testing.T) {
+	e := testkit.Start(t)
+	targets := []string{"hub"}
+	for i := range 33 {
+		targets = append(targets, fmt.Sprint("n", i))
+	}
+	e.Sync(t, targets...)
+	e.Gateway(t, "hub")
+	var seen []map[string]any
+	for i, target := range targets {
+		e.Join(t, target, target)
+		if i > 0 {
+			seen = append(seen, map[string]any{"peer": testkit.ID(i + 1), "way": "none", "since": e.Clock.Now(), "seenAt": "198.51.100.1"})
+		}
+	}
+	for i := 1; i <= 2; i++ {
+		e.Report(t, testkit.ID(i+1), targets[i], 27812, []string{fmt.Sprint("192.168.1.", i)})
+	}
+	h := home{e, t}
+	e.Report(t, testkit.ID(1), "hub", 27812, nil, seen[:32]...)
+	if got := h.asked(2, "n0"); got != "n1 192.168.1.2" {
+		t.Errorf("32 nodes: %s", got)
+	}
+	e.Report(t, testkit.ID(1), "hub", 27812, nil, seen...)
+	if got := h.asked(2, "n0"); got != "" {
+		t.Errorf("33 nodes: %s", got)
+	}
+}

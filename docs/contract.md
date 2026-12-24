@@ -140,7 +140,7 @@ The answer to a join, and what each agent reads.
 | `direct.address` | string | IPv4 or IPv6 literal. Where the caller dials the other one |
 | `direct.port` | integer, 1 to 65535 | UDP |
 | `peers[].test` | object, optional | Ask this peer whether it answers (section 9.2). Without the field nothing is to be tested. Never together with `direct` |
-| `test.addresses` | array, 1 to 32 | IPv4 or IPv6 literals, all of them reported by the peer |
+| `test.addresses` | array, 1 to 8 | IPv4 or IPv6 literals, all of them reported by the peer |
 | `test.port` | integer, 1 to 65535 | UDP, the port that the peer reports |
 | `peers[].revision` | integer | The `revision` at which this entry last changed. Compare for equality only |
 
@@ -415,7 +415,13 @@ Two nodes without a direct connection, both of which have reported. The caller t
 - those of kind `public`, unless the other is a gateway, which every node dials already;
 - the rest only when both have **the same outside address**: the one a gateway sees (`paths[].seenAt`), or the
   recorded one of a gateway. For IPv6 the same /64 counts. Elsewhere a private address belongs to a stranger;
+- at most 4 of kind `public` and 4 others of each node, the lowest first;
 - none of a node with `wsl2Nat`: nobody can reach them. It still tests the others.
+
+Two nodes are not at the same outside address when any other gateway sees them at different ones, or when a gateway
+sees more than 32 nodes there. So a gateway that is wrong, or lies, is overruled by one that is right. With a single
+gateway nothing contradicts it: then it can bring at most 32 nodes at a time to ask each other's private addresses,
+4 for each node, in their own networks.
 
 Each direction is asked for by itself, as `test` in the caller's entry of the other.
 
@@ -445,6 +451,8 @@ WireGuard private key and the peer's `publicKey`. Both sides get the same one, a
   them;
 - asks at once when a peer, an address or a port is new in a `test`, and otherwise once an hour, with some random
   delay. It keeps the results on disk with its list, so that a restart is no reason to ask again;
+- sends **at most 12 questions a minute for one peer,** whatever changes in its list, and at most 60 a minute in all.
+  What is over waits. So no node can make others send much to an address of its choice;
 - sends up to 3 questions, 1 s apart, and stops at the first answer. The test passed when an answer came within 2 s of
   its question: from the address that was asked, with that question's random bytes and time, and a right HMAC. The
   round trip is that of this question;

@@ -727,11 +727,13 @@ func (q *Queries) ListReportedAddresses(ctx context.Context) ([]ReportedAddress,
 }
 
 const listSeen = `-- name: ListSeen :many
-SELECT DISTINCT peer_id, seen_at::inet AS seen_at FROM path
+SELECT node_id, peer_id, seen_at::inet AS seen_at FROM path
 WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address)
+ORDER BY node_id, peer_id
 `
 
 type ListSeenRow struct {
+	NodeID string
 	PeerID string
 	SeenAt netip.Addr
 }
@@ -745,7 +747,7 @@ func (q *Queries) ListSeen(ctx context.Context) ([]ListSeenRow, error) {
 	var items []ListSeenRow
 	for rows.Next() {
 		var i ListSeenRow
-		if err := rows.Scan(&i.PeerID, &i.SeenAt); err != nil {
+		if err := rows.Scan(&i.NodeID, &i.PeerID, &i.SeenAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
