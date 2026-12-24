@@ -94,11 +94,12 @@ func (r *rollout) sort(gateway map[string]bool) {
 	})
 }
 
-// under reports whether a node was told to install the newest build and has not come back with it.
+// under reports whether a node was told to install the newest build and has not come back with it. Nobody waits for the report of
+// an agent that was silent before, unless its runner had a problem: the new one may be installed and not work.
 func (r *rollout) under(m store.Node) bool {
 	row := r.rows[m.ID]
 	return row.OfferedBuild != nil && *row.OfferedBuild == r.newest.Build &&
-		(row.Installed != r.newest.Build || !row.Silent && older(deref(m.AgentVersion), deref(row.OfferedVersion)))
+		(row.Installed != r.newest.Build || (!row.Silent || row.Problem != nil) && older(deref(m.AgentVersion), deref(row.OfferedVersion)))
 }
 
 // skipped reports whether the others go on without a node that was told to install the newest build.
