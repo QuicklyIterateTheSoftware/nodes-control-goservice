@@ -176,7 +176,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 			}
 		}
 		self, ok := joined[agent.id]
-		if !ok || *self.PublicKey != agent.key {
+		if !ok || keysOf(self) != agent.keys {
 			return ErrAgentRefused // since the token was checked
 		}
 		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Port: report.Port, Wsl2Nat: report.Wsl2Nat}); err != nil {

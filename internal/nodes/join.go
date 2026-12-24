@@ -93,7 +93,7 @@ func (n *Nodes) redeemable(ctx context.Context, q *store.Queries, token string, 
 	if node, err = q.GetNode(ctx, row.NodeID); err != nil {
 		return row, node, err
 	}
-	if !n.Now().Before(row.ExpiresAt) || row.UsedAt != nil && (deref(node.PublicKey) != keys.Tunnel || deref(node.SigningKey) != keys.Signing) {
+	if !n.Now().Before(row.ExpiresAt) || row.UsedAt != nil && keysOf(node) != keys {
 		return row, node, ErrTokenRefused
 	}
 	return row, node, nil
@@ -101,6 +101,9 @@ func (n *Nodes) redeemable(ctx context.Context, q *store.Queries, token string, 
 
 // Keys are the public keys of a machine: of its WireGuard tunnels, and of its agent's signatures.
 type Keys struct{ Tunnel, Signing string }
+
+// keysOf are the keys of a node that has joined, or empty ones.
+func keysOf(node store.Node) Keys { return Keys{deref(node.PublicKey), deref(node.SigningKey)} }
 
 // Join makes the machine with keys the node that token is for, and answers its peer list. Any failure
 // leaves the token as it was.
@@ -136,7 +139,7 @@ func (n *Nodes) Join(ctx context.Context, token string, keys Keys) (list apigen.
 				return err
 			}
 		}
-		list, err = n.peerList(ctx, t.Queries, node.ID, keys.Tunnel)
+		list, err = n.peerList(ctx, t.Queries, node.ID, keys)
 		return err
 	})
 	return list, err

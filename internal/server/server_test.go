@@ -738,6 +738,12 @@ func TestARemovedNodeIsRefusedAtOnce(t *testing.T) {
 	e.Join(t, "box", "a new box")
 	ends(replaced)
 	e.Refused(t, 401, "agent-refused", "", "GET", path, nil, e.Agent(t, testkit.ID(2), "box")...)
+	// The same tunnel key, and another agent's signature.
+	waits := waiting(2, "a new box")
+	body := join(e.Token(t, "box"), "a new box")
+	body["signingKey"] = testkit.SigningKey("its next agent")
+	e.Must(t, "", "POST", "/join", body, nil)
+	ends(waits)
 }
 
 func TestTheRateIsLimited(t *testing.T) {

@@ -21,8 +21,8 @@ const contactEvery = 30 * time.Second
 
 const listVersion = 1
 
-// peerList is the network as a joined node sees it. key is the one it joined with.
-func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) (apigen.PeerList, error) {
+// peerList is the network as a joined node sees it. keys are those it joined with.
+func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys Keys) (apigen.PeerList, error) {
 	var none apigen.PeerList
 	all, err := q.ListNodes(ctx)
 	if err != nil {
@@ -30,7 +30,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) 
 	}
 	joined := slices.DeleteFunc(all, func(node store.Node) bool { return node.Address == nil })
 	slices.SortFunc(joined, byAddress)
-	at := slices.IndexFunc(joined, func(node store.Node) bool { return node.ID == id && *node.PublicKey == key })
+	at := slices.IndexFunc(joined, func(node store.Node) bool { return node.ID == id && keysOf(node) == keys })
 	if at < 0 {
 		return none, ErrAgentRefused // removed, or replaced by another machine
 	}
@@ -109,7 +109,7 @@ func (n *Nodes) Peers(ctx context.Context, agent Agent, known string, wait time.
 		changed, stopping := n.changes.wait()
 		var list apigen.PeerList
 		err := n.read(ctx, func(q *store.Queries) (err error) {
-			list, err = n.peerList(ctx, q, agent.id, agent.key)
+			list, err = n.peerList(ctx, q, agent.id, agent.keys)
 			return err
 		})
 		if err != nil {
