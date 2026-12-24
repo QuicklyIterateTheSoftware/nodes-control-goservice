@@ -1,0 +1,287 @@
+package control
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+)
+
+const (
+	// maxList is the largest peer list that is read.
+	maxList = 1 << 20
+	// DefaultMemoryMb is the memory of an agent whose list does not say it.
+	DefaultMemoryMb = 128
+	maxPeers        = 253
+)
+
+// List is the peer list (section 3 of the contract), checked: every field here can be used as it is.
+type List struct {
+	Revision int64
+	// Network is a /24: the agents derive addresses from a node's last number.
+	Network netip.Prefix
+	MTU     int
+	Self    Self
+	Peers   []Peer
+}
+
+// Self is this node.
+type Self struct {
+	Node
+	// Ports are what other nodes may open here.
+	Ports []Port
+	// MemoryMb is the memory that the agent may use, in MiB.
+	MemoryMb int
+}
+
+// Node is what is known of every node.
+type Node struct {
+	ID   string
+	Name string // empty when it has none
+	Addr netip.Addr
+	// Key is its WireGuard public key, base64.
+	Key       string
+	Gateway   bool
+	Endpoints []Endpoint
+}
+
+// N is the last number of its address.
+func (n Node) N() byte { return n.Addr.As4()[3] }
+
+// String names it for people.
+func (n Node) String() string {
+	if n.Name != "" {
+		return n.Name
+	}
+	return n.ID
+}
+
+// Endpoint is where every node can dial a gateway.
+type Endpoint struct {
+	netip.AddrPort
+	Host string // a name for the same; may be empty
+}
+
+// Peer is another node.
+type Peer struct {
+	Node
+	Direct *Direct
+	Test   *Test
+}
+
+// Direct is a direct connection that somebody defined.
+type Direct struct {
+	Caller string // the id of the node that dials
+	At     netip.AddrPort
+}
+
+// Test asks to find out whether a peer answers.
+type Test struct {
+	Addrs []netip.Addr
+	Port  uint16
+}
+
+// Port is one that other nodes may open.
+type Port struct {
+	TCP  bool // else UDP
+	Port uint16
+}
+
+type wireNode struct {
+	ID        string            `json:"id"`
+	Name      *string           `json:"name"`
+	Address   string            `json:"address"`
+	PublicKey string            `json:"publicKey"`
+	Role      string            `json:"role"`
+	Endpoints *[]wireEndpoint   `json:"endpoints"`
+	Ports     *[]map[string]any `json:"allowedPorts"`
+	MemoryMb  *int              `json:"memoryLimitMb"`
+	Direct    *struct {
+		Caller  string `json:"caller"`
+		Address string `json:"address"`
+		Port    int    `json:"port"`
+	} `json:"direct"`
+	Test *struct {
+		Addresses []string `json:"addresses"`
+		Port      int      `json:"port"`
+	} `json:"test"`
+}
+
+type wireEndpoint struct {
+	Kind    string `json:"kind"`
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+	Host    string `json:"host"`
+}
+
+// ParseList reads the list of the node with the WireGuard public key. It refuses a list as a whole when it is of
+// another version, lacks a field or breaks a limit.
+func ParseList(raw []byte, key string) (*List, error) {
+	l, err := parseList(raw, key)
+	if err != nil {
+		return nil, fmt.Errorf("the peer list cannot be used: %w", err)
+	}
+	return l, nil
+}
+
+func parseList(raw []byte, key string) (*List, error) {
+	if len(raw) > maxList {
+		return nil, fmt.Errorf("it has more than %d bytes", maxList)
+	}
+	var doc struct {
+		Version  int    `json:"version"`
+		Revision *int64 `json:"revision"`
+		Network  *struct {
+			CIDR string `json:"cidr"`
+			MTU  int    `json:"mtu"`
+		} `json:"network"`
+		Self  *wireNode   `json:"self"`
+		Peers *[]wireNode `json:"peers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Version != 1 {
+		return nil, fmt.Errorf("its version is %d, not 1", doc.Version)
+	}
+	if doc.Revision == nil || doc.Network == nil || doc.Self == nil || doc.Peers == nil {
+		return nil, errors.New("its revision, network, self or peers is missing")
+	}
+	l := &List{Revision: *doc.Revision, MTU: doc.Network.MTU}
+	var err error
+	if l.Network, err = netip.ParsePrefix(doc.Network.CIDR); err != nil || !l.Network.Addr().Is4() || l.Network.Bits() != 24 || l.Network != l.Network.Masked() {
+		return nil, fmt.Errorf("its network is %q, not an IPv4 network with /24", doc.Network.CIDR)
+	}
+	if l.MTU < 1280 || l.MTU > 1500 {
+		return nil, fmt.Errorf("its MTU is %d", l.MTU)
+	}
+	if doc.Self.PublicKey != key {
+		return nil, errors.New("it is for a node with another key")
+	}
+	if l.Self.Node, err = doc.Self.node(l.Network); err != nil {
+		return nil, err
+	}
+	if doc.Self.Ports == nil || len(*doc.Self.Ports) > 64 {
+		return nil, errors.New("its allowed ports are missing or too many")
+	}
+	for _, p := range *doc.Self.Ports {
+		if port, ok := allowedPort(p); ok {
+			l.Self.Ports = append(l.Self.Ports, port)
+		}
+	}
+	l.Self.MemoryMb = DefaultMemoryMb
+	if m := doc.Self.MemoryMb; m != nil {
+		if *m < 64 || *m > 4096 {
+			return nil, fmt.Errorf("its memory limit is %d MiB", *m)
+		}
+		l.Self.MemoryMb = *m
+	}
+	if len(*doc.Peers) > maxPeers {
+		return nil, fmt.Errorf("it has %d peers", len(*doc.Peers))
+	}
+	seen := map[any]bool{l.Self.ID: true, l.Self.Addr: true, "key " + key: true}
+	for _, w := range *doc.Peers {
+		if w.Role != "node" && w.Role != "gateway" && w.Role != "" { // a later kind
+			continue
+		}
+		p, err := w.peer(l)
+		if err != nil {
+			return nil, err
+		}
+		if seen[p.ID] || seen[p.Addr] || seen["key "+p.Key] {
+			return nil, fmt.Errorf("the id, address or key of %s is in it twice", p)
+		}
+		seen[p.ID], seen[p.Addr], seen["key "+p.Key] = true, true, true
+		l.Peers = append(l.Peers, p)
+	}
+	return l, nil
+}
+
+func (w wireNode) node(network netip.Prefix) (Node, error) {
+	n := Node{ID: w.ID, Key: w.PublicKey, Gateway: w.Role == "gateway"}
+	if w.Name != nil {
+		n.Name = *w.Name
+	}
+	if w.ID == "" || len(w.ID) > 64 || len(n.Name) > 63 {
+		return n, fmt.Errorf("a node has the id %.80q and the name %.80q", w.ID, n.Name)
+	}
+	if w.Role != "node" && w.Role != "gateway" {
+		return n, fmt.Errorf("%s has the role %.80q", n, w.Role)
+	}
+	var err error
+	if n.Addr, err = netip.ParseAddr(w.Address); err != nil || !network.Contains(n.Addr) || n.N() == 0 || n.N() == 255 {
+		return n, fmt.Errorf("%s has the address %.80q", n, w.Address)
+	}
+	if key, err := base64.StdEncoding.Strict().DecodeString(w.PublicKey); err != nil || len(key) != 32 || len(w.PublicKey) != 44 {
+		return n, fmt.Errorf("%s has no WireGuard key", n)
+	}
+	if w.Endpoints == nil || len(*w.Endpoints) > 8 {
+		return n, fmt.Errorf("the endpoints of %s are missing or too many", n)
+	}
+	for _, e := range *w.Endpoints {
+		if e.Kind != "public" {
+			continue
+		}
+		at, err := addrPort(e.Address, e.Port)
+		if err != nil || len(e.Host) > 253 {
+			return n, fmt.Errorf("%s has an endpoint that is none: %w", n, err)
+		}
+		n.Endpoints = append(n.Endpoints, Endpoint{at, e.Host})
+	}
+	return n, nil
+}
+
+func (w wireNode) peer(l *List) (p Peer, err error) {
+	if p.Node, err = w.node(l.Network); err != nil {
+		return p, err
+	}
+	if d := w.Direct; d != nil {
+		at, err := addrPort(d.Address, d.Port)
+		if err != nil || d.Caller != l.Self.ID && d.Caller != p.ID || l.Network.Contains(at.Addr()) {
+			return p, fmt.Errorf("the direct connection with %s cannot be: %.80q calls at %.80q", p, d.Caller, d.Address)
+		}
+		p.Direct = &Direct{d.Caller, at}
+	}
+	if t := w.Test; t != nil {
+		if len(t.Addresses) == 0 || len(t.Addresses) > 32 {
+			return p, fmt.Errorf("a test of %s has %d addresses", p, len(t.Addresses))
+		}
+		p.Test = &Test{}
+		for _, a := range t.Addresses {
+			at, err := addrPort(a, t.Port)
+			if err != nil || l.Network.Contains(at.Addr()) {
+				return p, fmt.Errorf("a test of %s has the address %.80q", p, a)
+			}
+			if !slices.Contains(p.Test.Addrs, at.Addr()) {
+				p.Test.Addrs = append(p.Test.Addrs, at.Addr())
+			}
+			p.Test.Port = at.Port()
+		}
+	}
+	return p, nil
+}
+
+func addrPort(address string, port int) (netip.AddrPort, error) {
+	a, err := netip.ParseAddr(address)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	// Nothing in a list may make the agent send to itself or to many.
+	if a.Zone() != "" || a.Is4In6() || !a.IsGlobalUnicast() || port < 1 || port > 65535 {
+		return netip.AddrPort{}, fmt.Errorf("%s port %d cannot be dialled", a, port)
+	}
+	return netip.AddrPortFrom(a, uint16(port)), nil
+}
+
+// allowedPort reads an entry of allowedPorts. One with a field or a value that is not known stays closed: a later
+// field may narrow it.
+func allowedPort(e map[string]any) (Port, bool) {
+	port, ok := e["port"].(float64)
+	protocol, _ := e["protocol"].(string)
+	if !ok || len(e) != 2 || port != float64(int(port)) || port < 1 || port > 65535 || protocol != "tcp" && protocol != "udp" {
+		return Port{}, false
+	}
+	return Port{protocol == "tcp", uint16(port)}, true
+}

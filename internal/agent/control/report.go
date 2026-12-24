@@ -1,0 +1,45 @@
+package control
+
+import "time"
+
+// Report is what an agent says of its machine and of its ways to the peers (section 4.5 of the contract).
+type Report struct {
+	Port      int               `json:"port"`
+	WSL2NAT   bool              `json:"wsl2Nat"`
+	Addresses []ReportedAddress `json:"addresses"`
+	Paths     []Path            `json:"paths"`
+	Tests     []TestResult      `json:"tests,omitempty"`
+}
+
+// ReportedAddress is an address of this machine.
+type ReportedAddress struct {
+	Address   string `json:"address"`
+	Interface string `json:"interface"`
+	Kind      string `json:"kind"` // lan, public or other
+}
+
+// The ways.
+const (
+	WayDirect  = "direct"
+	WayGateway = "gateway"
+	WayNone    = "none"
+)
+
+// Path is the way to a peer.
+type Path struct {
+	Peer    string    `json:"peer"`
+	Way     string    `json:"way"`
+	Gateway string    `json:"gateway,omitempty"`
+	Since   time.Time `json:"since"`
+	Problem string    `json:"problem,omitempty"`
+	SeenAt  string    `json:"seenAt,omitempty"`
+}
+
+// TestResult is the last result of a test that the list asked for.
+type TestResult struct {
+	Peer            string    `json:"peer"`
+	Address         string    `json:"address"`
+	Port            int       `json:"port"`
+	RoundTripMicros int64     `json:"roundTripMicros,omitempty"` // 0 when no answer came
+	TestedAt        time.Time `json:"testedAt"`
+}
