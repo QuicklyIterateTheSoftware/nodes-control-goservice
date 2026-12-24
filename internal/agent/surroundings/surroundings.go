@@ -206,6 +206,18 @@ func (m Machine) Blocks(port int) bool {
 	return strings.Contains(text, "Status: active") && !regexp.MustCompile(fmt.Sprintf(`(?m)^%d(/udp)?\s+ALLOW`, port)).MatchString(text)
 }
 
+// BlocksForward reports whether ufw runs and has no rule for the TCP port at which the agent passes calls on.
+func (m Machine) BlocksForward() bool {
+	if !m.exists("ufw") {
+		return false
+	}
+	text, _ := m.run("ufw", "status")
+	return strings.Contains(text, "Status: active") && !forwardRule.MatchString(text)
+}
+
+var forwardRule = regexp.MustCompile(fmt.Sprintf(`(?m)^(%d(/tcp)?( on %s)?|Anywhere on %[2]s)\s+ALLOW( IN)?\s+(Anywhere|%s)\s*(#.*)?$`,
+	control.ForwardPort, machine.Interface, regexp.QuoteMeta(control.Network.String())))
+
 // Has reports whether the agent's interface has the address.
 func (m Machine) Has(address string) bool {
 	text, _ := m.run("ip", "-br", "addr", "show", machine.Interface)

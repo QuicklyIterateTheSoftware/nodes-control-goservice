@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
-	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
@@ -422,8 +421,15 @@ func show(out io.Writer, st *agent.Status) {
 		role = "gateway"
 	}
 	fmt.Fprintf(out, "%s  %s  %s  agent %s\ncontrol service: %s\n", st.Node, st.Address, role, st.Version, st.Service)
-	if control.Public(st.URL) {
-		fmt.Fprintln(out, "  over its public address; a change of the network arrives here within a minute")
+	if st.Via != "" && st.Service == "ok" {
+		fmt.Fprintf(out, "  through the node %s\n", st.Via)
+	}
+	passes := st.Passes
+	if passes == "yes" && look.BlocksForward() {
+		passes = "no: ufw closes the port, see below"
+	}
+	if passes != "" { // an agent of before says nothing
+		fmt.Fprintf(out, "other nodes reach it through this one: %s\n", passes)
 	}
 	if !st.LastContact.IsZero() {
 		fmt.Fprintf(out, "last contact: %s\n", st.LastContact.Format(time.RFC3339))

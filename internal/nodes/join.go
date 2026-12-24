@@ -62,7 +62,7 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	} else if err != nil {
 		return apigen.JoinToken{}, err
 	}
-	key, err := n.ServiceKey(ctx)
+	key, err := n.serviceKey(ctx)
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}

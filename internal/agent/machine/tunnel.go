@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -36,6 +38,17 @@ func Tunnel(addr netip.Addr, network netip.Prefix, mtu int) (tun.Device, error) 
 		return nil, fmt.Errorf("the tunnel device %s cannot be set up: %w", Interface, err)
 	}
 	return dev, nil
+}
+
+// Listen takes TCP connections at the machine's address in the nodes' network, and only those that come out of the tunnel
+// device: a neighbour in the LAN could send packets for this address too.
+func Listen(at netip.AddrPort) (net.Listener, error) {
+	c := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		var bound error
+		err := raw.Control(func(fd uintptr) { bound = unix.BindToDevice(int(fd), Interface) })
+		return errors.Join(err, bound)
+	}}
+	return c.Listen(context.Background(), "tcp4", at.String())
 }
 
 // unused refuses when something else on this machine uses the network: its packets would go to the wrong place.

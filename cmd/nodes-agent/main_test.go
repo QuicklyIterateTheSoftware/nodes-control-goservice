@@ -78,6 +78,10 @@ func TestTheStatus(t *testing.T) {
 	if code, out := show(st); code != 0 || !strings.Contains(out, "gateway platform") || !strings.Contains(out, "no answer from") {
 		t.Errorf("%d\n%s", code, out)
 	}
+	st.Via, st.Passes = "platform", "no: this node reaches the control service only through another one"
+	if _, out := show(st); !strings.Contains(out, "through the node platform") || !strings.Contains(out, "through this one: "+st.Passes) {
+		t.Error(out)
+	}
 	st.Refused = true
 	if code, _ := show(st); code != 1 {
 		t.Error("a refused node is well")

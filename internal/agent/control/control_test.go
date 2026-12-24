@@ -121,17 +121,25 @@ func TestTheCallsAgainstTheService(t *testing.T) {
 		t.Errorf("before the join: %v", err)
 	}
 	token := e.Token(t, "laptop")
-	first, err := c.Join(ctx, token, testkit.Key("laptop"), public("laptop"))
+	key := func(token string) ed25519.PublicKey {
+		_, text, _ := strings.Cut(token, ".")
+		key, _ := base64.RawURLEncoding.DecodeString(text)
+		return key
+	}
+	if _, err := c.Join(ctx, token, signer("another service").Public().(ed25519.PublicKey), testkit.Key("laptop"), public("laptop")); err == nil {
+		t.Error("the answer of another service was taken")
+	}
+	first, err := c.Join(ctx, token, key(token), testkit.Key("laptop"), public("laptop"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := c.Join(ctx, token, testkit.Key("laptop"), public("laptop")); err != nil || string(again) != string(first) {
+	if again, err := c.Join(ctx, token, key(token), testkit.Key("laptop"), public("laptop")); err != nil || string(again) != string(first) {
 		t.Errorf("the same join again: %s, %v", again, err)
 	}
-	if _, err := c.Join(ctx, token, testkit.Key("other"), public("other")); !control.Is(err, 403, control.TokenRefused) {
+	if _, err := c.Join(ctx, token, key(token), testkit.Key("other"), public("other")); !control.Is(err, 403, control.TokenRefused) {
 		t.Errorf("a used token: %v", err)
 	}
-	if _, err := c.Join(ctx, e.Token(t, "nas"), testkit.Key("laptop"), public("nas")); !control.Is(err, 409, control.KeyInUse) {
+	if _, err := c.Join(ctx, e.Token(t, "nas"), key(token), testkit.Key("laptop"), public("nas")); !control.Is(err, 409, control.KeyInUse) {
 		t.Errorf("a key of another: %v", err)
 	}
 

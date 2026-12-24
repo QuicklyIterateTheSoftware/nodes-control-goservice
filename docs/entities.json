@@ -268,7 +268,7 @@
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceKey",
       "table": "service_key",
       "marking": "technical",
-      "reason": "the key that signs what the agents are told; its public half is in every join token",
+      "reason": "the key that signs the answers to joins; its public half is in every join token",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

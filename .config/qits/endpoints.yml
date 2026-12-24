@@ -1,11 +1,8 @@
 # What is public of this application, on its project's public host https://nodes.public.<domain>:8443
 # (qits-5016). qits-deployments reads it at the release tag. The service registers it itself (public.go).
 #
-# An endpoint is a prefix, and everything below it reaches the service. internal/server/public.go lists the three
-# calls that it answers there, and gives 404 to everything else. None needs a sign-in of the platform:
-#
-# /join: the join of a machine, whose proof is its token. /nodes/api/agent: the peer list and the report of a node, signed by its agent. No cookies.
+# Only POST /join: the join of a machine, whose proof is its token. An endpoint is a prefix, so everything below it
+# reaches the service too, and gets a 404 (internal/server/public.go). No sign-in of the platform, and no cookies.
 version: 1
 endpoints:
   - https: /join
-  - https: /nodes/api/agent

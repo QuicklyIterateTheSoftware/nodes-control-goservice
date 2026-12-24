@@ -1866,7 +1866,7 @@ var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /node
 type GetAgentPeersCall struct{ isGetAgentPeersCall apicall.Call }
 
 // NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
-// with EdDSA (docs/contract.md). It works once, for this call.
+// with EdDSA (docs/contract.md). It works once.
 func (c GetAgentPeersCall) NodesAgentToken() string {
 	return c.isGetAgentPeersCall.Text("header", "Nodes-Agent-Token")
 }
@@ -1883,7 +1883,7 @@ func (c GetAgentPeersCall) HasIfNoneMatch() bool {
 }
 
 // Prefer is the header parameter Prefer. wait=<seconds>, 0 to 50: how long to wait for a
-// change. Needs If-None-Match. The public address ignores it and answers at once.
+// change. Needs If-None-Match.
 func (c GetAgentPeersCall) Prefer() string { return c.isGetAgentPeersCall.Text("header", "Prefer") }
 
 // HasPrefer reports whether the call has the parameter Prefer, be it empty.
@@ -1928,7 +1928,7 @@ var OpPutAgentReport = apicall.Operation{ID: "putAgentReport", Pattern: "PUT /no
 type PutAgentReportCall struct{ isPutAgentReportCall apicall.Call }
 
 // NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
-// with EdDSA (docs/contract.md). It works once, for this call.
+// with EdDSA (docs/contract.md). It works once.
 func (c PutAgentReportCall) NodesAgentToken() string {
 	return c.isPutAgentReportCall.Text("header", "Nodes-Agent-Token")
 }

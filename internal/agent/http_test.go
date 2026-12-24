@@ -50,28 +50,34 @@ func TestCallingWithoutADNS(t *testing.T) {
 		}
 		return nil
 	}
-	kept := map[string][]netip.Addr{}
-	c := httpClient(nil, func(host string, a []netip.Addr) { kept[host] = a }, lookup, roots)
+	var kept []netip.Addr
+	through := func(known []netip.Addr, keep func([]netip.Addr)) *http.Client {
+		return newLine(Outside{Lookup: lookup, Roots: roots}, known, keep).client()
+	}
+	c := through(nil, func(a []netip.Addr) { kept = a })
 	fail = errors.New("no DNS")
 	if err := get(c, "example.com"); err == nil {
 		t.Error("a name without an address")
 	}
 	fail = nil
-	if err := get(c, "example.com"); err != nil || len(kept["example.com"]) != 1 || kept["example.com"][0] != here[0] {
+	if err := get(c, "example.com"); err != nil || len(kept) != 1 || kept[0] != here[0] {
 		t.Fatalf("%v, kept %v", err, kept)
 	}
 	fail = errors.New("no DNS")
 	if err := get(c, "example.com"); err != nil {
 		t.Errorf("the last address: %v", err)
 	}
-	if err := get(httpClient(kept, nil, lookup, roots), "example.com"); err != nil {
+	if err := get(through(kept, nil), "example.com"); err != nil {
 		t.Errorf("the last address after a start: %v", err)
 	}
-	kept["nodes-control.example.net"] = here
+	fail, here = nil, []netip.Addr{netip.MustParseAddr("127.0.0.9")}
+	keep := func(a []netip.Addr) { t.Errorf("%v of a DNS that lies are kept", a) }
+	if err := get(through(kept, keep), "nodes-control.example.net"); err == nil {
+		t.Error("another name than the certificate's")
+	}
+	fail = errors.New("no DNS")
 	var wrong *tls.CertificateVerificationError
-	fail, here = nil, append([]netip.Addr{netip.MustParseAddr("127.0.0.9")}, here...)
-	keep := func(host string, a []netip.Addr) { t.Errorf("%v of a DNS that lies are kept for %s", a, host) }
-	if err := get(httpClient(kept, keep, lookup, roots), "nodes-control.example.net"); !errors.As(err, &wrong) {
+	if err := get(through(kept, nil), "nodes-control.example.net"); !errors.As(err, &wrong) {
 		t.Errorf("another name than the certificate's: %v", err)
 	}
 	if len(asked) != 3 {

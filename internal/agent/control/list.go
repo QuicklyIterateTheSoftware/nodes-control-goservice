@@ -22,6 +22,9 @@ const (
 // Network is that of the nodes. A list with another one is refused: it would take the traffic for that network.
 var Network = netip.MustParsePrefix("100.97.0.0/24")
 
+// ForwardPort is the TCP port, at a node's address in Network, where its agent passes calls on to the control service.
+const ForwardPort = 27813
+
 // Inside are all addresses that exist inside the tunnels only: those of the nodes, and those that a gateway passes on.
 // A tunnel's own datagrams never come from there or go there: they would run in a circle.
 func Inside(a netip.Addr) bool {

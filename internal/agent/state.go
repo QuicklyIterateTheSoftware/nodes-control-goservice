@@ -41,13 +41,8 @@ type State struct {
 	// List is the last good peer list as it came, and ETag its version. Without a list the machine has not joined.
 	List json.RawMessage `json:"list,omitempty"`
 	ETag string          `json:"etag,omitempty"`
-	// Addresses are the last ones of the control service, for when the DNS does not answer: of the name in URL, and
-	// OtherAddresses of its other name (control.OtherWay).
-	Addresses      []netip.Addr `json:"addresses,omitempty"`
-	OtherAddresses []netip.Addr `json:"otherAddresses,omitempty"`
-	// ServiceKey is the control service's public key. Without it the agent uses the private address only. It comes with the
-	// join token, or from that address.
-	ServiceKey []byte `json:"serviceKey,omitempty"`
+	// Addresses are the last ones of the control service, for when the DNS does not answer.
+	Addresses []netip.Addr `json:"addresses,omitempty"`
 	// Results are those of the tests that the list asks for.
 	Results []control.TestResult `json:"results,omitempty"`
 }
@@ -67,17 +62,8 @@ func Load(dir string) (*State, error) {
 	}
 	s := &State{}
 	// The library's error can have a part of the content in it.
-	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize {
+	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize || checkURL(s.URL) != nil {
 		return nil, fmt.Errorf("%s is damaged, or of another version: join again with a new token to replace it", File(dir))
-	}
-	clean, err := control.Clean(s.URL)
-	if err != nil {
-		return nil, fmt.Errorf("%s names no address of a control service: join again with a new token to replace it", File(dir))
-	}
-	// A state from before can have the address as somebody typed it.
-	s.URL, s.Audience = clean, strings.TrimSuffix(strings.ToLower(s.Audience), ".")
-	if len(s.ServiceKey) != ed25519.PublicKeySize {
-		s.ServiceKey = nil
 	}
 	return s, nil
 }
@@ -124,32 +110,37 @@ func (s *State) list() (*control.List, error) {
 	return control.ParseList(s.List, key)
 }
 
-// addressesOf is where the state keeps the addresses of a name of the control service.
-func (s *State) addressesOf(host string) *[]netip.Addr {
-	if u, err := url.Parse(s.URL); err == nil && u.Hostname() == host {
-		return &s.Addresses
+// checkURL takes https and a host only: the join token and the signed calls go there.
+func checkURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("the control service is given as https://nodes.<domain>, or for a join from outside as https://nodes.public.<domain>:8443")
 	}
-	return &s.OtherAddresses
+	return nil
 }
 
-// known are the addresses of each name.
-func (s *State) known() map[string][]netip.Addr {
-	known := map[string][]netip.Addr{}
-	for _, host := range control.Names(s.URL) {
-		known[host] = *s.addressesOf(host)
+// home is the address of the control service for a machine that has joined at url: the public one is for the join only.
+func home(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
 	}
-	return known
+	if domain, ok := strings.CutPrefix(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), "nodes.public."); ok {
+		return "https://nodes." + domain
+	}
+	return raw
 }
 
-// audience is whom the agent's tokens are for: nodes-control.<domain>, at whichever address the service is reached.
+// audience is whom the agent's tokens are for: nodes-control.<domain>, while the service is reached at
+// nodes.<domain>, the project's own host.
 func (s *State) audience() string {
 	if s.Audience != "" {
 		return s.Audience
 	}
-	if domain := control.Domain(s.URL); domain != "" {
+	u, _ := url.Parse(s.URL)
+	if domain, ok := strings.CutPrefix(u.Hostname(), "nodes."); ok {
 		return "nodes-control." + domain
 	}
-	u, _ := url.Parse(s.URL)
 	return u.Hostname()
 }
 

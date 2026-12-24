@@ -170,7 +170,7 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 	p := newPlace(t)
 	_ = os.WriteFile(p.Root+"/etc/systemd/system/nodes-agent.service", nil, 0o600)
 	_ = p.Systemctl("restart")
-	raw := `{"version":"dev","node":"laptop","address":"100.97.0.1","service":"ok","names":{"1":"laptop"},"writtenAt":"` + time.Now().Format(time.RFC3339) + `"}`
+	raw := `{"version":"dev","node":"laptop","address":"100.97.0.1","service":"ok","names":{"1":"laptop"},"passes":"yes","writtenAt":"` + time.Now().Format(time.RFC3339) + `"}`
 	_ = os.WriteFile(agent.StatusFile(p.RuntimeDir()), []byte(raw), 0o600)
 	well := map[string]string{
 		"ip -br addr show nodes0": "nodes0  UNKNOWN  100.97.0.1/24\n", "systemctl show nodes-agent.service": "UnitFileState=enabled\nMemoryPeak=31000000\nMemoryMax=134217728\n",
@@ -189,7 +189,7 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 		return run([]string{"status"}, nil, &out, &out, p.Service), out.String()
 	}
 	code, out := show()
-	for _, w := range []string{"has 100.97.0.1", "starts by itself", "at most 30 MiB so far, of 128 MiB", "old tunnel"} {
+	for _, w := range []string{"has 100.97.0.1", "starts by itself", "at most 30 MiB so far, of 128 MiB", "old tunnel", "through this one: yes"} {
 		if code != 0 || !strings.Contains(out, w) {
 			t.Errorf("%d, no %q in\n%s", code, w, out)
 		}
@@ -203,6 +203,12 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 		if code, out := show(c[0], c[1]); code != 1 || !strings.Contains(out, c[2]) {
 			t.Errorf("%d, no %q in\n%s", code, c[2], out)
 		}
+	}
+	if code, out := show("ufw status", "Status: active\n\n22/tcp ALLOW Anywhere\n"); code != 0 || !strings.Contains(out, "through this one: no: ufw") || !strings.Contains(out, "sudo ufw allow in on nodes0 to any port 27813 proto tcp") {
+		t.Errorf("%d, ufw closes the port for calls passed on\n%s", code, out)
+	}
+	if _, out := show(); strings.Contains(out, "ufw") {
+		t.Error("a hint about ufw where it does not run: " + out)
 	}
 	if _, out := show("systemctl show qits-node-tunnel", "LoadState=not-found\nActiveState=inactive\n"); strings.Contains(out, "old tunnel") {
 		t.Error("a tunnel that this machine never had: " + out)

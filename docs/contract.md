@@ -26,24 +26,12 @@ How the agents build and choose the paths between them is in section 10. The con
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
   has to keep its address. The control service moves no packet.
-- The agent gets the control service's URL with its join and stores it as a **name**. It resolves the
-  name for each new connection and checks the certificate against it. This must work while the tunnel is
-  down: neither the connection nor the DNS question may depend on the tunnel.
-- **The control service has two addresses** with the same calls for an agent:
-
-  | Address | Reachable | |
-  |---|---|---|
-  | `https://nodes.<domain>` | in the platform's private network | everything |
-  | `https://nodes.public.<domain>:8443` | from everywhere, through the public ingress | only three calls: `POST /join`, `GET /nodes/api/agent/peers`, `PUT /nodes/api/agent/report`. Everything else is `404` |
-
-  **An agent that knows one knows the other**, by these two forms of the name, and by nothing else. When the control
-  service does not answer at the one in use, the agent makes the same call at the other one, with a new token, before
-  it counts as a failure, and stays with the one that worked. From the public one it tries the private one every 10
-  minutes. An answer with a `code` of this contract, a refusal too, is the control service's own and is
-  never asked for again at the other address. An answer without one, for example the `503` of the ingress, is none, and at
-  the public address one without the service's signature is none either (section 4.6). `aud` in section 4.1 is the same at both.
-- **An agent without the service's key uses the private address only** (section 4.6). **A join** goes only to the address
-  that it was started with: whoever chose the private one does not want the token to pass the ingress.
+- The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the
+  name for each new connection and checks the certificate against it. Neither the DNS question nor the first try may
+  depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
+- **`POST /join` is public too**, at `https://nodes.public.<domain>:8443`, through the public ingress. Nothing else is there,
+  everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
+  address that it was started with.
 
 | What | Value |
 |---|---|
@@ -145,7 +133,7 @@ The answer to a join, and what each agent reads.
 | `endpoints[].address` | string | IPv4 or IPv6 literal |
 | `endpoints[].port` | integer, 1 to 65535 | UDP |
 | `endpoints[].host` | string, optional, at most 253 characters | A full name for the same endpoint. Used when `address` stopped answering |
-| `self.allowedPorts` | array, 0 to 64 | What other nodes may open on this node. Empty: only ping and answers to own connections. Only in `self`: a node does not learn the ports of the others |
+| `self.allowedPorts` | array, 0 to 64 | What other nodes may open on this node. Empty: only ping, answers to own connections, and the agent's own port of section 13. Only in `self`: a node does not learn the ports of the others |
 | `allowedPorts[].protocol` | string | `tcp` or `udp` |
 | `allowedPorts[].port` | integer, 1 to 65535 | |
 | `self.memoryLimitMb` | integer, 64 to 4096 | The memory in MiB that the node's agent may use, 128 unless an admin chose another. Only in `self`. The agent (qits-5013) sizes its packet buffers from it and has its service manager enforce it. A smaller value may cost throughput, never correctness. A change is a change of the list. An agent that does not know the field ignores it; one that finds it missing uses 128 |
@@ -181,13 +169,6 @@ Not `Authorization`: the platform's own sign-in check reads that one, and refuse
 | `aud` | `nodes-control.<domain>`. A name, not an address: it stays when the service moves |
 | `iat`, `exp` | both required. `exp` is at most 120 s after `iat`; use 60 s |
 | `jti` | 16 to 64 characters of `A-Z a-z 0-9 _ -`, random, new for each call |
-| `htm` | the method, `GET` or `PUT` |
-| `htu` | the path without a query, `/nodes/api/agent/peers` or `/nodes/api/agent/report` |
-| `body` | the SHA-256 of the exact body, base64url without padding; without a body that of nothing |
-
-- **`htm`, `htu` and `body` make the token good for one call only.** They are required at the public address. At the private
-  one an agent from before 2026-12-24's version of this contract leaves out all three; with any of them all have to be right.
-  A call that they do not fit is `agent-refused`, and the token is used.
 
 - The clock of the node may be wrong by 60 s in either direction.
 - **A token works once.** A call that is repeated needs a new one. Used ones are remembered until they
@@ -216,9 +197,7 @@ The list of section 3. Two optional headers:
 
 - `If-None-Match: <the ETag of the last answer>`. The `ETag` is a hash of the document.
 - `Prefer: wait=<seconds>`, 0 to 50. With `If-None-Match`, the answer waits that long for a change. A
-  larger number counts as 50. Without `If-None-Match` it answers at once. **The public address ignores `Prefer`** and
-  always answers at once: the ingress runs 16 calls of the service at once, and 4 of one client. An agent there asks every
-  45 to 56 s, so a change arrives within a minute.
+  larger number counts as 50. Without `If-None-Match` it answers at once.
 
 | Status | Meaning | The agent |
 |---|---|---|
@@ -243,7 +222,7 @@ starts with its stored list, before it asks anybody.
 |---|---|
 | `POST /join`, all calls together that are refused as `token-refused` | 5 a second, 20 at once. Beyond it they get `429`. A join with a good token is not counted, so strangers cannot keep a machine from joining |
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
-| at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
+| `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
@@ -312,52 +291,12 @@ one. The body is at most 512 KiB.
 While the control service is down the agent keeps only the newest report, and sends it with the pauses of
 section 4.2.
 
-### 4.6 The signature of the answers
-
-The public ingress ends the TLS, so it could say anything in the control service's name. Therefore the control service
-signs every answer to `POST /join`, `GET /nodes/api/agent/peers` and `PUT /nodes/api/agent/report`, a refusal and a `304`
-too, with an Ed25519 key of its own that the ingress never has:
-
-    Answer-Signature: <JWT, alg EdDSA>
-
-| Claim | Value |
-|---|---|
-| `iss` | `nodes-control.<domain>`, the `aud` of section 4.1 |
-| `req` | the request it answers: the SHA-256 of the whole `Nodes-Agent-Token`, or of the exact body of a join |
-| `method`, `path` | the call as the service saw it |
-| `sent` | the SHA-256 of the request's body as the service read it, or `""` when it answered without looking at the body |
-| `status` | the status, a number |
-| `body` | the SHA-256 of the exact body; without one that of nothing |
-| `tag` | the `ETag`, or `""` |
-| `iat` | when, in seconds. For people: no reader decides by it |
-
-The hashes are base64url without padding.
-
-- **At the public address** an agent takes an answer only when the signature is by the key that it knows and all of `iss`,
-  `req`, `method`, `path`, `status`, `body` and `tag` fit, and `sent` too unless it is empty. So a refusal that the ingress
-  got by taking the token to another call, or by changing the body, is not believed. Every other answer is none, as if the service were down: no list, no refusal, no
-  `serverTime`, no `Retry-After` of it counts.
-- **An old answer cannot be shown again**, nor one for another node: `req` names a token that was made for this one
-  call. So nobody compares times, and a service that was restored from a backup is believed at once.
-- **Which address it is, the agent decides by the name**, so there is one form of it: `https`, the host in lower case and
-  without a dot at the end, no port 443. An agent turns what a person typed, or an older state has, into that form, and
-  refuses a host with other characters than `a-z 0-9 - .`.
-- **At the private address** the certificate says who answers. The signature is there, but it is not needed: a service from
-  before has none. There, and only there, the service names its public key in `Nodes-Service-Key: <43 characters
-  base64url>`, and the agent keeps the last one it heard.
-- **The key comes to a new node with its join token** (section 5), so from the admin and not through the ingress. An agent
-  from before has none until it hears it at the private address, and until then it does not use the public one.
-- **A new key of the service** reaches an agent at the private address at its next call. An agent that has only the public
-  one keeps its tunnels and its last list, and has to join again with a new token.
-- The script and the program do not come through this address. The program that joins has to be a good one already: the
-  key in the token does not help against another one.
-
 ## 5. Joining: `POST /join`
 
 **What `POST /nodes/api/join-tokens` gives is `qits_node_<43 characters>.<43 characters>`:** the secret, a dot, and the
-control service's public key (section 4.6), base64url. A person copies it as one. The agent cuts it at the dot, keeps the key
-and sends the secret alone. The service ignores what comes after a dot, because an agent from before sends all of it. A
-token without a key works at the private address only.
+control service's public key, base64url. A person copies it as one. The agent cuts it at the dot, keeps the key and sends the
+secret alone. A token without a key is refused by the agent, at both addresses. The service ignores what comes after a
+dot, because an agent from before sends all of it.
 
 Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 
@@ -382,6 +321,14 @@ Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 | `429` `rate-limited` | instead of `token-refused`, when there were too many of them: try again after `Retry-After` | - |
 | `503` `unavailable` | the control service cannot work now, for example without its database: try again | unchanged |
 | `503` `network-full` | no free address | unchanged |
+
+**The answer is signed**, because the public ingress ends the TLS and could give a machine another list. A `200` has the header
+
+    Answer-Signature: <86 characters, base64url without padding>
+
+which is the Ed25519 signature, by the key of the token, over `nodes join` with a newline, the SHA-256 of the exact body of the
+request, and that of the exact body of the answer (32 bytes each). The agent takes no list without it, at both addresses.
+Refusals are not signed: a hostile ingress can keep a machine from joining in any case.
 
 - **The first node** joins an empty network like every other. Its `peers` is empty, and no gateway has
   to exist. It becomes a gateway when its public address is recorded, before or after the join.
@@ -788,3 +735,32 @@ each time stops only what comes after all the others. Of several skipped nodes, 
 
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).
+
+## 13. The way to the control service through another node
+
+For a node that has no way of its own to the private network. The control service has no part in it: it sees a connection
+that comes from the machine in between.
+
+**Every agent listens on TCP port 27813** of its own address `100.97.0.<n>`, on the interface `nodes0` only. It passes each
+connection on to port 443 of `nodes.<domain>` and copies the bytes both ways. There is no protocol of its own: the caller starts with the
+TLS to `nodes.<domain>` and checks the certificate. So the one in between sees no list, no token and no report.
+
+| | |
+|---|---|
+| Who may | nodes of the list. The port is open for them without an entry in `allowedPorts`, and only while the agent listens |
+| Where to | the addresses of `nodes.<domain>` by the DNS of the machine in between, or the last ones that worked. **Never an address in `100.97.0.0/24`, and never through a third node**, so there are no loops |
+| Limits | 2 connections of one node, 16 in all. Beyond them, and when the service is not reached within 8 s, it closes the connection without a word |
+| Unused | closed after 3 minutes without a byte |
+
+**The caller's order,** for each new connection: the private address, then the node that worked last, then gateways, then other
+nodes that it has a path to. The next one starts 2 s after the last, or at once when that failed. At most five nodes
+in 14 s; the next connection tries others. The first one with the right certificate is used.
+
+- **A node that comes back** after the platform has moved gets the new list through any node of its old list that is still
+  where it was and reaches the service. Where no node is reached, the status says to join again with a new token.
+- **After a join** the gateways hear of the new node within about a second, and the new node reaches one about 5 s later,
+  when WireGuard repeats its first call.
+- A firewall of the machine sees these connections at `nodes0`. For ufw:
+  `sudo ufw allow in on nodes0 to any port 27813 proto tcp`.
+- **At least one node needs a way of its own** to the private network. Today that is the old tunnel; a way without it is
+  qits-4988. An agent from before 2026-12-24's version of this contract passes nothing on.

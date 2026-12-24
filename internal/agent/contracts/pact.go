@@ -4,14 +4,18 @@
 package contracts
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -63,6 +67,30 @@ func (s *swap) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// signer signs the answer to a join, as the service does: no recording can have that.
+type signer struct {
+	http.RoundTripper
+	key ed25519.PrivateKey
+}
+
+func (s *signer) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, err := r.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	asked, _ := io.ReadAll(body)
+	res, err := s.RoundTripper.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	res.Body = io.NopCloser(bytes.NewReader(answer))
+	one, two := sha256.Sum256(asked), sha256.Sum256(answer)
+	res.Header.Set("Answer-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, slices.Concat([]byte("nodes join\n"), one[:], two[:]))))
+	return res, err
+}
+
 // Pact is what the agent expects of the control service. golden are the service's recordings.
 func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	t.Helper()
@@ -84,7 +112,10 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		return nil
 	}
 	join := func(ctx context.Context, base string, op contracts.Operation) ([]byte, error) {
-		return client(base, op).Join(ctx, op.Params["token"], op.Params["publicKey"], op.Params["signingKey"])
+		key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+		c := client(base, op)
+		c.HTTP = &http.Client{Transport: &signer{c.HTTP.Transport, key}}
+		return c.Join(ctx, op.Params["token"], key.Public().(ed25519.PublicKey), op.Params["publicKey"], op.Params["signingKey"])
 	}
 	peers := func(check func(*control.List) error) func(context.Context, string, contracts.Operation) error {
 		return func(ctx context.Context, base string, op contracts.Operation) error {

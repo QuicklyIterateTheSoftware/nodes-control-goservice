@@ -1,6 +1,9 @@
 package server_test
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -17,7 +20,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// Every route of the service with every method, as an admin: three answer, all others are not there.
+// Every route of the service with every method, as an admin: one answers, all others are not there.
 func TestWhatIsPublic(t *testing.T) {
 	e := testkit.Start(t)
 	e.URL = e.Public(t, nil)
@@ -53,7 +56,7 @@ func TestWhatIsPublic(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	want := []string{"GET /nodes/api/agent/peers", "POST /join", "PUT /nodes/api/agent/report"}
+	want := []string{"POST /join"}
 	if !slices.Equal(open, want) {
 		t.Errorf("public are\n%s\nwant\n%s", strings.Join(open, "\n"), strings.Join(want, "\n"))
 	}
@@ -79,28 +82,44 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 		}
 		declared = append(declared, e["https"])
 	}
-	if !slices.Equal(declared, server.PublicPrefixes) {
-		t.Errorf("declared %q, registered %q", declared, server.PublicPrefixes)
+	if !slices.Equal(declared, []string{server.PublicPrefix}) {
+		t.Errorf("declared %q, registered %q", declared, []string{server.PublicPrefix})
 	}
 }
 
-// A machine joins from outside, and its agent works there. Nobody waits there.
-func TestAMachineOutside(t *testing.T) {
+// The list for a new machine is signed, with the key that its token names, together with the request. A refusal is not.
+func TestTheAnswerToAJoinIsSigned(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "laptop", "nas")
-	token := e.Token(t, "laptop")
-	e.URL = e.Public(t, server.NewLimits())
-	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
-	const peers = "/nodes/api/agent/peers"
-	_, header, _ := e.Call(t, "", "GET", peers, nil, e.Bound(t, testkit.ID(1), "laptop", "GET", peers, "")...)
-	start := time.Now()
-	status, _, _ := e.Call(t, "", "GET", peers, nil, e.Bound(t, testkit.ID(1), "laptop", "GET", peers, "", "If-None-Match", header.Get("ETag"), "Prefer", "wait=20")...)
-	if took := time.Since(start); status != 304 || took > 5*time.Second {
-		t.Errorf("%d after %s", status, took)
+	private := e.URL
+	for node, url := range map[string]string{"laptop": private, "nas": e.Public(t, server.NewLimits())} {
+		e.URL = private
+		token := e.Token(t, node)
+		e.URL = url
+		_, text, _ := strings.Cut(token, ".")
+		key, err := base64.RawURLEncoding.DecodeString(text)
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			t.Fatalf("the token names the key %q", text)
+		}
+		asked, _ := json.Marshal(testkit.JoinBody(token, node))
+		signed := func(asked, answer []byte, header http.Header) bool {
+			one, two := sha256.Sum256(asked), sha256.Sum256(answer)
+			signature, _ := base64.RawURLEncoding.DecodeString(header.Get("Answer-Signature"))
+			return ed25519.Verify(key, slices.Concat([]byte("nodes join\n"), one[:], two[:]), signature)
+		}
+		status, header, answer := e.Call(t, "", "POST", "/join", string(asked))
+		if status != 200 || !signed(asked, answer, header) || signed(append(asked, ' '), answer, header) || signed(asked, append(answer, ' '), header) {
+			t.Errorf("%s: %d, signed %q", node, status, header.Get("Answer-Signature"))
+		}
+		status, header, _ = e.Call(t, "", "POST", "/join", testkit.JoinBody(token, "another"))
+		if status != 403 || header.Get("Answer-Signature") != "" {
+			t.Errorf("%s, a refusal: %d %s", node, status, header)
+		}
+		long := `{"token":"` + strings.Repeat("x", 5000) + `"}`
+		if status, _, body := e.Call(t, "", "POST", "/join", long); status != 400 || !strings.Contains(string(body), "larger than") {
+			t.Errorf("%s, a long body: %d %s", node, status, body)
+		}
 	}
-	report, _ := json.Marshal(testkit.ReportBody(27812, nil))
-	e.Must(t, "", "PUT", "/nodes/api/agent/report", string(report), nil, e.Bound(t, testkit.ID(1), "laptop", "PUT", "/nodes/api/agent/report", string(report))...)
-	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, "Nodes-Agent-Token", "junk")
 }
 
 // Whatever is wrong with a token, a stranger hears the same, to the letter.
@@ -130,7 +149,7 @@ func TestAStrangerLearnsNothingOfATokenInPublic(t *testing.T) {
 	admin.Clock.Add(2 * time.Hour)
 	for what, token := range map[string]string{"used": used, "replaced": replaced, "expired": expired, "malformed": "x", "empty": ""} {
 		s, h, b := join(token, "another machine")
-		if s != status || b != body || h.Get("Nodes-Service-Key") != "" || len(h) != len(header) {
+		if s != status || b != body || len(h) != len(header) {
 			t.Errorf("%s: %d %s %s", what, s, h, b)
 		}
 	}

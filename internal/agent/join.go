@@ -30,8 +30,7 @@ type Joining struct {
 // the new join, and it keeps its keys, so that its tunnels go on. Only keys that belong to another node, as after the
 // copy of a machine, are replaced.
 func Join(ctx context.Context, j Joining) (*control.List, error) {
-	var err error
-	if j.URL, err = control.Clean(j.URL); err != nil {
+	if err := checkURL(j.URL); err != nil {
 		return nil, err
 	}
 	state, err := Load(j.StateDir)
@@ -39,20 +38,17 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		return nil, err
 	}
 	if j.HTTP == nil {
-		j.HTTP = HTTPClient(nil, nil)
+		j.HTTP = HTTPClient()
 	}
 	token, serviceKey, err := splitToken(j.Token)
 	if err != nil {
 		return nil, err
 	}
-	if serviceKey == nil && control.Public(j.URL) {
-		return nil, errors.New("this join token does not name the key of the control service, so it works at the private address only: make a new one with `qits nodes invite`")
-	}
-	c := &control.Client{Base: j.URL, Audience: (&State{URL: j.URL, Audience: j.Audience}).audience(), HTTP: j.HTTP, Now: time.Now}
-	c.Trust(serviceKey)
+	url := home(j.URL)
+	c := &control.Client{Base: j.URL, HTTP: j.HTTP, Now: time.Now}
 	for try := 0; ; try++ {
 		if state == nil { // none yet, or a damaged one: this is how it is replaced
-			state, err = newState(j.URL)
+			state, err = newState(url)
 			if err != nil {
 				return nil, err
 			}
@@ -67,7 +63,7 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		if err != nil {
 			return nil, err
 		}
-		raw, err := c.Join(ctx, token, wireguard, signing)
+		raw, err := c.Join(ctx, token, serviceKey, wireguard, signing)
 		if control.Is(err, http.StatusConflict, control.KeyInUse) && try == 0 {
 			state = nil
 			continue
@@ -87,26 +83,21 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 				state = now // with the port of the agent that ran
 			}
 		}
-		if state.URL != j.URL {
-			state.Addresses, state.OtherAddresses = nil, nil
+		if state.URL != url {
+			state.Addresses = nil
 		}
 		state.Audience = j.Audience
-		state.URL, state.List, state.ETag, state.Results, state.Token = j.URL, raw, "", nil, tokenHash(j.Token)
-		state.ServiceKey = c.ServiceKey()
-		state.Audience = state.audience() // always there, for an older agent that is put back
+		state.URL, state.List, state.ETag, state.Results, state.Token = url, raw, "", nil, tokenHash(j.Token)
 		return l, state.Save(j.StateDir)
 	}
 }
 
-// splitToken takes a join token apart: the secret, and the control service's public key after a dot, which is for this
-// machine alone. A token of before has none.
+// splitToken takes a join token apart: the secret, and the control service's public key after a dot. The key stays here.
 func splitToken(token string) (secret string, key ed25519.PublicKey, err error) {
-	secret, text, ok := strings.Cut(token, ".")
-	if !ok {
-		return token, nil, nil
-	}
-	if key, err = control.ParseKey(text); err != nil {
-		return "", nil, errors.New("the join token is not complete: copy all of it")
+	secret, text, _ := strings.Cut(token, ".")
+	key, err = base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return "", nil, errors.New("the join token is not complete: copy all of it, or make a new one with `qits nodes invite`")
 	}
 	return secret, key, nil
 }

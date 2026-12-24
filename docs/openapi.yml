@@ -1390,7 +1390,7 @@ paths:
       - name: Nodes-Agent-Token
         in: header
         required: true
-        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once, for this call."
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
         schema: { type: string }
       - name: If-None-Match
         in: header
@@ -1398,7 +1398,7 @@ paths:
         schema: { type: string }
       - name: Prefer
         in: header
-        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match. The public address ignores it and answers at once."
+        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match."
         schema: { type: string }
       responses:
         "200":
@@ -1434,7 +1434,7 @@ paths:
       - name: Nodes-Agent-Token
         in: header
         required: true
-        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once, for this call."
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
         schema: { type: string }
       requestBody:
         required: true

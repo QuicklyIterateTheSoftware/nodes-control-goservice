@@ -77,7 +77,22 @@ func TestWhatCanStandInTheWay(t *testing.T) {
 			t.Errorf("%q: %t", text, got)
 		}
 	}
-	if has(nil).NetworkManager() != "" || has(nil).Blocks(27812) || has(nil).Old() != "" || has(nil).Has("100.97.0.1") {
+	for text, want := range map[string]bool{
+		"Status: inactive\n": false, "Status: active\n": true,
+		"Status: active\n\n27813/tcp on nodes0         ALLOW       Anywhere\n":                          false,
+		"Status: active\n\n27813/tcp                  ALLOW       100.97.0.0/24              # nodes\n": false,
+		"Status: active\n\nAnywhere on nodes0         ALLOW       Anywhere\n":                           false,
+		"Status: active\n\n27813/tcp on eth0          ALLOW       Anywhere\n":                           true,
+		"Status: active\n\n27813/tcp                  ALLOW       192.168.1.0/24\n":                     true,
+		"Status: active\n\n27813/tcp on nodes0         DENY        Anywhere\n":                          true,
+		"Status: active\n\nAnywhere                   ALLOW       192.168.1.0/24\n":                     true,
+		"Status: active\n\n27813/udp                  ALLOW       Anywhere\n":                           true,
+	} {
+		if got := has(map[string]string{"ufw status": text}).BlocksForward(); got != want {
+			t.Errorf("%q: %t", text, got)
+		}
+	}
+	if has(nil).BlocksForward() || has(nil).NetworkManager() != "" || has(nil).Blocks(27812) || has(nil).Old() != "" || has(nil).Has("100.97.0.1") {
 		t.Error("a machine without all this")
 	}
 }

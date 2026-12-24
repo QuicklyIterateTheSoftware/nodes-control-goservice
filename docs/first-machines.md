@@ -112,12 +112,12 @@ answers there, and only to nodes that have joined.
 
 ## Good to know
 
-- **The line joins at the private address, and these machines stay with that.** At the public one a hijacked ingress could
-  keep the token and use it for a machine of its own. The public address is for machines that have no other way and hold
-  nothing that matters. Afterwards every agent may use it: it believes only what the control service has signed. What a
-  hijacked ingress still can do is keep changes from it, and read its peer list.
-- Never put an agent from before qits-5016 back on a machine that joined at the public address: it is refused there, the
-  tunnels stay, and changes stop until the newer one runs again.
+- **The line joins at the private address.** At the public one a hijacked ingress could keep the token and use it for a machine
+  of its own. That one is for machines that have no other way.
+- **A machine without the old tunnel** hears of changes through one that has it (README, "Without the old tunnel"). Keep the
+  old tunnel on these four until qits-4988. On `ubuntu-16gb-fsn1-1`, if ufw runs there:
+  `sudo ufw allow in on nodes0 to any port 27813 proto tcp`. `sudo nodes-agent status` says whether others can go through
+  a machine.
 - To only pause a node: `sudo systemctl stop nodes-agent`. `nodes0` goes with it, and `start` brings it back.
 - When the program itself is broken, so that it cannot uninstall:
 

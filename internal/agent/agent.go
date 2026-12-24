@@ -4,22 +4,23 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"math/big"
-	random "math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,8 +42,6 @@ const (
 	together     = 5 * time.Second // changes within it are one report
 	repeated     = 10 * time.Minute
 	look         = 30 * time.Second // how often the machine's addresses are read
-	// publicPause is between two questions at the public address, where no call waits for a change.
-	publicPause = 45 * time.Second
 )
 
 // Options are what an Agent runs with. The last ones are for tests; nil is the real thing.
@@ -60,8 +59,7 @@ type Options struct {
 	// Addresses and WSL2NAT are what this machine says of itself.
 	WSL2NAT   func() bool
 	Addresses func(network netip.Prefix) []control.ReportedAddress
-	// PublicPause and PrivateAgain are how often an agent at the public address asks, and tries the private one.
-	PublicPause, PrivateAgain time.Duration
+	Outside   Outside
 }
 
 // ErrRestart says that the agent has to start again, for example with another memory limit.
@@ -76,8 +74,10 @@ type Status struct {
 	// Service is how the last call went: ok, or what is wrong.
 	Service string `json:"service"`
 	Refused bool   `json:"refused"`
-	// URL is the address of the control service in use.
-	URL         string            `json:"url,omitempty"`
+	// Via is the node through which the control service is reached, empty for its own address.
+	Via string `json:"via,omitempty"`
+	// Passes is "yes" when other nodes reach the control service through this one, or why they do not.
+	Passes      string            `json:"passes"`
 	LastContact time.Time         `json:"lastContact"`
 	Paths       []control.Path    `json:"paths"`
 	Names       map[string]string `json:"names"`
@@ -92,12 +92,15 @@ type agent struct {
 	o      Options
 	client *control.Client
 	list   *control.List
+	line   *line
 	mesh   *mesh.Mesh
 	poke   chan struct{} // report soon
+	found  chan struct{} // another node can be reached, after there was none
 
 	mu     sync.Mutex // the state and the status, with their files
 	state  *State
 	status Status
+	closed string // why nobody can come to control.ForwardPort
 }
 
 // Run runs the node until ctx ends, or something needs a new start.
@@ -120,9 +123,6 @@ func Run(ctx context.Context, o Options) error {
 	if o.Addresses == nil {
 		o.Addresses = machine.Addresses
 	}
-	if o.PublicPause == 0 {
-		o.PublicPause = publicPause
-	}
 	state, err := Load(o.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNotJoined
@@ -130,7 +130,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a := &agent{o: o, state: state, poke: make(chan struct{}, 1)}
+	a := &agent{o: o, state: state, poke: make(chan struct{}, 1), found: make(chan struct{}, 1)}
 	if a.list, err = state.list(); err != nil {
 		return err
 	}
@@ -144,19 +144,14 @@ func Run(ctx context.Context, o Options) error {
 	}
 	o.Limit(memory.Soft)
 
+	a.line = newLine(o.Outside, state.Addresses, func(now []netip.Addr) { a.save(func(s *State) { s.Addresses = now }) })
+	a.line.through = a.reached
 	if o.HTTP == nil {
-		o.HTTP = HTTPClient(state.known(), func(host string, now []netip.Addr) {
-			a.save(func(s *State) { *s.addressesOf(host) = now })
-		})
+		o.HTTP = a.line.client()
 	}
 	a.client = &control.Client{
-		Base: state.URL, PrivateAgain: o.PrivateAgain, Audience: state.audience(), HTTP: o.HTTP, Now: o.Now, ID: a.list.Self.ID, Key: ed25519.NewKeyFromSeed(state.Signing),
-		Learned: func(key ed25519.PublicKey) {
-			a.save(func(s *State) { s.ServiceKey = key })
-			o.Log.Info("the control service's key is another one than was known here", "key", base64.RawURLEncoding.EncodeToString(key))
-		},
+		Base: state.URL, Audience: state.audience(), HTTP: o.HTTP, Now: o.Now, ID: a.list.Self.ID, Key: ed25519.NewKeyFromSeed(state.Signing),
 	}
-	a.client.Trust(state.ServiceKey)
 	o.Log.Info("start", "version", o.Version, "node", a.list.Self.String(), "address", a.list.Self.Addr.String(), "peers", len(a.list.Peers), "memoryMiB", limit>>20)
 
 	lists := make(chan *control.List)
@@ -172,7 +167,9 @@ func Run(ctx context.Context, o Options) error {
 			wg.Go(func() { a.follow(ctx, lists) })
 			wg.Go(func() { a.report(ctx) })
 		}
+		closeUp := a.pass(ctx)
 		err := a.serve(ctx, lists)
+		closeUp()
 		a.mu.Lock()
 		m := a.mesh
 		a.mesh = nil
@@ -212,6 +209,78 @@ func (a *agent) connect(memory mesh.Memory) error {
 	return nil
 }
 
+// pass keeps control.ForwardPort open to the other nodes until the returned function is called. While something else on
+// this machine has the port, it is closed to them, and tried again.
+func (a *agent) pass(ctx context.Context) (closeUp func()) {
+	m, at := a.mesh, netip.AddrPortFrom(a.list.Self.Addr, control.ForwardPort)
+	f := &forward{idle: forwardIdle, member: a.member, straight: func(ctx context.Context) (net.Conn, error) {
+		c, _, err := a.line.straight(ctx, address(a.client.Base))
+		return c, err
+	}}
+	ctx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() {
+		for {
+			ln, err := a.line.Listen(at)
+			why := ""
+			if err != nil {
+				why = err.Error()
+			}
+			a.mu.Lock()
+			news := a.closed != why
+			a.closed = why
+			a.mu.Unlock()
+			if err == nil {
+				m.Pass(true)
+				f.serve(ctx, ln)
+				m.Pass(false)
+			} else if news {
+				a.o.Log.Warn("other nodes cannot reach the control service through this one", "error", err)
+			}
+			if !wait(ctx, look) {
+				return
+			}
+		}
+	})
+	return func() { cancel(); running.Wait() }
+}
+
+// address is the host and port of base.
+func address(base string) string {
+	u, _ := url.Parse(base) // of a state that was read
+	return net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "443"))
+}
+
+// member reports whether addr is another node's.
+func (a *agent) member(addr netip.Addr) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l, err := a.state.list()
+	return err == nil && slices.ContainsFunc(l.Peers, func(p control.Peer) bool { return p.Addr == addr })
+}
+
+// reached are the nodes that this one has a path to, gateways first.
+func (a *agent) reached() (nodes []netip.Addr) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l, err := a.state.list()
+	if err != nil || a.mesh == nil {
+		return nil
+	}
+	up := map[string]bool{}
+	for _, p := range a.mesh.Paths() {
+		up[p.Peer] = p.Way != "none"
+	}
+	for _, gateway := range []bool{true, false} {
+		for _, p := range l.Peers {
+			if p.Gateway == gateway && up[p.ID] {
+				nodes = append(nodes, p.Addr)
+			}
+		}
+	}
+	return nodes
+}
+
 // port is the recorded one of a gateway. Another node keeps its first one.
 func (a *agent) port(l *control.List) int {
 	if l.Self.Gateway && len(l.Self.Endpoints) > 0 {
@@ -242,7 +311,7 @@ func (a *agent) port(l *control.List) int {
 
 // serve applies lists until something ends.
 func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
-	port := a.port(a.list)
+	port, some := a.port(a.list), false
 	ticks := time.NewTicker(look)
 	defer ticks.Stop()
 	for {
@@ -254,6 +323,13 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 		case <-a.mesh.Changes():
 			a.save(func(s *State) { s.Results = a.mesh.Results() })
 			a.soon()
+			before := some
+			if some = len(a.reached()) > 0; some && !before {
+				select {
+				case a.found <- struct{}{}:
+				default:
+				}
+			}
 			a.writeStatus()
 		case <-ticks.C:
 			a.writeStatus()
@@ -293,7 +369,8 @@ func (a *agent) save(change func(*State)) {
 func (a *agent) writeStatus() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := &a.status
+	s, via := &a.status, a.line.by()
+	s.Via = ""
 	s.Version, s.WrittenAt = a.o.Version, a.o.Now().UTC()
 	if a.mesh != nil {
 		s.Paths, s.Counts = a.mesh.Paths(), a.mesh.Counts()
@@ -302,7 +379,20 @@ func (a *agent) writeStatus() {
 		s.Node, s.Address, s.Gateway, s.Names = l.Self.String(), l.Self.Addr.String(), l.Self.Gateway, map[string]string{l.Self.ID: l.Self.String()}
 		for _, p := range l.Peers {
 			s.Names[p.ID] = p.String()
+			if p.Addr == via {
+				s.Via = p.String()
+			}
 		}
+	}
+	switch {
+	case a.closed != "":
+		s.Passes = "no: " + a.closed
+	case s.Service != "ok":
+		s.Passes = "no: this node does not reach the control service"
+	case via.IsValid():
+		s.Passes = "no: this node reaches the control service only through another one"
+	default:
+		s.Passes = "yes"
 	}
 	raw, err := json.Marshal(s)
 	if err == nil && a.o.RuntimeDir != "" {
@@ -324,15 +414,17 @@ func (a *agent) soon() {
 // new.
 func (a *agent) called(err error, pause *time.Duration) time.Duration {
 	refused := control.Is(err, http.StatusUnauthorized, control.AgentRefused)
+	alone := len(a.reached()) == 0
 	a.mu.Lock()
 	before := a.status.Service
-	a.status.URL = a.client.Way()
 	a.status.Refused = refused
 	switch {
 	case err == nil:
 		a.status.Service, a.status.LastContact = "ok", a.o.Now().UTC()
 	case refused:
 		a.status.Service = "refused: this machine is not in the network any more, or another one has joined in its place. Join again with a new token. The tunnels stay until then."
+	case alone && len(a.status.Names) > 1 && !errors.As(err, new(*control.Refusal)):
+		a.status.Service = "no answer, and no other node is reached. If this stays so, the network has changed while this machine was away: join again with a new token. The tunnels stay until then. (" + err.Error() + ")"
 	default:
 		a.status.Service = "no answer: " + err.Error()
 	}
@@ -402,18 +494,20 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 			}
 		}
 		if d := a.called(err, &pause); d > 0 {
-			if !wait(ctx, d) {
-				return
+			var refusal *control.Refusal
+			found := a.found
+			if errors.As(err, &refusal) {
+				found = nil // the service was reached
+			}
+			select {
+			case <-found: // perhaps through that node
+				pause = 0
+			case <-time.After(d):
+			case <-ctx.Done():
 			}
 			continue
 		}
 		if l == nil { // unchanged. A service that does not wait is not asked all the time.
-			if control.Public(a.client.Way()) {
-				if !wait(ctx, a.o.PublicPause+random.N(a.o.PublicPause/4)) {
-					return
-				}
-				continue
-			}
 			if time.Since(asked) < control.MaxWait-firstPause && !wait(ctx, firstPause) {
 				return
 			}

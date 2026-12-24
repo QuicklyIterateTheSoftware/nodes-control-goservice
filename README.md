@@ -43,48 +43,39 @@ repository too, see [The agent](#the-agent).
 
 ## What is public
 
-Through the public ingress, at `https://nodes.public.<domain>:8443` (qits-5016), so that a machine joins and an agent
-works without any tunnel:
+One call: `POST /join`, through the public ingress at `https://nodes.public.<domain>:8443` (qits-5016). So a machine without
+any tunnel joins; everything after that comes over the inside ([Without the old tunnel](#without-the-old-tunnel)).
 
-- **Three calls, and nothing else**: the join, the peer list and the report.
-  `internal/server/public.go` has the list. They are on a mux of their own, without the operations that need a sign-in,
-  and everything else is a `404`. `.config/qits/endpoints.yml` declares the two prefixes.
-- **The script and the agent are not here.** They are public artifacts of qits-artifacts, so no download takes a place from
-  an agent. In the private network the service still has them, at `/join/sh`.
-- **Who may call them:** the join needs its token, and a used, expired, replaced,
-  malformed or unknown one gets the same answer. The calls of an agent are signed. `Authorization` does not even arrive.
-- **Limits** (`internal/server/limits.go`): the public ingress holds one client address to 50 calls a second and 8 at
-  once, of which 4 for this service, and runs 16 calls of this service at once. Wrong tokens and signatures have a limit
-  of their own, which takes nothing from good ones.
-- **Nobody waits there** for a change of the list: agents ask about every 50 seconds instead.
-- **The ingress ends the TLS, but it cannot speak for the service.** Every answer to an agent is signed for that one
-  request (`internal/server/sign.go`), and an agent believes nothing else there. An agent's token is good for one call, with
-  its method, path and body. An agent without the service's key uses the private address only.
-- **What an ingress in wrong hands still can do:**
-  - see the peer lists and the reports of the machines that use this address;
-  - keep updates from them: they go on with the last list, and `nodes-agent status` says that there is no answer;
-  - at a **join** there, keep the join token and join a machine of its own as that target. The real join then fails.
-    Make a new token then, and join at the private address: that replaces the strange machine.
-- **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
-- **An older agent put back** (from before qits-5016) knows only the address of its join, and its tokens do not name their
-  call. On a node that joined at the public address it is refused: its tunnels stay, but updates and reports stop until a
-  newer agent runs again (the join line, with nothing entered for the token). On a node that joined at the private address
-  it goes on as before.
+- `internal/server/public.go` puts it on a mux of its own, without the operations that need a sign-in, and everything else
+  is a `404`. `.config/qits/endpoints.yml` declares the prefix `/join`.
+- **The script and the agent are not here.** They are public artifacts of qits-artifacts. In the private network the service
+  still has them, at `/join/sh`.
+- **Who may call it:** whoever has a token. A used, expired, replaced, malformed or unknown one gets the same answer.
+  `Authorization` does not even arrive.
+- **Limits** (`internal/server/limits.go`): the ingress holds one client address to 50 calls a second and 8 at once, of which
+  4 for this service, and runs 16 calls of this service at once. Refused tokens have a limit of their own, which takes
+  nothing from good ones.
+- **The ingress ends the TLS, but it cannot give a machine another list.** The service signs the answer to a join together
+  with the request (`internal/server/sign.go`), and the key to check it with is in the join token, which comes from the
+  admin. An agent refuses an answer that is not signed.
+- **What an ingress in wrong hands still can do:** keep the join token and join a machine of its own as that target. The real
+  join then fails. Make a new token then, and join at the private address: that replaces the strange machine.
 - **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
-  platform's own network. After it they may use the public one: only the join trusts it.
+  platform's own network.
+- **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
 - The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
   network has the service without it.
 
 ## The service's key
 
-The Ed25519 key that signs the answers is one row in the database, table `service_key`. The first use makes it, all tasks
-share it, and the backup of the database has it. It is not logged and in no answer; its public half is in every join token.
+The Ed25519 key that signs the answers to joins is one row in the database, table `service_key`. The first use makes it, all
+tasks share it, and the backup of the database has it. It is not logged and in no answer; its public half is in every join
+token.
 
 - **After a restore** nothing has to be done: the key comes back with the database.
 - **To change it**, for example because a backup got into wrong hands, delete the row: `DELETE FROM service_key;`. The next
-  call makes a new one, and the log says so. Agents that reach the private address take it at their next call. Those with
-  the public address only keep their tunnels, say `not signed by the control service` in `nodes-agent status`, and have to
-  join again with a new token. Open join tokens have the old key: make new ones.
+  call makes a new one, and the log says so. Open join tokens have the old key: make new ones. Nodes that have joined do not
+  need it.
 
 ## Settings
 
@@ -135,10 +126,36 @@ A machine becomes a node, or gets the newest agent, with one line:
 private address. The line for a machine outside is written, but off (`publicLine`): it takes the script and the agent from
 the public artifacts of qits-artifacts, and names the public address of this service. It is switched on when both are live.
 
-The agent changes between the two addresses of the service by itself (`internal/agent/control/way.go`): so a node that
-joined through a tunnel goes on without it. That needs an agent of a release with qits-5016. The runner of qits-system
-brings it to a node that has joined (**Releases** below). Only where no runner runs, or it does not reach the service,
-somebody runs the same line there without the token, and enters nothing when it asks for one.
+The runner of qits-system keeps the agent up to date (**Releases** below). Only where no runner runs, or it does not reach the
+service, somebody runs the same line there without the token, and enters nothing when it asks for one.
+
+### Without the old tunnel
+
+The control service has only one address for a node, `https://nodes.<domain>` in the private network. A node that has no
+way there goes **through another node**: every agent passes TCP connections from joined nodes on to the control service, at
+port 27813 of its address in the network (`internal/agent/forward.go`, `http.go`).
+
+- **The order:** the private address, then the gateways, then other nodes. Any node will do that reaches the service itself.
+  So when the platform moves while a node is away, one node that is where it was is enough.
+- **The one in between copies bytes.** The TLS goes from the agent to the service, with the certificate of `nodes.<domain>`.
+- **It passes on to the service's own address only,** never to an address in this network, and never through a third node. So
+  nothing goes round in circles.
+- **It is the one port that is open without a rule**, and only while the agent listens there. The listener is bound to `nodes0`
+  and answers members of the list only.
+- **Limits:** 2 connections for each node, 16 in all, and 3 minutes without a byte. Together they stay below 5 MiB, inside the
+  memory limit of the agent. A node behind a full one tries the next.
+- **ufw** sees what comes in at `nodes0`. Where it runs, the join and `nodes-agent status` print the rule:
+  `sudo ufw allow in on nodes0 to any port 27813 proto tcp`. The agent does not know other firewalls.
+- `nodes-agent status` says through which node this one goes, and whether others can go through it.
+- **When everything has moved** while a node was away, it reaches nobody, and its status says to join again with a new token.
+
+What this does not solve yet:
+
+- **Some node needs a way of its own.** Today that is the old tunnel, on the platform host too. When the last one loses it, no
+  node hears of changes any more; the tunnels stay. The way without any tunnel is qits-4988.
+- **An agent from before this release passes nothing on.** At least one node that others reach has to be updated first.
+- **Only the agent uses this way.** The runner of qits-system does not, so on a machine without the old tunnel somebody
+  updates the agent.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
@@ -181,6 +198,7 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   neither Docker's published ports nor a firewall of the machine can open or close them.
   A part of a TCP connection that this machine does not know is refused, except in the first 10 minutes after a start:
   so connections go on when the agent restarts.
+  One port of the agent's own is open to the other nodes, see [Without the old tunnel](#without-the-old-tunnel).
 - `internal/agent/machine`: what it reads and changes of the machine: the interface with its address, nothing else. No
   DNS, no firewall, no forwarding, no route of its own.
 - `internal/agent/service`: the systemd unit. It runs as a user of its own with `CAP_NET_ADMIN` only.

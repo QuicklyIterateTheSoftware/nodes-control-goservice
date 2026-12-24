@@ -40,7 +40,7 @@ func begin(ctx context.Context, url string) (*comparison, error) {
 	if strings.HasPrefix(url, "https://") { // agent.Join refuses any other
 		asking := client
 		if asking == nil {
-			asking = agent.HTTPClient(nil, nil)
+			asking = agent.HTTPClient()
 		}
 		status, old, err := surroundings.Ready(ctx, asking, url, 10*time.Second)
 		switch {
@@ -138,6 +138,9 @@ func advise(out io.Writer, s service.Service) (fault bool) {
 	if state, err := agent.Load(s.StateDir()); err == nil && !s.WSL2 && look.Blocks(state.Port) {
 		fmt.Fprintf(out, "ufw is on: others can call this machine only after: sudo ufw allow %d/udp\n", state.Port)
 	}
+	if look.BlocksForward() {
+		fmt.Fprintf(out, "ufw is on: other nodes reach the control service through this machine only after: sudo ufw allow in on nodes0 to any port %d proto tcp\n", control.ForwardPort)
+	}
 	return fault
 }
 
@@ -198,7 +201,7 @@ func surrounded(out io.Writer, s service.Service, st *agent.Status) bool {
 		if own, e := agent.Load(s.StateDir()); e == nil {
 			asking := client
 			if asking == nil {
-				asking = agent.HTTPClient(nil, nil)
+				asking = agent.HTTPClient()
 			}
 			var through bool
 			if _, through, err = surroundings.Ready(context.Background(), asking, own.URL, 10*time.Second); through && err == nil {

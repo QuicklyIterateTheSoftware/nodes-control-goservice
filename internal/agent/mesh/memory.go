@@ -19,10 +19,10 @@ const (
 	// MinLimit is the smallest memory limit of an agent.
 	MinLimit = 64 << 20
 	// room is the least between the soft limit and the limit, for what Go does not count: the kernel's socket
-	// buffers and page tables.
+	// buffers, also those of the calls that the agent passes on (at most 4 MiB), and page tables.
 	room = 16 << 20
-	// base is what the agent needs without packets: the runtime, and 253 nodes on every path.
-	base = 34 << 20
+	// base is what the agent needs without packets: the runtime, 253 nodes on every path, and the calls that it passes on.
+	base = 35 << 20
 )
 
 // Memory is how an agent divides its memory limit.

@@ -41,8 +41,6 @@ type Deps struct {
 	Programs Programs
 	Probes   *health.Registry
 	Log      *slog.Logger
-
-	public bool // what comes through the public ingress
 }
 
 // Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.
@@ -91,7 +89,7 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
-	apigen.RegisterAgents(signing{mux, d}, d, apicall.Open, d.failed, wire) // each call checks its token
+	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(signing{mux, d}, d, apicall.Open, d.failed, wire)
 	registerPrograms(mux, d)
@@ -312,9 +310,9 @@ func (d Deps) ListNames(ctx context.Context, call apigen.ListNamesCall) (apigen.
 	return apigen.ListNames200(apigen.NameList{Project: project, Names: names}).With("Cache-Control", "no-store"), nil
 }
 
-// agent is the node whose agent signed token for this call.
-func (d Deps) agent(ctx context.Context, token, method, path string) (nodes.Agent, error) {
-	agent, err := d.Nodes.Authenticate(ctx, token, nodes.Call{Method: method, Path: path, Public: d.public}, d.Limits.callOf)
+// agent is the node whose agent signed token.
+func (d Deps) agent(ctx context.Context, token string) (nodes.Agent, error) {
+	agent, err := d.Nodes.Authenticate(ctx, token, d.Limits.callOf)
 	if errors.Is(err, nodes.ErrAgentRefused) && !d.Limits.refusedCall() {
 		err = nodes.ErrRateLimited
 	}
@@ -322,7 +320,7 @@ func (d Deps) agent(ctx context.Context, token, method, path string) (nodes.Agen
 }
 
 func (d Deps) GetAgentPeers(ctx context.Context, call apigen.GetAgentPeersCall) (apigen.GetAgentPeersAnswer, error) {
-	agent, err := d.agent(ctx, call.NodesAgentToken(), http.MethodGet, "/nodes/api/agent/peers")
+	agent, err := d.agent(ctx, call.NodesAgentToken())
 	var wait time.Duration
 	if err == nil {
 		wait, err = waitOf(call.Prefer(), call.IfNoneMatch())
@@ -341,13 +339,10 @@ func (d Deps) GetAgentPeers(ctx context.Context, call apigen.GetAgentPeersCall) 
 }
 
 func (d Deps) PutAgentReport(ctx context.Context, call apigen.PutAgentReportCall) (apigen.PutAgentReportAnswer, error) {
-	agent, err := d.agent(ctx, call.NodesAgentToken(), http.MethodPut, "/nodes/api/agent/report")
+	agent, err := d.agent(ctx, call.NodesAgentToken())
 	if err == nil {
 		var body apigen.AgentReport
-		var tooLong *http.MaxBytesError
 		switch body, err = call.Body(maxReport); {
-		case !errors.As(err, &tooLong) && !agent.Covers(sentBody(ctx)): // somebody between has changed it
-			err = nodes.ErrAgentRefused
 		case err != nil:
 			err = unreadable(err)
 		case body.Addresses == nil || body.Paths == nil:

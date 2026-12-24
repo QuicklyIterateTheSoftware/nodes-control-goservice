@@ -3,11 +3,9 @@ package agent
 import (
 	"encoding/json"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -45,13 +43,8 @@ type oldResult struct {
 
 func readOld(raw []byte) (*oldState, bool) {
 	s := &oldState{}
-	ok := json.Unmarshal(raw, s) == nil && s.Version == 1 && len(s.WireGuard) == 32 && len(s.Signing) == 32 && oldURL(s.URL)
+	ok := json.Unmarshal(raw, s) == nil && s.Version == 1 && len(s.WireGuard) == 32 && len(s.Signing) == 32 && checkURL(s.URL) == nil
 	return s, ok
-}
-
-func oldURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && strings.Trim(u.Path, "/") == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 func TestTheOldestSupportedReleaseReadsTheState(t *testing.T) {
@@ -61,8 +54,6 @@ func TestTheOldestSupportedReleaseReadsTheState(t *testing.T) {
 	}
 	s.Audience, s.Token, s.Port, s.List, s.ETag = "nodes-control.example.org", "a hash", 27812, json.RawMessage(`{"version":1}`), `"1"`
 	s.Addresses = []netip.Addr{netip.MustParseAddr("192.0.2.1")}
-	s.OtherAddresses = []netip.Addr{netip.MustParseAddr("192.0.2.3")}
-	s.ServiceKey = make([]byte, 32)
 	s.Results = []control.TestResult{{Peer: "a", Address: "192.0.2.2", Port: 1, RoundTripMicros: 5, TestedAt: time.Unix(1e9, 0).UTC()}}
 	for i := range reflect.TypeFor[State]().NumField() {
 		if reflect.ValueOf(*s).Field(i).IsZero() {

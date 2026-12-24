@@ -1,5 +1,5 @@
 // Package firewall decides which packets of other nodes reach this machine: pings, answers to what the machine
-// itself began, and new connections to the allowed ports. Nothing else.
+// itself began, and new connections to the allowed ports and to the agent's own (Pass). Nothing else.
 //
 // It stands before the tunnel device. So the kernel, and with it Docker's rules for published ports, never sees a
 // packet that is not allowed, and no firewall table of the machine is needed or touched.
@@ -39,7 +39,8 @@ type Firewall struct {
 	// Began is when the agent started.
 	Began time.Time
 
-	ports atomic.Pointer[map[control.Port]bool]
+	ports   atomic.Pointer[map[control.Port]bool]
+	passing atomic.Bool
 
 	mu    sync.Mutex
 	flows map[flow]known // what this machine sent to ports of others, but not from an allowed port of its own
@@ -67,6 +68,9 @@ func (f *Firewall) Allow(ports []control.Port) {
 	}
 	f.ports.Store(&set)
 }
+
+// Pass lets other nodes in at control.ForwardPort, or not: only while the agent itself listens there.
+func (f *Firewall) Pass(on bool) { f.passing.Store(on) }
 
 // Forget ends the conversations with a peer: another machine may get its address.
 func (f *Firewall) Forget(peer [4]byte) {
@@ -221,6 +225,9 @@ func (f *Firewall) knows(k flow, now time.Time) bool {
 }
 
 func (f *Firewall) allowed(p control.Port) bool {
+	if p.TCP && p.Port == control.ForwardPort && f.passing.Load() {
+		return true
+	}
 	ports := f.ports.Load()
 	return ports != nil && (*ports)[p]
 }

@@ -91,6 +91,22 @@ func TestWhatComesIn(t *testing.T) {
 }
 
 // An error is let in only when it is about a packet of this node to the sender.
+// The agent's own port is open only while it listens there, and no other is.
+func TestThePortOfTheAgent(t *testing.T) {
+	me, peer, now := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}, time.Now()
+	var f Firewall
+	in := func(protocol byte, port uint16) bool {
+		p := packet(protocol, peer, me, 0, segment(1000, port, syn)...)
+		return f.In(p, now)
+	}
+	for _, on := range []bool{false, true, false} {
+		f.Pass(on)
+		if in(tcp, control.ForwardPort) != on || in(udp, control.ForwardPort) || in(tcp, control.ForwardPort+1) || in(tcp, 22) {
+			t.Errorf("passing %t: other ports are open", on)
+		}
+	}
+}
+
 func TestErrorsAboutOtherPackets(t *testing.T) {
 	me, peer, other := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}, [4]byte{100, 97, 0, 4}
 	lan, far := [4]byte{192, 168, 1, 20}, [4]byte{1, 1, 1, 1}

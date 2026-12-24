@@ -11,10 +11,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 )
 
-// publicStreams are the calls served at once for the public ingress. It has at most 32 open on one session, 16
-// that run and those that are ending. One ends here a moment later than there, so this is more: a refused one is a 502.
-const publicStreams = 48
-
 // publicWait is longer than publicclaim takes to release (1 s) and to drain (20 s), and shorter than a task has to
 // stop (30 s).
 const publicWait = 25 * time.Second
@@ -34,8 +30,8 @@ func servePublic(ctx context.Context, d server.Deps, tokens trust.TokenSource, l
 	workload := &trust.Workload{URL: trust.WorkloadURL(), Tokens: tokens}
 	go workload.Run(ctx)
 	opts := publicclaim.Options{
-		Prefixes: server.PublicPrefixes, Handler: server.Public(d), Workload: workload, Log: log,
-		ExtraHeaders: server.PublicHeaders, MaxBodyBytes: server.MaxPublicBody, MaxStreams: publicStreams,
+		Prefixes: []string{server.PublicPrefix}, Handler: server.Public(d), Workload: workload, Log: log,
+		MaxBodyBytes: server.MaxPublicBody,
 	}
 	publicOptions(&opts)
 	go func() {

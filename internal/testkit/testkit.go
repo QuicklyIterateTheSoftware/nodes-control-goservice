@@ -271,25 +271,6 @@ func (e *Env) Agent(t testing.TB, node, name string, more ...string) []string {
 	return append([]string{"Nodes-Agent-Token", Sign(t, name, e.Claims(node))}, more...)
 }
 
-// Bound is Agent with a token that is for this call only, as an agent's are now.
-func (e *Env) Bound(t testing.TB, node, name, method, path, body string, more ...string) []string {
-	t.Helper()
-	claims := e.Claims(node)
-	claims["htm"], claims["htu"], claims["body"] = method, path, Sum([]byte(body))
-	return append([]string{"Nodes-Agent-Token", Sign(t, name, claims)}, more...)
-}
-
-// Sum is the SHA-256 of b as the tokens have it.
-func Sum(b []byte) string {
-	sum := sha256.Sum256(b)
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// ServiceKey is the public key of the service.
-func ServiceKey() ed25519.PublicKey {
-	return signer("the control service").Public().(ed25519.PublicKey)
-}
-
 // Bearer is a token for a caller: "" nobody, a client, Admin, or a role.
 func (e *Env) Bearer(t testing.TB, caller string) string {
 	switch {

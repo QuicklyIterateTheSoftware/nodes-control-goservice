@@ -12,7 +12,7 @@ import (
 // holds each one to 50 calls a second. What is counted here is the calls of each node once
 // its signature is checked, all calls together whose signature or join token is refused, and downloads. So neither a node
 // nor a stranger takes an agent's share, and nobody without a good token can keep a machine from joining. A refused
-// call has cost its check by then, which is a check and a signature of the answer, and two reads.
+// call has cost its check by then, which is one read and one signature.
 type Limits struct {
 	// Joins are the refused ones.
 	Joins, Refused, Downloads *rate.Limiter

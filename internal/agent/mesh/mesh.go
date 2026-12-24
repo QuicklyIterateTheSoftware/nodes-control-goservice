@@ -158,6 +158,9 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 // Port is the UDP port.
 func (m *Mesh) Port() int { return m.outside.port() }
 
+// Pass opens control.ForwardPort for the other nodes, or closes it.
+func (m *Mesh) Pass(on bool) { m.firewall.Pass(on) }
+
 // Done is closed when the tunnel device is gone, for example because somebody deleted it.
 func (m *Mesh) Done() <-chan struct{} { return m.ctx.Done() }
 

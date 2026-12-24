@@ -8,12 +8,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,12 +72,8 @@ func Is(err error, status int, code string) bool {
 
 // Client calls the control service.
 type Client struct {
-	// Base is the service's URL, without a slash at its end: the address to begin with (way.go).
+	// Base is the service's URL, without a slash at its end.
 	Base string
-	// PrivateAgain is for tests; 0 is the real thing.
-	PrivateAgain time.Duration
-	// Learned is called with a key of the service that is another one than before.
-	Learned func(ed25519.PublicKey)
 	// Audience is whom the agent's tokens are for: nodes-control.<domain>.
 	Audience string
 	// HTTP must not follow redirects.
@@ -90,23 +88,15 @@ type Client struct {
 	mu sync.Mutex
 	// skew is what to add to this machine's clock to have the service's.
 	skew time.Duration
-	// way is the address that worked last, and tried when the private one was tried last.
-	way   string
-	tried time.Time
-	// serviceKey is what the answers at the public address are signed with (answer.go).
-	serviceKey ed25519.PublicKey
 }
 
 // Join sends a join token with the public halves of the two keys. The answer is the node's peer list, as it came.
-// The same call again is harmless: a lost answer is asked for again with the same keys. It goes to Base only: whoever
-// chose the private address does not want the ingress to see the token.
-func (c *Client) Join(ctx context.Context, token, publicKey, signingKey string) ([]byte, error) {
+// The same call again is harmless: a lost answer is asked for again with the same keys. The answer has to be signed with
+// serviceKey: the public ingress, which ends the TLS of a join from outside, could give another list.
+func (c *Client) Join(ctx context.Context, token string, serviceKey ed25519.PublicKey, publicKey, signingKey string) ([]byte, error) {
 	body, err := json.Marshal(map[string]string{"token": token, "publicKey": publicKey, "signingKey": signingKey})
 	if err != nil {
 		return nil, err
-	}
-	if Public(c.Base) && c.ServiceKey() == nil {
-		return nil, ErrNoKey
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
@@ -115,16 +105,25 @@ func (c *Client) Join(ctx context.Context, token, publicKey, signingKey string) 
 		return nil, err
 	}
 	r.Header.Set("Content-Type", "application/json")
-	_, raw, err := c.send(r, call{sum64(body), http.MethodPost, "/join", body}, http.StatusOK)
-	return raw, err
+	res, raw, err := c.send(r, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	asked, answered := sha256.Sum256(body), sha256.Sum256(raw)
+	signature, err := base64.RawURLEncoding.Strict().DecodeString(res.Header.Get("Answer-Signature"))
+	if err != nil || !ed25519.Verify(serviceKey, slices.Concat([]byte("nodes join\n"), asked[:], answered[:]), signature) {
+		return nil, errors.New("the answer to the join is not signed by the control service that made the token")
+	}
+	return raw, nil
 }
 
 // Peers reads the peer list, as it came, and its ETag. With the ETag of the last one it waits up to wait for a
-// change; the list is nil when there was none. At the public address nobody waits: it answers at once.
+// change; the list is nil when there was none.
 func (c *Client) Peers(ctx context.Context, etag string, wait time.Duration) (raw []byte, newETag string, err error) {
 	header := http.Header{}
 	if etag != "" {
 		header.Set("If-None-Match", etag)
+		header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
 	} else {
 		wait = 0
 	}
@@ -133,10 +132,6 @@ func (c *Client) Peers(ctx context.Context, etag string, wait time.Duration) (ra
 		return nil, "", err
 	}
 	if res.StatusCode == http.StatusNotModified {
-		if tag := res.Header.Get("ETag"); tag != "" && tag != etag {
-			// The ingress has asked for a newer list than the one here, and would keep that back.
-			return nil, "", fmt.Errorf("the control service was asked for %s, not for %s", tag, etag)
-		}
 		return nil, etag, nil
 	}
 	return raw, res.Header.Get("ETag"), nil
@@ -152,12 +147,7 @@ func (c *Client) Report(ctx context.Context, report Report) error {
 // signed makes a call with a new token. It repeats it once when only the token was wrong and a new one can help.
 func (c *Client) signed(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	for try := 0; ; try++ {
-		var res *http.Response
-		var raw []byte
-		err := c.reach(ctx, func(base string) (err error) {
-			res, raw, err = c.once(ctx, method, base, path, body, header, wait, good...)
-			return err
-		})
+		res, raw, err := c.once(ctx, method, path, body, header, wait, good...)
 		var refusal *Refusal
 		if try > 0 || !errors.As(err, &refusal) || refusal.Status != http.StatusUnauthorized {
 			return res, raw, err
@@ -184,7 +174,7 @@ func (c *Client) Skew() time.Duration {
 	return c.skew
 }
 
-func (c *Client) once(ctx context.Context, method, base, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
+func (c *Client) once(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	now := c.Now().Add(c.Skew())
 	var content []byte
 	if body != nil {
@@ -198,31 +188,25 @@ func (c *Client) once(ctx context.Context, method, base, path string, body func(
 		return nil, nil, err
 	}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
-		"sub": strings.ToLower(c.ID), "aud": c.Audience, "iat": now.Unix(), "exp": now.Add(tokenLife).Unix(), "jti": base64.RawURLEncoding.EncodeToString(id),
-		"htm": method, "htu": path, "body": sum64(content), // for this call, and no other
+		"sub": strings.ToLower(c.ID), "aud": c.Audience, "iat": now.Unix(), "exp": now.Add(tokenLife).Unix(),
+		"jti": base64.RawURLEncoding.EncodeToString(id),
 	}).SignedString(c.Key)
 	if err != nil {
 		return nil, nil, err
 	}
-	if Public(base) {
-		wait = 0
-	}
 	ctx, cancel := context.WithTimeout(ctx, wait+callTimeout)
 	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(content))
+	r, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(content))
 	if err != nil {
 		return nil, nil, err
 	}
 	r.Header = header.Clone()
-	if wait > 0 {
-		r.Header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
-	}
 	r.Header.Set("Nodes-Agent-Token", token)
-	return c.send(r, call{sum64([]byte(token)), method, path, content}, good...)
+	return c.send(r, good...)
 }
 
-// send reads the whole answer to sent, which r carries, and turns one with another status into a Refusal.
-func (c *Client) send(r *http.Request, sent call, good ...int) (*http.Response, []byte, error) {
+// send reads the whole answer, and turns one with another status into a Refusal.
+func (c *Client) send(r *http.Request, good ...int) (*http.Response, []byte, error) {
 	r.Header.Set("Accept", "application/json")
 	res, err := c.HTTP.Do(r)
 	if err != nil {
@@ -232,11 +216,6 @@ func (c *Client) send(r *http.Request, sent call, good ...int) (*http.Response, 
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxList+1))
 	if err != nil {
 		return nil, nil, err
-	}
-	if !Public(r.URL.Scheme + "://" + r.URL.Host) {
-		c.learn(res.Header)
-	} else if err := c.verify(c.ServiceKey(), res, raw, sent); err != nil {
-		return nil, nil, fmt.Errorf("the public address answered %d, but %w", res.StatusCode, err)
 	}
 	for _, status := range good {
 		if res.StatusCode == status {

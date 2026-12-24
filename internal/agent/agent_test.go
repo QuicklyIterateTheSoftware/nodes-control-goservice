@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -32,8 +32,11 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 
 const service = "https://nodes." + testkit.Domain
 
-// outside is the service's public address.
+// outside is the service's public address, for a join.
 const outside = "https://nodes.public." + testkit.Domain + ":8443"
+
+// wrongToken has the form of a join token.
+var wrongToken = "qits_node_" + strings.Repeat("x", 43) + "." + strings.Repeat("A", 43)
 
 // place is a network of machines with one control service.
 type place struct {
@@ -43,11 +46,8 @@ type place struct {
 	down atomic.Bool // the control service
 	lose atomic.Bool // the next answer
 
-	noTunnel  atomic.Bool // nobody reaches the private address
-	noIngress atomic.Bool // the public address answers with an error of its own
-	public    string
-	between   atomic.Pointer[func(*http.Response)] // what the public ingress makes of an answer
-	seen      sync.Map                             // the addresses that were called
+	public  string                               // what the public ingress reaches
+	between atomic.Pointer[func(*http.Response)] // what the public ingress makes of an answer
 }
 
 // RoundTrip is the way to the service, whose name and certificate do not exist here.
@@ -58,15 +58,7 @@ func (p *place) RoundTrip(r *http.Request) (*http.Response, error) {
 	at := p.URL
 	switch {
 	case strings.HasPrefix(r.URL.String(), service+"/"):
-		p.seen.Store(service, true)
-		if p.noTunnel.Load() {
-			return nil, errors.New("i/o timeout")
-		}
 	case strings.HasPrefix(r.URL.String(), outside+"/"):
-		p.seen.Store(outside, true)
-		if p.noIngress.Load() {
-			return &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"1"}}, Body: io.NopCloser(strings.NewReader("503 the service of this path is not connected\n")), Request: r}, nil
-		}
 		at = p.public
 	default:
 		return nil, fmt.Errorf("a call to %s", r.URL)
@@ -102,6 +94,7 @@ type box struct {
 	machine *agenttest.Machine
 	host    *agenttest.Host
 	log     *lines
+	ways    *agent.Outside // instead of the short way of place.RoundTrip
 	stop    context.CancelFunc
 	ended   chan error
 }
@@ -145,10 +138,14 @@ func (b *box) on() *box {
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
 	b.stop, b.ended = stop, ended
+	calls, ways := b.p.http(), agent.Outside{Listen: b.listen}
+	if b.ways != nil {
+		calls, ways = nil, *b.ways
+	}
 	go func() {
 		ended <- agent.Run(ctx, agent.Options{
 			StateDir: b.dir, RuntimeDir: b.dir + "/run", Version: "dev", Log: slog.New(slog.NewTextHandler(b.log, nil)).With("on", b.name),
-			Now: b.p.Clock.Now, HTTP: b.p.http(), Bind: func() conn.Bind { return b.machine }, Limit: func(int64) {}, WSL2NAT: func() bool { return false },
+			Now: b.p.Clock.Now, HTTP: calls, Outside: ways, Bind: func() conn.Bind { return b.machine }, Limit: func(int64) {}, WSL2NAT: func() bool { return false },
 			Tunnel: func(addr netip.Addr, network netip.Prefix, mtu int) (tun.Device, error) {
 				if addr != b.host.Addr || network.String() != "100.97.0.0/24" || mtu != 1280 {
 					return nil, fmt.Errorf("a tunnel device with %s in %s, MTU %d", addr, network, mtu)
@@ -158,10 +155,13 @@ func (b *box) on() *box {
 			Addresses: func(netip.Prefix) []control.ReportedAddress {
 				return []control.ReportedAddress{{Address: b.lan, Interface: "eth0", Kind: "lan"}}
 			},
-			PublicPause: time.Second, PrivateAgain: 5 * time.Second,
 		})
 	}()
 	return b
+}
+
+func (b *box) listen(at netip.AddrPort) (net.Listener, error) {
+	return b.host.Net.ListenTCPAddrPort(at)
 }
 
 // off is a power cut for the program: only the state directory stays.
@@ -410,7 +410,7 @@ func TestJoining(t *testing.T) {
 	if err := agent.Run(ctx, agent.Options{StateDir: b.dir}); !errors.Is(err, agent.ErrNotJoined) {
 		t.Errorf("a start before the join: %v", err)
 	}
-	if _, err := join(service, "qits_node_"+strings.Repeat("x", 43)); !control.Is(err, 403, control.TokenRefused) {
+	if _, err := join(service, wrongToken); !control.Is(err, 403, control.TokenRefused) {
 		t.Errorf("a wrong token: %v", err)
 	}
 	if err := agent.Run(ctx, agent.Options{StateDir: b.dir}); !errors.Is(err, agent.ErrNotJoined) {
@@ -420,11 +420,9 @@ func TestJoining(t *testing.T) {
 	// The answer is lost: the same command works a second time.
 	token := p.Token(t, "laptop")
 	p.lose.Store(true)
-	p.noIngress.Store(true)
 	if _, err := join(service, token); err == nil {
 		t.Error("a lost answer is no error")
 	}
-	p.noIngress.Store(false)
 	first, err := join(service, token)
 	if err != nil {
 		t.Fatalf("the same join again: %v", err)
@@ -432,7 +430,7 @@ func TestJoining(t *testing.T) {
 
 	// Joining again: a refusal changes nothing, a new token keeps the keys and the address.
 	before, _ := os.ReadFile(agent.File(b.dir))
-	if _, err := join(service, "qits_node_"+strings.Repeat("x", 43)); err == nil {
+	if _, err := join(service, wrongToken); err == nil {
 		t.Error("a wrong token")
 	}
 	if after, _ := os.ReadFile(agent.File(b.dir)); !bytes.Equal(before, after) {
@@ -481,7 +479,7 @@ func TestJoiningAtTheStartOfAContainer(t *testing.T) {
 	start := func(token string) error {
 		return agent.JoinAtStart(t.Context(), agent.Joining{StateDir: dir, URL: service, Token: token, HTTP: p.http()}, log)
 	}
-	if err := start("qits_node_" + strings.Repeat("x", 43)); err == nil {
+	if err := start(wrongToken); err == nil {
 		t.Error("a wrong token")
 	}
 	if err := start(token); err != nil {
@@ -492,7 +490,7 @@ func TestJoiningAtTheStartOfAContainer(t *testing.T) {
 	if err := start(token); err != nil {
 		t.Error(err)
 	}
-	if err := start("qits_node_" + strings.Repeat("y", 43)); err != nil {
+	if err := start(strings.ReplaceAll(wrongToken, "x", "y")); err != nil {
 		t.Errorf("a new token while nobody answers: %v", err)
 	}
 	p.down.Store(false)
