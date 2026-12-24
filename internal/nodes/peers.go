@@ -94,7 +94,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, key string) (api
 			if err != nil {
 				return none, err
 			}
-			out.Self = &apigen.PeerSelf{ID: node.ID, Name: node.Name, Address: node.Address.String(), PublicKey: key, AllowedPorts: own}
+			out.Self = &apigen.PeerSelf{ID: node.ID, Name: node.Name, Address: node.Address.String(), PublicKey: key, AllowedPorts: own, MemoryLimitMb: node.MemoryLimitMb}
 			continue
 		}
 		out.Peers = append(out.Peers, apigen.Peer{

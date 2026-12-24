@@ -65,7 +65,8 @@ The same document for the gateway, for each agent, and as the answer to a join.
     "name": "ws-proof",
     "address": "100.97.0.3",
     "publicKey": "bm9kZS1rZXktb2Ytd3MtcHJvb2YtMDAwMDAwMDAwMDA=",
-    "allowedPorts": [ { "protocol": "tcp", "port": 22 } ]
+    "allowedPorts": [ { "protocol": "tcp", "port": 22 } ],
+    "memoryLimitMb": 128
   },
   "peers": [
     {
@@ -108,6 +109,7 @@ The same document for the gateway, for each agent, and as the answer to a join.
 | `self.allowedPorts` | array, 0 to 64 | What other nodes may open on this node. Empty: only ping and answers to own connections. Only in `self`: a node does not learn the ports of the others |
 | `allowedPorts[].protocol` | string | `tcp` or `udp` |
 | `allowedPorts[].port` | integer, 1 to 65535 | |
+| `self.memoryLimitMb` | integer, 64 to 4096 | The memory in MiB that the node's agent may use, 128 unless an admin chose another. Only in `self`. The agent (qits-5013) sizes its packet buffers from it and has its service manager enforce it. A smaller value may cost throughput, never correctness. A change is a change of the list. An agent that does not know the field ignores it; one that finds it missing uses 128 |
 | `peers` | array, 0 to 254 | Sorted by address. Each joined node, without the one that asks. An agent's list also has the relay, first |
 | `peers[].role` | string | `relay` or `node` |
 | `peers[].endpoints` | array, 0 to 8 | Where the peer can be dialled, best first. In qits-4986 only the relay has any. **An agent never dials a node that has none**: it reaches it through the relay |
@@ -283,14 +285,17 @@ No name: it is the target's. The body is at most 4 KiB.
 | `503` `network-full` | no free address | unchanged |
 
 - **One active node per target.** A join replaces the key of an earlier one and keeps its address, name,
-  allowed ports and public addresses. The machine with the old key loses its tunnel.
+  allowed ports, public addresses and, unless the token names another, its memory limit. The machine with the old key loses its tunnel.
 - **A repeated join does no harm.** The same token with the same key gets the current list again, until the
   token expires or the node's key changes. So an agent whose answer was lost sends the same request again.
 - The gateway knows the new key a moment later (its long poll). The agent repeats its handshake until
   then; WireGuard does that by itself every 5 s.
 
 A token is made for one target by an admin: `POST /nodes/api/join-tokens`
-`{"target": "<name or id>", "ttlMinutes": 60}`, 5 to 1440, default 60. The answer has it once. A new token
+`{"target": "<name or id>", "ttlMinutes": 60, "memoryLimitMb": 128}`. `ttlMinutes` is optional, 5 to 1440,
+default 60. `memoryLimitMb` is optional, 64 to 4096: the node gets it when it joins with this token. Without
+it the node keeps its value, which is 128 at first. An admin changes it later with
+`PUT /nodes/api/nodes/<name or id>/memory-limit` `{"memoryLimitMb": 256}`. The answer has the token once. A new token
 for the same target replaces the earlier one.
 
 ## 7. Public addresses

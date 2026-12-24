@@ -21,5 +21,6 @@
       "protocol": "tcp",
       "port": 22
     }
-  ]
+  ],
+  "memoryLimitMb": 128
 }

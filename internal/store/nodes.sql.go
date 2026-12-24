@@ -62,7 +62,7 @@ func (q *Queries) DeletePublicAddresses(ctx context.Context, nodeID string) erro
 }
 
 const getJoinToken = `-- name: GetJoinToken :one
-SELECT node_id, token_hash, created_by, expires_at, used_at FROM join_token WHERE token_hash = $1
+SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at FROM join_token WHERE token_hash = $1
 `
 
 func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken, error) {
@@ -72,6 +72,7 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 		&i.NodeID,
 		&i.TokenHash,
 		&i.CreatedBy,
+		&i.MemoryLimitMb,
 		&i.ExpiresAt,
 		&i.UsedAt,
 	)
@@ -96,7 +97,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, revision FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -111,13 +112,14 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.PublicKey,
 		&i.JoinedAt,
 		&i.LastContactAt,
+		&i.MemoryLimitMb,
 		&i.Revision,
 	)
 	return i, err
 }
 
 const getNodeByKey = `-- name: GetNodeByKey :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, revision FROM node WHERE public_key = $1::text
+SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE public_key = $1::text
 `
 
 func (q *Queries) GetNodeByKey(ctx context.Context, publicKey string) (Node, error) {
@@ -132,13 +134,14 @@ func (q *Queries) GetNodeByKey(ctx context.Context, publicKey string) (Node, err
 		&i.PublicKey,
 		&i.JoinedAt,
 		&i.LastContactAt,
+		&i.MemoryLimitMb,
 		&i.Revision,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, revision FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -153,6 +156,7 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.PublicKey,
 		&i.JoinedAt,
 		&i.LastContactAt,
+		&i.MemoryLimitMb,
 		&i.Revision,
 	)
 	return i, err
@@ -220,7 +224,8 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 }
 
 const leaveNode = `-- name: LeaveNode :exec
-UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL WHERE id = $1
+UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL,
+  memory_limit_mb = DEFAULT WHERE id = $1
 `
 
 func (q *Queries) LeaveNode(ctx context.Context, id string) error {
@@ -283,7 +288,7 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, revision FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -304,6 +309,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.PublicKey,
 			&i.JoinedAt,
 			&i.LastContactAt,
+			&i.MemoryLimitMb,
 			&i.Revision,
 		); err != nil {
 			return nil, err
@@ -364,16 +370,18 @@ func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 }
 
 const putJoinToken = `-- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at) VALUES ($1, $2, $3, $4)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (node_id) DO UPDATE
-SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at, used_at = NULL
+SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL
 `
 
 type PutJoinTokenParams struct {
-	NodeID    string
-	TokenHash []byte
-	CreatedBy string
-	ExpiresAt time.Time
+	NodeID        string
+	TokenHash     []byte
+	CreatedBy     string
+	ExpiresAt     time.Time
+	MemoryLimitMb *int32
 }
 
 func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) error {
@@ -382,6 +390,7 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.TokenHash,
 		arg.CreatedBy,
 		arg.ExpiresAt,
+		arg.MemoryLimitMb,
 	)
 	return err
 }
@@ -414,6 +423,20 @@ type SetLastContactParams struct {
 
 func (q *Queries) SetLastContact(ctx context.Context, arg SetLastContactParams) error {
 	_, err := q.db.Exec(ctx, setLastContact, arg.ID, arg.Now, arg.Before)
+	return err
+}
+
+const setMemoryLimit = `-- name: SetMemoryLimit :exec
+UPDATE node SET memory_limit_mb = $2 WHERE id = $1
+`
+
+type SetMemoryLimitParams struct {
+	ID            string
+	MemoryLimitMb int32
+}
+
+func (q *Queries) SetMemoryLimit(ctx context.Context, arg SetMemoryLimitParams) error {
+	_, err := q.db.Exec(ctx, setMemoryLimit, arg.ID, arg.MemoryLimitMb)
 	return err
 }
 

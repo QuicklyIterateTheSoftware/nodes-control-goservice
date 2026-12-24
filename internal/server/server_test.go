@@ -36,6 +36,7 @@ type node struct {
 	JoinTokenExpiresAt                    *time.Time
 	PublicAddresses                       []map[string]any
 	AllowedPorts                          []port
+	MemoryLimitMb                         int
 }
 
 type peer struct {
@@ -56,6 +57,7 @@ type list struct {
 		ID, Address, PublicKey string
 		Name                   *string
 		AllowedPorts           []port
+		MemoryLimitMb          int
 	}
 	Peers []peer
 }
@@ -714,4 +716,54 @@ func TestProbesAndSpec(t *testing.T) {
 			t.Errorf("%s: %d", path, status)
 		}
 	}
+}
+
+func TestTheMemoryOfAnAgent(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "platform", "laptop", "box")
+	e.Relay(t, "platform")
+	token := func(more string) string {
+		t.Helper()
+		var out struct{ Token string }
+		e.Must(t, admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"`+more+`}`, &out)
+		return out.Token
+	}
+	enter := func(token, name string, want int) {
+		t.Helper()
+		var got list
+		e.Must(t, "", "POST", "/join", join(token, testkit.Key(name)), &got)
+		if got.Self.MemoryLimitMb != want || get(t, e, "laptop").MemoryLimitMb != want {
+			t.Errorf("%d MiB, want %d", got.Self.MemoryLimitMb, want)
+		}
+	}
+	enter(token(""), "a", 128)
+	named := token(`,"memoryLimitMb":64`)
+	if got := get(t, e, "laptop").MemoryLimitMb; got != 128 {
+		t.Errorf("a token that nobody used changes it to %d", got)
+	}
+	enter(named, "b", 64)
+	path := "/nodes/api/nodes/laptop/memory-limit"
+	own := []string{"X-Qits-Node-Key", testkit.Key("b")}
+	_, before, _ := e.Call(t, gateway, "GET", "/nodes/api/agent/peers", nil, own...)
+	e.Must(t, admin, "PUT", path, `{"memoryLimitMb":4096}`, nil)
+	status, after, body := e.Call(t, gateway, "GET", "/nodes/api/agent/peers", nil, append(own, "If-None-Match", before.Get("ETag"))...)
+	if status != 200 || after.Get("ETag") == before.Get("ETag") || !strings.Contains(string(body), `"memoryLimitMb":4096`) {
+		t.Errorf("%d %s", status, body)
+	}
+	enter(token(""), "c", 4096) // a new join keeps it
+	e.Join(t, "box", "box")
+	if _, _, body := e.Call(t, gateway, "GET", "/nodes/api/gateway/peers", nil); strings.Contains(string(body), "memoryLimitMb") {
+		t.Errorf("the gateway reads it: %s", body)
+	}
+	for _, wrong := range []string{"63", "4097", "0", "-1", `"x"`, "64.5"} {
+		e.Refused(t, 400, "invalid-request", admin, "PUT", path, `{"memoryLimitMb":`+wrong+`}`)
+		e.Refused(t, 400, "invalid-request", admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop","memoryLimitMb":`+wrong+`}`)
+	}
+	e.Refused(t, 400, "invalid-request", admin, "PUT", path, "{}")
+	e.Refused(t, 404, "unknown-node", admin, "PUT", "/nodes/api/nodes/nowhere/memory-limit", `{"memoryLimitMb":128}`)
+	if status, _, _ := e.Call(t, "qits:agent", "PUT", path, `{"memoryLimitMb":128}`); status != 403 {
+		t.Errorf("an agent may change it: %d", status)
+	}
+	e.Must(t, admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+	enter(token(""), "d", 128)
 }

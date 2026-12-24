@@ -138,7 +138,8 @@
           },
           "body": {
             "target": "{node}",
-            "ttlMinutes": 60
+            "ttlMinutes": 60,
+            "memoryLimitMb": 256
           },
           "status": 201,
           "file": "a-target-that-has-not-joined-asked-by-an-admin/createJoinToken.json",
@@ -353,6 +354,25 @@
           },
           "status": 200,
           "file": "nodes-asked-by-an-admin/putAllowedPorts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putMemoryLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/memory-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryLimitMb": 256
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putMemoryLimit.json",
           "frozen": {
             "ids": [],
             "instants": [],

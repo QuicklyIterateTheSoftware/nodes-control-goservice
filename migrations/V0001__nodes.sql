@@ -22,6 +22,7 @@ CREATE TABLE node (
   public_key      text UNIQUE,
   joined_at       timestamptz,
   last_contact_at timestamptz,             -- the last call of its agent through the gateway
+  memory_limit_mb integer NOT NULL DEFAULT 128 CHECK (memory_limit_mb BETWEEN 64 AND 4096), -- for its agent
   revision        bigint NOT NULL,         -- the revision at which its entry last changed
   CHECK ((name IS NULL) = (name_problem IS NOT NULL)),
   CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL))
@@ -33,6 +34,7 @@ CREATE TABLE join_token (
   node_id    uuid PRIMARY KEY REFERENCES node (id) ON DELETE CASCADE,
   token_hash bytea NOT NULL UNIQUE,
   created_by text NOT NULL,
+  memory_limit_mb integer CHECK (memory_limit_mb BETWEEN 64 AND 4096), -- for the node when it joins; null keeps the node's
   expires_at timestamptz NOT NULL,
   used_at    timestamptz
 );

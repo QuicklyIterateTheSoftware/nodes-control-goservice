@@ -258,6 +258,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
+		MemoryLimitMb: node.MemoryLimitMb,
 	}
 	if node.NameProblem != nil {
 		problem, err := apigen.ParseNameProblem(*node.NameProblem)
@@ -326,13 +327,12 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 		if err := t.DeleteAllowedPorts(ctx, node.ID); err != nil {
 			return err
 		}
-		if node.Address == nil {
-			return nil
+		if node.Address != nil {
+			if _, err := t.change(ctx); err != nil {
+				return err
+			}
+			n.Log.InfoContext(ctx, "a node is removed", "node", node.ID, "target", node.TargetName, "address", node.Address, "by", by)
 		}
-		if _, err := t.change(ctx); err != nil {
-			return err
-		}
-		n.Log.InfoContext(ctx, "a node is removed", "node", node.ID, "target", node.TargetName, "address", node.Address, "by", by)
 		return t.LeaveNode(ctx, node.ID)
 	})
 }
@@ -375,6 +375,33 @@ func (n *Nodes) PutAllowedPorts(ctx context.Context, target string, ports []apig
 		}
 		n.Log.InfoContext(ctx, "the allowed ports of a node are replaced", "node", node.ID, "target", node.TargetName, "ports", len(ports), "by", by)
 		return nil
+	})
+}
+
+// The memory of an agent, in MiB.
+const (
+	minMemory = 64
+	maxMemory = 4096
+)
+
+func validMemory(mb int32) error {
+	if mb < minMemory || mb > maxMemory {
+		return Invalid("memoryLimitMb is %d, not %d to %d", mb, minMemory, maxMemory)
+	}
+	return nil
+}
+
+// PutMemoryLimit says how much memory a node's agent may use.
+func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by string) (apigen.Node, error) {
+	if err := validMemory(mb); err != nil {
+		return apigen.Node{}, err
+	}
+	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if _, err := t.change(ctx); err != nil {
+			return err
+		}
+		n.Log.InfoContext(ctx, "the memory limit of a node is set", "node", node.ID, "target", node.TargetName, "mb", mb, "by", by)
+		return t.SetMemoryLimit(ctx, store.SetMemoryLimitParams{ID: node.ID, MemoryLimitMb: mb})
 	})
 }
 

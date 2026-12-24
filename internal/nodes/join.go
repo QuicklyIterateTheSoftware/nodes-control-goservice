@@ -33,10 +33,16 @@ func hash(token string) []byte {
 	return sum[:]
 }
 
-// Invite makes a join token for a target. It is in the answer and nowhere else.
-func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, by string) (apigen.JoinToken, error) {
+// Invite makes a join token for a target. It is in the answer and nowhere else. With memory, the node
+// gets that limit when it joins; with nil it keeps its own.
+func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, memory *int32, by string) (apigen.JoinToken, error) {
 	if ttl < MinTTL || ttl > MaxTTL {
 		return apigen.JoinToken{}, Invalid("a join token works for %d to %d minutes", int(MinTTL.Minutes()), int(MaxTTL.Minutes()))
+	}
+	if memory != nil {
+		if err := validMemory(*memory); err != nil {
+			return apigen.JoinToken{}, err
+		}
 	}
 	if target == "" {
 		return apigen.JoinToken{}, Invalid("target is missing")
@@ -57,7 +63,7 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, by
 	token, expires := tokenPrefix+base64.RawURLEncoding.EncodeToString(raw), n.now().Add(ttl)
 	node, err := n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "by", by)
-		return t.PutJoinToken(ctx, store.PutJoinTokenParams{NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires})
+		return t.PutJoinToken(ctx, store.PutJoinTokenParams{NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory})
 	})
 	if err != nil {
 		return apigen.JoinToken{}, err
@@ -116,6 +122,11 @@ func (n *Nodes) Join(ctx context.Context, token, key string) (list apigen.PeerLi
 		if row.UsedAt == nil {
 			if err := n.admit(ctx, t, node, key); err != nil {
 				return err
+			}
+			if row.MemoryLimitMb != nil {
+				if err := t.SetMemoryLimit(ctx, store.SetMemoryLimitParams{ID: node.ID, MemoryLimitMb: *row.MemoryLimitMb}); err != nil {
+					return err
+				}
 			}
 			now := n.now()
 			if err := t.UseJoinToken(ctx, store.UseJoinTokenParams{NodeID: node.ID, UsedAt: &now}); err != nil {

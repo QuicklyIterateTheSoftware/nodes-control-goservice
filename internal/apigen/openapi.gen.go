@@ -104,8 +104,17 @@ type JoinToken struct {
 type JoinTokenRequest struct {
 	// The target the new node is, by its name in qits-system or its id.
 	Target string `json:"target"`
+	// The memory in MiB that the node's agent may use, from this join on. Left out, the node
+	// keeps its value, which is 128 at first.
+	MemoryLimitMb *int32 `json:"memoryLimitMb,omitempty"`
 	// How long the token works. 60 when left out.
 	TTLMinutes *int32 `json:"ttlMinutes,omitempty"`
+}
+
+// MemoryLimit is the document's schema.
+type MemoryLimit struct {
+	// The memory in MiB that the node's agent may use.
+	MemoryLimitMb int32 `json:"memoryLimitMb"`
 }
 
 // Name is the document's schema.
@@ -196,6 +205,8 @@ type Node struct {
 	JoinTokenExpiresAt *time.Time      `json:"joinTokenExpiresAt"`
 	PublicAddresses    []PublicAddress `json:"publicAddresses"`
 	AllowedPorts       []AllowedPort   `json:"allowedPorts"`
+	// The memory in MiB that the node's agent may use.
+	MemoryLimitMb int32 `json:"memoryLimitMb"`
 }
 
 // NameProblem: not-a-dns-label: the target's name cannot be a DNS name. in-use: another node
@@ -311,6 +322,8 @@ type PeerSelf struct {
 	Address      string        `json:"address"`
 	PublicKey    string        `json:"publicKey"`
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
+	// The memory in MiB that the node's agent may use.
+	MemoryLimitMb int32 `json:"memoryLimitMb"`
 }
 
 // Problem is the document's schema.
@@ -699,6 +712,52 @@ func PutAllowedPorts404(body Problem) PutAllowedPortsAnswer {
 	return PutAllowedPortsAnswer{apicall.JSON(404, body)}
 }
 
+// OpPutMemoryLimit is the operation putMemoryLimit.
+var OpPutMemoryLimit = apicall.Operation{ID: "putMemoryLimit", Pattern: "PUT /nodes/api/nodes/{node}/memory-limit"}
+
+// PutMemoryLimitCall is a call of putMemoryLimit.
+type PutMemoryLimitCall struct{ isPutMemoryLimitCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutMemoryLimitCall) Node() string { return c.isPutMemoryLimitCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutMemoryLimitCall) Body(limit int64) (MemoryLimit, error) {
+	return apicall.Body[MemoryLimit](c.isPutMemoryLimitCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutMemoryLimitCall) ContentType() string { return c.isPutMemoryLimitCall.ContentType() }
+
+// PutMemoryLimitAnswer is an answer of putMemoryLimit. Only the functions below make one.
+type PutMemoryLimitAnswer struct{ isPutMemoryLimitAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutMemoryLimitAnswer) With(name, value string) PutMemoryLimitAnswer {
+	return PutMemoryLimitAnswer{a.isPutMemoryLimitAnswer.With(name, value)}
+}
+
+// PutMemoryLimit200 answers 200. The node with its new limit
+func PutMemoryLimit200(body Node) PutMemoryLimitAnswer {
+	return PutMemoryLimitAnswer{apicall.JSON(200, body)}
+}
+
+// PutMemoryLimit400 answers 400. invalid-request: the message says what is wrong
+func PutMemoryLimit400(body Problem) PutMemoryLimitAnswer {
+	return PutMemoryLimitAnswer{apicall.JSON(400, body)}
+}
+
+// PutMemoryLimit401 answers 401. Not signed in
+func PutMemoryLimit401() PutMemoryLimitAnswer { return PutMemoryLimitAnswer{apicall.Empty(401)} }
+
+// PutMemoryLimit403 answers 403. The caller has none of the roles
+func PutMemoryLimit403() PutMemoryLimitAnswer { return PutMemoryLimitAnswer{apicall.Empty(403)} }
+
+// PutMemoryLimit404 answers 404. unknown-node: no target of that name or id is known
+func PutMemoryLimit404(body Problem) PutMemoryLimitAnswer {
+	return PutMemoryLimitAnswer{apicall.JSON(404, body)}
+}
+
 // OpCreateJoinToken is the operation createJoinToken.
 var OpCreateJoinToken = apicall.Operation{ID: "createJoinToken", Pattern: "POST /nodes/api/join-tokens"}
 
@@ -1033,6 +1092,9 @@ type NodesEndpoints interface {
 	// PutAllowedPorts answers PUT /nodes/api/nodes/{node}/allowed-ports.
 	// Say which ports the other nodes may open on a node
 	PutAllowedPorts(ctx context.Context, call PutAllowedPortsCall) (PutAllowedPortsAnswer, error)
+	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
+	// Say how much memory the agent of a node may use
+	PutMemoryLimit(ctx context.Context, call PutMemoryLimitCall) (PutMemoryLimitAnswer, error)
 	// CreateJoinToken answers POST /nodes/api/join-tokens.
 	// Make a join token for a target
 	CreateJoinToken(ctx context.Context, call CreateJoinTokenCall) (CreateJoinTokenAnswer, error)
@@ -1064,6 +1126,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutAllowedPorts.Pattern, gate(OpPutAllowedPorts, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAllowedPorts(ctx, PutAllowedPortsCall{c})
 		return a.isPutAllowedPortsAnswer, err
+	}, options...)))
+	mux.Handle(OpPutMemoryLimit.Pattern, gate(OpPutMemoryLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutMemoryLimit(ctx, PutMemoryLimitCall{c})
+		return a.isPutMemoryLimitAnswer, err
 	}, options...)))
 	mux.Handle(OpCreateJoinToken.Pattern, gate(OpCreateJoinToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.CreateJoinToken(ctx, CreateJoinTokenCall{c})

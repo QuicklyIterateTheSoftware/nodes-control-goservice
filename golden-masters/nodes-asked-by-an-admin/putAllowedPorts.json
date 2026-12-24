@@ -18,5 +18,6 @@
       "protocol": "udp",
       "port": 53
     }
-  ]
+  ],
+  "memoryLimitMb": 128
 }

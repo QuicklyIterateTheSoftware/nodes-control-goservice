@@ -18,7 +18,9 @@ from the peer list they read here.
   is stored. A new token replaces an open one. A join replaces the node's key and keeps its address. The
   same token with the same key answers again until it expires, for a machine that lost the answer.
 - **Private keys** never come here.
-- **Removing** a node takes its key, address, allowed ports and token. Its public addresses stay: they
+- **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
+  otherwise.
+- **Removing** a node takes its key, address, allowed ports, memory limit and token. Its public addresses stay: they
   say where the machine is, and the public ingress hangs on them.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.

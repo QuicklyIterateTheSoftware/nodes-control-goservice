@@ -70,7 +70,13 @@ components:
       required: [target]
       properties:
         target: { type: string, description: "The target the new node is, by its name in qits-system or its id." }
+        memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
+    MemoryLimit:
+      type: object
+      required: [memoryLimitMb]
+      properties:
+        memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
     Name:
       type: object
       required: [name, exposure, target]
@@ -106,7 +112,7 @@ components:
         mtu: { type: integer, format: int32 }
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -127,6 +133,7 @@ components:
         allowedPorts:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
+        memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
     NameProblem:
       type: string
       enum: [not-a-dns-label, in-use]
@@ -165,7 +172,7 @@ components:
       enum: [relay, node]
     PeerSelf:
       type: object
-      required: [id, name, address, publicKey, allowedPorts]
+      required: [id, name, address, publicKey, allowedPorts, memoryLimitMb]
       properties:
         id: { type: string, description: The node's id. }
         name: { type: [string, "null"] }
@@ -174,6 +181,7 @@ components:
         allowedPorts:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
+        memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
     Problem:
       type: object
       required: [code, message]
@@ -322,7 +330,7 @@ paths:
     delete:
       summary: Take a node out of the network
       description: >-
-        Its key, address, allowed ports and join token are gone at once. Its public addresses stay, as they are not the network's. It can join again with a new token.
+        Its key, address, allowed ports, memory limit and join token are gone at once. Its public addresses stay, as they are not the network's. It can join again with a new token.
       operationId: removeNode
       tags: [Nodes]
       security:
@@ -434,6 +442,42 @@ paths:
       responses:
         "200":
           description: The node with its new ports
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/memory-limit:
+    put:
+      summary: Say how much memory the agent of a node may use
+      operationId: putMemoryLimit
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemoryLimit" }
+      responses:
+        "200":
+          description: The node with its new limit
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }

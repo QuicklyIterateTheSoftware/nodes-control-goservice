@@ -16,6 +16,7 @@ erDiagram
     uuid node_id PK, FK "not null"
     text created_by "not null"
     timestamptz expires_at "not null"
+    integer memory_limit_mb
     bytea token_hash UK "not null"
     timestamptz used_at
   }
@@ -33,6 +34,7 @@ erDiagram
     inet address UK
     timestamptz joined_at
     timestamptz last_contact_at
+    integer memory_limit_mb "not null"
     text name UK
     text name_problem
     text public_key UK

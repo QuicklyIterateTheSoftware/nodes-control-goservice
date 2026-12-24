@@ -16,11 +16,12 @@ type AllowedPort struct {
 }
 
 type JoinToken struct {
-	NodeID    string
-	TokenHash []byte
-	CreatedBy string
-	ExpiresAt time.Time
-	UsedAt    *time.Time
+	NodeID        string
+	TokenHash     []byte
+	CreatedBy     string
+	MemoryLimitMb *int32
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
 }
 
 type Network struct {
@@ -40,6 +41,7 @@ type Node struct {
 	PublicKey     *string
 	JoinedAt      *time.Time
 	LastContactAt *time.Time
+	MemoryLimitMb int32
 	Revision      int64
 }
 

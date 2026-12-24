@@ -70,6 +70,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpRevokeJoinToken:       writers,
 		apigen.OpPutPublicAddresses:    writers,
 		apigen.OpPutAllowedPorts:       writers,
+		apigen.OpPutMemoryLimit:        writers,
 		apigen.OpCreateJoinToken:       writers,
 		apigen.OpDeleteGatewayIdentity: writers,
 	})
@@ -205,6 +206,20 @@ func (d Deps) PutAllowedPorts(ctx context.Context, call apigen.PutAllowedPortsCa
 	return apigen.PutAllowedPorts200(node), nil
 }
 
+func (d Deps) PutMemoryLimit(ctx context.Context, call apigen.PutMemoryLimitCall) (apigen.PutMemoryLimitAnswer, error) {
+	body, err := call.Body(maxBody)
+	var node apigen.Node
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		node, err = d.Nodes.PutMemoryLimit(ctx, call.Node(), body.MemoryLimitMb, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutMemoryLimitAnswer]{400: apigen.PutMemoryLimit400, 404: apigen.PutMemoryLimit404})
+	}
+	return apigen.PutMemoryLimit200(node), nil
+}
+
 func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCall) (apigen.CreateJoinTokenAnswer, error) {
 	body, err := call.Body(maxBody)
 	var token apigen.JoinToken
@@ -215,7 +230,7 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 		if body.TTLMinutes != nil {
 			ttl = time.Duration(*body.TTLMinutes) * time.Minute
 		}
-		token, err = d.Nodes.Invite(ctx, body.Target, ttl, by(ctx))
+		token, err = d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx))
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{

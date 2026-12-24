@@ -36,7 +36,11 @@ UPDATE node SET name = $2, name_problem = $3, revision = $4 WHERE id = $1;
 UPDATE node SET address = $2, public_key = $3, joined_at = $4, last_contact_at = NULL, revision = $5 WHERE id = $1;
 
 -- name: LeaveNode :exec
-UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL WHERE id = $1;
+UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL,
+  memory_limit_mb = DEFAULT WHERE id = $1;
+
+-- name: SetMemoryLimit :exec
+UPDATE node SET memory_limit_mb = $2 WHERE id = $1;
 
 -- name: SetLastContact :exec
 UPDATE node SET last_contact_at = sqlc.arg(now)::timestamptz
@@ -46,9 +50,10 @@ WHERE id = $1 AND (last_contact_at IS NULL OR last_contact_at < sqlc.arg(before)
 DELETE FROM node WHERE id = $1;
 
 -- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at) VALUES ($1, $2, $3, $4)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (node_id) DO UPDATE
-SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at, used_at = NULL;
+SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL;
 
 -- name: GetJoinToken :one
 SELECT * FROM join_token WHERE token_hash = $1;

@@ -9,5 +9,6 @@
   "lastContactAt": null,
   "joinTokenExpiresAt": null,
   "publicAddresses": [],
-  "allowedPorts": []
+  "allowedPorts": [],
+  "memoryLimitMb": 128
 }
