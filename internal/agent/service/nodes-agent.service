@@ -1,0 +1,49 @@
+[Unit]
+Description=Agent of the qits nodes network
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# As root (+): systemd holds the service to the memory limit of the node's list.
+ExecStartPre=+/usr/local/bin/nodes-agent limit
+ExecStart=/usr/local/bin/nodes-agent run
+Restart=always
+RestartSec=2
+
+# A user of its own, with one right: to make a network interface.
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+
+StateDirectory=nodes-agent
+StateDirectoryMode=0700
+RuntimeDirectory=nodes-agent
+RuntimeDirectoryMode=0700
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

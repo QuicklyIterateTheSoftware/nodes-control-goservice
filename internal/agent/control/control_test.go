@@ -53,7 +53,7 @@ func TestTheRecordedListIsRead(t *testing.T) {
 	}
 	for name, doc := range map[string]string{
 		"another version": change(`"version": 1`, `"version": 2`), "no version": change(`"version": 1,`, ""), "no revision": change(`"revision": 6,`, ""),
-		"another network": change("100.97.0.0/24", "100.97.0.0/16"), "a strange MTU": change(`"mtu": 1360`, `"mtu": 9000`), "no peers": change(`"peers"`, `"pears"`),
+		"another network": change("100.97.0.0/24", "100.97.0.0/16"), "a strange MTU": change(`"mtu": 1280`, `"mtu": 9000`), "no peers": change(`"peers"`, `"pears"`),
 		"another node's": change(testkit.Key("laptop"), testkit.Key("nas")), "too large": raw + strings.Repeat(" ", 1<<20), "no JSON": raw[:200],
 		"no ports": change(`"allowedPorts"`, `"ports"`), "little memory": change(`"memoryLimitMb": 128`, `"memoryLimitMb": 1`),
 		"an address twice": change(`"address": "100.97.0.1"`, `"address": "100.97.0.2"`), "a foreign address": change(`"address": "100.97.0.1"`, `"address": "10.0.0.1"`),

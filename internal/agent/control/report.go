@@ -47,10 +47,10 @@ type TestResult struct {
 }
 
 // fitted has only times that the control service takes. A machine without a clock of its own begins at 1970, and
-// what it noted then is reported as now.
+// what it noted then is reported as now, as is what lies ahead after a correction.
 func (r Report) fitted(now time.Time) Report {
 	fit := func(t time.Time) time.Time {
-		if t = t.UTC(); t.Year() < 2000 || t.Year() > 2100 {
+		if t = t.UTC(); t.Year() < 2000 || t.After(now) {
 			t = now.UTC()
 		}
 		return t.Truncate(time.Second)

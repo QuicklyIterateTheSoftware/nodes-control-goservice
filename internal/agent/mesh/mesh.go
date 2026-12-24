@@ -132,6 +132,18 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 		return nil, err
 	}
 	m.wg.Go(m.fromKernel)
+	m.wg.Go(func() { // the device waits until somebody takes its events
+		for {
+			select {
+			case <-m.ctx.Done():
+				return
+			case _, more := <-m.o.TUN.Events():
+				if !more {
+					return
+				}
+			}
+		}
+	})
 	m.wg.Go(m.watch)
 	return m, nil
 }
