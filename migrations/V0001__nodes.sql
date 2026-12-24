@@ -21,9 +21,14 @@ CREATE TABLE node (
   last_contact_at timestamptz,             -- the last call of its agent
   memory_limit_mb integer NOT NULL DEFAULT 128 CHECK (memory_limit_mb BETWEEN 64 AND 4096), -- for its agent
   revision        bigint NOT NULL,         -- the revision at which its entry last changed
+  -- What its agent last reported: the UDP port it listens on, and whether it is a WSL2 behind its host's NAT.
+  reported_at     timestamptz,
+  listen_port     integer CHECK (listen_port BETWEEN 1 AND 65535),
+  wsl2_nat        boolean NOT NULL DEFAULT false,
   CHECK ((name IS NULL) = (name_problem IS NOT NULL)),
   CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL)
-    AND (address IS NULL) = (signing_key IS NULL))
+    AND (address IS NULL) = (signing_key IS NULL)),
+  CHECK ((reported_at IS NULL) = (listen_port IS NULL))
 );
 CREATE INDEX node_target_name ON node (target_name);
 
@@ -62,3 +67,38 @@ CREATE TABLE agent_token (
   PRIMARY KEY (node_id, token_id)
 );
 CREATE INDEX agent_token_expires ON agent_token (expires_at);
+
+-- The addresses of a node's machine, as its agent last reported them.
+CREATE TABLE reported_address (
+  node_id   uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address   inet NOT NULL,
+  interface text NOT NULL,
+  kind      text NOT NULL CHECK (kind IN ('lan', 'public', 'other')),
+  PRIMARY KEY (node_id, address)
+);
+
+-- Which way a node's packets to a peer take, as its agent last reported it.
+CREATE TABLE path (
+  node_id    uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  peer_id    uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  way        text NOT NULL CHECK (way IN ('direct', 'gateway', 'none')),
+  gateway_id uuid REFERENCES node (id) ON DELETE CASCADE,
+  since      timestamptz NOT NULL,
+  problem    text,                         -- why a direct connection that is defined is not in use
+  PRIMARY KEY (node_id, peer_id),
+  CHECK ((way = 'gateway') = (gateway_id IS NOT NULL))
+);
+
+-- The direct connections that somebody defined: the caller dials the callee there. It gives no rights.
+CREATE TABLE direct_connection (
+  caller_id    uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  callee_id    uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address      inet NOT NULL,
+  port         integer CHECK (port BETWEEN 1 AND 65535), -- null: the one the callee reports
+  was_reported boolean NOT NULL,           -- whether the callee reported the address when this was defined
+  defined_by   text NOT NULL,
+  defined_at   timestamptz NOT NULL,
+  PRIMARY KEY (caller_id, callee_id),
+  CHECK (caller_id <> callee_id)
+);
+CREATE UNIQUE INDEX direct_connection_pair ON direct_connection (least(caller_id, callee_id), greatest(caller_id, callee_id));

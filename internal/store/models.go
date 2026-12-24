@@ -21,6 +21,16 @@ type AllowedPort struct {
 	Port     int32
 }
 
+type DirectConnection struct {
+	CallerID    string
+	CalleeID    string
+	Address     netip.Addr
+	Port        *int32
+	WasReported bool
+	DefinedBy   string
+	DefinedAt   time.Time
+}
+
 type JoinToken struct {
 	NodeID        string
 	TokenHash     []byte
@@ -47,10 +57,29 @@ type Node struct {
 	LastContactAt *time.Time
 	MemoryLimitMb int32
 	Revision      int64
+	ReportedAt    *time.Time
+	ListenPort    *int32
+	Wsl2Nat       bool
+}
+
+type Path struct {
+	NodeID    string
+	PeerID    string
+	Way       string
+	GatewayID *string
+	Since     time.Time
+	Problem   *string
 }
 
 type PublicAddress struct {
 	NodeID  string
 	Address netip.Addr
 	Port    int32
+}
+
+type ReportedAddress struct {
+	NodeID    string
+	Address   netip.Addr
+	Interface string
+	Kind      string
 }

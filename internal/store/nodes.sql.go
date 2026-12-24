@@ -31,6 +31,24 @@ func (q *Queries) DeleteAllowedPorts(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteDirectConnection = `-- name: DeleteDirectConnection :execrows
+DELETE FROM direct_connection
+WHERE caller_id = $1 AND callee_id = $2 OR caller_id = $2 AND callee_id = $1
+`
+
+type DeleteDirectConnectionParams struct {
+	One   string
+	Other string
+}
+
+func (q *Queries) DeleteDirectConnection(ctx context.Context, arg DeleteDirectConnectionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDirectConnection, arg.One, arg.Other)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredAgentTokens = `-- name: DeleteExpiredAgentTokens :exec
 DELETE FROM agent_token WHERE expires_at < $1
 `
@@ -61,12 +79,39 @@ func (q *Queries) DeleteNode(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deletePaths = `-- name: DeletePaths :exec
+DELETE FROM path WHERE node_id = $1
+`
+
+func (q *Queries) DeletePaths(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deletePaths, nodeID)
+	return err
+}
+
+const deletePathsWith = `-- name: DeletePathsWith :exec
+DELETE FROM path WHERE node_id = $1 OR peer_id = $1 OR gateway_id = $1
+`
+
+func (q *Queries) DeletePathsWith(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deletePathsWith, nodeID)
+	return err
+}
+
 const deletePublicAddresses = `-- name: DeletePublicAddresses :exec
 DELETE FROM public_address WHERE node_id = $1
 `
 
 func (q *Queries) DeletePublicAddresses(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, deletePublicAddresses, nodeID)
+	return err
+}
+
+const deleteReportedAddresses = `-- name: DeleteReportedAddresses :exec
+DELETE FROM reported_address WHERE node_id = $1
+`
+
+func (q *Queries) DeleteReportedAddresses(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteReportedAddresses, nodeID)
 	return err
 }
 
@@ -100,7 +145,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -118,12 +163,15 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.LastContactAt,
 		&i.MemoryLimitMb,
 		&i.Revision,
+		&i.ReportedAt,
+		&i.ListenPort,
+		&i.Wsl2Nat,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -141,6 +189,9 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.LastContactAt,
 		&i.MemoryLimitMb,
 		&i.Revision,
+		&i.ReportedAt,
+		&i.ListenPort,
+		&i.Wsl2Nat,
 	)
 	return i, err
 }
@@ -160,6 +211,58 @@ func (q *Queries) InsertAllowedPort(ctx context.Context, arg InsertAllowedPortPa
 	return err
 }
 
+const insertDirectConnection = `-- name: InsertDirectConnection :exec
+INSERT INTO direct_connection (caller_id, callee_id, address, port, was_reported, defined_by, defined_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertDirectConnectionParams struct {
+	CallerID    string
+	CalleeID    string
+	Address     netip.Addr
+	Port        *int32
+	WasReported bool
+	DefinedBy   string
+	DefinedAt   time.Time
+}
+
+func (q *Queries) InsertDirectConnection(ctx context.Context, arg InsertDirectConnectionParams) error {
+	_, err := q.db.Exec(ctx, insertDirectConnection,
+		arg.CallerID,
+		arg.CalleeID,
+		arg.Address,
+		arg.Port,
+		arg.WasReported,
+		arg.DefinedBy,
+		arg.DefinedAt,
+	)
+	return err
+}
+
+const insertPath = `-- name: InsertPath :exec
+INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertPathParams struct {
+	NodeID    string
+	PeerID    string
+	Way       string
+	GatewayID *string
+	Since     time.Time
+	Problem   *string
+}
+
+func (q *Queries) InsertPath(ctx context.Context, arg InsertPathParams) error {
+	_, err := q.db.Exec(ctx, insertPath,
+		arg.NodeID,
+		arg.PeerID,
+		arg.Way,
+		arg.GatewayID,
+		arg.Since,
+		arg.Problem,
+	)
+	return err
+}
+
 const insertPublicAddress = `-- name: InsertPublicAddress :exec
 INSERT INTO public_address (node_id, address, port) VALUES ($1, $2, $3)
 `
@@ -175,8 +278,46 @@ func (q *Queries) InsertPublicAddress(ctx context.Context, arg InsertPublicAddre
 	return err
 }
 
+const insertReportedAddress = `-- name: InsertReportedAddress :exec
+INSERT INTO reported_address (node_id, address, interface, kind) VALUES ($1, $2, $3, $4)
+`
+
+type InsertReportedAddressParams struct {
+	NodeID    string
+	Address   netip.Addr
+	Interface string
+	Kind      string
+}
+
+func (q *Queries) InsertReportedAddress(ctx context.Context, arg InsertReportedAddressParams) error {
+	_, err := q.db.Exec(ctx, insertReportedAddress,
+		arg.NodeID,
+		arg.Address,
+		arg.Interface,
+		arg.Kind,
+	)
+	return err
+}
+
+const isReported = `-- name: IsReported :one
+SELECT EXISTS (SELECT FROM reported_address WHERE node_id = $1 AND address = $2)
+`
+
+type IsReportedParams struct {
+	NodeID  string
+	Address netip.Addr
+}
+
+func (q *Queries) IsReported(ctx context.Context, arg IsReportedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isReported, arg.NodeID, arg.Address)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const joinNode = `-- name: JoinNode :exec
-UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6 WHERE id = $1
+UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6,
+  reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
 `
 
 type JoinNodeParams struct {
@@ -202,7 +343,7 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 
 const leaveNode = `-- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT WHERE id = $1
+  memory_limit_mb = DEFAULT, reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
 `
 
 func (q *Queries) LeaveNode(ctx context.Context, id string) error {
@@ -224,6 +365,38 @@ func (q *Queries) ListAllowedPorts(ctx context.Context) ([]AllowedPort, error) {
 	for rows.Next() {
 		var i AllowedPort
 		if err := rows.Scan(&i.NodeID, &i.Protocol, &i.Port); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDirectConnections = `-- name: ListDirectConnections :many
+SELECT caller_id, callee_id, address, port, was_reported, defined_by, defined_at FROM direct_connection ORDER BY defined_at, caller_id, callee_id
+`
+
+func (q *Queries) ListDirectConnections(ctx context.Context) ([]DirectConnection, error) {
+	rows, err := q.db.Query(ctx, listDirectConnections)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DirectConnection
+	for rows.Next() {
+		var i DirectConnection
+		if err := rows.Scan(
+			&i.CallerID,
+			&i.CalleeID,
+			&i.Address,
+			&i.Port,
+			&i.WasReported,
+			&i.DefinedBy,
+			&i.DefinedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -265,7 +438,7 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, listen_port, wsl2_nat FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -289,6 +462,40 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.LastContactAt,
 			&i.MemoryLimitMb,
 			&i.Revision,
+			&i.ReportedAt,
+			&i.ListenPort,
+			&i.Wsl2Nat,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPaths = `-- name: ListPaths :many
+SELECT node_id, peer_id, way, gateway_id, since, problem FROM path WHERE node_id = $1
+`
+
+func (q *Queries) ListPaths(ctx context.Context, nodeID string) ([]Path, error) {
+	rows, err := q.db.Query(ctx, listPaths, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Path
+	for rows.Next() {
+		var i Path
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.PeerID,
+			&i.Way,
+			&i.GatewayID,
+			&i.Since,
+			&i.Problem,
 		); err != nil {
 			return nil, err
 		}
@@ -314,6 +521,35 @@ func (q *Queries) ListPublicAddresses(ctx context.Context) ([]PublicAddress, err
 	for rows.Next() {
 		var i PublicAddress
 		if err := rows.Scan(&i.NodeID, &i.Address, &i.Port); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportedAddresses = `-- name: ListReportedAddresses :many
+SELECT node_id, address, interface, kind FROM reported_address ORDER BY node_id, address
+`
+
+func (q *Queries) ListReportedAddresses(ctx context.Context) ([]ReportedAddress, error) {
+	rows, err := q.db.Query(ctx, listReportedAddresses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReportedAddress
+	for rows.Next() {
+		var i ReportedAddress
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.Address,
+			&i.Interface,
+			&i.Kind,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -438,6 +674,27 @@ type SetNodeRevisionParams struct {
 
 func (q *Queries) SetNodeRevision(ctx context.Context, arg SetNodeRevisionParams) error {
 	_, err := q.db.Exec(ctx, setNodeRevision, arg.ID, arg.Revision)
+	return err
+}
+
+const setReport = `-- name: SetReport :exec
+UPDATE node SET reported_at = $3::timestamptz, listen_port = $4::integer, wsl2_nat = $2 WHERE id = $1
+`
+
+type SetReportParams struct {
+	ID      string
+	Wsl2Nat bool
+	At      time.Time
+	Port    int32
+}
+
+func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
+	_, err := q.db.Exec(ctx, setReport,
+		arg.ID,
+		arg.Wsl2Nat,
+		arg.At,
+		arg.Port,
+	)
 	return err
 }
 

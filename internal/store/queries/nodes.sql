@@ -24,14 +24,15 @@ ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name;
 UPDATE node SET name = $2, name_problem = $3, revision = $4 WHERE id = $1;
 
 -- name: JoinNode :exec
-UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6 WHERE id = $1;
+UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6,
+  reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
 
 -- name: SetNodeRevision :exec
 UPDATE node SET revision = $2 WHERE id = $1;
 
 -- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT WHERE id = $1;
+  memory_limit_mb = DEFAULT, reported_at = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
 
 -- name: SetMemoryLimit :exec
 UPDATE node SET memory_limit_mb = $2 WHERE id = $1;
@@ -84,3 +85,40 @@ INSERT INTO agent_token (node_id, token_id, expires_at) VALUES ($1, $2, $3) ON C
 
 -- name: DeleteExpiredAgentTokens :exec
 DELETE FROM agent_token WHERE expires_at < $1;
+
+-- name: SetReport :exec
+UPDATE node SET reported_at = sqlc.arg(at)::timestamptz, listen_port = sqlc.arg(port)::integer, wsl2_nat = $2 WHERE id = $1;
+
+-- name: ListReportedAddresses :many
+SELECT * FROM reported_address ORDER BY node_id, address;
+
+-- name: IsReported :one
+SELECT EXISTS (SELECT FROM reported_address WHERE node_id = $1 AND address = $2);
+
+-- name: DeleteReportedAddresses :exec
+DELETE FROM reported_address WHERE node_id = $1;
+
+-- name: InsertReportedAddress :exec
+INSERT INTO reported_address (node_id, address, interface, kind) VALUES ($1, $2, $3, $4);
+
+-- name: ListPaths :many
+SELECT * FROM path WHERE node_id = $1;
+
+-- name: DeletePaths :exec
+DELETE FROM path WHERE node_id = $1;
+
+-- name: DeletePathsWith :exec
+DELETE FROM path WHERE node_id = $1 OR peer_id = $1 OR gateway_id = $1;
+
+-- name: InsertPath :exec
+INSERT INTO path (node_id, peer_id, way, gateway_id, since, problem) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListDirectConnections :many
+SELECT * FROM direct_connection ORDER BY defined_at, caller_id, callee_id;
+
+-- name: DeleteDirectConnection :execrows
+DELETE FROM direct_connection
+WHERE caller_id = sqlc.arg(one) AND callee_id = sqlc.arg(other) OR caller_id = sqlc.arg(other) AND callee_id = sqlc.arg(one);
+
+-- name: InsertDirectConnection :exec
+INSERT INTO direct_connection (caller_id, callee_id, address, port, was_reported, defined_by, defined_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
