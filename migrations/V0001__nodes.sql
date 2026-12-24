@@ -1,0 +1,56 @@
+-- The nodes of the network (qits-5011).
+
+-- One row. Every write locks it first, so writes go one after the other: no two nodes can get one
+-- address, and a join token is spent once.
+CREATE TABLE network (
+  one               boolean PRIMARY KEY DEFAULT true CHECK (one),
+  revision          bigint NOT NULL,       -- rises with every change that a peer list or a name shows
+  relay_key         text,                  -- the gateway's public key, as it reported it
+  relay_reported_at timestamptz,
+  relay_revision    bigint NOT NULL,       -- the revision at which the relay's entry last changed
+  CHECK ((relay_key IS NULL) = (relay_reported_at IS NULL))
+);
+INSERT INTO network (revision, relay_revision) VALUES (0, 0);
+
+-- Every target of qits-system, joined or not.
+CREATE TABLE node (
+  id              uuid PRIMARY KEY,        -- the target's id
+  target_name     text NOT NULL,           -- as qits-system last said it
+  name            text UNIQUE,             -- target_name, when it can be a DNS name here
+  name_problem    text CHECK (name_problem IN ('not-a-dns-label', 'in-use')),
+  address         inet UNIQUE,
+  public_key      text UNIQUE,
+  joined_at       timestamptz,
+  last_contact_at timestamptz,             -- the last call of its agent through the gateway
+  revision        bigint NOT NULL,         -- the revision at which its entry last changed
+  CHECK ((name IS NULL) = (name_problem IS NOT NULL)),
+  CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL))
+);
+CREATE INDEX node_target_name ON node (target_name);
+
+-- A node's join token. A new one replaces it. Only the sha256 of the token is kept.
+CREATE TABLE join_token (
+  node_id    uuid PRIMARY KEY REFERENCES node (id) ON DELETE CASCADE,
+  token_hash bytea NOT NULL UNIQUE,
+  created_by text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz
+);
+
+-- What an admin recorded, never what somebody observed.
+CREATE TABLE public_address (
+  node_id  uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address  inet NOT NULL,
+  protocol text NOT NULL CHECK (protocol IN ('tcp', 'udp')),
+  port     integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  purpose  text NOT NULL CHECK (purpose IN ('relay', 'ingress')),
+  PRIMARY KEY (node_id, address, protocol, port)
+);
+
+-- What other nodes may open on a node. No row: only ping.
+CREATE TABLE allowed_port (
+  node_id  uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  protocol text NOT NULL CHECK (protocol IN ('tcp', 'udp')),
+  port     integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  PRIMARY KEY (node_id, protocol, port)
+);

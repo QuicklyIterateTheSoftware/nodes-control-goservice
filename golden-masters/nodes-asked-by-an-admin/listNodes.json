@@ -1,0 +1,53 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "target": "laptop",
+    "name": "laptop",
+    "nameProblem": null,
+    "address": "100.97.0.3",
+    "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+    "joinedAt": "2026-01-01T00:00:00Z",
+    "lastContactAt": null,
+    "joinTokenExpiresAt": null,
+    "publicAddresses": [],
+    "allowedPorts": [
+      {
+        "protocol": "tcp",
+        "port": 22
+      }
+    ]
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "target": "platform",
+    "name": "platform",
+    "nameProblem": null,
+    "address": "100.97.0.2",
+    "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
+    "joinedAt": "2026-01-01T00:00:00Z",
+    "lastContactAt": null,
+    "joinTokenExpiresAt": null,
+    "publicAddresses": [
+      {
+        "address": "203.0.113.7",
+        "protocol": "udp",
+        "port": 27812,
+        "purpose": "relay"
+      }
+    ],
+    "allowedPorts": []
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "target": "spare",
+    "name": "spare",
+    "nameProblem": null,
+    "address": null,
+    "publicKey": null,
+    "joinedAt": null,
+    "lastContactAt": null,
+    "joinTokenExpiresAt": null,
+    "publicAddresses": [],
+    "allowedPorts": []
+  }
+]

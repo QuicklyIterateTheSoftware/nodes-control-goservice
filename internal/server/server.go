@@ -1,0 +1,360 @@
+// Package server is the HTTP API: /nodes and /join.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/docs"
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
+	"qits.wohlben.eu/qits-integrations-golib/apidocs"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/health"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
+)
+
+const (
+	maxBody = 4 << 10
+	maxList = 64 << 10 // the body of a list of ports or addresses
+
+	// patience is how long an operation that callers of this platform's network wait for may take, the
+	// waits for a database that is away included. qits-dns gives up after 10 s.
+	patience = 8 * time.Second
+
+	// GatewayApplication is the application of the gateway.
+	GatewayApplication = "nodes-gateway"
+)
+
+// Deps are what the API works with.
+type Deps struct {
+	Auth        *auth.Validator
+	Nodes       *nodes.Nodes
+	Environment string
+	Probes      *health.Registry
+	Log         *slog.Logger
+}
+
+// Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.
+type Mux interface {
+	Handle(pattern string, handler http.Handler)
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+// New is the whole API.
+func New(d Deps) http.Handler {
+	mux := http.NewServeMux()
+	Register(mux, d)
+	return httpx.Middleware(mux)
+}
+
+// Register puts every route on mux.
+func Register(mux Mux, d Deps) {
+	q := http.NewServeMux()
+	d.Probes.Register(q)
+	q.Handle("GET /q/openapi", apidocs.Handler(docs.OpenAPI))
+	mux.Handle("/nodes/q/", http.StripPrefix("/nodes", q))
+
+	wire := apicall.Options{ContentLength: true} // so that qits-dns sees an answer that was cut short
+	signedIn := apicall.Roles(d.Auth.Middleware, map[apicall.Operation][]string{
+		apigen.OpListNodes:             readers,
+		apigen.OpGetNode:               readers,
+		apigen.OpRemoveNode:            writers,
+		apigen.OpRevokeJoinToken:       writers,
+		apigen.OpPutPublicAddresses:    writers,
+		apigen.OpPutAllowedPorts:       writers,
+		apigen.OpCreateJoinToken:       writers,
+		apigen.OpDeleteGatewayIdentity: writers,
+	})
+	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterGatewayAdmin(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterGateway(mux, d, d.gatewayOnly, d.failed, wire)
+	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
+	apigen.RegisterJoining(mux, d, apicall.Open, d.failed, wire)
+}
+
+// The roles, beside qits:system, which may call everything but the gateway's operations.
+var (
+	readers = []string{"qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"}
+	writers = []string{"qits:admin", "qits:admin-agent", "qits:desk-admin"}
+)
+
+// gatewayOnly lets in the gateway's own client and nobody else: who may ask as the gateway may ask for
+// any node.
+func (d Deps) gatewayOnly(_ apicall.Operation, next http.Handler) http.Handler {
+	subject := d.Environment + "-" + GatewayApplication
+	return d.Auth.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := auth.ClaimsFrom(r.Context())
+		if d.Environment == "" || !c.PlainServiceClient() || c.Subject != subject || !c.HasRole("clients/"+subject) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(apigen.Problem{Code: "not-the-gateway", Message: "only the client " + subject + " may call this"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+// status is the status of each refusal.
+var status = map[string]int{
+	"invalid-request": 400, "token-refused": 403, "unknown-node": 404, "unknown-gateway": 404,
+	"key-in-use": 409, "another-key": 409, "relay-elsewhere": 409, "too-many-public-names": 409,
+	"not-ready": 503, "network-full": 503, "system-unavailable": 503,
+}
+
+// refused gives the answer for a refusal by its status, or the error back.
+func refused[A any](err error, answers map[int]func(apigen.Problem) A) (none A, _ error) {
+	var refusal *nodes.Refusal
+	if !errors.As(err, &refusal) {
+		return none, err
+	}
+	answer, ok := answers[status[refusal.Code]]
+	if !ok {
+		return none, err
+	}
+	return answer(apigen.Problem{Code: refusal.Code, Message: refusal.Message}), nil
+}
+
+type problems[A any] = map[int]func(apigen.Problem) A
+
+// unreadable is the refusal of a body that cannot be read. It does not repeat the body, which may hold a
+// token.
+func unreadable(err error) error {
+	var enum *apicall.EnumError
+	if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
+		return nodes.Invalid("the body is larger than %d bytes", tooLarge.Limit)
+	} else if errors.As(err, &enum) {
+		return nodes.Invalid("%.80q is no %s", enum.Value, enum.Enum)
+	}
+	return nodes.Invalid("the body is not the JSON this operation takes")
+}
+
+func by(ctx context.Context) string { return auth.ClaimsFrom(ctx).Subject }
+
+func (d Deps) ListNodes(ctx context.Context, _ apigen.ListNodesCall) (none apigen.ListNodesAnswer, _ error) {
+	list, err := d.Nodes.List(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListNodes200(list), nil
+}
+
+func (d Deps) GetNode(ctx context.Context, call apigen.GetNodeCall) (apigen.GetNodeAnswer, error) {
+	node, err := d.Nodes.Get(ctx, call.Node())
+	if err != nil {
+		return refused(err, problems[apigen.GetNodeAnswer]{404: apigen.GetNode404})
+	}
+	return apigen.GetNode200(node), nil
+}
+
+func (d Deps) RemoveNode(ctx context.Context, call apigen.RemoveNodeCall) (apigen.RemoveNodeAnswer, error) {
+	node, err := d.Nodes.Remove(ctx, call.Node(), by(ctx))
+	if err != nil {
+		return refused(err, problems[apigen.RemoveNodeAnswer]{404: apigen.RemoveNode404})
+	}
+	return apigen.RemoveNode200(node), nil
+}
+
+func (d Deps) RevokeJoinToken(ctx context.Context, call apigen.RevokeJoinTokenCall) (apigen.RevokeJoinTokenAnswer, error) {
+	node, err := d.Nodes.Uninvite(ctx, call.Node(), by(ctx))
+	if err != nil {
+		return refused(err, problems[apigen.RevokeJoinTokenAnswer]{404: apigen.RevokeJoinToken404})
+	}
+	return apigen.RevokeJoinToken200(node), nil
+}
+
+func (d Deps) PutPublicAddresses(ctx context.Context, call apigen.PutPublicAddressesCall) (apigen.PutPublicAddressesAnswer, error) {
+	body, err := call.Body(maxList)
+	var node apigen.Node
+	switch {
+	case err != nil:
+		err = unreadable(err)
+	case body.Addresses == nil:
+		err = nodes.Invalid("addresses is missing; [] records none")
+	default:
+		node, err = d.Nodes.PutPublicAddresses(ctx, call.Node(), body.Addresses, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutPublicAddressesAnswer]{
+			400: apigen.PutPublicAddresses400, 404: apigen.PutPublicAddresses404, 409: apigen.PutPublicAddresses409})
+	}
+	return apigen.PutPublicAddresses200(node), nil
+}
+
+func (d Deps) PutAllowedPorts(ctx context.Context, call apigen.PutAllowedPortsCall) (apigen.PutAllowedPortsAnswer, error) {
+	body, err := call.Body(maxList)
+	var node apigen.Node
+	switch {
+	case err != nil:
+		err = unreadable(err)
+	case body.Ports == nil:
+		err = nodes.Invalid("ports is missing; [] allows none")
+	default:
+		node, err = d.Nodes.PutAllowedPorts(ctx, call.Node(), body.Ports, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAllowedPortsAnswer]{400: apigen.PutAllowedPorts400, 404: apigen.PutAllowedPorts404})
+	}
+	return apigen.PutAllowedPorts200(node), nil
+}
+
+func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCall) (apigen.CreateJoinTokenAnswer, error) {
+	body, err := call.Body(maxBody)
+	var token apigen.JoinToken
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		ttl := nodes.DefaultTTL
+		if body.TTLMinutes != nil {
+			ttl = time.Duration(*body.TTLMinutes) * time.Minute
+		}
+		token, err = d.Nodes.Invite(ctx, body.Target, ttl, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
+			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 503: apigen.CreateJoinToken503})
+	}
+	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
+}
+
+func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	body, err := call.Body(maxBody)
+	var list apigen.PeerList
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		list, err = d.Nodes.Join(ctx, body.Token, body.PublicKey)
+	}
+	if err == nil {
+		return apigen.Join200(list).With("Cache-Control", "no-store"), nil
+	}
+	answer, err := refused(err, problems[apigen.JoinAnswer]{
+		400: apigen.Join400, 403: apigen.Join403, 409: apigen.Join409, 503: apigen.Join503})
+	if err != nil {
+		d.Log.ErrorContext(ctx, "a join failed", "error", err)
+		return apigen.Join503(unavailable), nil
+	}
+	return answer, nil
+}
+
+var unavailable = apigen.Problem{Code: "unavailable", Message: "the service cannot work now: try again"}
+
+// ListNames answers the format of docs/name-sources.md of qits-deployments-goservice. qits-dns keeps the
+// names it has after every answer but a whole list.
+func (d Deps) ListNames(ctx context.Context, call apigen.ListNamesCall) (apigen.ListNamesAnswer, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	project := call.Project()
+	if project == "" {
+		return apigen.ListNames400(apigen.Problem{Code: "invalid-request", Message: "give one project, by its slug: ?project=" + nodes.Project}), nil
+	}
+	if project != nodes.Project {
+		return apigen.ListNames404(apigen.Problem{Code: "unknown-project", Message: "this service has the names of the project " + nodes.Project + " only"}), nil
+	}
+	names, err := d.Nodes.Names(ctx)
+	if err != nil {
+		d.Log.WarnContext(ctx, "the names cannot be answered; qits-dns keeps the ones it has", "error", err)
+		return apigen.ListNames503(unavailable), nil
+	}
+	return apigen.ListNames200(apigen.NameList{Project: project, Names: names}).With("Cache-Control", "no-store"), nil
+}
+
+func (d Deps) GetGatewayIdentity(ctx context.Context, _ apigen.GetGatewayIdentityCall) (apigen.GetGatewayIdentityAnswer, error) {
+	identity, err := d.Nodes.Gateway(ctx)
+	if err != nil {
+		return refused(err, problems[apigen.GetGatewayIdentityAnswer]{404: apigen.GetGatewayIdentity404})
+	}
+	return apigen.GetGatewayIdentity200(identity), nil
+}
+
+func (d Deps) PutGatewayIdentity(ctx context.Context, call apigen.PutGatewayIdentityCall) (apigen.PutGatewayIdentityAnswer, error) {
+	body, err := call.Body(maxBody)
+	var identity apigen.GatewayIdentity
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		identity, err = d.Nodes.ReportGateway(ctx, body.PublicKey)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutGatewayIdentityAnswer]{400: apigen.PutGatewayIdentity400, 409: apigen.PutGatewayIdentity409})
+	}
+	return apigen.PutGatewayIdentity200(identity), nil
+}
+
+func (d Deps) DeleteGatewayIdentity(ctx context.Context, _ apigen.DeleteGatewayIdentityCall) (none apigen.DeleteGatewayIdentityAnswer, _ error) {
+	if err := d.Nodes.ForgetGateway(ctx, by(ctx)); err != nil {
+		return none, err
+	}
+	return apigen.DeleteGatewayIdentity204(), nil
+}
+
+func (d Deps) GetGatewayPeers(ctx context.Context, call apigen.GetGatewayPeersCall) (apigen.GetGatewayPeersAnswer, error) {
+	wait, err := waitOf(call.Prefer(), call.IfNoneMatch())
+	var found *nodes.Tagged
+	if err == nil {
+		found, err = d.Nodes.Peers(ctx, "", call.IfNoneMatch(), wait)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetGatewayPeersAnswer]{400: apigen.GetGatewayPeers400})
+	}
+	if found == nil {
+		return apigen.GetGatewayPeers304().With("ETag", call.IfNoneMatch()), nil
+	}
+	return apigen.GetGatewayPeers200(found.List).With("ETag", found.Tag), nil
+}
+
+func (d Deps) GetAgentPeers(ctx context.Context, call apigen.GetAgentPeersCall) (apigen.GetAgentPeersAnswer, error) {
+	wait, err := waitOf(call.Prefer(), call.IfNoneMatch())
+	var found *nodes.Tagged
+	if err == nil && call.XQitsNodeKey() == "" { // "" would be the gateway itself
+		err = nodes.Invalid("X-Qits-Node-Key is missing")
+	}
+	if err == nil {
+		found, err = d.Nodes.Peers(ctx, call.XQitsNodeKey(), call.IfNoneMatch(), wait)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetAgentPeersAnswer]{400: apigen.GetAgentPeers400, 404: apigen.GetAgentPeers404})
+	}
+	if found == nil {
+		return apigen.GetAgentPeers304().With("ETag", call.IfNoneMatch()), nil
+	}
+	return apigen.GetAgentPeers200(found.List).With("ETag", found.Tag), nil
+}
+
+// waitOf reads "wait=<seconds>" of a Prefer header (RFC 7240). Other preferences are left alone.
+func waitOf(prefer, known string) (time.Duration, error) {
+	for _, preference := range strings.Split(prefer, ",") {
+		name, value, _ := strings.Cut(preference, "=")
+		if !strings.EqualFold(strings.TrimSpace(name), "wait") {
+			continue
+		}
+		seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
+		if err != nil {
+			return 0, nodes.Invalid("Prefer: wait takes seconds, 0 to %d", int(nodes.MaxWait.Seconds()))
+		}
+		if known == "" {
+			return 0, nil
+		}
+		return min(time.Duration(seconds)*time.Second, nodes.MaxWait), nil
+	}
+	return 0, nil
+}
+
+// failed is the body of a 500.
+func (d Deps) failed(r *http.Request, err error) any {
+	if httpx.CallerGone(r, err) {
+		d.Log.DebugContext(r.Context(), "the caller went away", "method", r.Method, "path", r.URL.Path)
+	} else {
+		d.Log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	}
+	return apigen.Problem{Code: "internal", Message: "internal error"}
+}

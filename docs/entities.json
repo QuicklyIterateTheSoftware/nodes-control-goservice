@@ -1,0 +1,124 @@
+{
+  "formatVersion": 2,
+  "application": "nodes-control",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AllowedPort",
+      "table": "allowed_port",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinToken",
+      "table": "join_token",
+      "marking": "technical",
+      "reason": "the hash of a one-time secret; a node shows until when its token works",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Network",
+      "table": "network",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getGatewayIdentity",
+          "method": "GET",
+          "path": "/nodes/api/gateway/identity",
+          "dto": "GatewayIdentity",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getGatewayPeers",
+          "method": "GET",
+          "path": "/nodes/api/gateway/peers",
+          "dto": "PeerList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Node",
+      "table": "node",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.PublicAddress",
+      "table": "public_address",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    }
+  ]
+}

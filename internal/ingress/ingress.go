@@ -1,0 +1,48 @@
+// Package ingress puts the platform edge's CORS rules, browser session gate and credential check in
+// front of the service.
+package ingress
+
+import (
+	"net/http"
+
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/cors"
+)
+
+// OpenPaths are the only paths that answer without a credential, on an exact match: the deployer's
+// health probes, the names (they go into the public DNS zone), and the join (its token is the proof).
+var OpenPaths = []string{
+	"/nodes/q/health",
+	"/nodes/q/health/live",
+	"/nodes/q/health/ready",
+	"/nodes/q/health/started",
+	"/nodes/api/names",
+	"/join",
+}
+
+// SessionPaths are what a browser may read with a qits-session cookie.
+var SessionPaths = []string{"/nodes/q/openapi"}
+
+// Options configure Wrap.
+type Options struct {
+	Session *auth.SessionGate
+	Gate    *auth.Normalizer
+	CORS    bool
+	Domain  string
+}
+
+// Wrap puts them in front of h.
+func Wrap(h http.Handler, o Options) http.Handler {
+	if o.Gate != nil {
+		o.Gate.HealthPaths = OpenPaths
+		h = o.Gate.Middleware(h)
+	}
+	if o.Session != nil {
+		o.Session.Paths = SessionPaths
+		h = o.Session.Middleware(h)
+	}
+	if o.CORS {
+		h = cors.Middleware(o.Domain)(h)
+	}
+	return h
+}

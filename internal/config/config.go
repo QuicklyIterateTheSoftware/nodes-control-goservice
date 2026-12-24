@@ -1,0 +1,61 @@
+// Package config reads the service's settings from the environment.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is everything a deployment can set.
+type Config struct {
+	Domain      string        // QITS_DOMAIN
+	Environment string        // QITS_ENVIRONMENT
+	Addr        string        // QITS_HTTP_ADDR
+	TLSAddr     string        // QITS_TLS_ADDR
+	TLS         bool          // QITS_INGRESS_TLS_ENABLED
+	Gate        bool          // QITS_INGRESS_AUTH_ENABLED
+	CORS        bool          // QITS_INGRESS_CORS_ENABLED
+	SystemURL   string        // QITS_NODES_SYSTEM_URL
+	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
+}
+
+// Load reads the environment. QITS_DOMAIN and QITS_ENVIRONMENT have no default.
+func Load() (Config, error) {
+	c := Config{
+		Domain:      text("QITS_DOMAIN", ""),
+		Environment: text("QITS_ENVIRONMENT", ""),
+		Addr:        text("QITS_HTTP_ADDR", ":8080"),
+		TLSAddr:     text("QITS_TLS_ADDR", ":443"),
+	}
+	if c.Domain == "" {
+		return Config{}, fmt.Errorf("QITS_DOMAIN is not set")
+	}
+	if c.Environment == "" {
+		return Config{}, fmt.Errorf("QITS_ENVIRONMENT is not set")
+	}
+	c.SystemURL = strings.TrimRight(text("QITS_NODES_SYSTEM_URL", "https://system.qits."+c.Domain+"/system"), "/")
+	for key, into := range map[string]*bool{
+		"QITS_INGRESS_TLS_ENABLED": &c.TLS, "QITS_INGRESS_AUTH_ENABLED": &c.Gate, "QITS_INGRESS_CORS_ENABLED": &c.CORS,
+	} {
+		v, err := strconv.ParseBool(text(key, "true"))
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", key, err)
+		}
+		*into = v
+	}
+	var err error
+	if c.SyncEvery, err = time.ParseDuration(text("QITS_NODES_SYNC_EVERY", "3m")); err != nil || c.SyncEvery <= 0 {
+		return Config{}, fmt.Errorf("QITS_NODES_SYNC_EVERY: want a positive duration such as 3m")
+	}
+	return c, nil
+}
+
+func text(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}

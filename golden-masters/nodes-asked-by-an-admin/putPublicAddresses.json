@@ -1,0 +1,25 @@
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "target": "laptop",
+  "name": "laptop",
+  "nameProblem": null,
+  "address": "100.97.0.3",
+  "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+  "joinedAt": "2026-01-01T00:00:00Z",
+  "lastContactAt": null,
+  "joinTokenExpiresAt": null,
+  "publicAddresses": [
+    {
+      "address": "203.0.113.9",
+      "protocol": "tcp",
+      "port": 443,
+      "purpose": "ingress"
+    }
+  ],
+  "allowedPorts": [
+    {
+      "protocol": "tcp",
+      "port": 22
+    }
+  ]
+}

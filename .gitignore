@@ -1,0 +1,4 @@
+.qits-reports/
+.sbom/
+*.out
+/nodes-control-goservice

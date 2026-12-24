@@ -1,0 +1,403 @@
+// Package testkit is the service over a fresh test database, with a fake idp and a fake qits-system.
+package testkit
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/server"
+	"qits.wohlben.eu/nodes-control-goservice/internal/system"
+	"qits.wohlben.eu/nodes-control-goservice/migrations"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/health"
+	"qits.wohlben.eu/qits-integrations-golib/pgtest"
+)
+
+// Main runs a test package with the shared test Postgres.
+func Main(m *testing.M) { os.Exit(pgtest.Run(m)) }
+
+// OpenDB is a fresh, migrated database, dropped when t ends.
+func OpenDB(t *testing.T) *db.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(pgtest.Database(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := db.Migrate(context.Background(), pool, migrations.FS, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// The callers.
+const (
+	Environment = "dev"
+	Domain      = "example.org"
+	Gateway     = "dev-nodes-gateway"
+	Admin       = "00000000-0000-4000-8000-0000000000ad"
+)
+
+// Env is the running service.
+type Env struct {
+	URL    string
+	Pool   *db.Pool
+	Nodes  *nodes.Nodes
+	System *System
+	Clock  *Clock
+	Random *Random
+	Log    *Log
+	Idp    *Idp
+}
+
+// Start runs the service. Nothing syncs by itself.
+func Start(t *testing.T) *Env {
+	t.Helper()
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t)}
+	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e.Nodes = nodes.New(&nodes.Nodes{
+		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
+	})
+	e.Reset(t)
+	var probes health.Registry
+	probes.AddReadiness("database", e.Pool.Ping)
+	srv := httptest.NewServer(server.New(server.Deps{
+		Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Environment: Environment, Probes: &probes, Log: log,
+	}))
+	t.Cleanup(srv.Close)
+	e.URL = srv.URL
+	return e
+}
+
+// Reset goes back to an empty network and a qits-system without targets.
+func (e *Env) Reset(t testing.TB) {
+	t.Helper()
+	e.Exec(t, "DELETE FROM node")
+	e.Exec(t, "UPDATE network SET revision = 0, relay_revision = 0, relay_key = NULL, relay_reported_at = NULL")
+	e.System.Set()
+	e.System.Fail(nil)
+	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
+	e.Random.reset()
+}
+
+// Exec runs one statement on the service's database.
+func (e *Env) Exec(t testing.TB, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.Pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// ID is the id of the n-th target.
+func ID(n int) string { return fmt.Sprintf("0198c0de-0000-7000-8000-%012d", n) }
+
+// Key is a public key that name stands for.
+func Key(name string) string {
+	return base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "%-32.32s", name))
+}
+
+// Sync sets the targets and takes them over. The n-th has the id ID(n), from 1; "" leaves one out.
+func (e *Env) Sync(t testing.TB, names ...string) {
+	t.Helper()
+	var targets []system.Target
+	for i, name := range names {
+		if name != "" {
+			targets = append(targets, system.Target{ID: ID(i + 1), Name: name})
+		}
+	}
+	e.System.Set(targets...)
+	if err := e.Nodes.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Relay makes the network ready: the gateway's key, and its public address on target.
+func (e *Env) Relay(t testing.TB, target string) {
+	t.Helper()
+	e.Must(t, Gateway, "PUT", "/nodes/api/gateway/identity", map[string]any{"publicKey": Key("gateway")}, nil)
+	e.Must(t, Admin, "PUT", "/nodes/api/nodes/"+target+"/public-addresses", map[string]any{"addresses": []any{
+		map[string]any{"address": "203.0.113.7", "protocol": "udp", "port": 27812, "purpose": "relay"},
+	}}, nil)
+}
+
+// Token makes a join token.
+func (e *Env) Token(t testing.TB, target string) string {
+	t.Helper()
+	var out struct{ Token string }
+	e.Must(t, Admin, "POST", "/nodes/api/join-tokens", map[string]any{"target": target}, &out)
+	return out.Token
+}
+
+// Join joins target with the key of name.
+func (e *Env) Join(t testing.TB, target, name string) {
+	t.Helper()
+	e.Must(t, "", "POST", "/join", map[string]any{"token": e.Token(t, target), "publicKey": Key(name)}, nil)
+}
+
+// Bearer is a token for a caller: "" nobody, Gateway or another client, Admin, or a role.
+func (e *Env) Bearer(t testing.TB, caller string) string {
+	switch {
+	case caller == "":
+		return ""
+	case caller == Admin:
+		return e.Idp.Mint(t, caller, "qits:admin")
+	case strings.HasPrefix(caller, "qits:"):
+		return e.Idp.Mint(t, "a-"+caller, caller)
+	}
+	return e.Idp.Mint(t, caller, "clients/"+caller, "qits:system")
+}
+
+// Call sends one request. headers are name, value, name, value.
+func (e *Env) Call(t testing.TB, caller, method, path string, body any, headers ...string) (int, http.Header, []byte) {
+	t.Helper()
+	var in io.Reader
+	switch b := body.(type) {
+	case nil:
+	case string:
+		in = strings.NewReader(b)
+	default:
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in = bytes.NewReader(raw)
+	}
+	r, err := http.NewRequest(method, e.URL+path, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token := e.Bearer(t, caller); token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	r.Header.Set("Content-Type", "application/json")
+	for i := 0; i < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, res.Header, out
+}
+
+// Must is a Call that succeeds; its answer goes into out.
+func (e *Env) Must(t testing.TB, caller, method, path string, body, out any, headers ...string) {
+	t.Helper()
+	status, _, raw := e.Call(t, caller, method, path, body, headers...)
+	if status/100 != 2 {
+		t.Fatalf("%s %s: %d %s", method, path, status, raw)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Refused is a Call that is refused with status and code.
+func (e *Env) Refused(t testing.TB, status int, code, caller, method, path string, body any, headers ...string) {
+	t.Helper()
+	got, _, raw := e.Call(t, caller, method, path, body, headers...)
+	var problem struct{ Code, Message string }
+	_ = json.Unmarshal(raw, &problem)
+	if got != status || problem.Code != code || problem.Message == "" {
+		t.Errorf("%s %s: %d %s, want %d %s", method, path, got, raw, status, code)
+	}
+}
+
+// System is a qits-system in memory.
+type System struct {
+	mu      sync.Mutex
+	targets []system.Target
+	hidden  bool
+	err     error
+}
+
+// Set makes these the targets.
+func (s *System) Set(targets ...system.Target) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.targets, s.hidden = targets, false
+}
+
+// HideInList leaves the first target out of the list only.
+func (s *System) HideInList() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hidden = true
+}
+
+// Fail lets every read fail; nil ends it.
+func (s *System) Fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
+func (s *System) Targets(context.Context) ([]system.Target, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hidden {
+		return slices.Clone(s.targets[1:]), s.err
+	}
+	return slices.Clone(s.targets), s.err
+}
+
+func (s *System) Exists(_ context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.targets, func(t system.Target) bool { return t.ID == id }), s.err
+}
+
+// Clock stands still.
+type Clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+// Now is the time that was set.
+func (c *Clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Set sets it.
+func (c *Clock) Set(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+// Add moves it on.
+func (c *Clock) Add(d time.Duration) { c.Set(c.Now().Add(d)) }
+
+// Random counts, so that recordings are the same each time.
+type Random struct {
+	mu sync.Mutex
+	n  byte
+}
+
+func (r *Random) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n = 0
+}
+
+func (r *Random) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n++
+	for i := range p {
+		p[i] = r.n
+	}
+	return len(p), nil
+}
+
+// Log keeps what the service logs.
+type Log struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *Log) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *Log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// Idp is a fake qits-idp signing RS256 tokens for contract and integration tests.
+type Idp struct {
+	URL string
+	key *rsa.PrivateKey
+	srv *httptest.Server
+}
+
+// NewIdp starts a fake qits-idp for the duration of t.
+func NewIdp(t testing.TB) *Idp {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp := &Idp{key: key}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	idp.srv = srv
+	idp.URL = srv.URL + "/idp"
+	mux.HandleFunc("GET /idp/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":   idp.URL,
+			"jwks_uri": idp.URL + "/jwks",
+		})
+	})
+	mux.HandleFunc("GET /idp/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]string{{
+				"kty": "RSA",
+				"kid": "k1",
+				"use": "sig",
+				"n":   base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+			}},
+		})
+	})
+	return idp
+}
+
+// Mint signs a token for sub holding roles.
+func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
+	t.Helper()
+	c := jwt.MapClaims{
+		"iss":    i.URL,
+		"aud":    auth.Audience,
+		"sub":    sub,
+		"exp":    time.Now().Add(time.Hour).Unix(),
+		"iat":    time.Now().Unix(),
+		"groups": roles,
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+	tok.Header["kid"] = "k1"
+	s, err := tok.SignedString(i.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

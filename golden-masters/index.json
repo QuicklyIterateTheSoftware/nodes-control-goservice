@@ -1,0 +1,484 @@
+{
+  "formatVersion": 1,
+  "provider": "nodes-control",
+  "publishesRecorded": true,
+  "states": [
+    {
+      "name": "a gateway that starts for the first time",
+      "slug": "a-gateway-that-starts-for-the-first-time",
+      "params": {
+        "authorization": "Bearer contract-nodes-gateway"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getGatewayIdentity",
+          "method": "GET",
+          "path": "/nodes/api/gateway/identity",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "a-gateway-that-starts-for-the-first-time/getGatewayIdentity.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putGatewayIdentity",
+          "method": "PUT",
+          "path": "/nodes/api/gateway/identity",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "publicKey": "Z2F0ZXdheSAgICAgICAgICAgICAgICAgICAgICAgICA="
+          },
+          "status": 200,
+          "file": "a-gateway-that-starts-for-the-first-time/putGatewayIdentity.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a join token",
+      "slug": "a-join-token",
+      "params": {
+        "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+        "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "join",
+          "method": "POST",
+          "path": "/join",
+          "body": {
+            "token": "{token}",
+            "publicKey": "{publicKey}"
+          },
+          "status": 200,
+          "file": "a-join-token/join.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a join token that was used",
+      "slug": "a-join-token-that-was-used",
+      "params": {
+        "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA=",
+        "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "join",
+          "method": "POST",
+          "path": "/join",
+          "body": {
+            "token": "{token}",
+            "publicKey": "{publicKey}"
+          },
+          "status": 403,
+          "file": "a-join-token-that-was-used/join.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a target that has not joined, asked by an admin",
+      "slug": "a-target-that-has-not-joined-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "spare"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-target-that-has-not-joined-asked-by-an-admin/getNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createJoinToken",
+          "method": "POST",
+          "path": "/nodes/api/join-tokens",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "target": "{node}",
+            "ttlMinutes": 60
+          },
+          "status": 201,
+          "file": "a-target-that-has-not-joined-asked-by-an-admin/createJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "another gateway key is stored",
+      "slug": "another-gateway-key-is-stored",
+      "params": {
+        "authorization": "Bearer contract-nodes-gateway"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putGatewayIdentity",
+          "method": "PUT",
+          "path": "/nodes/api/gateway/identity",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA="
+          },
+          "status": 409,
+          "file": "another-gateway-key-is-stored/putGatewayIdentity.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "names of nodes",
+      "slug": "names-of-nodes",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNames",
+          "method": "GET",
+          "path": "/nodes/api/names?project=nodes",
+          "status": 200,
+          "file": "names-of-nodes/listNames.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no joined node with this key, asked by the gateway",
+      "slug": "no-joined-node-with-this-key-asked-by-the-gateway",
+      "params": {
+        "authorization": "Bearer contract-nodes-gateway",
+        "key": "bm9ib2R5ICAgICAgICAgICAgICAgICAgICAgICAgICA="
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "headers": {
+            "Authorization": "{authorization}",
+            "X-Qits-Node-Key": "{key}"
+          },
+          "status": 404,
+          "file": "no-joined-node-with-this-key-asked-by-the-gateway/getAgentPeers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such target, asked by an admin",
+      "slug": "no-such-target-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "nowhere"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/getNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createJoinToken",
+          "method": "POST",
+          "path": "/nodes/api/join-tokens",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "target": "{node}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/createJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "nodes, asked by an admin",
+      "slug": "nodes-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deleteGatewayIdentity",
+          "method": "DELETE",
+          "path": "/nodes/api/gateway/identity",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/getNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllowedPorts",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allowed-ports",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "ports": [
+              {
+                "protocol": "tcp",
+                "port": 22
+              },
+              {
+                "protocol": "udp",
+                "port": 53
+              }
+            ]
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putAllowedPorts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPublicAddresses",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/public-addresses",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "addresses": [
+              {
+                "address": "203.0.113.9",
+                "protocol": "tcp",
+                "port": 443,
+                "purpose": "ingress"
+              }
+            ]
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putPublicAddresses.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/removeNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "revokeJoinToken",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/join-token",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/revokeJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "nodes, asked by the gateway",
+      "slug": "nodes-asked-by-the-gateway",
+      "params": {
+        "authorization": "Bearer contract-nodes-gateway",
+        "key": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA="
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "headers": {
+            "Authorization": "{authorization}",
+            "X-Qits-Node-Key": "{key}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-the-gateway/getAgentPeers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getGatewayIdentity",
+          "method": "GET",
+          "path": "/nodes/api/gateway/identity",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-the-gateway/getGatewayIdentity.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getGatewayPeers",
+          "method": "GET",
+          "path": "/nodes/api/gateway/peers",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-the-gateway/getGatewayPeers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,639 @@
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the service is
+# made of, is generated from it. What the gateway and the agents rely on is explained in
+# docs/contract.md.
+---
+openapi: 3.1.0
+info:
+  title: nodes-control API
+  version: "0"
+x-qits-subtrees:
+  /nodes/q/:
+    get: { operationId: probes, x-qits-open: Health probes and this document. }
+components:
+  securitySchemes:
+    SecurityScheme: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    AllowedPort:
+      type: object
+      required: [protocol, port]
+      description: A port that the other nodes may open on a node.
+      properties:
+        protocol: { $ref: "#/components/schemas/Protocol" }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+    AllowedPorts:
+      type: object
+      required: [ports]
+      properties:
+        ports:
+          type: array
+          maxItems: 64
+          description: The whole list. Empty is ping only.
+          items: { $ref: "#/components/schemas/AllowedPort" }
+    Endpoint:
+      type: object
+      required: [kind, address, port]
+      description: Where a peer can be dialled with UDP.
+      properties:
+        kind: { $ref: "#/components/schemas/EndpointKind" }
+        address: { type: string, description: An IPv4 or IPv6 literal. }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        host: { type: string, description: "A full name for the same endpoint, for when the address stops answering." }
+    EndpointKind:
+      type: string
+      enum: [public, lan]
+    GatewayIdentity:
+      type: object
+      required: [publicKey, reportedAt]
+      properties:
+        publicKey: { type: string, description: The gateway's WireGuard public key. }
+        reportedAt: { type: string, format: date-time }
+    GatewayIdentityReport:
+      type: object
+      required: [publicKey]
+      properties:
+        publicKey: { type: string, description: The gateway's WireGuard public key. }
+    Join:
+      type: object
+      required: [token, publicKey]
+      properties:
+        token: { type: string, description: The join token. }
+        publicKey: { type: string, description: The new node's WireGuard public key. Its private key never leaves the machine. }
+    JoinToken:
+      type: object
+      required: [token, expiresAt, node]
+      properties:
+        token: { type: string, description: The token. It is shown this once and stored nowhere. }
+        expiresAt: { type: string, format: date-time }
+        node: { $ref: "#/components/schemas/Node" }
+    JoinTokenRequest:
+      type: object
+      required: [target]
+      properties:
+        target: { type: string, description: "The target the new node is, by its name in qits-system or its id." }
+        ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
+    Name:
+      type: object
+      required: [name, exposure, target]
+      properties:
+        name: { type: string, description: Relative to the project's domain. }
+        exposure: { $ref: "#/components/schemas/NameExposure" }
+        target: { $ref: "#/components/schemas/NameTarget" }
+    NameExposure:
+      type: string
+      enum: [public, private]
+    NameList:
+      type: object
+      required: [project, names]
+      properties:
+        project: { type: string, description: The project's slug. }
+        names:
+          type: array
+          maxItems: 300
+          items: { $ref: "#/components/schemas/Name" }
+    NameTarget:
+      type: object
+      required: [addresses]
+      properties:
+        addresses:
+          type: array
+          items: { type: string }
+    Network:
+      type: object
+      required: [cidr, relayAddress, mtu]
+      properties:
+        cidr: { type: string }
+        relayAddress: { type: string, description: The gateway's address in the network. }
+        mtu: { type: integer, format: int32 }
+    Node:
+      type: object
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts]
+      description: A target of qits-system as a node of the network, joined or not.
+      properties:
+        id: { type: string, description: The id of its target. It stays after a rename. }
+        target: { type: string, description: The target's name in qits-system. }
+        name: { type: [string, "null"], description: "Its label below the project's domain: the target's name, or null with a nameProblem." }
+        nameProblem:
+          oneOf:
+          - $ref: "#/components/schemas/NameProblem"
+          - type: "null"
+        address: { type: [string, "null"], description: Its address in the network. Null until it joins. }
+        publicKey: { type: [string, "null"], description: Its WireGuard public key. Null until it joins. }
+        joinedAt: { type: [string, "null"], format: date-time }
+        lastContactAt: { type: [string, "null"], format: date-time, description: When its agent last asked for the peer list. }
+        joinTokenExpiresAt: { type: [string, "null"], format: date-time, description: Until when an unused join token works. Null without one. }
+        publicAddresses:
+          type: array
+          items: { $ref: "#/components/schemas/PublicAddress" }
+        allowedPorts:
+          type: array
+          items: { $ref: "#/components/schemas/AllowedPort" }
+    NameProblem:
+      type: string
+      enum: [not-a-dns-label, in-use]
+      description: "not-a-dns-label: the target's name cannot be a DNS name. in-use: another node still has it."
+    Peer:
+      type: object
+      required: [id, name, address, publicKey, role, endpoints, revision]
+      properties:
+        id: { type: string, description: "The node's id, or relay." }
+        name: { type: [string, "null"] }
+        address: { type: string }
+        publicKey: { type: string }
+        role: { $ref: "#/components/schemas/PeerRole" }
+        endpoints:
+          type: array
+          items: { $ref: "#/components/schemas/Endpoint" }
+        revision: { type: integer, format: int64, description: The revision at which this entry last changed. }
+    PeerList:
+      type: object
+      required: [version, revision, network, self, peers]
+      description: The whole network as one member sees it.
+      properties:
+        version: { type: integer, format: int32 }
+        revision: { type: integer, format: int64, description: Changes with every change. Compare for equality only. }
+        network: { $ref: "#/components/schemas/Network" }
+        self:
+          description: The node that asks. Null for the gateway.
+          oneOf:
+          - $ref: "#/components/schemas/PeerSelf"
+          - type: "null"
+        peers:
+          type: array
+          items: { $ref: "#/components/schemas/Peer" }
+    PeerRole:
+      type: string
+      enum: [relay, node]
+    PeerSelf:
+      type: object
+      required: [id, name, address, publicKey, allowedPorts]
+      properties:
+        id: { type: string, description: The node's id. }
+        name: { type: [string, "null"] }
+        address: { type: string }
+        publicKey: { type: string }
+        allowedPorts:
+          type: array
+          items: { $ref: "#/components/schemas/AllowedPort" }
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: "What went wrong, for programs." }
+        message: { type: string, description: The same for people. }
+    Protocol:
+      type: string
+      enum: [tcp, udp]
+    PublicAddress:
+      type: object
+      required: [address, protocol, port, purpose]
+      properties:
+        address: { type: string, description: A public IPv4 or IPv6 address. }
+        protocol: { $ref: "#/components/schemas/Protocol" }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        purpose: { $ref: "#/components/schemas/Purpose" }
+    PublicAddresses:
+      type: object
+      required: [addresses]
+      properties:
+        addresses:
+          type: array
+          maxItems: 8
+          description: The whole list.
+          items: { $ref: "#/components/schemas/PublicAddress" }
+    Purpose:
+      type: string
+      enum: [relay, ingress]
+      description: "relay: the UDP endpoint of the gateway. ingress: the public ingress."
+paths:
+  /join:
+    post:
+      summary: Join the network as the target a token was made for
+      description: >-
+        The same token with the same key answers again until it expires. The private key is never sent.
+      operationId: join
+      tags: [Joining]
+      x-qits-open: A new machine has no sign-in. The token is the proof.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Join" }
+      responses:
+        "200":
+          description: The peer list of the new node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PeerList" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: "token-refused: used, expired or unknown, always the same answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "key-in-use: another node or the gateway has this key"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "not-ready, network-full or unavailable; the token is unchanged"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/names:
+    get:
+      summary: The names of the nodes, for qits-dns
+      operationId: listNames
+      tags: [Names]
+      x-qits-open: The names go into the public DNS zone. qits-dns reads them without a token.
+      parameters:
+      - name: project
+        in: query
+        description: The project's slug.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The whole list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NameList" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-project"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: the service cannot work now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes:
+    get:
+      summary: Every node
+      operationId: listNodes
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every target as a node, by the target's name
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}:
+    get:
+      summary: One node
+      operationId: getNode
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Take a node out of the network
+      description: >-
+        Its key, address, allowed ports and join token are gone at once. Its public addresses stay, as they are not the network's. It can join again with a new token.
+      operationId: removeNode
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node, no longer joined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/join-token:
+    delete:
+      summary: Take back a join token
+      operationId: revokeJoinToken
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node, without a join token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/public-addresses:
+    put:
+      summary: Record the public addresses of a node
+      operationId: putPublicAddresses
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicAddresses" }
+      responses:
+        "200":
+          description: The node with its new addresses
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "relay-elsewhere: another node has the relay; or too-many-public-names"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/allowed-ports:
+    put:
+      summary: Say which ports the other nodes may open on a node
+      operationId: putAllowedPorts
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllowedPorts" }
+      responses:
+        "200":
+          description: The node with its new ports
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/join-tokens:
+    post:
+      summary: Make a join token for a target
+      description: >-
+        It works once, for this target. An earlier one of the target stops working.
+      operationId: createJoinToken
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JoinTokenRequest" }
+      responses:
+        "201":
+          description: The token. It is in this answer and nowhere else.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JoinToken" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: qits-system has no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "system-unavailable: the target is not known here and qits-system cannot be asked"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/gateway/identity:
+    get:
+      summary: The gateway's stored key
+      operationId: getGatewayIdentity
+      tags: [Gateway]
+      security:
+      - SecurityScheme: ["qits:system"]
+      responses:
+        "200":
+          description: The key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayIdentity" }
+        "401": { description: Not signed in }
+        "403":
+          description: "not-the-gateway: only the gateway's own client may call this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-gateway: no key is stored"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: Report the gateway's key
+      operationId: putGatewayIdentity
+      tags: [Gateway]
+      security:
+      - SecurityScheme: ["qits:system"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayIdentityReport" }
+      responses:
+        "200":
+          description: The key is stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayIdentity" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "not-the-gateway: only the gateway's own client may call this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "another-key: another key is stored, which every agent knows; or key-in-use"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Forget the gateway's key
+      description: >-
+        Only for a gateway that lost its key. Every node has to join again after it.
+      operationId: deleteGatewayIdentity
+      tags: [GatewayAdmin]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      responses:
+        "204": { description: No key is stored }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/gateway/peers:
+    get:
+      summary: Every joined node, for the gateway
+      operationId: getGatewayPeers
+      tags: [Gateway]
+      security:
+      - SecurityScheme: ["qits:system"]
+      parameters:
+      - name: If-None-Match
+        in: header
+        description: The ETag of the last answer. Without a change the answer is 304.
+        schema: { type: string }
+      - name: Prefer
+        in: header
+        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The peer list
+          headers:
+            ETag: { description: A hash of the document., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PeerList" }
+        "304": { description: Nothing changed }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "not-the-gateway: only the gateway's own client may call this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/peers:
+    get:
+      summary: The peer list of a node, asked by the gateway for its agent
+      operationId: getAgentPeers
+      tags: [Gateway]
+      security:
+      - SecurityScheme: ["qits:system"]
+      parameters:
+      - name: X-Qits-Node-Key
+        in: header
+        required: true
+        description: The WireGuard public key of the tunnel the request came through, as the gateway saw it.
+        schema: { type: string }
+      - name: If-None-Match
+        in: header
+        description: The ETag of the last answer. Without a change the answer is 304.
+        schema: { type: string }
+      - name: Prefer
+        in: header
+        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The peer list
+          headers:
+            ETag: { description: A hash of the document., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PeerList" }
+        "304": { description: Nothing changed }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "not-the-gateway: only the gateway's own client may call this"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-node: no joined node has this key"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }

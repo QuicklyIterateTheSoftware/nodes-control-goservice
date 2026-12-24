@@ -1,0 +1,57 @@
+# nodes-control-goservice
+
+The control service of the project `nodes`, at `https://nodes.<domain>` (qits-5011): which machines
+are in the WireGuard network `100.97.0.0/24`, with which key, address and name, and how a machine
+joins. It moves no packet. The gateway (`nodes-gateway-goservice`) and the agents on the nodes do that,
+from the peer list they read here.
+
+[docs/contract.md](docs/contract.md) is the contract with the gateway, the agents and qits-dns.
+`docs/openapi.yml` has every operation and who may call it.
+
+- **A node is a target of qits-system**, by the target's id. Every target is listed, joined or not.
+  The targets are read at the start, every three minutes, after a `TargetRenamed`, and when a token is
+  made for an unknown one. `TargetDeleted` deletes the node. While qits-system is away, everything known
+  stays as it is.
+- **Its name is the target's.** A name that is no DNS label, or that another node still has, gives no
+  name: the node says so in `nameProblem`, and a warning is logged. It works without one.
+- **Joining.** An admin makes a token for one target: one use, an hour by default, and only its sha256
+  is stored. A new token replaces an open one. A join replaces the node's key and keeps its address. The
+  same token with the same key answers again until it expires, for a machine that lost the answer.
+- **Private keys** never come here.
+- **Removing** a node takes its key, address, allowed ports and token. Its public addresses stay: they
+  say where the machine is, and the public ingress hangs on them.
+- **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
+  every three minutes.
+- **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
+- **No events.** The service publishes none.
+
+`POST /join` answers without a sign-in, but is reachable from the private network only. qits-5016
+makes it public.
+
+## First start
+
+1. The gateway reports its key by itself.
+2. An admin records the gateway's public address, on the node of the platform host, with the purpose
+   `relay`. Until then a join answers `not-ready`.
+
+## Settings
+
+| Variable | Default |
+| --- | --- |
+| `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
+| `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
+
+`QITS_DOMAIN` and `QITS_ENVIRONMENT` come from the deployer and have no default.
+
+## Build and test
+
+```bash
+sqlc generate     # after a change in migrations/ or internal/store/queries/
+go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a change in docs/openapi.yml
+go vet ./...
+gotestsum --junitfile .qits-reports/go-root.xml -- -coverprofile=.qits-reports/go-cover.out ./...
+```
+
+The tests start their own Postgres. `internal/contracts` needs the native pact library and the `qits`
+CLI, signed in. It rewrites the golden masters, entity documents and pacts with
+`QITS_GOLDEN_UPDATE=true`.

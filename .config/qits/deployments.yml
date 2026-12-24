@@ -1,0 +1,24 @@
+# How qits-deployments deploys nodes-control (qits-5011), which owns nodes.<domain>, the landing host
+# of the project nodes.
+#
+# There is no endpoints.yml: nothing here is public yet. POST /join becomes public with qits-5016.
+application: nodes-control
+host: landing
+routes: /nodes, /join
+exposure: private
+
+health_path: /nodes/q/health/ready
+api-docs: /nodes/q/openapi
+
+tls: wildcard
+ingress: direct
+certificate_reload: memory
+
+# Two tasks can run at once: every write locks the network's row, and each task sees the other's
+# changes. qits-dns, the gateway and the agents notice no gap.
+update_order: start-first
+
+memory: 256m
+
+# The database nodes_control, the one of the event listeners, and this application's own idp client.
+resources: postgresql:db, postgresql:eventstream:nodes_control_eventstream, idp:client
