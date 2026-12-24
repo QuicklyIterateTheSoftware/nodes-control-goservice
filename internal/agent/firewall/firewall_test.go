@@ -47,8 +47,13 @@ func TestWhatComesIn(t *testing.T) {
 	in("a new connection", false, packet(tcp, peer, me, 0, segment(1000, 22, syn)...))
 	in("a new connection with FIN", false, packet(tcp, peer, me, 0, segment(1000, 22, syn|fin)...))
 	in("a new connection with RST", false, packet(tcp, peer, me, 0, segment(1000, 22, syn|rst)...))
+	in("the answer to no connection", false, packet(tcp, peer, me, 0, segment(22, 1000, syn|ack)...))
+	in("a part of no connection", false, packet(tcp, peer, me, 0, segment(22, 1000, ack)...))
+	f.Out(packet(tcp, me, peer, 0, segment(1000, 22, syn)...), now)
 	in("the answer to a connection", true, packet(tcp, peer, me, 0, segment(22, 1000, syn|ack)...))
 	in("a part of a connection", true, packet(tcp, peer, me, 0, segment(22, 1000, ack)...))
+	in("a part of one with another node", false, packet(tcp, other, me, 0, segment(22, 1000, ack)...))
+	in("a datagram of the same ports", false, packet(udp, peer, me, 0, datagram(22, 1000)...))
 	in("a cut TCP header", false, packet(tcp, peer, me, 0, segment(1000, 22, ack)[:12]...))
 	in("a datagram", false, packet(udp, peer, me, 0, datagram(53, 1000)...))
 	for _, protocol := range []byte{0, 2, 4, 41, 47, 50, 132, 253, 255} {
@@ -83,6 +88,72 @@ func TestWhatComesIn(t *testing.T) {
 	f.Out(packet(udp, me, peer, 0, datagram(1000, 53)...), now)
 	f.Forget(peer)
 	in("an answer of the next node at the address", false, packet(udp, peer, me, 0, datagram(53, 1000)...))
+}
+
+// An error is let in only when it is about a packet of this node to the sender.
+func TestErrorsAboutOtherPackets(t *testing.T) {
+	me, peer, other := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}, [4]byte{100, 97, 0, 4}
+	lan, far := [4]byte{192, 168, 1, 20}, [4]byte{1, 1, 1, 1}
+	var f Firewall
+	for _, kind := range []byte{3, 11} {
+		about := func(from, to [4]byte, cut int) []byte {
+			quoted := packet(udp, from, to, 0, ports(40000, 53, 0, 8, 0, 0)...)
+			return packet(icmp, peer, me, 0, append([]byte{kind, 4, 0, 0, 0, 0, 2, 40}, quoted[:cut]...)...)
+		}
+		if !f.In(about(me, peer, 28), time.Now()) {
+			t.Errorf("type %d about an own packet is not let in", kind)
+		}
+		for name, p := range map[string][]byte{
+			"another connection": about(lan, far, 28), "another target": about(me, far, 28), "another node": about(me, other, 28),
+			"another source": about(lan, peer, 28), "nothing": about(me, peer, 0), "a cut header": about(me, peer, 19),
+		} {
+			if f.In(p, time.Now()) {
+				t.Errorf("type %d about %s is let in", kind, name)
+			}
+		}
+	}
+}
+
+// The answers of an allowed service need no memory: one node cannot push out the conversations with another.
+func TestAnAllowedPortTakesNoMemory(t *testing.T) {
+	me, peer := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}
+	var f Firewall
+	f.Allow([]control.Port{{Port: 53}, {TCP: true, Port: 22}})
+	for i := range uint16(1000) {
+		f.Out(packet(udp, me, peer, 0, ports(53, i, 0, 8, 0, 0)...), time.Now())
+		f.Out(packet(tcp, me, peer, 0, segment(22, i, 16)...), time.Now())
+	}
+	if len(f.flows) > 0 {
+		t.Errorf("%d conversations", len(f.flows))
+	}
+}
+
+// Connections go on after a restart of the agent, which forgets them.
+func TestConnectionsOfBeforeTheStart(t *testing.T) {
+	me, peer := [4]byte{100, 97, 0, 2}, [4]byte{100, 97, 0, 3}
+	began := time.Now()
+	f := Firewall{Began: began}
+	const syn, ack, fin = 2, 16, 1
+	part := packet(tcp, peer, me, 0, segment(22, 1000, ack)...)
+	if !f.In(part, began.Add(time.Minute)) {
+		t.Error("a part of a connection right after the start is refused")
+	}
+	if f.In(packet(tcp, peer, me, 0, segment(1000, 22, syn)...), began.Add(time.Minute)) {
+		t.Error("a new connection right after the start")
+	}
+	f.Out(packet(tcp, me, peer, 0, segment(1000, 22, ack)...), began.Add(time.Minute))
+	if !f.In(part, began.Add(10*time.Hour)) {
+		t.Error("the connection that this machine went on with is refused")
+	}
+	if f.In(packet(tcp, peer, me, 0, segment(23, 1000, ack)...), began.Add(settling+time.Second)) {
+		t.Error("a part of no connection, long after the start")
+	}
+	// One that has ended is forgotten soon, also when its last packet is a mere acknowledgement.
+	f.Out(packet(tcp, me, peer, 0, segment(1000, 22, fin|ack)...), began.Add(11*time.Hour))
+	f.Out(packet(tcp, me, peer, 0, segment(1000, 22, ack)...), began.Add(11*time.Hour))
+	if !f.In(part, began.Add(11*time.Hour+time.Minute)) || f.In(part, began.Add(11*time.Hour+answered+time.Second)) {
+		t.Error("an ended connection is forgotten at once, or not at all")
+	}
 }
 
 func TestTheMemoryOfConversationsIsBounded(t *testing.T) {

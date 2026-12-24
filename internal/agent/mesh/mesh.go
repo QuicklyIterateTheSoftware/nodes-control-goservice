@@ -63,7 +63,10 @@ type Mesh struct {
 	wg      sync.WaitGroup
 	buffers *device.Buffers
 	pool    *packets
-	mine    share // the packets of this machine
+	// The shares are parts of the packet buffers: nobody's flood takes those of another.
+	mine   share // the packets of this machine
+	others share // those of all other nodes together
+	probes share // the questions of this machine
 
 	addr      [4]byte
 	n         byte // the last number of addr
@@ -112,8 +115,10 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 	}
 	m := &Mesh{
 		o: o, buffers: device.NewBuffers(o.Memory.receive, o.Memory.send), pool: newPackets(o.Memory.waiting),
-		mine: share{most: int32(o.Memory.waiting / 2)},
-		addr: l.Self.Addr.As4(), n: l.Self.N(), id: l.Self.ID, network: l.Network,
+		mine:   share{most: int32(o.Memory.waiting / 2)},
+		others: share{most: int32(o.Memory.waiting * 3 / 8)},
+		probes: share{most: int32(o.Memory.waiting / 8)},
+		addr:   l.Self.Addr.As4(), n: l.Self.N(), id: l.Self.ID, network: l.Network,
 		key: base64.StdEncoding.EncodeToString(private.PublicKey().Bytes()), events: make(chan struct{}, 1),
 	}
 	m.ctx, m.stop = context.WithCancel(context.Background())
@@ -122,8 +127,10 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 	if bind == nil {
 		bind = udp.New()
 	}
-	m.questions.bind = bind
-	if m.outside, err = m.newTunnel(0, &socket{bind, m.questions}, o.Port); err != nil {
+	outside := &socket{bind, m.questions}
+	m.questions.bind = outside
+	m.firewall.Began = time.Now()
+	if m.outside, err = m.newTunnel(0, outside, o.Port); err != nil {
 		_ = o.TUN.Close()
 		return nil, fmt.Errorf("UDP port %d: %w", o.Port, err)
 	}
@@ -214,7 +221,7 @@ func (m *Mesh) depart(b []byte, now time.Time) {
 	}
 	p.traffic.Store(now.UnixNano())
 	w := p.now.Load()
-	if w == nil {
+	if w == nil || !w.up.Load() { // it would wait in there for a session that may never come
 		m.busy.Add(1)
 		return
 	}
@@ -274,11 +281,12 @@ func (m *Mesh) pass(b []byte) bool {
 		return false
 	}
 	if gate != m.n {
-		t := m.via[gate].Load()
-		if to != m.n || t == nil {
+		// The gateway alone says who sent it, so it counts as the gateway's.
+		t, g := m.via[gate].Load(), m.peers[gate].Load()
+		if to != m.n || t == nil || g == nil {
 			return false
 		}
-		if q := m.pool.get(&p.share, len(b)); q != nil {
+		if q := m.pool.get(&g.share, len(b)); q != nil {
 			copy(q.b[:], b)
 			t.queueUp(t.in, q)
 		} else {
@@ -286,8 +294,13 @@ func (m *Mesh) pass(b []byte) bool {
 		}
 		return true
 	}
-	if !m.forwards.Load() || m.peers[to].Load() == nil {
+	there := m.peers[to].Load()
+	if !m.forwards.Load() || there == nil {
 		return false
+	}
+	if w := there.at(0); w == nil || !w.up.Load() { // it would wait for a session, too
+		m.busy.Add(1)
+		return true
 	}
 	q := m.pool.get(&p.share, len(b))
 	if q != nil {
@@ -409,7 +422,7 @@ func (m *Mesh) connect(c *control.Peer, gates []byte) {
 	p := m.peers[n].Load()
 	added := p == nil
 	if added {
-		p = &peer{Peer: *c, id: c.ID, key: c.Key, addr: c.Addr.As4(), share: share{most: int32(m.o.Memory.waiting / 4)}, since: now, way: "none"}
+		p = &peer{Peer: *c, id: c.ID, key: c.Key, addr: c.Addr.As4(), share: share{most: int32(m.o.Memory.waiting / 8), of: &m.others}, since: now, way: "none"}
 		p.ways.Store(&[]*way{})
 		p.traffic.Store(now.UnixNano()) // probe fast at first
 	}

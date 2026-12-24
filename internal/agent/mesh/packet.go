@@ -78,6 +78,23 @@ func first(message []byte) bool { return message[0] != 4 || len(message) <= 2*wi
 type share struct {
 	used atomic.Int32
 	most int32
+	of   *share // a larger one that this is a part of
+}
+
+// take takes one buffer, when there is one left for it.
+func (s *share) take() bool {
+	if s.used.Add(1) > s.most || s.of != nil && !s.of.take() {
+		s.used.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (s *share) give() {
+	s.used.Add(-1)
+	if s.of != nil {
+		s.of.give()
+	}
 }
 
 // pkt is a packet between two tunnels of the agent, or between one and the kernel.
@@ -103,8 +120,7 @@ func (q *packets) get(owner *share, n int) *pkt {
 	if n > len(pkt{}.b) {
 		return nil
 	}
-	if owner.used.Add(1) > owner.most {
-		owner.used.Add(-1)
+	if !owner.take() {
 		return nil
 	}
 	var p *pkt
@@ -113,7 +129,7 @@ func (q *packets) get(owner *share, n int) *pkt {
 	default:
 		if q.made.Add(1) > q.most {
 			q.made.Add(-1)
-			owner.used.Add(-1)
+			owner.give()
 			return nil
 		}
 		p = new(pkt)
@@ -123,7 +139,7 @@ func (q *packets) get(owner *share, n int) *pkt {
 }
 
 func (q *packets) put(p *pkt) {
-	p.owner.used.Add(-1)
+	p.owner.give()
 	p.owner = nil
 	q.free <- p
 }

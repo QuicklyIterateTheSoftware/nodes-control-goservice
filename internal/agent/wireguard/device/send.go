@@ -342,6 +342,9 @@ top:
 
 	keypair := peer.keypairs.Current()
 	if keypair == nil || keypair.sendNonce.Load() >= RejectAfterMessages || time.Since(keypair.created) >= RejectAfterTime {
+		if peer.device.crowded() {
+			peer.FlushStagedPackets()
+		}
 		peer.SendHandshakeInitiation(false)
 		return
 	}

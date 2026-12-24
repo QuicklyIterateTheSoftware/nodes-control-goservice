@@ -49,6 +49,15 @@ func (b *Buffers) Used() (receive, send int) {
 	return used(b.receive), used(b.send)
 }
 
+// crowded says that half of the buffers for sending are in use. From then on no packet waits for a session: whoever
+// keeps sessions from being made can take half of them, whatever number of peers it is.
+func (device *Device) crowded() bool {
+	p := device.pool.messageBuffers
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.count > p.max/2
+}
+
 // MinBuffers is what devices can hold for long, and what they need beside it to go on: readers is how many
 // routines read packets, and each has up to two batches in hand, one read and one to read into. With fewer the
 // readers can wait for each other for ever. The queues after them empty without needing a buffer.

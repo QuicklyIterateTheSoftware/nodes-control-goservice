@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -44,8 +45,9 @@ type peer struct {
 	// traffic is when the last packet of a program went either way, in Unix nanoseconds.
 	traffic atomic.Int64
 
-	since time.Time // guarded by Mesh.mu, like all of a way that is not atomic
-	way   string
+	since  time.Time // guarded by Mesh.mu, like all of a way that is not atomic
+	way    string
+	trying bool // the defined address is asked just now
 }
 
 func (p *peer) at(gate byte) *way {
@@ -76,6 +78,7 @@ type way struct {
 	asked        time.Time
 	dead         int // ticks since it is dead
 
+	up     atomic.Bool // the last answers came: packets may go here
 	number atomic.Uint32
 	heard  atomic.Bool  // an answer came
 	spoken atomic.Int64 // when the peer's last question came, in Unix nanoseconds
@@ -97,12 +100,12 @@ func (m *Mesh) ask(p *peer, w *way) {
 	if w.long = !w.alive && number%2 == 0; w.long {
 		n = MaxMTU
 	}
-	m.probe(p, w, 'q', number, n)
+	m.probe(p, w, &m.probes, 'q', number, n)
 }
 
 // probe sends a question or an answer of n bytes in all.
-func (m *Mesh) probe(p *peer, w *way, kind byte, number uint32, n int) {
-	q := m.pool.get(&p.share, n)
+func (m *Mesh) probe(p *peer, w *way, of *share, kind byte, number uint32, n int) {
+	q := m.pool.get(of, n)
 	if q != nil {
 		header(q.b[:], n, protocolProbe, m.addr, p.addr)
 		clear(q.b[shortProbe:n])
@@ -122,10 +125,11 @@ func (m *Mesh) probed(p *peer, t *tunnel, b []byte) {
 	switch b[ipHeader] {
 	case 'q':
 		w.spoken.Store(time.Now().UnixNano())
-		m.probe(p, w, 'a', number, len(b))
+		m.probe(p, w, &p.share, 'a', number, len(b))
 	case 'a':
 		if w.number.Load()-number < misses {
 			w.heard.Store(true)
+			w.up.Store(true)
 		}
 	}
 }
@@ -158,6 +162,7 @@ func (m *Mesh) step(p *peer, count int, now time.Time) {
 		} else if w.good >= proofs {
 			w.alive = true
 		}
+		w.up.Store(w.missed < misses)
 	}
 	m.choose(p, now)
 	for _, w := range *p.ways.Load() {
@@ -221,11 +226,9 @@ func (m *Mesh) nameOf(n byte) string {
 	return ""
 }
 
-// nextPlace dials a dead peer at its next address.
+// nextPlace dials a dead peer at its next address; also when there is only one, because WireGuard may have left it for
+// another that a datagram came from.
 func (m *Mesh) nextPlace(p *peer, w *way) {
-	if len(w.places) < 2 {
-		return
-	}
 	w.place = (w.place + 1) % len(w.places)
 	next := w.places[w.place]
 	if next.host == "" {
@@ -236,13 +239,14 @@ func (m *Mesh) nextPlace(p *peer, w *way) {
 		ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
 		defer cancel()
 		found, err := m.o.Resolve(ctx, next.host)
-		if err != nil || len(found) == 0 {
+		i := slices.IndexFunc(found, func(a netip.Addr) bool { return control.Dialable(a.Unmap()) })
+		if err != nil || i < 0 {
 			return
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		a := found[0].Unmap()
-		if m.peers[p.addr[3]].Load() == p && !m.network.Contains(a) && w.missed >= misses && w.places[w.place] == next {
+		a := found[i].Unmap()
+		if m.peers[p.addr[3]].Load() == p && w.missed >= misses && w.places[w.place] == next {
 			w.t.setEndpoint(p.key, netip.AddrPortFrom(a, next.at.Port()))
 		}
 	}()
@@ -264,17 +268,18 @@ func (m *Mesh) tryDirect() {
 		if inUse == nil {
 			inUse = m.outside.endpoints()
 		}
-		if inUse[p.key] == w.direct {
+		if inUse[p.key] == w.direct || p.trying {
 			continue
 		}
+		p.trying = true
+		direct := w.direct
 		go func() {
-			if m.questions.ask(m.ctx, p, w.direct, 1) == 0 {
-				return
-			}
+			answered := m.questions.ask(m.ctx, p, direct, 1) > 0
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			if m.peers[p.addr[3]].Load() == p && p.at(0) == w {
-				w.t.setEndpoint(p.key, w.direct)
+			p.trying = false
+			if answered && m.peers[p.addr[3]].Load() == p && p.at(0) == w && w.direct == direct {
+				w.t.setEndpoint(p.key, direct)
 				m.ask(p, w)
 				m.changed()
 			}

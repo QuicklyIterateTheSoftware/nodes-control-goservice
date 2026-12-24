@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
@@ -91,7 +90,8 @@ func (s Service) Stop() error {
 
 // Install copies the program and the unit to their places, and starts the service, also at each boot.
 func (s Service) Install(program string) error {
-	if err := s.Own(); err != nil {
+	// Join may have made it. For a state directory of root, systemd changes the owner at the start.
+	if err := os.Chmod(filepath.Dir(s.StateDir()), 0o700); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := replace(s.Binary(), program, 0o755); err != nil {
@@ -106,30 +106,6 @@ func (s Service) Install(program string) error {
 		}
 	}
 	return nil
-}
-
-// Own gives the state to the user that has its directory: root writes it at a join, and the service reads it. For a
-// directory of root, systemd does that at the start.
-func (s Service) Own() error {
-	info, err := os.Stat(s.StateDir())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Chmod(filepath.Dir(s.StateDir()), 0o700); err != nil {
-		return err
-	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
-	}
-	files, err := os.ReadDir(s.StateDir())
-	for _, f := range files {
-		err = errors.Join(err, os.Lchown(filepath.Join(s.StateDir(), f.Name()), int(owner.Uid), int(owner.Gid)))
-	}
-	return err
 }
 
 // Limit makes systemd hold the service to its memory limit. The unit calls it as root before each start.
@@ -177,18 +153,8 @@ func write(to string, from io.Reader, mode fs.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
-	tmp := to + statefile.TempSuffix
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
+	return statefile.Replace(to, mode, func(f io.Writer) error {
+		_, err := io.Copy(f, from)
 		return err
-	}
-	_, err = io.Copy(f, from)
-	err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close())
-	if err == nil {
-		err = os.Rename(tmp, to)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return err
+	})
 }

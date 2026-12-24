@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 )
 
@@ -15,12 +16,38 @@ const (
 	// DefaultMemoryMb is the memory of an agent whose list does not say it.
 	DefaultMemoryMb = 128
 	maxPeers        = 253
+	maxRevision     = 1<<53 - 1
+)
+
+// Network is that of the nodes. A list with another one is refused: it would take the traffic for that network.
+var Network = netip.MustParsePrefix("100.97.0.0/24")
+
+// Inside are all addresses that exist inside the tunnels only: those of the nodes, and those that a gateway passes on.
+// A tunnel's own datagrams never come from there or go there: they would run in a circle.
+func Inside(a netip.Addr) bool {
+	a = a.Unmap()
+	return Network.Contains(a) || gateways.Contains(a)
+}
+
+var gateways = netip.MustParsePrefix("100.98.0.0/16")
+
+// Dialable reports whether an address from outside, of a list or of a name, may be sent to: not this machine itself,
+// not many at once, and nothing inside the tunnels.
+func Dialable(a netip.Addr) bool {
+	return a.Zone() == "" && !a.Is4In6() && a.IsGlobalUnicast() && !Inside(a)
+}
+
+// What these can hold goes to terminals and logs.
+var (
+	idForm   = regexp.MustCompile(`^[0-9A-Za-z._-]{1,64}$`)
+	nameForm = regexp.MustCompile(`^[0-9A-Za-z]([0-9A-Za-z-]{0,61}[0-9A-Za-z])?$`)
+	hostForm = regexp.MustCompile(`^[0-9A-Za-z._-]{1,253}$`)
 )
 
 // List is the peer list (section 3 of the contract), checked: every field here can be used as it is.
 type List struct {
 	Revision int64
-	// Network is a /24: the agents derive addresses from a node's last number.
+	// Network is Network.
 	Network netip.Prefix
 	MTU     int
 	Self    Self
@@ -151,8 +178,11 @@ func parseList(raw []byte, key string) (*List, error) {
 	}
 	l := &List{Revision: *doc.Revision, MTU: doc.Network.MTU}
 	var err error
-	if l.Network, err = netip.ParsePrefix(doc.Network.CIDR); err != nil || !l.Network.Addr().Is4() || l.Network.Bits() != 24 || l.Network != l.Network.Masked() {
-		return nil, fmt.Errorf("its network is %q, not an IPv4 network with /24", doc.Network.CIDR)
+	if l.Revision < 0 || l.Revision > maxRevision {
+		return nil, fmt.Errorf("its revision is %d", l.Revision)
+	}
+	if l.Network, err = netip.ParsePrefix(doc.Network.CIDR); err != nil || l.Network != Network {
+		return nil, fmt.Errorf("its network is %.80q, not %s", doc.Network.CIDR, Network)
 	}
 	if l.MTU < 1280 || l.MTU > 1500 {
 		return nil, fmt.Errorf("its MTU is %d", l.MTU)
@@ -204,7 +234,7 @@ func (w wireNode) node(network netip.Prefix) (Node, error) {
 	if w.Name != nil {
 		n.Name = *w.Name
 	}
-	if w.ID == "" || len(w.ID) > 64 || len(n.Name) > 63 {
+	if !idForm.MatchString(w.ID) || n.Name != "" && !nameForm.MatchString(n.Name) {
 		return n, fmt.Errorf("a node has the id %.80q and the name %.80q", w.ID, n.Name)
 	}
 	if w.Role != "node" && w.Role != "gateway" {
@@ -225,8 +255,8 @@ func (w wireNode) node(network netip.Prefix) (Node, error) {
 			continue
 		}
 		at, err := addrPort(e.Address, e.Port)
-		if err != nil || len(e.Host) > 253 {
-			return n, fmt.Errorf("%s has an endpoint that is none: %w", n, err)
+		if err != nil || e.Host != "" && !hostForm.MatchString(e.Host) {
+			return n, fmt.Errorf("%s has an endpoint that is none: %.80q port %d, %.80q", n, e.Address, e.Port, e.Host)
 		}
 		n.Endpoints = append(n.Endpoints, Endpoint{at, e.Host})
 	}
@@ -239,19 +269,19 @@ func (w wireNode) peer(l *List) (p Peer, err error) {
 	}
 	if d := w.Direct; d != nil {
 		at, err := addrPort(d.Address, d.Port)
-		if err != nil || d.Caller != l.Self.ID && d.Caller != p.ID || l.Network.Contains(at.Addr()) {
+		if err != nil || d.Caller != l.Self.ID && d.Caller != p.ID {
 			return p, fmt.Errorf("the direct connection with %s cannot be: %.80q calls at %.80q", p, d.Caller, d.Address)
 		}
 		p.Direct = &Direct{d.Caller, at}
 	}
 	if t := w.Test; t != nil {
-		if len(t.Addresses) == 0 || len(t.Addresses) > 32 {
+		if len(t.Addresses) == 0 || len(t.Addresses) > 8 {
 			return p, fmt.Errorf("a test of %s has %d addresses", p, len(t.Addresses))
 		}
 		p.Test = &Test{}
 		for _, a := range t.Addresses {
 			at, err := addrPort(a, t.Port)
-			if err != nil || l.Network.Contains(at.Addr()) {
+			if err != nil {
 				return p, fmt.Errorf("a test of %s has the address %.80q", p, a)
 			}
 			if !slices.Contains(p.Test.Addrs, at.Addr()) {
@@ -268,8 +298,7 @@ func addrPort(address string, port int) (netip.AddrPort, error) {
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
-	// Nothing in a list may make the agent send to itself or to many.
-	if a.Zone() != "" || a.Is4In6() || !a.IsGlobalUnicast() || port < 1 || port > 65535 {
+	if !Dialable(a) || port < 1 || port > 65535 {
 		return netip.AddrPort{}, fmt.Errorf("%s port %d cannot be dialled", a, port)
 	}
 	return netip.AddrPortFrom(a, uint16(port)), nil

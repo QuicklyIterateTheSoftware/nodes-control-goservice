@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
 // version is set by the build of a release: -ldflags "-X main.version=2026.1224.93000".
@@ -278,7 +279,7 @@ func uninstall(out io.Writer, s service.Service) error {
 }
 
 func read(dir string) (*agent.Status, error) {
-	raw, err := os.ReadFile(agent.StatusFile(dir))
+	raw, err := statefile.Read(agent.StatusFile(dir), 4<<20)
 	if err != nil {
 		return nil, err
 	}

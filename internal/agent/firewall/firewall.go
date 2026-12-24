@@ -7,6 +7,7 @@ package firewall
 
 import (
 	"encoding/binary"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,26 +20,43 @@ const (
 	tcp  = 6
 	udp  = 17
 
-	// answered is how long after the last packet to a peer its UDP answers are let in.
+	// answered is how long after the last packet to a peer its UDP answers are let in, and how long an ended TCP
+	// connection is known.
 	answered = 3 * time.Minute
-	// maxFlows bounds the memory of UDP.
+	// quiet is how long a TCP connection is known without a packet of this machine.
+	quiet = 5 * 24 * time.Hour
+	// settling is how long after the start parts of unknown TCP connections are let in: those of before the start.
+	// The kernel answers one that it does not know either with a reset.
+	settling = 10 * time.Minute
+	// maxFlows bounds the memory of conversations.
 	maxFlows = 16 << 10
+
+	fin, syn, rst, ack = 0x01, 0x02, 0x04, 0x10
 )
 
 // Firewall filters the packets of one machine. Its zero value lets in pings and answers only.
 type Firewall struct {
+	// Began is when the agent started.
+	Began time.Time
+
 	ports atomic.Pointer[map[control.Port]bool]
 
 	mu    sync.Mutex
-	flows map[flow]time.Time // UDP that this machine sent, and when last
+	flows map[flow]known // what this machine sent to ports of others, but not from an allowed port of its own
 
 	dropped atomic.Uint64
 }
 
-// flow is a UDP conversation as this machine sees it.
+// flow is a conversation as this machine sees it.
 type flow struct {
+	tcp           bool
 	peer          [4]byte
 	local, remote uint16
+}
+
+type known struct {
+	until time.Time
+	ended bool // of TCP
 }
 
 // Allow replaces the ports that other nodes may open.
@@ -80,35 +98,60 @@ func (f *Firewall) Out(p []byte, now time.Time) bool {
 	switch {
 	case t == nil:
 		return false
-	case p[9] == icmp || p[9] == tcp || p[9] == udp && !first:
+	case p[9] == icmp || (p[9] == tcp || p[9] == udp) && !first:
 		return true
-	case p[9] != udp || len(t) < 8:
+	case p[9] == udp && len(t) >= 8:
+	case p[9] == tcp && len(t) >= 20:
+	default:
 		return false
 	}
-	k := flow{[4]byte(p[16:20]), binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:])}
+	k := flow{p[9] == tcp, [4]byte(p[16:20]), binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:])}
+	if f.allowed(control.Port{TCP: k.tcp, Port: k.local}) {
+		return true // its packets are let in anyway
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.flows == nil {
-		f.flows = map[flow]time.Time{}
+		f.flows = map[flow]known{}
 	}
-	if _, known := f.flows[k]; !known && len(f.flows) >= maxFlows {
+	c, had := f.flows[k]
+	if !had && len(f.flows) >= maxFlows {
 		f.makeRoom(now)
 	}
-	f.flows[k] = now
+	if k.tcp {
+		c.ended = t[13]&(fin|rst) != 0 || c.ended && t[13]&syn == 0
+	}
+	if c.until = now.Add(answered); k.tcp && !c.ended {
+		c.until = now.Add(quiet)
+	}
+	f.flows[k] = c
 	return true
 }
 
+// makeRoom forgets what is over, or else the quarter that has been quiet for the longest time.
 func (f *Firewall) makeRoom(now time.Time) {
-	for k, last := range f.flows {
-		if now.Sub(last) > answered {
-			delete(f.flows, k)
-		}
+	type old struct {
+		flow
+		used time.Time
 	}
-	for k := range f.flows { // any, when all are in use
-		if len(f.flows) < maxFlows*3/4 {
-			return
+	all := make([]old, 0, len(f.flows))
+	for k, c := range f.flows {
+		if now.After(c.until) {
+			delete(f.flows, k)
+			continue
 		}
-		delete(f.flows, k)
+		used := c.until.Add(-answered)
+		if k.tcp && !c.ended {
+			used = c.until.Add(-quiet)
+		}
+		all = append(all, old{k, used})
+	}
+	if len(all) < maxFlows*3/4 {
+		return
+	}
+	slices.SortFunc(all, func(a, b old) int { return a.used.Compare(b.used) })
+	for _, o := range all[:maxFlows/4] {
+		delete(f.flows, o.flow)
 	}
 }
 
@@ -137,35 +180,41 @@ func (f *Firewall) in(p []byte, now time.Time) bool {
 			return false
 		}
 		switch t[0] {
-		case 0, 3, 8, 11: // echo reply, unreachable, echo, time exceeded. No redirects.
+		case 0, 8: // echo reply, echo. No redirects.
 			return true
+		case 3, 11: // unreachable, time exceeded: only about a packet from here to the sender
+			about := t[8:]
+			return len(about) >= 20 && about[0]>>4 == 4 && [4]byte(about[12:16]) == [4]byte(p[16:20]) && [4]byte(about[16:20]) == [4]byte(p[12:16])
 		}
 		return false
 	case tcp:
 		if len(t) < 20 {
 			return false
 		}
-		// Without a SYN there is no new connection: the kernel answers a stray packet with a reset at most. So
-		// connections need no memory here, and go on after a restart of the agent.
-		const syn, ack = 0x02, 0x10
-		if t[13]&(syn|ack) != syn {
+		local := binary.BigEndian.Uint16(t[2:])
+		if f.allowed(control.Port{TCP: true, Port: local}) {
 			return true
 		}
-		return f.allowed(control.Port{TCP: true, Port: binary.BigEndian.Uint16(t[2:])})
+		if t[13]&(syn|ack) == syn {
+			return false
+		}
+		return f.knows(flow{true, [4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}, now) ||
+			t[13]&syn == 0 && now.Sub(f.Began) <= settling
 	case udp:
 		if len(t) < 8 {
 			return false
 		}
 		local := binary.BigEndian.Uint16(t[2:])
-		if f.allowed(control.Port{Port: local}) {
-			return true
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		last, known := f.flows[flow{[4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}]
-		return known && now.Sub(last) <= answered
+		return f.allowed(control.Port{Port: local}) || f.knows(flow{false, [4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}, now)
 	}
 	return false
+}
+
+func (f *Firewall) knows(k flow, now time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, known := f.flows[k]
+	return known && !now.After(c.until)
 }
 
 func (f *Firewall) allowed(p control.Port) bool {

@@ -21,7 +21,11 @@ var changes = map[string][]string{
 		"\t\tmessageBuffers            *WaitPool\n",
 		"\t\tmessageBuffers            *WaitPool\n\t\treceiveBuffers            *WaitPool\n",
 	},
-	"receive.go":  {"etMessageBuffer(", "etReceiveBuffer(", "utMessageBuffer(", "utReceiveBuffer("},
+	"receive.go": {"etMessageBuffer(", "etReceiveBuffer(", "utMessageBuffer(", "utReceiveBuffer("},
+	"send.go": {
+		"time.Since(keypair.created) >= RejectAfterTime {\n\t\tpeer.SendHandshakeInitiation(false)\n",
+		"time.Since(keypair.created) >= RejectAfterTime {\n\t\tif peer.device.crowded() {\n\t\t\tpeer.FlushStagedPackets()\n\t\t}\n\t\tpeer.SendHandshakeInitiation(false)\n",
+	},
 	"channels.go": {"case elemsContainer := <-q.c:\n\t\t\telemsContainer.Lock()\n\t\t\tfor _, elem := range elemsContainer.elems {\n\t\t\t\tdevice.PutMessageBuffer(elem.buffer)\n\t\t\t\tdevice.PutInboundElement", "case elemsContainer := <-q.c:\n\t\t\telemsContainer.Lock()\n\t\t\tfor _, elem := range elemsContainer.elems {\n\t\t\t\tdevice.PutReceiveBuffer(elem.buffer)\n\t\t\t\tdevice.PutInboundElement"},
 }
 

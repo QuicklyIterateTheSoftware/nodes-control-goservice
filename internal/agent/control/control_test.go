@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,11 +59,31 @@ func TestTheRecordedListIsRead(t *testing.T) {
 		"no ports": change(`"allowedPorts"`, `"ports"`), "little memory": change(`"memoryLimitMb": 128`, `"memoryLimitMb": 1`),
 		"an address twice": change(`"address": "100.97.0.1"`, `"address": "100.97.0.2"`), "a foreign address": change(`"address": "100.97.0.1"`, `"address": "10.0.0.1"`),
 		"a key twice": change(testkit.Key("platform"), testkit.Key("laptop")), "a broken key": change(testkit.Key("platform"), "AAAA"),
-		"a call to itself": change("192.168.1.5", "127.0.0.1"), "a call to many": change("192.168.1.5", "224.0.0.1"), "a call into the tunnel": change("192.168.1.5", "100.97.0.1"),
+		"a public network": strings.ReplaceAll(raw, "100.97.0.", "1.1.1."), "the network of loopback": strings.ReplaceAll(raw, "100.97.0.", "127.0.0."),
+		"another nodes' network": strings.ReplaceAll(raw, "100.97.0.", "100.98.1."), "a call into a gateway's network": change("192.168.1.5", "100.98.1.3"),
+		"a negative revision": change(`"revision": 6`, `"revision": -6`), "a huge revision": change(`"revision": 6`, `"revision": 9007199254740992`),
+		"a name with control characters": change(`"name": "laptop"`, `"name": "\u001b[2J"`), "a name with a line break": change(`"name": "platform"`, `"name": "a\nb"`),
+		"an id with control characters": change(`"id": "`, `"id": "\u0007`),
+		"a call to itself":              change("192.168.1.5", "127.0.0.1"), "a call to many": change("192.168.1.5", "224.0.0.1"), "a call into the tunnel": change("192.168.1.5", "100.97.0.1"),
 	} {
 		if l, err := control.ParseList([]byte(doc), testkit.Key("laptop")); err == nil {
 			t.Errorf("%s was taken: %+v", name, l)
 		}
+	}
+	tests := func(n int) string {
+		two := recording(t, "two-nodes-at-one-place-asked-by-the-agent-of-one/getAgentPeers.json")
+		many := ""
+		for i := range n {
+			many += fmt.Sprintf(`"192.168.2.%d", `, i+1)
+		}
+		i := strings.Index(two, `"addresses": [`) + len(`"addresses": [`)
+		return two[:i] + strings.TrimSuffix(many, ", ") + two[i+strings.Index(two[i:], "]"):]
+	}
+	if _, err := control.ParseList([]byte(tests(8)), testkit.Key("laptop")); err != nil {
+		t.Errorf("a test of 8 addresses: %v", err)
+	}
+	if _, err := control.ParseList([]byte(tests(9)), testkit.Key("laptop")); err == nil {
+		t.Error("a test of 9 addresses was taken")
 	}
 	// What is not known: a port with another field stays closed, other things are left out.
 	for doc, check := range map[string]func(*control.List) bool{

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	mathrand "math/rand/v2"
 	"net/netip"
 	"sync"
@@ -350,10 +351,23 @@ func (q *questions) remembered() (n int) {
 }
 
 // socket is WireGuard's UDP socket, with the questions taken out: WireGuard's own messages begin with 1 to 4.
+//
+// Datagrams from and to the addresses inside the tunnels are dropped. The outer source of a valid datagram can be
+// forged, and WireGuard answers there: the answers would go into this machine's own tunnel, and out of it again.
 type socket struct {
 	conn.Bind
 	questions *questions
 }
+
+func (s *socket) Send(bufs [][]byte, to conn.Endpoint) error {
+	if control.Inside(to.DstIP()) {
+		s.questions.m.refused.Add(uint64(len(bufs)))
+		return errInside
+	}
+	return s.Bind.Send(bufs, to)
+}
+
+var errInside = errors.New("an address inside the tunnels")
 
 func (s *socket) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	fns, actual, err := s.Bind.Open(port)
@@ -361,6 +375,10 @@ func (s *socket) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		fns[i] = func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 			n, err := f(bufs, sizes, eps)
 			for i := range n {
+				if sizes[i] > 0 && control.Inside(eps[i].DstIP()) {
+					s.questions.m.refused.Add(1)
+					sizes[i] = 0
+				}
 				if sizes[i] > 0 && bufs[i][0] == question[0] {
 					s.questions.receive(bufs[i][:sizes[i]], eps[i])
 					sizes[i] = 0 // skipped by WireGuard

@@ -5,6 +5,7 @@ without its tests. `TestTheCopyIsUpstreams` compares it with the module, byte by
 
 - `queueconstants_default.go` has other sizes, and the packet buffers that all devices of the agent share;
 - `pools.go` and `device.go` take the buffers from there;
+- `send.go` lets no packet wait for a session once half of the buffers for sending are in use;
 - `receive.go` and one line of `channels.go` take the buffers of incoming packets from a pool of their own.
 
 **Why a copy.** The sizes are constants, and upstream chooses other ones only for phones. Its buffer for each
@@ -24,7 +25,11 @@ takes buffers for the next one. With fewer than two batches for each of them the
 `TestTheSmallestBuffersStillWork` runs at that number.
 
 `udp/` is the UDP socket for it. Upstream's needs the 64 KiB buffers on Linux, because it lets the kernel join
-datagrams (GRO).
+datagrams (GRO). As upstream's, it answers from the address of this machine that was called.
+
+**The clock.** As upstream, WireGuard takes a handshake only when its time is later than that of the last one from this
+node. So a node whose clock goes back is refused by the others until its clock is ahead again, or until they start
+anew. Nothing here changes that: a clock that is right is needed anyway for the signed calls to the control service.
 
 To update: raise the version in `go.mod`, copy the non-test files of `device/` over the ones here, make the changes of
 `copy_test.go` again, run the tests.

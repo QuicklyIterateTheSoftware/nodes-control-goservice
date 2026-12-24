@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -19,7 +18,10 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
-const stateVersion = 1
+const (
+	stateVersion = 1
+	maxState     = 4 << 20 // a list has at most 1 MiB
+)
 
 // State is what the agent keeps on disk, in one file that only its own user and root can read. It has the private
 // keys: it is never logged or printed.
@@ -54,7 +56,7 @@ func File(dir string) string { return filepath.Join(dir, "state.json") }
 // Load reads the state in dir. It is a fs.ErrNotExist when there is none. A state that cannot be read is an error and
 // stays where it is: a new key would be another node.
 func Load(dir string) (*State, error) {
-	raw, err := os.ReadFile(File(dir))
+	raw, err := statefile.Read(File(dir), maxState)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func (s *State) list() (*control.List, error) {
 func checkURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("the control service is given as https://nodes-control.<domain>")
+		return errors.New("the control service is given as https://nodes.<domain>")
 	}
 	return nil
 }

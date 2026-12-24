@@ -85,7 +85,10 @@ func child(limit int64) error {
 	}
 	debug.SetMemoryLimit(memory.Soft)
 	q := &quiet{}
-	for _, p := range o.List.Peers {
+	for i, p := range o.List.Peers {
+		if i%2 == 0 { // every second packet for a node that is there: the others are dropped before a tunnel
+			p = o.List.Peers[i/2%7]
+		}
 		q.to = append(q.to, raw(17, o.List.Self.Addr, p.Addr, append([]byte{0x10, 0, 0x10, 0, 4, 236, 0, 0}, make([]byte, 1252)...)))
 	}
 	m, err := Start(Options{PrivateKey: o.Key, Port: o.Port, Memory: memory, TUN: q, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, &o.List)
@@ -198,7 +201,11 @@ func TestAFloodStaysBelowTheLimit(t *testing.T) {
 						return
 					default:
 					}
-					p := raw(17, innerAddr(1, 6), innerAddr(1, byte(2+n%253)), udp)
+					to := byte(2 + n%253)
+					if n%2 == 0 { // to a node that is there: for the others nothing waits
+						to = []byte{2, 3, 4, 5, 7, 8}[n/2%6]
+					}
+					p := raw(17, innerAddr(1, 6), innerAddr(1, to), udp)
 					if n%10 == 0 {
 						p = raw(17, flooder.Addr, gate.Addr, udp[:1200])
 					}

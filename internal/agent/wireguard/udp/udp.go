@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,17 +27,37 @@ const Batch = 16
 // net.core.rmem_max and wmem_max. It counts against the agent's memory limit.
 const kernelBuffer = 1 << 20
 
-// Endpoint is a peer's address.
-type Endpoint struct{ netip.AddrPort }
+// Endpoint is a peer's address, and the one of this machine that the peer called.
+type Endpoint struct {
+	netip.AddrPort
+	src     netip.Addr
+	cleared atomic.Bool // src is not to be used any more
+}
 
-var _ conn.Endpoint = Endpoint{}
+var _ conn.Endpoint = (*Endpoint)(nil)
 
-func (Endpoint) ClearSrc()             {}
-func (Endpoint) SrcToString() string   { return "" }
-func (Endpoint) SrcIP() netip.Addr     { return netip.Addr{} }
-func (e Endpoint) DstToString() string { return e.AddrPort.String() }
-func (e Endpoint) DstIP() netip.Addr   { return e.AddrPort.Addr() }
-func (e Endpoint) DstToBytes() []byte {
+// ClearSrc lets the kernel choose again. WireGuard calls it when a handshake has no answer.
+func (e *Endpoint) ClearSrc() { e.cleared.Store(true) }
+
+// SrcIP is invalid when the kernel chooses.
+func (e *Endpoint) SrcIP() netip.Addr {
+	if e.cleared.Load() {
+		return netip.Addr{}
+	}
+	return e.src
+}
+
+// SrcToString is empty when the kernel chooses.
+func (e *Endpoint) SrcToString() string {
+	if src := e.SrcIP(); src.IsValid() {
+		return src.String()
+	}
+	return ""
+}
+
+func (e *Endpoint) DstToString() string { return e.AddrPort.String() }
+func (e *Endpoint) DstIP() netip.Addr   { return e.AddrPort.Addr() }
+func (e *Endpoint) DstToBytes() []byte {
 	b, _ := e.AddrPort.MarshalBinary()
 	return b
 }
@@ -85,7 +106,7 @@ func (*Bind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Endpoint{netip.AddrPortFrom(a.Addr().Unmap(), a.Port())}, nil
+	return &Endpoint{AddrPort: netip.AddrPortFrom(a.Addr().Unmap(), a.Port())}, nil
 }
 
 func listen(network string, port int) (*net.UDPConn, error) {
@@ -131,21 +152,53 @@ func (b *Bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 			return nil, 0, err
 		}
 		b.c4, b.b4 = c4, ipv4.NewPacketConn(c4)
-		fns := []conn.ReceiveFunc{receive(b.b4)}
+		_ = ipv4.NewPacketConn(c4).SetControlMessage(ipv4.FlagDst, true) // where it is refused, the kernel chooses
+		fns := []conn.ReceiveFunc{receive(b.b4, called4)}
 		if c6 != nil {
 			b.c6, b.b6 = c6, ipv6.NewPacketConn(c6)
-			fns = append(fns, receive(b.b6))
+			_ = ipv6.NewPacketConn(c6).SetControlMessage(ipv6.FlagDst, true)
+			fns = append(fns, receive(b.b6, called6))
 		}
 		return fns, uint16(bound), nil
 	}
 }
 
+// called4 and called6 read which address of this machine a datagram was sent to.
+func called4(oob []byte) netip.Addr {
+	var c ipv4.ControlMessage
+	if len(oob) == 0 || c.Parse(oob) != nil {
+		return netip.Addr{}
+	}
+	a, _ := netip.AddrFromSlice(c.Dst)
+	return a.Unmap()
+}
+
+func called6(oob []byte) netip.Addr {
+	var c ipv6.ControlMessage
+	if len(oob) == 0 || c.Parse(oob) != nil {
+		return netip.Addr{}
+	}
+	a, _ := netip.AddrFromSlice(c.Dst)
+	return a
+}
+
+// from is the control message that makes src the sender.
+func from(src netip.Addr) []byte {
+	switch {
+	case src.Is4():
+		return (&ipv4.ControlMessage{Src: src.AsSlice()}).Marshal()
+	case src.Is6():
+		return (&ipv6.ControlMessage{Src: src.AsSlice()}).Marshal()
+	}
+	return nil
+}
+
 // receive reads batches until the socket is closed. WireGuard stops reading for good after an error,
 // so any other one is only waited out here.
-func receive(from batcher) conn.ReceiveFunc {
+func receive(from batcher, called func([]byte) netip.Addr) conn.ReceiveFunc {
 	messages := make([]ipv4.Message, Batch)
 	for i := range messages {
-		messages[i].Buffers = make([][]byte, 1)
+		messages[i].Buffers, messages[i].OOB = make([][]byte, 1), make([]byte, 128)
 	}
 	return func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		m := messages[:min(len(bufs), Batch)]
@@ -165,7 +218,7 @@ func receive(from batcher) conn.ReceiveFunc {
 				sizes[i] = 0 // skipped by the caller
 				if a, ok := m[i].Addr.(*net.UDPAddr); ok {
 					ap := a.AddrPort()
-					sizes[i], eps[i] = m[i].N, Endpoint{netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())}
+					sizes[i], eps[i] = m[i].N, &Endpoint{AddrPort: netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), src: called(m[i].OOB[:m[i].NN])}
 				}
 			}
 			return n, nil
@@ -175,7 +228,7 @@ func receive(from batcher) conn.ReceiveFunc {
 
 // Send writes the datagrams to one endpoint.
 func (b *Bind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
-	e, ok := endpoint.(Endpoint)
+	e, ok := endpoint.(*Endpoint)
 	if !ok {
 		return conn.ErrWrongEndpointType
 	}
@@ -192,20 +245,26 @@ func (b *Bind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 		}
 		return fmt.Errorf("udp: no IPv6 here: %w", syscall.EAFNOSUPPORT)
 	}
-	addr := net.UDPAddrFromAddrPort(e.AddrPort)
+	addr, src := net.UDPAddrFromAddrPort(e.AddrPort), from(e.SrcIP())
 	pooled := b.sends.Get().(*[]ipv4.Message)
 	defer func() {
 		for i := range *pooled {
-			(*pooled)[i].Buffers[0], (*pooled)[i].Addr = nil, nil
+			(*pooled)[i].Buffers[0], (*pooled)[i].Addr, (*pooled)[i].OOB = nil, nil, nil
 		}
 		b.sends.Put(pooled)
 	}()
 	for len(bufs) > 0 {
 		m := (*pooled)[:min(len(bufs), Batch)]
 		for i := range m {
-			m[i].Buffers[0], m[i].Addr = bufs[i], addr
+			m[i].Buffers[0], m[i].Addr, m[i].OOB = bufs[i], addr, src
 		}
 		n, err := to.WriteBatch(m, 0)
+		if err != nil && src != nil {
+			// This machine may have that address no more.
+			e.ClearSrc()
+			src = nil
+			continue
+		}
 		if err != nil {
 			return err
 		}
