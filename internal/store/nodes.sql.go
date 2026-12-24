@@ -31,6 +31,15 @@ func (q *Queries) DeleteAllowedPorts(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteExpiredAgentTokens = `-- name: DeleteExpiredAgentTokens :exec
+DELETE FROM agent_token WHERE expires_at < $1
+`
+
+func (q *Queries) DeleteExpiredAgentTokens(ctx context.Context, expiresAt time.Time) error {
+	_, err := q.db.Exec(ctx, deleteExpiredAgentTokens, expiresAt)
+	return err
+}
+
 const deleteJoinToken = `-- name: DeleteJoinToken :exec
 DELETE FROM join_token WHERE node_id = $1
 `
@@ -80,24 +89,18 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 }
 
 const getNetwork = `-- name: GetNetwork :one
-SELECT one, revision, relay_key, relay_reported_at, relay_revision FROM network
+SELECT one, revision FROM network
 `
 
 func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 	row := q.db.QueryRow(ctx, getNetwork)
 	var i Network
-	err := row.Scan(
-		&i.One,
-		&i.Revision,
-		&i.RelayKey,
-		&i.RelayReportedAt,
-		&i.RelayRevision,
-	)
+	err := row.Scan(&i.One, &i.Revision)
 	return i, err
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -110,28 +113,7 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.NameProblem,
 		&i.Address,
 		&i.PublicKey,
-		&i.JoinedAt,
-		&i.LastContactAt,
-		&i.MemoryLimitMb,
-		&i.Revision,
-	)
-	return i, err
-}
-
-const getNodeByKey = `-- name: GetNodeByKey :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE public_key = $1::text
-`
-
-func (q *Queries) GetNodeByKey(ctx context.Context, publicKey string) (Node, error) {
-	row := q.db.QueryRow(ctx, getNodeByKey, publicKey)
-	var i Node
-	err := row.Scan(
-		&i.ID,
-		&i.TargetName,
-		&i.Name,
-		&i.NameProblem,
-		&i.Address,
-		&i.PublicKey,
+		&i.SigningKey,
 		&i.JoinedAt,
 		&i.LastContactAt,
 		&i.MemoryLimitMb,
@@ -141,7 +123,7 @@ func (q *Queries) GetNodeByKey(ctx context.Context, publicKey string) (Node, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -154,6 +136,7 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.NameProblem,
 		&i.Address,
 		&i.PublicKey,
+		&i.SigningKey,
 		&i.JoinedAt,
 		&i.LastContactAt,
 		&i.MemoryLimitMb,
@@ -201,15 +184,16 @@ func (q *Queries) InsertPublicAddress(ctx context.Context, arg InsertPublicAddre
 }
 
 const joinNode = `-- name: JoinNode :exec
-UPDATE node SET address = $2, public_key = $3, joined_at = $4, last_contact_at = NULL, revision = $5 WHERE id = $1
+UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6 WHERE id = $1
 `
 
 type JoinNodeParams struct {
-	ID        string
-	Address   *netip.Addr
-	PublicKey *string
-	JoinedAt  *time.Time
-	Revision  int64
+	ID         string
+	Address    *netip.Addr
+	PublicKey  *string
+	SigningKey *string
+	JoinedAt   *time.Time
+	Revision   int64
 }
 
 func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
@@ -217,6 +201,7 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 		arg.ID,
 		arg.Address,
 		arg.PublicKey,
+		arg.SigningKey,
 		arg.JoinedAt,
 		arg.Revision,
 	)
@@ -224,7 +209,7 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 }
 
 const leaveNode = `-- name: LeaveNode :exec
-UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL,
+UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
   memory_limit_mb = DEFAULT WHERE id = $1
 `
 
@@ -288,7 +273,7 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -307,6 +292,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.NameProblem,
 			&i.Address,
 			&i.PublicKey,
+			&i.SigningKey,
 			&i.JoinedAt,
 			&i.LastContactAt,
 			&i.MemoryLimitMb,
@@ -353,19 +339,13 @@ func (q *Queries) ListPublicAddresses(ctx context.Context) ([]PublicAddress, err
 }
 
 const lockNetwork = `-- name: LockNetwork :one
-SELECT one, revision, relay_key, relay_reported_at, relay_revision FROM network FOR UPDATE
+SELECT one, revision FROM network FOR UPDATE
 `
 
 func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 	row := q.db.QueryRow(ctx, lockNetwork)
 	var i Network
-	err := row.Scan(
-		&i.One,
-		&i.Revision,
-		&i.RelayKey,
-		&i.RelayReportedAt,
-		&i.RelayRevision,
-	)
+	err := row.Scan(&i.One, &i.Revision)
 	return i, err
 }
 
@@ -461,27 +441,36 @@ func (q *Queries) SetName(ctx context.Context, arg SetNameParams) error {
 	return err
 }
 
-const setRelayKey = `-- name: SetRelayKey :exec
-UPDATE network SET relay_key = $1, relay_reported_at = $2
+const setNodeRevision = `-- name: SetNodeRevision :exec
+UPDATE node SET revision = $2 WHERE id = $1
 `
 
-type SetRelayKeyParams struct {
-	RelayKey        *string
-	RelayReportedAt *time.Time
+type SetNodeRevisionParams struct {
+	ID       string
+	Revision int64
 }
 
-func (q *Queries) SetRelayKey(ctx context.Context, arg SetRelayKeyParams) error {
-	_, err := q.db.Exec(ctx, setRelayKey, arg.RelayKey, arg.RelayReportedAt)
+func (q *Queries) SetNodeRevision(ctx context.Context, arg SetNodeRevisionParams) error {
+	_, err := q.db.Exec(ctx, setNodeRevision, arg.ID, arg.Revision)
 	return err
 }
 
-const setRelayRevision = `-- name: SetRelayRevision :exec
-UPDATE network SET relay_revision = $1
+const useAgentToken = `-- name: UseAgentToken :execrows
+INSERT INTO agent_token (node_id, token_id, expires_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
 `
 
-func (q *Queries) SetRelayRevision(ctx context.Context, relayRevision int64) error {
-	_, err := q.db.Exec(ctx, setRelayRevision, relayRevision)
-	return err
+type UseAgentTokenParams struct {
+	NodeID    string
+	TokenID   string
+	ExpiresAt time.Time
+}
+
+func (q *Queries) UseAgentToken(ctx context.Context, arg UseAgentTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useAgentToken, arg.NodeID, arg.TokenID, arg.ExpiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const useJoinToken = `-- name: UseJoinToken :exec

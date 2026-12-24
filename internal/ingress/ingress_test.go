@@ -39,6 +39,7 @@ func gated(t *testing.T) (http.Handler, *testkit.Idp) {
 	open := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	mux.HandleFunc("/nodes/api/names", open)
 	mux.HandleFunc("/join", open)
+	mux.HandleFunc("/nodes/api/agent/peers", open)
 	mux.HandleFunc("/nodes/q/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	session := &auth.SessionGate{Client: tokens} // no paths: Wrap names the session paths
 	h := Wrap(mux, Options{
@@ -95,8 +96,9 @@ func TestWhatIsAnonymous(t *testing.T) {
 		{"/join", http.StatusOK},
 		{nodesPath, http.StatusUnauthorized},
 		{"/nodes/api/names/", http.StatusUnauthorized},
-		{"/nodes/api/agent/peers", http.StatusUnauthorized},
-		{"/nodes/api/gateway/identity", http.StatusUnauthorized},
+		{"/nodes/api/agent/peers", http.StatusOK},
+		{"/nodes/api/agent", http.StatusUnauthorized},
+		{"/nodes/api/agent/", http.StatusUnauthorized},
 		{"/nodes/q/openapi", http.StatusUnauthorized},
 	} {
 		if rec := serve(h, http.MethodGet, tc.path, nil); rec.Code != tc.want {

@@ -71,25 +71,14 @@ func (e *EndpointKind) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// GatewayIdentity is the document's schema.
-type GatewayIdentity struct {
-	// The gateway's WireGuard public key.
-	PublicKey  string    `json:"publicKey"`
-	ReportedAt time.Time `json:"reportedAt"`
-}
-
-// GatewayIdentityReport is the document's schema.
-type GatewayIdentityReport struct {
-	// The gateway's WireGuard public key.
-	PublicKey string `json:"publicKey"`
-}
-
 // Join is the document's schema.
 type Join struct {
 	// The join token.
 	Token string `json:"token"`
 	// The new node's WireGuard public key. Its private key never leaves the machine.
 	PublicKey string `json:"publicKey"`
+	// The Ed25519 public key that its agent's calls are checked with. Base64, 44 characters.
+	SigningKey string `json:"signingKey"`
 }
 
 // JoinToken is the document's schema.
@@ -180,9 +169,7 @@ type NameTarget struct {
 // Network is the document's schema.
 type Network struct {
 	Cidr string `json:"cidr"`
-	// The gateway's address in the network.
-	RelayAddress string `json:"relayAddress"`
-	Mtu          int32  `json:"mtu"`
+	Mtu  int32  `json:"mtu"`
 }
 
 // Node: A target of qits-system as a node of the network, joined or not.
@@ -252,7 +239,7 @@ func (e *NameProblem) UnmarshalText(text []byte) (err error) {
 
 // Peer is the document's schema.
 type Peer struct {
-	// The node's id, or relay.
+	// The node's id.
 	ID        string     `json:"id"`
 	Name      *string    `json:"name"`
 	Address   string     `json:"address"`
@@ -267,11 +254,10 @@ type Peer struct {
 type PeerList struct {
 	Version int32 `json:"version"`
 	// Changes with every change. Compare for equality only.
-	Revision int64   `json:"revision"`
-	Network  Network `json:"network"`
-	// The node that asks. Null for the gateway.
-	Self  *PeerSelf `json:"self"`
-	Peers []Peer    `json:"peers"`
+	Revision int64    `json:"revision"`
+	Network  Network  `json:"network"`
+	Self     PeerSelf `json:"self"`
+	Peers    []Peer   `json:"peers"`
 }
 
 // PeerRole is the document's schema.
@@ -279,15 +265,15 @@ type PeerRole struct{ isPeerRole string }
 
 // The values of PeerRole. There are no others: the zero PeerRole is no value, and is not written.
 var (
-	PeerRoleRelay = PeerRole{"relay"}
-	PeerRoleNode  = PeerRole{"node"}
+	PeerRoleRouter = PeerRole{"router"}
+	PeerRoleNode   = PeerRole{"node"}
 )
 
 // ParsePeerRole is the PeerRole that s names, or an *apicall.EnumError.
 func ParsePeerRole(s string) (PeerRole, error) {
 	switch s {
-	case "relay":
-		return PeerRoleRelay, nil
+	case "router":
+		return PeerRoleRouter, nil
 	case "node":
 		return PeerRoleNode, nil
 	}
@@ -317,10 +303,13 @@ func (e *PeerRole) UnmarshalText(text []byte) (err error) {
 // PeerSelf is the document's schema.
 type PeerSelf struct {
 	// The node's id.
-	ID           string        `json:"id"`
-	Name         *string       `json:"name"`
-	Address      string        `json:"address"`
-	PublicKey    string        `json:"publicKey"`
+	ID        string   `json:"id"`
+	Name      *string  `json:"name"`
+	Address   string   `json:"address"`
+	PublicKey string   `json:"publicKey"`
+	Role      PeerRole `json:"role"`
+	// Where a router is dialled. It listens on their port.
+	Endpoints    []Endpoint    `json:"endpoints"`
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
@@ -332,6 +321,8 @@ type Problem struct {
 	Code string `json:"code"`
 	// The same for people.
 	Message string `json:"message"`
+	// With clock-skew, the time here.
+	ServerTime *time.Time `json:"serverTime,omitempty"`
 }
 
 // Protocol is the document's schema.
@@ -389,20 +380,21 @@ type PublicAddresses struct {
 	Addresses []PublicAddress `json:"addresses"`
 }
 
-// Purpose: relay: the UDP endpoint of the gateway. ingress: the public ingress.
+// Purpose: router: the UDP endpoint of this node as a router, which makes it one. ingress:
+// the public ingress.
 type Purpose struct{ isPurpose string }
 
 // The values of Purpose. There are no others: the zero Purpose is no value, and is not written.
 var (
-	PurposeRelay   = Purpose{"relay"}
+	PurposeRouter  = Purpose{"router"}
 	PurposeIngress = Purpose{"ingress"}
 )
 
 // ParsePurpose is the Purpose that s names, or an *apicall.EnumError.
 func ParsePurpose(s string) (Purpose, error) {
 	switch s {
-	case "relay":
-		return PurposeRelay, nil
+	case "router":
+		return PurposeRouter, nil
 	case "ingress":
 		return PurposeIngress, nil
 	}
@@ -458,10 +450,13 @@ func Join400(body Problem) JoinAnswer { return JoinAnswer{apicall.JSON(400, body
 // Join403 answers 403. token-refused: used, expired or unknown, always the same answer
 func Join403(body Problem) JoinAnswer { return JoinAnswer{apicall.JSON(403, body)} }
 
-// Join409 answers 409. key-in-use: another node or the gateway has this key
+// Join409 answers 409. key-in-use: another node has one of these keys
 func Join409(body Problem) JoinAnswer { return JoinAnswer{apicall.JSON(409, body)} }
 
-// Join503 answers 503. not-ready, network-full or unavailable; the token is unchanged
+// Join429 answers 429. rate-limited: too many calls, try again after Retry-After
+func Join429(body Problem) JoinAnswer { return JoinAnswer{apicall.JSON(429, body)} }
+
+// Join503 answers 503. network-full or unavailable; the token is unchanged
 func Join503(body Problem) JoinAnswer { return JoinAnswer{apicall.JSON(503, body)} }
 
 // OpListNames is the operation listNames.
@@ -660,8 +655,7 @@ func PutPublicAddresses404(body Problem) PutPublicAddressesAnswer {
 	return PutPublicAddressesAnswer{apicall.JSON(404, body)}
 }
 
-// PutPublicAddresses409 answers 409. relay-elsewhere: another node has the relay; or
-// too-many-public-names
+// PutPublicAddresses409 answers 409. too-many-routers or too-many-public-names
 func PutPublicAddresses409(body Problem) PutPublicAddressesAnswer {
 	return PutPublicAddressesAnswer{apicall.JSON(409, body)}
 }
@@ -807,185 +801,16 @@ func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }
 
-// OpGetGatewayIdentity is the operation getGatewayIdentity.
-var OpGetGatewayIdentity = apicall.Operation{ID: "getGatewayIdentity", Pattern: "GET /nodes/api/gateway/identity"}
-
-// GetGatewayIdentityCall is a call of getGatewayIdentity.
-type GetGatewayIdentityCall struct{ isGetGatewayIdentityCall apicall.Call }
-
-// GetGatewayIdentityAnswer is an answer of getGatewayIdentity. Only the functions below make one.
-type GetGatewayIdentityAnswer struct{ isGetGatewayIdentityAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a GetGatewayIdentityAnswer) With(name, value string) GetGatewayIdentityAnswer {
-	return GetGatewayIdentityAnswer{a.isGetGatewayIdentityAnswer.With(name, value)}
-}
-
-// GetGatewayIdentity200 answers 200. The key
-func GetGatewayIdentity200(body GatewayIdentity) GetGatewayIdentityAnswer {
-	return GetGatewayIdentityAnswer{apicall.JSON(200, body)}
-}
-
-// GetGatewayIdentity401 answers 401. Not signed in
-func GetGatewayIdentity401() GetGatewayIdentityAnswer {
-	return GetGatewayIdentityAnswer{apicall.Empty(401)}
-}
-
-// GetGatewayIdentity403 answers 403. not-the-gateway: only the gateway's own client may call
-// this
-func GetGatewayIdentity403(body Problem) GetGatewayIdentityAnswer {
-	return GetGatewayIdentityAnswer{apicall.JSON(403, body)}
-}
-
-// GetGatewayIdentity404 answers 404. unknown-gateway: no key is stored
-func GetGatewayIdentity404(body Problem) GetGatewayIdentityAnswer {
-	return GetGatewayIdentityAnswer{apicall.JSON(404, body)}
-}
-
-// OpPutGatewayIdentity is the operation putGatewayIdentity.
-var OpPutGatewayIdentity = apicall.Operation{ID: "putGatewayIdentity", Pattern: "PUT /nodes/api/gateway/identity"}
-
-// PutGatewayIdentityCall is a call of putGatewayIdentity.
-type PutGatewayIdentityCall struct{ isPutGatewayIdentityCall apicall.Call }
-
-// Body is the call's body, of at most limit bytes.
-func (c PutGatewayIdentityCall) Body(limit int64) (GatewayIdentityReport, error) {
-	return apicall.Body[GatewayIdentityReport](c.isPutGatewayIdentityCall, limit)
-}
-
-// ContentType is the header of that name.
-func (c PutGatewayIdentityCall) ContentType() string { return c.isPutGatewayIdentityCall.ContentType() }
-
-// PutGatewayIdentityAnswer is an answer of putGatewayIdentity. Only the functions below make one.
-type PutGatewayIdentityAnswer struct{ isPutGatewayIdentityAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a PutGatewayIdentityAnswer) With(name, value string) PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{a.isPutGatewayIdentityAnswer.With(name, value)}
-}
-
-// PutGatewayIdentity200 answers 200. The key is stored
-func PutGatewayIdentity200(body GatewayIdentity) PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{apicall.JSON(200, body)}
-}
-
-// PutGatewayIdentity400 answers 400. invalid-request: the message says what is wrong
-func PutGatewayIdentity400(body Problem) PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{apicall.JSON(400, body)}
-}
-
-// PutGatewayIdentity401 answers 401. Not signed in
-func PutGatewayIdentity401() PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{apicall.Empty(401)}
-}
-
-// PutGatewayIdentity403 answers 403. not-the-gateway: only the gateway's own client may call
-// this
-func PutGatewayIdentity403(body Problem) PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{apicall.JSON(403, body)}
-}
-
-// PutGatewayIdentity409 answers 409. another-key: another key is stored, which every agent
-// knows; or key-in-use
-func PutGatewayIdentity409(body Problem) PutGatewayIdentityAnswer {
-	return PutGatewayIdentityAnswer{apicall.JSON(409, body)}
-}
-
-// OpDeleteGatewayIdentity is the operation deleteGatewayIdentity.
-var OpDeleteGatewayIdentity = apicall.Operation{ID: "deleteGatewayIdentity", Pattern: "DELETE /nodes/api/gateway/identity"}
-
-// DeleteGatewayIdentityCall is a call of deleteGatewayIdentity.
-type DeleteGatewayIdentityCall struct{ isDeleteGatewayIdentityCall apicall.Call }
-
-// DeleteGatewayIdentityAnswer is an answer of deleteGatewayIdentity. Only the functions below make one.
-type DeleteGatewayIdentityAnswer struct{ isDeleteGatewayIdentityAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a DeleteGatewayIdentityAnswer) With(name, value string) DeleteGatewayIdentityAnswer {
-	return DeleteGatewayIdentityAnswer{a.isDeleteGatewayIdentityAnswer.With(name, value)}
-}
-
-// DeleteGatewayIdentity204 answers 204. No key is stored
-func DeleteGatewayIdentity204() DeleteGatewayIdentityAnswer {
-	return DeleteGatewayIdentityAnswer{apicall.Empty(204)}
-}
-
-// DeleteGatewayIdentity401 answers 401. Not signed in
-func DeleteGatewayIdentity401() DeleteGatewayIdentityAnswer {
-	return DeleteGatewayIdentityAnswer{apicall.Empty(401)}
-}
-
-// DeleteGatewayIdentity403 answers 403. The caller has none of the roles
-func DeleteGatewayIdentity403() DeleteGatewayIdentityAnswer {
-	return DeleteGatewayIdentityAnswer{apicall.Empty(403)}
-}
-
-// OpGetGatewayPeers is the operation getGatewayPeers.
-var OpGetGatewayPeers = apicall.Operation{ID: "getGatewayPeers", Pattern: "GET /nodes/api/gateway/peers"}
-
-// GetGatewayPeersCall is a call of getGatewayPeers.
-type GetGatewayPeersCall struct{ isGetGatewayPeersCall apicall.Call }
-
-// IfNoneMatch is the header parameter If-None-Match. The ETag of the last answer. Without a
-// change the answer is 304.
-func (c GetGatewayPeersCall) IfNoneMatch() string {
-	return c.isGetGatewayPeersCall.Text("header", "If-None-Match")
-}
-
-// HasIfNoneMatch reports whether the call has the parameter If-None-Match, be it empty.
-func (c GetGatewayPeersCall) HasIfNoneMatch() bool {
-	return c.isGetGatewayPeersCall.Given("header", "If-None-Match")
-}
-
-// Prefer is the header parameter Prefer. wait=<seconds>, 0 to 50: how long to wait for a
-// change. Needs If-None-Match.
-func (c GetGatewayPeersCall) Prefer() string { return c.isGetGatewayPeersCall.Text("header", "Prefer") }
-
-// HasPrefer reports whether the call has the parameter Prefer, be it empty.
-func (c GetGatewayPeersCall) HasPrefer() bool {
-	return c.isGetGatewayPeersCall.Given("header", "Prefer")
-}
-
-// GetGatewayPeersAnswer is an answer of getGatewayPeers. Only the functions below make one.
-type GetGatewayPeersAnswer struct{ isGetGatewayPeersAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a GetGatewayPeersAnswer) With(name, value string) GetGatewayPeersAnswer {
-	return GetGatewayPeersAnswer{a.isGetGatewayPeersAnswer.With(name, value)}
-}
-
-// GetGatewayPeers200 answers 200. The peer list
-func GetGatewayPeers200(body PeerList) GetGatewayPeersAnswer {
-	return GetGatewayPeersAnswer{apicall.JSON(200, body)}
-}
-
-// GetGatewayPeers304 answers 304. Nothing changed
-func GetGatewayPeers304() GetGatewayPeersAnswer { return GetGatewayPeersAnswer{apicall.Empty(304)} }
-
-// GetGatewayPeers400 answers 400. invalid-request: the message says what is wrong
-func GetGatewayPeers400(body Problem) GetGatewayPeersAnswer {
-	return GetGatewayPeersAnswer{apicall.JSON(400, body)}
-}
-
-// GetGatewayPeers401 answers 401. Not signed in
-func GetGatewayPeers401() GetGatewayPeersAnswer { return GetGatewayPeersAnswer{apicall.Empty(401)} }
-
-// GetGatewayPeers403 answers 403. not-the-gateway: only the gateway's own client may call
-// this
-func GetGatewayPeers403(body Problem) GetGatewayPeersAnswer {
-	return GetGatewayPeersAnswer{apicall.JSON(403, body)}
-}
-
 // OpGetAgentPeers is the operation getAgentPeers.
 var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /nodes/api/agent/peers"}
 
 // GetAgentPeersCall is a call of getAgentPeers.
 type GetAgentPeersCall struct{ isGetAgentPeersCall apicall.Call }
 
-// XQitsNodeKey is the header parameter X-Qits-Node-Key. The WireGuard public key of the
-// tunnel the request came through, as the gateway saw it.
-func (c GetAgentPeersCall) XQitsNodeKey() string {
-	return c.isGetAgentPeersCall.Text("header", "X-Qits-Node-Key")
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c GetAgentPeersCall) NodesAgentToken() string {
+	return c.isGetAgentPeersCall.Text("header", "Nodes-Agent-Token")
 }
 
 // IfNoneMatch is the header parameter If-None-Match. The ETag of the last answer. Without a
@@ -1027,17 +852,15 @@ func GetAgentPeers400(body Problem) GetAgentPeersAnswer {
 	return GetAgentPeersAnswer{apicall.JSON(400, body)}
 }
 
-// GetAgentPeers401 answers 401. Not signed in
-func GetAgentPeers401() GetAgentPeersAnswer { return GetAgentPeersAnswer{apicall.Empty(401)} }
-
-// GetAgentPeers403 answers 403. not-the-gateway: only the gateway's own client may call this
-func GetAgentPeers403(body Problem) GetAgentPeersAnswer {
-	return GetAgentPeersAnswer{apicall.JSON(403, body)}
+// GetAgentPeers401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func GetAgentPeers401(body Problem) GetAgentPeersAnswer {
+	return GetAgentPeersAnswer{apicall.JSON(401, body)}
 }
 
-// GetAgentPeers404 answers 404. unknown-node: no joined node has this key
-func GetAgentPeers404(body Problem) GetAgentPeersAnswer {
-	return GetAgentPeersAnswer{apicall.JSON(404, body)}
+// GetAgentPeers429 answers 429. rate-limited: too many calls, try again after Retry-After
+func GetAgentPeers429(body Problem) GetAgentPeersAnswer {
+	return GetAgentPeersAnswer{apicall.JSON(429, body)}
 }
 
 // JoiningEndpoints are the operations of the tag Joining.
@@ -1137,55 +960,18 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	}, options...)))
 }
 
-// GatewayEndpoints are the operations of the tag Gateway.
-type GatewayEndpoints interface {
-	// GetGatewayIdentity answers GET /nodes/api/gateway/identity.
-	// The gateway's stored key
-	GetGatewayIdentity(ctx context.Context, call GetGatewayIdentityCall) (GetGatewayIdentityAnswer, error)
-	// PutGatewayIdentity answers PUT /nodes/api/gateway/identity.
-	// Report the gateway's key
-	PutGatewayIdentity(ctx context.Context, call PutGatewayIdentityCall) (PutGatewayIdentityAnswer, error)
-	// GetGatewayPeers answers GET /nodes/api/gateway/peers.
-	// Every joined node, for the gateway
-	GetGatewayPeers(ctx context.Context, call GetGatewayPeersCall) (GetGatewayPeersAnswer, error)
+// AgentsEndpoints are the operations of the tag Agents.
+type AgentsEndpoints interface {
 	// GetAgentPeers answers GET /nodes/api/agent/peers.
-	// The peer list of a node, asked by the gateway for its agent
+	// The peer list of the node whose agent asks
 	GetAgentPeers(ctx context.Context, call GetAgentPeersCall) (GetAgentPeersAnswer, error)
 }
 
-// RegisterGateway registers them on mux, each behind gate. fail is the body of a 500.
+// RegisterAgents registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
-func RegisterGateway(mux apicall.Mux, h GatewayEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
-	mux.Handle(OpGetGatewayIdentity.Pattern, gate(OpGetGatewayIdentity, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.GetGatewayIdentity(ctx, GetGatewayIdentityCall{c})
-		return a.isGetGatewayIdentityAnswer, err
-	}, options...)))
-	mux.Handle(OpPutGatewayIdentity.Pattern, gate(OpPutGatewayIdentity, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.PutGatewayIdentity(ctx, PutGatewayIdentityCall{c})
-		return a.isPutGatewayIdentityAnswer, err
-	}, options...)))
-	mux.Handle(OpGetGatewayPeers.Pattern, gate(OpGetGatewayPeers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.GetGatewayPeers(ctx, GetGatewayPeersCall{c})
-		return a.isGetGatewayPeersAnswer, err
-	}, options...)))
+func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpGetAgentPeers.Pattern, gate(OpGetAgentPeers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgentPeers(ctx, GetAgentPeersCall{c})
 		return a.isGetAgentPeersAnswer, err
-	}, options...)))
-}
-
-// GatewayAdminEndpoints are the operations of the tag GatewayAdmin.
-type GatewayAdminEndpoints interface {
-	// DeleteGatewayIdentity answers DELETE /nodes/api/gateway/identity.
-	// Forget the gateway's key
-	DeleteGatewayIdentity(ctx context.Context, call DeleteGatewayIdentityCall) (DeleteGatewayIdentityAnswer, error)
-}
-
-// RegisterGatewayAdmin registers them on mux, each behind gate. fail is the body of a 500.
-// options, one at most, say how calls are read and answers written.
-func RegisterGatewayAdmin(mux apicall.Mux, h GatewayAdminEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
-	mux.Handle(OpDeleteGatewayIdentity.Pattern, gate(OpDeleteGatewayIdentity, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.DeleteGatewayIdentity(ctx, DeleteGatewayIdentityCall{c})
-		return a.isDeleteGatewayIdentityAnswer, err
 	}, options...)))
 }

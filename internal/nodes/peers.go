@@ -5,12 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
@@ -22,90 +19,67 @@ const MaxWait = 50 * time.Second
 // contactEvery bounds how often a node's last contact is written.
 const contactEvery = 30 * time.Second
 
-const (
-	listVersion = 1
-	relayID     = "relay"
-)
+const listVersion = 1
 
-// relay is the gateway's entry, nil before it reported its key.
-func (n *Nodes) relay(ctx context.Context, q *store.Queries) (*apigen.Peer, error) {
-	network, err := q.GetNetwork(ctx)
-	if err != nil || network.RelayKey == nil {
-		return nil, err
-	}
-	addresses, err := q.ListPublicAddresses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := &apigen.Peer{
-		ID: relayID, Name: nil, Address: n.Network.Relay.String(), PublicKey: *network.RelayKey,
-		Role: apigen.PeerRoleRelay, Endpoints: []apigen.Endpoint{}, Revision: network.RelayRevision,
-	}
-	for _, a := range addresses {
-		if a.Purpose != apigen.PurposeRelay.String() {
-			continue
-		}
-		node, err := q.GetNode(ctx, a.NodeID)
-		if err != nil {
-			return nil, err
-		}
-		endpoint := apigen.Endpoint{Kind: apigen.EndpointKindPublic, Address: a.Address.String(), Port: a.Port}
-		if node.Name != nil {
-			endpoint.Host = "public." + *node.Name + "." + Project + "." + n.Domain
-		}
-		out.Endpoints = append(out.Endpoints, endpoint)
-	}
-	return out, nil
-}
-
-// peerList is the network as the node with key sees it, or the gateway with "".
-func (n *Nodes) peerList(ctx context.Context, q *store.Queries, key string) (apigen.PeerList, error) {
+// peerList is the network as a joined node sees it. key is the one it joined with.
+func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) (apigen.PeerList, error) {
 	var none apigen.PeerList
-	network, err := q.GetNetwork(ctx)
-	if err != nil {
-		return none, err
-	}
 	all, err := q.ListNodes(ctx)
 	if err != nil {
 		return none, err
 	}
 	joined := slices.DeleteFunc(all, func(node store.Node) bool { return node.Address == nil })
 	slices.SortFunc(joined, byAddress)
+	at := slices.IndexFunc(joined, func(node store.Node) bool { return node.ID == id && *node.PublicKey == key })
+	if at < 0 {
+		return none, ErrAgentRefused // removed, or replaced by another machine
+	}
+	network, err := q.GetNetwork(ctx)
+	if err != nil {
+		return none, err
+	}
+	addresses, err := q.ListPublicAddresses(ctx)
+	if err != nil {
+		return none, err
+	}
+	ports, err := q.ListAllowedPorts(ctx)
+	if err != nil {
+		return none, err
+	}
+	own, err := portsOf(slices.DeleteFunc(ports, func(p store.AllowedPort) bool { return p.NodeID != id }))
+	if err != nil {
+		return none, err
+	}
+	self := joined[at]
+	role, endpoints := n.endpoints(self, addresses)
 	out := apigen.PeerList{
-		Version: listVersion, Revision: network.Revision, Self: nil, Peers: []apigen.Peer{},
-		Network: apigen.Network{Cidr: n.Network.CIDR.String(), RelayAddress: n.Network.Relay.String(), Mtu: n.Network.MTU},
+		Version: listVersion, Revision: network.Revision, Peers: []apigen.Peer{},
+		Network: apigen.Network{Cidr: n.Network.CIDR.String(), Mtu: n.Network.MTU},
+		Self: apigen.PeerSelf{ID: self.ID, Name: self.Name, Address: self.Address.String(), PublicKey: *self.PublicKey,
+			Role: role, Endpoints: endpoints, AllowedPorts: own, MemoryLimitMb: self.MemoryLimitMb},
 	}
-	if key != "" {
-		relay, err := n.relay(ctx, q)
-		if err != nil {
-			return none, err
-		}
-		if relay != nil {
-			out.Peers = append(out.Peers, *relay)
-		}
-	}
-	for _, node := range joined {
-		if *node.PublicKey == key {
-			ports, err := q.ListAllowedPorts(ctx)
-			if err != nil {
-				return none, err
-			}
-			own, err := portsOf(slices.DeleteFunc(ports, func(p store.AllowedPort) bool { return p.NodeID != node.ID }))
-			if err != nil {
-				return none, err
-			}
-			out.Self = &apigen.PeerSelf{ID: node.ID, Name: node.Name, Address: node.Address.String(), PublicKey: key, AllowedPorts: own, MemoryLimitMb: node.MemoryLimitMb}
-			continue
-		}
-		out.Peers = append(out.Peers, apigen.Peer{
-			ID: node.ID, Name: node.Name, Address: node.Address.String(), PublicKey: *node.PublicKey,
-			Role: apigen.PeerRoleNode, Endpoints: []apigen.Endpoint{}, Revision: node.Revision,
-		})
-	}
-	if key != "" && out.Self == nil {
-		return none, ErrUnknownKey
+	for _, node := range slices.Delete(joined, at, at+1) {
+		role, endpoints := n.endpoints(node, addresses)
+		out.Peers = append(out.Peers, apigen.Peer{ID: node.ID, Name: node.Name, Address: node.Address.String(),
+			PublicKey: *node.PublicKey, Role: role, Endpoints: endpoints, Revision: node.Revision})
 	}
 	return out, nil
+}
+
+// endpoints are where a router is dialled. Another node has none.
+func (n *Nodes) endpoints(node store.Node, addresses []store.PublicAddress) (apigen.PeerRole, []apigen.Endpoint) {
+	role, out := apigen.PeerRoleNode, []apigen.Endpoint{}
+	for _, a := range addresses {
+		if a.NodeID != node.ID || a.Purpose != apigen.PurposeRouter.String() {
+			continue
+		}
+		endpoint := apigen.Endpoint{Kind: apigen.EndpointKindPublic, Address: a.Address.String(), Port: a.Port}
+		if node.Name != nil {
+			endpoint.Host = "public." + *node.Name + "." + Project + "." + n.Domain
+		}
+		role, out = apigen.PeerRoleRouter, append(out, endpoint)
+	}
+	return role, out
 }
 
 // Tagged is a peer list and the tag of its content.
@@ -114,16 +88,11 @@ type Tagged struct {
 	Tag  string
 }
 
-// Peers is the peer list of the node with key, or of the gateway with "". It waits up to wait for one
-// with another tag than known, and is nil when there is none.
-func (n *Nodes) Peers(ctx context.Context, key, known string, wait time.Duration) (*Tagged, error) {
-	if key != "" {
-		if !validKey(key) {
-			return nil, errKey
-		}
-		if err := n.contact(ctx, key); err != nil {
-			return nil, err
-		}
+// Peers is the peer list for an agent. It waits up to wait for one with another tag than known, and is
+// nil when there is none.
+func (n *Nodes) Peers(ctx context.Context, agent Agent, known string, wait time.Duration) (*Tagged, error) {
+	if err := n.contact(ctx, agent); err != nil {
+		return nil, err
 	}
 	timer := time.NewTimer(min(wait, MaxWait))
 	defer timer.Stop()
@@ -131,7 +100,7 @@ func (n *Nodes) Peers(ctx context.Context, key, known string, wait time.Duration
 		changed, stopping := n.changes.wait()
 		var list apigen.PeerList
 		err := n.read(ctx, func(q *store.Queries) (err error) {
-			list, err = n.peerList(ctx, q, key)
+			list, err = n.peerList(ctx, q, agent.id, agent.key)
 			return err
 		})
 		if err != nil {
@@ -158,21 +127,13 @@ func (n *Nodes) Peers(ctx context.Context, key, known string, wait time.Duration
 	}
 }
 
-// contact notes that the agent of the node with key was here.
-func (n *Nodes) contact(ctx context.Context, key string) error {
-	q := store.New(n.Pool)
-	node, err := q.GetNodeByKey(ctx, key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrUnknownKey
-	}
-	if err != nil {
-		return err
-	}
+// contact notes that an agent was here.
+func (n *Nodes) contact(ctx context.Context, agent Agent) error {
 	now := n.now()
-	if node.LastContactAt != nil && now.Sub(*node.LastContactAt) < contactEvery {
+	if agent.lastContact != nil && now.Sub(*agent.lastContact) < contactEvery {
 		return nil
 	}
-	return q.SetLastContact(ctx, store.SetLastContactParams{ID: node.ID, Now: now, Before: now.Add(-contactEvery)})
+	return store.New(n.Pool).SetLastContact(ctx, store.SetLastContactParams{ID: agent.id, Now: now, Before: now.Add(-contactEvery)})
 }
 
 // changes wakes the waiting reads.

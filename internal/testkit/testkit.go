@@ -4,8 +4,10 @@ package testkit
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,7 +62,6 @@ func OpenDB(t *testing.T) *db.Pool {
 const (
 	Environment = "dev"
 	Domain      = "example.org"
-	Gateway     = "dev-nodes-gateway"
 	Admin       = "00000000-0000-4000-8000-0000000000ad"
 )
 
@@ -73,12 +75,22 @@ type Env struct {
 	Random *Random
 	Log    *Log
 	Idp    *Idp
+	// Limits are none, unless they are set before the first call.
+	Limits *server.Limits
+
+	tokens atomic.Int64
 }
 
-// Start runs the service. Nothing syncs by itself.
+// Start runs the service without rate limits. Nothing syncs by itself.
 func Start(t *testing.T) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t)}
+	return StartLimited(t, nil)
+}
+
+// StartLimited is Start with rate limits.
+func StartLimited(t *testing.T, limits *server.Limits) *Env {
+	t.Helper()
+	e := &Env{Limits: limits, Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t)}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
@@ -87,7 +99,7 @@ func Start(t *testing.T) *Env {
 	var probes health.Registry
 	probes.AddReadiness("database", e.Pool.Ping)
 	srv := httptest.NewServer(server.New(server.Deps{
-		Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Environment: Environment, Probes: &probes, Log: log,
+		Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: e.Limits, Probes: &probes, Log: log,
 	}))
 	t.Cleanup(srv.Close)
 	e.URL = srv.URL
@@ -98,7 +110,7 @@ func Start(t *testing.T) *Env {
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	e.Exec(t, "DELETE FROM node")
-	e.Exec(t, "UPDATE network SET revision = 0, relay_revision = 0, relay_key = NULL, relay_reported_at = NULL")
+	e.Exec(t, "UPDATE network SET revision = 0")
 	e.System.Set()
 	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
@@ -136,12 +148,11 @@ func (e *Env) Sync(t testing.TB, names ...string) {
 	}
 }
 
-// Relay makes the network ready: the gateway's key, and its public address on target.
-func (e *Env) Relay(t testing.TB, target string) {
+// Router makes target a router, once it joins.
+func (e *Env) Router(t testing.TB, target string) {
 	t.Helper()
-	e.Must(t, Gateway, "PUT", "/nodes/api/gateway/identity", map[string]any{"publicKey": Key("gateway")}, nil)
 	e.Must(t, Admin, "PUT", "/nodes/api/nodes/"+target+"/public-addresses", map[string]any{"addresses": []any{
-		map[string]any{"address": "203.0.113.7", "protocol": "udp", "port": 27812, "purpose": "relay"},
+		map[string]any{"address": "203.0.113.7", "protocol": "udp", "port": 27812, "purpose": "router"},
 	}}, nil)
 }
 
@@ -156,10 +167,50 @@ func (e *Env) Token(t testing.TB, target string) string {
 // Join joins target with the key of name.
 func (e *Env) Join(t testing.TB, target, name string) {
 	t.Helper()
-	e.Must(t, "", "POST", "/join", map[string]any{"token": e.Token(t, target), "publicKey": Key(name)}, nil)
+	e.Must(t, "", "POST", "/join", JoinBody(e.Token(t, target), name), nil)
 }
 
-// Bearer is a token for a caller: "" nobody, Gateway or another client, Admin, or a role.
+// JoinBody is the join request of the machine name.
+func JoinBody(token, name string) map[string]any {
+	return map[string]any{"token": token, "publicKey": Key(name), "signingKey": SigningKey(name)}
+}
+
+func signer(name string) ed25519.PrivateKey {
+	seed := sha256.Sum256([]byte(name))
+	return ed25519.NewKeyFromSeed(seed[:])
+}
+
+// SigningKey is the public key of the agent on the machine name.
+func SigningKey(name string) string {
+	return base64.StdEncoding.EncodeToString(signer(name).Public().(ed25519.PublicKey))
+}
+
+// Claims are those of a good token of the agent of node.
+func (e *Env) Claims(node string) jwt.MapClaims {
+	now := e.Clock.Now()
+	return jwt.MapClaims{
+		"sub": node, "aud": e.Nodes.AgentAudience(), "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+		"jti": fmt.Sprintf("a-token-id-%06d", e.tokens.Add(1)),
+	}
+}
+
+// Sign signs claims as the machine name.
+func Sign(t testing.TB, name string, claims jwt.MapClaims) string {
+	t.Helper()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims).SignedString(signer(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// Agent is the header of a call by the agent of node on the machine name, and more headers.
+func (e *Env) Agent(t testing.TB, node, name string, more ...string) []string {
+	t.Helper()
+	return append([]string{"Nodes-Agent-Token", Sign(t, name, e.Claims(node))}, more...)
+}
+
+// Bearer is a token for a caller: "" nobody, a client, Admin, or a role.
 func (e *Env) Bearer(t testing.TB, caller string) string {
 	switch {
 	case caller == "":

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
@@ -251,7 +252,8 @@ func call(t *testing.T, client *http.Client, method, url, token string, headers 
 // The whole service, with its certificate and the gate on.
 func TestTheServiceAsItIsDeployed(t *testing.T) {
 	idp := testkit.NewIdp(t)
-	serviceEnv(t, tempDB(t), idp.URL)
+	dsn := tempDB(t)
+	serviceEnv(t, dsn, idp.URL)
 	cert, key := writeSelfSignedCert(t)
 	t.Setenv(tlscert.EnvCertFile, cert)
 	t.Setenv(tlscert.EnvKeyFile, key)
@@ -280,7 +282,6 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: servedHost}, //nolint:gosec // self-signed test certificate
 	}}
 	person := idp.Mint(t, "a-person", "qits:admin")
-	gateway := idp.Mint(t, testkit.Gateway, "qits:system", "clients/"+testkit.Gateway)
 	host := map[string]string{"Host": servedHost}
 	peers := "/nodes/api/agent/peers"
 	for _, tc := range []struct {
@@ -297,8 +298,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		{"the document, anonymously", "GET", plain + "/nodes/q/openapi", "", nil, 401, ""},
 		{"the nodes for a person", "GET", plain + "/nodes/api/nodes", person, nil, 200, "[]"},
 		{"another name over TLS", "GET", secure + "/nodes/q/health/ready", "", map[string]string{"Host": "other.qits.example.test"}, 421, ""},
-		{"a node's list for the gateway", "GET", secure + peers, gateway, map[string]string{"Host": servedHost, "X-Qits-Node-Key": testkit.Key("a")}, 404, "unknown-node"},
-		{"a node's list for a person", "GET", secure + peers, person, map[string]string{"Host": servedHost, "X-Qits-Node-Key": testkit.Key("a")}, 403, ""},
+		{"a node's list, unsigned", "GET", secure + peers, "", host, 401, "agent-refused"},
 		{"a token with qits-system away", "POST", plain + "/nodes/api/join-tokens", person, map[string]string{"X-Body": `{"target":"laptop"}`}, 503, "system-unavailable"},
 	} {
 		if code, body := call(t, client, tc.method, tc.url, tc.token, tc.headers, tc.headers["X-Body"]); code != tc.want || !strings.Contains(string(body), tc.body) {
@@ -306,18 +306,39 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		}
 	}
 	// A read that waits for a change does not hold up the shutdown.
-	req, err := http.NewRequest("GET", plain+"/nodes/api/gateway/peers", nil)
+	conn, err := pgx.Connect(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+gateway)
-	res, err := client.Do(req)
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `INSERT INTO node (id, target_name, name, address, public_key, signing_key, joined_at, revision)
+		VALUES ($1, 'laptop', 'laptop', '100.97.0.1', $2, $3, now(), 1)`, testkit.ID(1), testkit.Key("a"), testkit.SigningKey("a")); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(id string, headers ...string) *http.Request {
+		req, err := http.NewRequest("GET", secure+peers, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = servedHost
+		req.Header.Set("Nodes-Agent-Token", testkit.Sign(t, "a", jwt.MapClaims{
+			"sub": testkit.ID(1), "aud": "nodes-control.example.test", "jti": id,
+			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+		}))
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		return req
+	}
+	res, err := client.Do(ask("the-first-token-id"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	req.Header.Set("If-None-Match", res.Header.Get("ETag"))
-	req.Header.Set("Prefer", "wait=50")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("a signed call: %d", res.StatusCode)
+	}
+	req := ask("the-second-token-id", "If-None-Match", res.Header.Get("ETag"), "Prefer", "wait=50")
 	waited := make(chan int, 1)
 	go func() {
 		res, err := client.Do(req)

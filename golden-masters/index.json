@@ -4,55 +4,11 @@
   "publishesRecorded": true,
   "states": [
     {
-      "name": "a gateway that starts for the first time",
-      "slug": "a-gateway-that-starts-for-the-first-time",
-      "params": {
-        "authorization": "Bearer contract-nodes-gateway"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getGatewayIdentity",
-          "method": "GET",
-          "path": "/nodes/api/gateway/identity",
-          "headers": {
-            "Authorization": "{authorization}"
-          },
-          "status": 404,
-          "file": "a-gateway-that-starts-for-the-first-time/getGatewayIdentity.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "putGatewayIdentity",
-          "method": "PUT",
-          "path": "/nodes/api/gateway/identity",
-          "headers": {
-            "Authorization": "{authorization}"
-          },
-          "body": {
-            "publicKey": "Z2F0ZXdheSAgICAgICAgICAgICAgICAgICAgICAgICA="
-          },
-          "status": 200,
-          "file": "a-gateway-that-starts-for-the-first-time/putGatewayIdentity.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
       "name": "a join token",
       "slug": "a-join-token",
       "params": {
         "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+        "signingKey": "hbbeyooSVGSpSqyKD7jaTl9Hzkn3/2eB+KCxbYWEHR8=",
         "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
       },
       "dependsOn": [],
@@ -63,7 +19,8 @@
           "path": "/join",
           "body": {
             "token": "{token}",
-            "publicKey": "{publicKey}"
+            "publicKey": "{publicKey}",
+            "signingKey": "{signingKey}"
           },
           "status": 200,
           "file": "a-join-token/join.json",
@@ -81,6 +38,7 @@
       "slug": "a-join-token-that-was-used",
       "params": {
         "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA=",
+        "signingKey": "Hba55l/rzHM5Y1bQ2COHE4hFLFRIFOt04OIJqVfEyeY=",
         "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
       },
       "dependsOn": [],
@@ -91,7 +49,8 @@
           "path": "/join",
           "body": {
             "token": "{token}",
-            "publicKey": "{publicKey}"
+            "publicKey": "{publicKey}",
+            "signingKey": "{signingKey}"
           },
           "status": 403,
           "file": "a-join-token-that-was-used/join.json",
@@ -153,25 +112,22 @@
       ]
     },
     {
-      "name": "another gateway key is stored",
-      "slug": "another-gateway-key-is-stored",
+      "name": "a node that was removed, asked by its agent",
+      "slug": "a-node-that-was-removed-asked-by-its-agent",
       "params": {
-        "authorization": "Bearer contract-nodes-gateway"
+        "agentToken": "contract-agent-of-laptop"
       },
       "dependsOn": [],
       "operations": [
         {
-          "operationId": "putGatewayIdentity",
-          "method": "PUT",
-          "path": "/nodes/api/gateway/identity",
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
           "headers": {
-            "Authorization": "{authorization}"
+            "Nodes-Agent-Token": "{agentToken}"
           },
-          "body": {
-            "publicKey": "YW5vdGhlciAgICAgICAgICAgICAgICAgICAgICAgICA="
-          },
-          "status": 409,
-          "file": "another-gateway-key-is-stored/putGatewayIdentity.json",
+          "status": 401,
+          "file": "a-node-that-was-removed-asked-by-its-agent/getAgentPeers.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -193,34 +149,6 @@
           "path": "/nodes/api/names?project=nodes",
           "status": 200,
           "file": "names-of-nodes/listNames.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
-      "name": "no joined node with this key, asked by the gateway",
-      "slug": "no-joined-node-with-this-key-asked-by-the-gateway",
-      "params": {
-        "authorization": "Bearer contract-nodes-gateway",
-        "key": "bm9ib2R5ICAgICAgICAgICAgICAgICAgICAgICAgICA="
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getAgentPeers",
-          "method": "GET",
-          "path": "/nodes/api/agent/peers",
-          "headers": {
-            "Authorization": "{authorization}",
-            "X-Qits-Node-Key": "{key}"
-          },
-          "status": 404,
-          "file": "no-joined-node-with-this-key-asked-by-the-gateway/getAgentPeers.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -285,22 +213,6 @@
       },
       "dependsOn": [],
       "operations": [
-        {
-          "operationId": "deleteGatewayIdentity",
-          "method": "DELETE",
-          "path": "/nodes/api/gateway/identity",
-          "headers": {
-            "Authorization": "{authorization}"
-          },
-          "status": 204,
-          "file": null,
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
         {
           "operationId": "getNode",
           "method": "GET",
@@ -441,11 +353,10 @@
       ]
     },
     {
-      "name": "nodes, asked by the gateway",
-      "slug": "nodes-asked-by-the-gateway",
+      "name": "nodes, asked by the agent of one",
+      "slug": "nodes-asked-by-the-agent-of-one",
       "params": {
-        "authorization": "Bearer contract-nodes-gateway",
-        "key": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA="
+        "agentToken": "contract-agent-of-laptop"
       },
       "dependsOn": [],
       "operations": [
@@ -454,43 +365,10 @@
           "method": "GET",
           "path": "/nodes/api/agent/peers",
           "headers": {
-            "Authorization": "{authorization}",
-            "X-Qits-Node-Key": "{key}"
+            "Nodes-Agent-Token": "{agentToken}"
           },
           "status": 200,
-          "file": "nodes-asked-by-the-gateway/getAgentPeers.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "getGatewayIdentity",
-          "method": "GET",
-          "path": "/nodes/api/gateway/identity",
-          "headers": {
-            "Authorization": "{authorization}"
-          },
-          "status": 200,
-          "file": "nodes-asked-by-the-gateway/getGatewayIdentity.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "getGatewayPeers",
-          "method": "GET",
-          "path": "/nodes/api/gateway/peers",
-          "headers": {
-            "Authorization": "{authorization}"
-          },
-          "status": 200,
-          "file": "nodes-asked-by-the-gateway/getGatewayPeers.json",
+          "file": "nodes-asked-by-the-agent-of-one/getAgentPeers.json",
           "frozen": {
             "ids": [],
             "instants": [],

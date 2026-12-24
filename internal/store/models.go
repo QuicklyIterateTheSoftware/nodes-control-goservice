@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+type AgentToken struct {
+	NodeID    string
+	TokenID   string
+	ExpiresAt time.Time
+}
+
 type AllowedPort struct {
 	NodeID   string
 	Protocol string
@@ -25,11 +31,8 @@ type JoinToken struct {
 }
 
 type Network struct {
-	One             bool
-	Revision        int64
-	RelayKey        *string
-	RelayReportedAt *time.Time
-	RelayRevision   int64
+	One      bool
+	Revision int64
 }
 
 type Node struct {
@@ -39,6 +42,7 @@ type Node struct {
 	NameProblem   *string
 	Address       *netip.Addr
 	PublicKey     *string
+	SigningKey    *string
 	JoinedAt      *time.Time
 	LastContactAt *time.Time
 	MemoryLimitMb int32

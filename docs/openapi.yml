@@ -1,5 +1,5 @@
 # Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the service is
-# made of, is generated from it. What the gateway and the agents rely on is explained in
+# made of, is generated from it. What the agents rely on is explained in
 # docs/contract.md.
 ---
 openapi: 3.1.0
@@ -41,23 +41,13 @@ components:
     EndpointKind:
       type: string
       enum: [public, lan]
-    GatewayIdentity:
-      type: object
-      required: [publicKey, reportedAt]
-      properties:
-        publicKey: { type: string, description: The gateway's WireGuard public key. }
-        reportedAt: { type: string, format: date-time }
-    GatewayIdentityReport:
-      type: object
-      required: [publicKey]
-      properties:
-        publicKey: { type: string, description: The gateway's WireGuard public key. }
     Join:
       type: object
-      required: [token, publicKey]
+      required: [token, publicKey, signingKey]
       properties:
         token: { type: string, description: The join token. }
         publicKey: { type: string, description: The new node's WireGuard public key. Its private key never leaves the machine. }
+        signingKey: { type: string, description: "The Ed25519 public key that its agent's calls are checked with. Base64, 44 characters." }
     JoinToken:
       type: object
       required: [token, expiresAt, node]
@@ -105,10 +95,9 @@ components:
           items: { type: string }
     Network:
       type: object
-      required: [cidr, relayAddress, mtu]
+      required: [cidr, mtu]
       properties:
         cidr: { type: string }
-        relayAddress: { type: string, description: The gateway's address in the network. }
         mtu: { type: integer, format: int32 }
     Node:
       type: object
@@ -142,7 +131,7 @@ components:
       type: object
       required: [id, name, address, publicKey, role, endpoints, revision]
       properties:
-        id: { type: string, description: "The node's id, or relay." }
+        id: { type: string, description: "The node's id." }
         name: { type: [string, "null"] }
         address: { type: string }
         publicKey: { type: string }
@@ -160,24 +149,26 @@ components:
         revision: { type: integer, format: int64, description: Changes with every change. Compare for equality only. }
         network: { $ref: "#/components/schemas/Network" }
         self:
-          description: The node that asks. Null for the gateway.
-          oneOf:
-          - $ref: "#/components/schemas/PeerSelf"
-          - type: "null"
+          $ref: "#/components/schemas/PeerSelf"
         peers:
           type: array
           items: { $ref: "#/components/schemas/Peer" }
     PeerRole:
       type: string
-      enum: [relay, node]
+      enum: [router, node]
     PeerSelf:
       type: object
-      required: [id, name, address, publicKey, allowedPorts, memoryLimitMb]
+      required: [id, name, address, publicKey, role, endpoints, allowedPorts, memoryLimitMb]
       properties:
         id: { type: string, description: The node's id. }
         name: { type: [string, "null"] }
         address: { type: string }
         publicKey: { type: string }
+        role: { $ref: "#/components/schemas/PeerRole" }
+        endpoints:
+          type: array
+          description: Where a router is dialled. It listens on their port.
+          items: { $ref: "#/components/schemas/Endpoint" }
         allowedPorts:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
@@ -188,6 +179,7 @@ components:
       properties:
         code: { type: string, description: "What went wrong, for programs." }
         message: { type: string, description: The same for people. }
+        serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
     Protocol:
       type: string
       enum: [tcp, udp]
@@ -210,14 +202,14 @@ components:
           items: { $ref: "#/components/schemas/PublicAddress" }
     Purpose:
       type: string
-      enum: [relay, ingress]
-      description: "relay: the UDP endpoint of the gateway. ingress: the public ingress."
+      enum: [router, ingress]
+      description: "router: the UDP endpoint of this node as a router, which makes it one. ingress: the public ingress."
 paths:
   /join:
     post:
       summary: Join the network as the target a token was made for
       description: >-
-        The same token with the same key answers again until it expires. The private key is never sent.
+        The same token with the same key answers again until it expires. No private key is ever sent.
       operationId: join
       tags: [Joining]
       x-qits-open: A new machine has no sign-in. The token is the proof.
@@ -243,12 +235,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "key-in-use: another node or the gateway has this key"
+          description: "key-in-use: another node has one of these keys"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: "not-ready, network-full or unavailable; the token is unchanged"
+          description: "network-full or unavailable; the token is unchanged"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -417,7 +414,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "relay-elsewhere: another node has the relay; or too-many-public-names"
+          description: "too-many-routers or too-many-public-names"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -530,123 +527,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
-  /nodes/api/gateway/identity:
-    get:
-      summary: The gateway's stored key
-      operationId: getGatewayIdentity
-      tags: [Gateway]
-      security:
-      - SecurityScheme: ["qits:system"]
-      responses:
-        "200":
-          description: The key
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/GatewayIdentity" }
-        "401": { description: Not signed in }
-        "403":
-          description: "not-the-gateway: only the gateway's own client may call this"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "404":
-          description: "unknown-gateway: no key is stored"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-    put:
-      summary: Report the gateway's key
-      operationId: putGatewayIdentity
-      tags: [Gateway]
-      security:
-      - SecurityScheme: ["qits:system"]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/GatewayIdentityReport" }
-      responses:
-        "200":
-          description: The key is stored
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/GatewayIdentity" }
-        "400":
-          description: "invalid-request: the message says what is wrong"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401": { description: Not signed in }
-        "403":
-          description: "not-the-gateway: only the gateway's own client may call this"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "409":
-          description: "another-key: another key is stored, which every agent knows; or key-in-use"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-    delete:
-      summary: Forget the gateway's key
-      description: >-
-        Only for a gateway that lost its key. Every node has to join again after it.
-      operationId: deleteGatewayIdentity
-      tags: [GatewayAdmin]
-      security:
-      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
-      responses:
-        "204": { description: No key is stored }
-        "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
-  /nodes/api/gateway/peers:
-    get:
-      summary: Every joined node, for the gateway
-      operationId: getGatewayPeers
-      tags: [Gateway]
-      security:
-      - SecurityScheme: ["qits:system"]
-      parameters:
-      - name: If-None-Match
-        in: header
-        description: The ETag of the last answer. Without a change the answer is 304.
-        schema: { type: string }
-      - name: Prefer
-        in: header
-        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match."
-        schema: { type: string }
-      responses:
-        "200":
-          description: The peer list
-          headers:
-            ETag: { description: A hash of the document., schema: { type: string } }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PeerList" }
-        "304": { description: Nothing changed }
-        "400":
-          description: "invalid-request: the message says what is wrong"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401": { description: Not signed in }
-        "403":
-          description: "not-the-gateway: only the gateway's own client may call this"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/agent/peers:
     get:
-      summary: The peer list of a node, asked by the gateway for its agent
+      summary: The peer list of the node whose agent asks
       operationId: getAgentPeers
-      tags: [Gateway]
-      security:
-      - SecurityScheme: ["qits:system"]
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
       parameters:
-      - name: X-Qits-Node-Key
+      - name: Nodes-Agent-Token
         in: header
         required: true
-        description: The WireGuard public key of the tunnel the request came through, as the gateway saw it.
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
         schema: { type: string }
       - name: If-None-Match
         in: header
@@ -670,14 +561,13 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "401": { description: Not signed in }
-        "403":
-          description: "not-the-gateway: only the gateway's own client may call this"
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "404":
-          description: "unknown-node: no joined node has this key"
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -3,6 +3,16 @@
   "application": "nodes-control",
   "entities": [
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentToken",
+      "table": "agent_token",
+      "marking": "technical",
+      "reason": "the used tokens of agents, until they expire: each works once",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AllowedPort",
       "table": "allowed_port",
       "marking": "domain",
@@ -49,17 +59,17 @@
       "dtos": [],
       "operations": [
         {
-          "operationId": "getGatewayIdentity",
+          "operationId": "getAgentPeers",
           "method": "GET",
-          "path": "/nodes/api/gateway/identity",
-          "dto": "GatewayIdentity",
+          "path": "/nodes/api/agent/peers",
+          "dto": "PeerList",
           "kind": "schema",
           "cardinality": "single"
         },
         {
-          "operationId": "getGatewayPeers",
-          "method": "GET",
-          "path": "/nodes/api/gateway/peers",
+          "operationId": "join",
+          "method": "POST",
+          "path": "/join",
           "dto": "PeerList",
           "kind": "schema",
           "cardinality": "single"

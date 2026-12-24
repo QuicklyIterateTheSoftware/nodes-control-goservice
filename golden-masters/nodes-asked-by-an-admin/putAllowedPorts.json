@@ -3,7 +3,7 @@
   "target": "laptop",
   "name": "laptop",
   "nameProblem": null,
-  "address": "100.97.0.3",
+  "address": "100.97.0.2",
   "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
   "joinedAt": "2026-01-01T00:00:00Z",
   "lastContactAt": null,

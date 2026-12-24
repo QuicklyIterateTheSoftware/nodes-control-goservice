@@ -153,7 +153,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Environment: cfg.Environment, Probes: &probes, Log: log})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Probes: &probes, Log: log})
 	handler := ingress.Wrap(api, ingressOptions(cfg, holder, validator, tokens, log))
 
 	plain, err := net.Listen("tcp", cfg.Addr)

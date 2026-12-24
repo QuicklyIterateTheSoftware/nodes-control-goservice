@@ -39,23 +39,28 @@ func TestMain(m *testing.M) {
 
 // The callers of the golden masters. Their bearers are fixed texts, so that consumers can name them.
 const (
-	admin   = "Bearer contract-qits-admin"
-	gateway = "Bearer contract-nodes-gateway"
+	admin = "Bearer contract-qits-admin"
+	// agent stands for a token that the agent of the node laptop signs.
+	agent = "contract-agent-of-laptop"
 )
 
-// start runs the service behind a proxy that turns the callers' fixed bearers into real tokens.
+// start runs the service behind a proxy that turns the callers' fixed texts into real tokens. An
+// agent's token works once, so each call gets a new one.
 func start(t *testing.T) (*testkit.Env, string) {
 	t.Helper()
 	env := testkit.Start(t)
-	tokens := map[string]string{admin: env.Bearer(t, testkit.Admin), gateway: env.Bearer(t, testkit.Gateway)}
+	token := env.Bearer(t, testkit.Admin)
 	target, err := url.Parse(env.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(target)
-		if token, ok := tokens[r.In.Header.Get("Authorization")]; ok {
+		if r.In.Header.Get("Authorization") == admin {
 			r.Out.Header.Set("Authorization", "Bearer "+token)
+		}
+		if r.In.Header.Get("Nodes-Agent-Token") == agent {
+			r.Out.Header.Set("Nodes-Agent-Token", testkit.Sign(t, "laptop", env.Claims(testkit.ID(2))))
 		}
 	}})
 	t.Cleanup(srv.Close)
@@ -71,10 +76,10 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		}
 		return out
 	}
-	// platform has the relay, laptop is a node with an open port, and spare has not joined.
+	// platform is a router, laptop is a node with an open port, and spare has not joined.
 	network := func() {
 		e.Sync(t, "platform", "laptop", "spare")
-		e.Relay(t, "platform")
+		e.Router(t, "platform")
 		e.Join(t, "platform", "platform")
 		e.Join(t, "laptop", "laptop")
 		e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", `{"ports":[{"protocol":"tcp","port":22}]}`, nil)
@@ -92,25 +97,24 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 			network()
 			return params(admin, "node", "nowhere")
 		},
-		"nodes, asked by the gateway": func() map[string]any {
+		"nodes, asked by the agent of one": func() map[string]any {
 			network()
-			return params(gateway, "key", testkit.Key("laptop"))
+			return map[string]any{"agentToken": agent}
 		},
-		"no joined node with this key, asked by the gateway": func() map[string]any {
+		"a node that was removed, asked by its agent": func() map[string]any {
 			network()
-			return params(gateway, "key", testkit.Key("nobody"))
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+			return map[string]any{"agentToken": agent}
 		},
-		"a gateway that starts for the first time": func() map[string]any { return params(gateway) },
-		"another gateway key is stored":            func() map[string]any { network(); return params(gateway) },
 		"a join token": func() map[string]any {
 			network()
-			return map[string]any{"token": e.Token(t, "spare"), "publicKey": testkit.Key("spare")}
+			return testkit.JoinBody(e.Token(t, "spare"), "spare")
 		},
 		"a join token that was used": func() map[string]any {
 			network()
 			token := e.Token(t, "spare")
-			e.Must(t, "", "POST", "/join", map[string]any{"token": token, "publicKey": testkit.Key("spare")}, nil)
-			return map[string]any{"token": token, "publicKey": testkit.Key("another")}
+			e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "spare"), nil)
+			return testkit.JoinBody(token, "another")
 		},
 		"names of nodes": func() map[string]any { network(); return map[string]any{} },
 	}
@@ -144,9 +148,6 @@ func TestGoldenMasters(t *testing.T) {
 	})
 }
 
-// gatewaysOwn is why no role opens the gateway's operations.
-const gatewaysOwn = "only the client <env>-nodes-gateway may call it: who asks as the gateway may ask for any node"
-
 func TestRoles(t *testing.T) {
 	env, url := start(t)
 	contracts.CheckRoles(t, contracts.RolesOptions{
@@ -154,15 +155,11 @@ func TestRoles(t *testing.T) {
 		Authorization: func(t *testing.T, roles ...string) string {
 			return "Bearer " + env.Idp.Mint(t, "caller", roles...)
 		},
-		Exceptions: map[string]string{
-			"getGatewayIdentity": gatewaysOwn, "putGatewayIdentity": gatewaysOwn,
-			"getGatewayPeers": gatewaysOwn, "getAgentPeers": gatewaysOwn,
-		},
 	})
 }
 
-// TestConsumerPacts verifies the pacts of every deployed consumer. There is none yet: the gateway's
-// comes with qits-5012.
+// TestConsumerPacts verifies the pacts of every deployed consumer. There is none yet: the
+// agent's comes with it.
 func TestConsumerPacts(t *testing.T) {
 	env, url := start(t)
 	enter := setUp(env)
@@ -249,10 +246,11 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		DSN:   pgtest.DSN(t),
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
-			"network":        entitydocs.Domain("getGatewayIdentity", "getGatewayPeers"),
+			"network":        entitydocs.Domain("getAgentPeers", "join"),
 			"node":           view,
 			"public_address": view,
 			"allowed_port":   view,
+			"agent_token":    entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"join_token":     entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
 		},
 	}

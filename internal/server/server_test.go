@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -12,17 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-const (
-	admin   = testkit.Admin
-	gateway = testkit.Gateway
-)
+const admin = testkit.Admin
 
 type port struct {
 	Protocol string
@@ -50,14 +51,15 @@ type list struct {
 	Version  int
 	Revision int64
 	Network  struct {
-		CIDR, RelayAddress string
-		MTU                int
+		CIDR string
+		MTU  int
 	}
-	Self *struct {
-		ID, Address, PublicKey string
-		Name                   *string
-		AllowedPorts           []port
-		MemoryLimitMb          int
+	Self struct {
+		ID, Address, PublicKey, Role string
+		Endpoints                    []map[string]any
+		Name                         *string
+		AllowedPorts                 []port
+		MemoryLimitMb                int
 	}
 	Peers []peer
 }
@@ -101,13 +103,18 @@ func equal(t *testing.T, got, want []string) {
 	}
 }
 
-func join(token, key string) map[string]any { return map[string]any{"token": token, "publicKey": key} }
+// peers are the agent's own list, for the machine name.
+func peers(t *testing.T, e *testkit.Env, id int, name string) (out list) {
+	t.Helper()
+	e.Must(t, "", "GET", "/nodes/api/agent/peers", nil, &out, e.Agent(t, testkit.ID(id), name)...)
+	return out
+}
+
+var join = testkit.JoinBody
 
 func TestAMachineJoins(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "ws-proof")
-	e.Relay(t, "platform")
-	equal(t, names(t, e), []string{"public.platform public 203.0.113.7"})
 
 	var invited struct {
 		Token     string
@@ -118,41 +125,71 @@ func TestAMachineJoins(t *testing.T) {
 	if want := e.Clock.Now().Add(5 * time.Minute); !invited.ExpiresAt.Equal(want) || !invited.Node.JoinTokenExpiresAt.Equal(want) {
 		t.Errorf("expires %s, node %v", invited.ExpiresAt, invited.Node.JoinTokenExpiresAt)
 	}
-	key := testkit.Key("laptop")
+	// The first node, on an empty network.
 	var got list
-	e.Must(t, "", "POST", "/join", join(invited.Token, key), &got)
-	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.RelayAddress != "100.97.0.1" || got.Network.MTU != 1380 {
+	e.Must(t, "", "POST", "/join", join(invited.Token, "laptop"), &got)
+	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.MTU != 1380 || got.Peers == nil || len(got.Peers) != 0 {
 		t.Errorf("list %+v", got)
 	}
-	if s := got.Self; s == nil || s.ID != testkit.ID(2) || str(s.Name) != "laptop" || s.Address != "100.97.0.2" || s.PublicKey != key || s.AllowedPorts == nil || len(s.AllowedPorts) != 0 {
+	if s := got.Self; s.ID != testkit.ID(2) || str(s.Name) != "laptop" || s.Address != "100.97.0.1" || s.PublicKey != testkit.Key("laptop") ||
+		s.Role != "node" || s.AllowedPorts == nil || len(s.AllowedPorts) != 0 {
 		t.Errorf("self %+v", got.Self)
 	}
-	if len(got.Peers) != 1 || got.Peers[0].Role != "relay" || got.Peers[0].ID != "relay" || got.Peers[0].PublicKey != testkit.Key("gateway") ||
-		fmt.Sprint(got.Peers[0].Endpoints) != "[map[address:203.0.113.7 host:public.platform.nodes.example.org kind:public port:27812]]" {
-		t.Errorf("peers %+v", got.Peers)
-	}
-	equal(t, names(t, e), []string{"laptop private 100.97.0.2", "public.platform public 203.0.113.7"})
-
+	equal(t, names(t, e), []string{"laptop private 100.97.0.1"})
 	n := get(t, e, "laptop")
-	if str(n.Address) != "100.97.0.2" || str(n.PublicKey) != key || n.JoinTokenExpiresAt != nil || !n.JoinedAt.Equal(e.Clock.Now()) || n.LastContactAt != nil {
+	if str(n.Address) != "100.97.0.1" || str(n.PublicKey) != testkit.Key("laptop") || n.JoinTokenExpiresAt != nil || !n.JoinedAt.Equal(e.Clock.Now()) || n.LastContactAt != nil {
 		t.Errorf("node %+v", n)
 	}
 
 	e.Join(t, "ws-proof", "ws-proof")
-	var relay list
-	e.Must(t, gateway, "GET", "/nodes/api/gateway/peers", nil, &relay)
-	if relay.Self != nil || len(relay.Peers) != 2 || relay.Peers[0].Address != "100.97.0.2" || relay.Peers[1].Address != "100.97.0.3" || relay.Peers[1].Role != "node" || relay.Peers[1].Endpoints == nil {
-		t.Errorf("the gateway's list %+v", relay)
+	list := peers(t, e, 2, "laptop")
+	if len(list.Peers) != 1 || list.Peers[0].Address != "100.97.0.2" || list.Peers[0].Role != "node" || list.Peers[0].Endpoints == nil || list.Peers[0].PublicKey != testkit.Key("ws-proof") {
+		t.Errorf("list %+v", list)
 	}
+}
+
+// A router is a node like the others, with a recorded address. There can be several, and any can go.
+func TestRouters(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "platform", "laptop", "other", "a", "b", "c")
+	e.Router(t, "platform") // before it joins
+	e.Join(t, "platform", "platform")
+	e.Join(t, "laptop", "laptop")
+	want := "[map[address:203.0.113.7 host:public.platform.nodes.example.org kind:public port:27812]]"
+	if self := peers(t, e, 1, "platform").Self; self.Role != "router" || fmt.Sprint(self.Endpoints) != want {
+		t.Errorf("self %+v", self)
+	}
+	before := peers(t, e, 2, "laptop")
+	if p := before.Peers; len(p) != 1 || p[0].Role != "router" || p[0].ID != testkit.ID(1) || fmt.Sprint(p[0].Endpoints) != want {
+		t.Errorf("peers %+v", p)
+	}
+	e.Join(t, "other", "other")
+	e.Router(t, "other")
+	if p := peers(t, e, 2, "laptop").Peers; len(p) != 2 || p[0].Role != "router" || p[1].Role != "router" || p[1].Revision == before.Peers[0].Revision {
+		t.Errorf("peers %+v", p)
+	}
+	e.Must(t, admin, "DELETE", "/nodes/api/nodes/platform", nil, nil)
+	if p := peers(t, e, 2, "laptop").Peers; len(p) != 1 || p[0].ID != testkit.ID(3) {
+		t.Errorf("peers %+v", p)
+	}
+	e.Must(t, admin, "PUT", "/nodes/api/nodes/other/public-addresses", `{"addresses":[]}`, nil)
+	if p := peers(t, e, 2, "laptop").Peers; p[0].Role != "node" || len(p[0].Endpoints) != 0 {
+		t.Errorf("peers %+v", p)
+	}
+	for _, target := range []string{"a", "b", "c"} { // platform still has its address
+		e.Router(t, target)
+	}
+	body := `{"addresses":[{"address":"203.0.113.7","protocol":"udp","port":27812,"purpose":"router"}]}`
+	e.Refused(t, 409, "too-many-routers", admin, "PUT", "/nodes/api/nodes/other/public-addresses", body)
 }
 
 func TestAJoinTokenWorksOnce(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	refused := func(token, key string) string {
 		t.Helper()
-		status, _, body := e.Call(t, "", "POST", "/join", join(token, testkit.Key(key)))
+		status, _, body := e.Call(t, "", "POST", "/join", join(token, key))
 		if status != 403 {
 			t.Errorf("%d %s, want 403", status, body)
 		}
@@ -172,9 +209,9 @@ func TestAJoinTokenWorksOnce(t *testing.T) {
 	same("missing", refused("", "x"))
 
 	token := e.Token(t, "laptop")
-	e.Must(t, "", "POST", "/join", join(token, testkit.Key("one")), nil)
+	e.Must(t, "", "POST", "/join", join(token, "one"), nil)
 	revision := get(t, e, "laptop")
-	e.Must(t, "", "POST", "/join", join(token, testkit.Key("one")), nil) // its answer was lost
+	e.Must(t, "", "POST", "/join", join(token, "one"), nil) // its answer was lost
 	if again := get(t, e, "laptop"); *again.Address != *revision.Address {
 		t.Errorf("a repeated join: %+v", again)
 	}
@@ -223,14 +260,14 @@ func TestATokenIsStoredAsAHash(t *testing.T) {
 func TestJoinsAtOnceWithOneToken(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	token := e.Token(t, "laptop")
 	const machines = 8
 	statuses := make([]int, machines)
 	var wg sync.WaitGroup
 	for i := range machines {
 		wg.Go(func() {
-			statuses[i], _, _ = e.Call(t, "", "POST", "/join", join(token, testkit.Key(fmt.Sprint("machine", i))))
+			statuses[i], _, _ = e.Call(t, "", "POST", "/join", join(token, fmt.Sprint("machine", i)))
 		})
 	}
 	wg.Wait()
@@ -249,12 +286,12 @@ func TestJoinsAtOnceOfManyTargets(t *testing.T) {
 	e := testkit.Start(t)
 	targets := []string{"platform", "a", "b", "c", "d", "e", "f"}
 	e.Sync(t, targets...)
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	var wg sync.WaitGroup
 	for _, target := range targets {
 		token := e.Token(t, target)
 		wg.Go(func() {
-			if status, _, body := e.Call(t, "", "POST", "/join", join(token, testkit.Key(target))); status != 200 {
+			if status, _, body := e.Call(t, "", "POST", "/join", join(token, target)); status != 200 {
 				t.Errorf("%s: %d %s", target, status, body)
 			}
 		})
@@ -264,7 +301,7 @@ func TestJoinsAtOnceOfManyTargets(t *testing.T) {
 	for _, target := range targets {
 		addresses[str(get(t, e, target).Address)] = true
 	}
-	if len(addresses) != len(targets) || !addresses["100.97.0.2"] || !addresses["100.97.0.8"] {
+	if len(addresses) != len(targets) || !addresses["100.97.0.1"] || !addresses["100.97.0.7"] {
 		t.Errorf("addresses %v", addresses)
 	}
 }
@@ -272,20 +309,18 @@ func TestJoinsAtOnceOfManyTargets(t *testing.T) {
 func TestANewJoinReplacesTheKeyAndKeepsTheRest(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "other")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "old")
 	e.Join(t, "other", "other")
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", map[string]any{"ports": []port{{"tcp", 22}}}, nil)
 	e.Join(t, "laptop", "new")
 	n := get(t, e, "laptop")
-	if str(n.Address) != "100.97.0.2" || str(n.PublicKey) != testkit.Key("new") || len(n.AllowedPorts) != 1 {
+	if str(n.Address) != "100.97.0.1" || str(n.PublicKey) != testkit.Key("new") || len(n.AllowedPorts) != 1 {
 		t.Errorf("node %+v", n)
 	}
-	e.Refused(t, 404, "unknown-node", gateway, "GET", "/nodes/api/agent/peers", nil, "X-Qits-Node-Key", testkit.Key("old"))
-	var relay list
-	e.Must(t, gateway, "GET", "/nodes/api/gateway/peers", nil, &relay)
-	if len(relay.Peers) != 2 || relay.Peers[0].PublicKey != testkit.Key("new") {
-		t.Errorf("peers %+v", relay.Peers)
+	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(2), "old")...)
+	if p := peers(t, e, 3, "other").Peers; len(p) != 1 || p[0].PublicKey != testkit.Key("new") {
+		t.Errorf("peers %+v", p)
 	}
 }
 
@@ -293,40 +328,47 @@ func TestAJoinThatCannotWorkLeavesTheToken(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "other")
 	token := e.Token(t, "laptop")
-	key := testkit.Key("laptop")
-	e.Refused(t, 503, "not-ready", "", "POST", "/join", join(token, key))
-	e.Must(t, gateway, "PUT", "/nodes/api/gateway/identity", map[string]any{"publicKey": testkit.Key("gateway")}, nil)
-	e.Refused(t, 503, "not-ready", "", "POST", "/join", join(token, key)) // no public address
-	e.Relay(t, "platform")
 	e.Join(t, "other", "other")
-	e.Refused(t, 409, "key-in-use", "", "POST", "/join", join(token, testkit.Key("gateway")))
-	e.Refused(t, 409, "key-in-use", "", "POST", "/join", join(token, testkit.Key("other")))
-	for _, body := range []any{"", "[]", "{", join(token, ""), join(token, "abc"), join(token, key[:43]+"B"), join(token, key+"\n"), strings.Repeat(" ", 5000)} {
+	with := func(field string, value any) map[string]any {
+		body := join(token, "laptop")
+		body[field] = value
+		return body
+	}
+	e.Refused(t, 409, "key-in-use", "", "POST", "/join", with("publicKey", testkit.Key("other")))
+	e.Refused(t, 409, "key-in-use", "", "POST", "/join", with("signingKey", testkit.SigningKey("other")))
+	for _, field := range []string{"publicKey", "signingKey"} {
+		key := with(field, nil)
+		delete(key, field)
+		for _, body := range []any{key, with(field, ""), with(field, "abc"), with(field, testkit.Key("x")[:43]+"B"), with(field, testkit.Key("x")+"\n")} {
+			e.Refused(t, 400, "invalid-request", "", "POST", "/join", body)
+		}
+	}
+	for _, body := range []any{"", "[]", "{", strings.Repeat(" ", 5000)} {
 		e.Refused(t, 400, "invalid-request", "", "POST", "/join", body)
 	}
-	e.Must(t, "", "POST", "/join", join(token, key), nil)
-	e.Must(t, admin, "DELETE", "/nodes/api/gateway/identity", nil, nil)
-	e.Refused(t, 409, "key-in-use", gateway, "PUT", "/nodes/api/gateway/identity", map[string]any{"publicKey": key})
+	e.Must(t, "", "POST", "/join", join(token, "laptop"), nil)
+	// The same token and tunnel key, and another agent's key.
+	e.Refused(t, 403, "token-refused", "", "POST", "/join", with("signingKey", testkit.SigningKey("x")))
 }
 
 func TestTheNetworkIsFull(t *testing.T) {
 	e := testkit.Start(t)
-	e.Nodes.Network.CIDR = netip.MustParsePrefix("100.97.0.0/29") // .1 is the gateway, .7 broadcast
-	targets := []string{"a", "b", "c", "d", "e", "f"}
+	e.Nodes.Network.CIDR = netip.MustParsePrefix("100.97.0.0/29") // .7 is the broadcast address
+	targets := []string{"a", "b", "c", "d", "e", "f", "g"}
 	e.Sync(t, targets...)
-	e.Relay(t, "a")
-	for _, target := range targets[:5] {
+	e.Router(t, "a")
+	for _, target := range targets[:6] {
 		e.Join(t, target, target)
 	}
-	if last := str(get(t, e, "e").Address); last != "100.97.0.6" {
+	if last := str(get(t, e, "f").Address); last != "100.97.0.6" {
 		t.Errorf("the last address is %s", last)
 	}
-	token := e.Token(t, "f")
-	e.Refused(t, 503, "network-full", "", "POST", "/join", join(token, testkit.Key("f")))
+	token := e.Token(t, "g")
+	e.Refused(t, 503, "network-full", "", "POST", "/join", join(token, "g"))
 	e.Join(t, "c", "c again") // it has its address
 	e.Must(t, admin, "DELETE", "/nodes/api/nodes/b", nil, nil)
-	e.Must(t, "", "POST", "/join", join(token, testkit.Key("f")), nil)
-	if got := str(get(t, e, "f").Address); got != "100.97.0.3" {
+	e.Must(t, "", "POST", "/join", join(token, "g"), nil)
+	if got := str(get(t, e, "g").Address); got != "100.97.0.2" {
 		t.Errorf("the free address is not given: %s", got)
 	}
 }
@@ -334,7 +376,7 @@ func TestTheNetworkIsFull(t *testing.T) {
 func TestRemove(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "platform", "platform")
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", map[string]any{"ports": []port{{"tcp", 22}}}, nil)
@@ -346,8 +388,8 @@ func TestRemove(t *testing.T) {
 			t.Errorf("removed: %+v", n)
 		}
 	}
-	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, testkit.Key("laptop")))
-	e.Refused(t, 404, "unknown-node", gateway, "GET", "/nodes/api/agent/peers", nil, "X-Qits-Node-Key", testkit.Key("laptop"))
+	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, "laptop"))
+	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(2), "laptop")...)
 	e.Must(t, admin, "DELETE", "/nodes/api/nodes/platform", nil, nil)
 	equal(t, names(t, e), []string{"public.platform public 203.0.113.7"}) // it is where the ingress is reached
 	e.Refused(t, 404, "unknown-node", admin, "DELETE", "/nodes/api/nodes/nowhere", nil)
@@ -356,7 +398,7 @@ func TestRemove(t *testing.T) {
 func TestTheTargetNamesTheNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "Old Box", "spare")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, testkit.ID(3), "box")
 
@@ -367,14 +409,12 @@ func TestTheTargetNamesTheNode(t *testing.T) {
 	if !strings.Contains(e.Log.String(), "a node has no name") {
 		t.Error("it is not reported")
 	}
-	equal(t, names(t, e), []string{"laptop private 100.97.0.2", "public.platform public 203.0.113.7"})
+	equal(t, names(t, e), []string{"laptop private 100.97.0.1", "public.platform public 203.0.113.7"})
 
 	// Renamed: the node follows, its address stays.
 	e.Sync(t, "host", "notebook", "box", "spare")
-	equal(t, names(t, e), []string{"box private 100.97.0.3", "public.host public 203.0.113.7", "notebook private 100.97.0.2"})
-	var own list
-	e.Must(t, gateway, "GET", "/nodes/api/agent/peers", nil, &own, "X-Qits-Node-Key", testkit.Key("laptop"))
-	if str(own.Self.Name) != "notebook" || own.Peers[0].Endpoints[0]["host"] != "public.host.nodes.example.org" || str(own.Peers[1].Name) != "box" {
+	equal(t, names(t, e), []string{"box private 100.97.0.2", "public.host public 203.0.113.7", "notebook private 100.97.0.1"})
+	if own := peers(t, e, 2, "laptop"); str(own.Self.Name) != "notebook" || str(own.Peers[0].Name) != "box" {
 		t.Errorf("list %+v", own)
 	}
 
@@ -414,7 +454,7 @@ func TestLabels(t *testing.T) {
 func TestADeletedTargetTakesItsNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "box", "box")
 	token := e.Token(t, "laptop")
@@ -424,8 +464,8 @@ func TestADeletedTargetTakesItsNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Refused(t, 404, "unknown-node", admin, "GET", "/nodes/api/nodes/laptop", nil)
-	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, testkit.Key("laptop")))
-	equal(t, names(t, e), []string{"box private 100.97.0.3", "public.platform public 203.0.113.7"})
+	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, "laptop"))
+	equal(t, names(t, e), []string{"box private 100.97.0.2", "public.platform public 203.0.113.7"})
 	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(2)); err != nil {
 		t.Error("a second time:", err)
 	}
@@ -440,7 +480,7 @@ func TestADeletedTargetTakesItsNode(t *testing.T) {
 func TestAShortListTakesNoNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "platform", "platform")
 	e.System.HideInList()
 	if err := e.Nodes.Sync(t.Context()); err != nil {
@@ -455,7 +495,7 @@ func TestAShortListTakesNoNode(t *testing.T) {
 func TestSystemIsDown(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "platform", "platform")
 	before := names(t, e)
 	e.System.Fail(errors.New("qits-system did not answer"))
@@ -482,7 +522,7 @@ func TestATokenForANewTarget(t *testing.T) {
 func TestPublicAddresses(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	put := "/nodes/api/nodes/laptop/public-addresses"
 	entry := func(address, protocol string, port int, purpose string) map[string]any {
 		return map[string]any{"address": address, "protocol": protocol, "port": port, "purpose": purpose}
@@ -505,15 +545,14 @@ func TestPublicAddresses(t *testing.T) {
 	}
 	ok := entry("203.0.113.9", "tcp", 443, "ingress")
 	for _, wrong := range []any{"", "{}", `{"addresses":null}`, body(ok, ok), body(entry("203.0.113.9", "tcp", 0, "ingress")), body(entry("203.0.113.9", "tcp", 65536, "ingress")),
-		body(entry("203.0.113.9", "sctp", 1, "ingress")), body(entry("203.0.113.9", "tcp", 1, "other")), body(entry("203.0.113.9", "tcp", 1, "relay")),
+		body(entry("203.0.113.9", "sctp", 1, "ingress")), body(entry("203.0.113.9", "tcp", 1, "other")), body(entry("203.0.113.9", "tcp", 1, "router")),
 		body(map[string]any{"address": "203.0.113.9", "port": 1, "purpose": "ingress"}), body(map[string]any{"address": "203.0.113.9", "port": 1, "protocol": "tcp"}),
+		body(entry("203.0.113.9", "udp", 1, "router"), entry("2001:db8::1", "udp", 2, "router")),
 		body(slices.Repeat([]map[string]any{ok}, 9)...)} {
 		e.Refused(t, 400, "invalid-request", admin, "PUT", put, wrong)
 	}
-	e.Refused(t, 409, "relay-elsewhere", admin, "PUT", put, body(entry("203.0.113.9", "udp", 27812, "relay")))
-	e.Must(t, admin, "PUT", "/nodes/api/nodes/platform/public-addresses", body(), nil)
-	e.Must(t, admin, "PUT", put, body(entry("203.0.113.9", "udp", 27812, "relay")), nil)
-	equal(t, names(t, e), []string{"public.laptop public 203.0.113.9"})
+	e.Must(t, admin, "PUT", put, body(entry("203.0.113.9", "udp", 27812, "router")), nil)
+	equal(t, names(t, e), []string{"public.laptop public 203.0.113.9", "public.platform public 203.0.113.7"})
 }
 
 // qits-dns refuses more than 300 names of one source, and would keep the old ones for ever.
@@ -525,12 +564,12 @@ func TestTheNamesStayBelowTheLimitOfDNS(t *testing.T) {
 	}
 	e.Sync(t, targets...)
 	body := map[string]any{"addresses": []any{map[string]any{"address": "203.0.113.9", "protocol": "tcp", "port": 443, "purpose": "ingress"}}}
-	for _, target := range targets[:47] {
+	for _, target := range targets[:46] {
 		e.Must(t, admin, "PUT", "/nodes/api/nodes/"+target+"/public-addresses", body, nil)
 	}
 	e.Refused(t, 409, "too-many-public-names", admin, "PUT", "/nodes/api/nodes/node-50/public-addresses", body)
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/node-00/public-addresses", body, nil)
-	if got := len(names(t, e)); got+253 != 300 {
+	if got := len(names(t, e)); got+254 != 300 {
 		t.Errorf("%d public names", got)
 	}
 }
@@ -538,7 +577,7 @@ func TestTheNamesStayBelowTheLimitOfDNS(t *testing.T) {
 func TestAllowedPorts(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "box", "box")
 	path := "/nodes/api/nodes/laptop/allowed-ports"
@@ -547,12 +586,10 @@ func TestAllowedPorts(t *testing.T) {
 	if !slices.Equal(n.AllowedPorts, []port{{"tcp", 22}, {"udp", 53}}) {
 		t.Errorf("ports %v", n.AllowedPorts)
 	}
-	var own, other list
-	e.Must(t, gateway, "GET", "/nodes/api/agent/peers", nil, &own, "X-Qits-Node-Key", testkit.Key("laptop"))
+	own, other := peers(t, e, 2, "laptop"), peers(t, e, 3, "box")
 	if len(own.Self.AllowedPorts) != 2 {
 		t.Errorf("self %+v", own.Self)
 	}
-	e.Must(t, gateway, "GET", "/nodes/api/agent/peers", nil, &other, "X-Qits-Node-Key", testkit.Key("box"))
 	if len(other.Self.AllowedPorts) != 0 {
 		t.Errorf("another node's ports: %+v", other.Self)
 	}
@@ -571,48 +608,158 @@ func TestAllowedPorts(t *testing.T) {
 	}
 }
 
-func TestTheGatewaysKey(t *testing.T) {
+func TestOnlyTheAgentOfANodeIsHeard(t *testing.T) {
 	e := testkit.Start(t)
-	path := "/nodes/api/gateway/identity"
-	e.Refused(t, 404, "unknown-gateway", gateway, "GET", path, nil)
-	key := map[string]any{"publicKey": testkit.Key("gateway")}
-	e.Must(t, gateway, "PUT", path, key, nil)
-	e.Must(t, gateway, "PUT", path, key, nil)
-	e.Refused(t, 409, "another-key", gateway, "PUT", path, map[string]any{"publicKey": testkit.Key("new")})
-	for _, wrong := range []any{"", "{}", map[string]any{"publicKey": "x"}} {
-		e.Refused(t, 400, "invalid-request", gateway, "PUT", path, wrong)
-	}
-	var got struct{ PublicKey string }
-	e.Must(t, gateway, "GET", path, nil, &got)
-	if got.PublicKey != testkit.Key("gateway") {
-		t.Errorf("%+v", got)
-	}
-	for range 2 {
-		e.Must(t, admin, "DELETE", path, nil, nil)
-	}
-	e.Must(t, gateway, "PUT", path, map[string]any{"publicKey": testkit.Key("new")}, nil)
-}
-
-// Whoever may ask as the gateway may ask for any node.
-func TestOnlyTheGatewayAsksAsTheGateway(t *testing.T) {
-	e := testkit.Start(t)
-	for _, caller := range []string{admin, "qits:agent", "dev-qits-gateway", "prod-nodes-gateway", "dev-nodes-control"} {
-		for _, op := range [][2]string{{"GET", "/nodes/api/gateway/identity"}, {"PUT", "/nodes/api/gateway/identity"}, {"GET", "/nodes/api/gateway/peers"}, {"GET", "/nodes/api/agent/peers"}} {
-			if caller == admin || caller == "qits:agent" {
-				if status, _, _ := e.Call(t, caller, op[0], op[1], nil); status != 403 {
-					t.Errorf("%s %s as %s: %d", op[0], op[1], caller, status)
-				}
-				continue
-			}
-			e.Refused(t, 403, "not-the-gateway", caller, op[0], op[1], nil)
+	e.Sync(t, "laptop", "box", "spare")
+	e.Join(t, "laptop", "laptop")
+	e.Join(t, "box", "box")
+	path, id := "/nodes/api/agent/peers", testkit.ID(1)
+	refused := func(what, code, token string) {
+		t.Helper()
+		before := t.Failed()
+		if e.Refused(t, 401, code, "", "GET", path, nil, "Nodes-Agent-Token", token); t.Failed() && !before {
+			t.Error("this was:", what)
 		}
 	}
-	if status, _, _ := e.Call(t, "", "GET", "/nodes/api/gateway/peers", nil); status != 401 {
-		t.Errorf("without a token: %d", status)
+	changed := func(claim string, value any) string {
+		claims := e.Claims(id)
+		if claims[claim] = value; value == nil {
+			delete(claims, claim)
+		}
+		return testkit.Sign(t, "laptop", claims)
 	}
-	// The gateway's name alone, without its client role.
-	token := e.Idp.Mint(t, gateway, "qits:system")
-	e.Refused(t, 403, "not-the-gateway", "", "GET", "/nodes/api/gateway/peers", nil, "Authorization", "Bearer "+token)
+	now := e.Clock.Now()
+	at := func(d time.Duration) int64 { return now.Add(d).Unix() }
+
+	good := testkit.Sign(t, "laptop", e.Claims(id))
+	e.Must(t, "", "GET", path, nil, nil, "Nodes-Agent-Token", good)
+	refused("a second use", "token-replayed", good)
+
+	refused("nothing", "agent-refused", "")
+	refused("no token", "agent-refused", "a.b.c")
+	refused("a huge one", "agent-refused", strings.Repeat("a", 5000))
+	refused("another node's key", "agent-refused", testkit.Sign(t, "box", e.Claims(id)))
+	refused("a node that has not joined", "agent-refused", testkit.Sign(t, "spare", e.Claims(testkit.ID(3))))
+	refused("no such node", "agent-refused", testkit.Sign(t, "laptop", e.Claims(testkit.ID(9))))
+	refused("an id in another form", "agent-refused", changed("sub", strings.ToUpper(id)))
+	refused("a name", "agent-refused", changed("sub", "laptop"))
+	refused("another service", "agent-refused", changed("aud", "qits-platform"))
+	for _, claim := range []string{"sub", "aud", "iat", "exp", "jti"} {
+		refused("without "+claim, "agent-refused", changed(claim, nil))
+	}
+	refused("a short id", "agent-refused", changed("jti", "x"))
+	refused("a long life", "agent-refused", changed("exp", at(121*time.Second)))
+	refused("a life backwards", "agent-refused", changed("exp", at(-time.Second)))
+	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, e.Claims(id)).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("unsigned", "agent-refused", unsigned)
+	// The public key, taken for a shared secret.
+	raw, _ := base64.StdEncoding.DecodeString(testkit.SigningKey("laptop"))
+	shared, err := jwt.NewWithClaims(jwt.SigningMethodHS256, e.Claims(id)).SignedString(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("HS256", "agent-refused", shared)
+
+	// A clock that is a little wrong does no harm; one that is more learns the time.
+	life := func(from, to time.Duration) string {
+		claims := e.Claims(id)
+		claims["iat"], claims["exp"] = at(from), at(to)
+		return testkit.Sign(t, "laptop", claims)
+	}
+	e.Must(t, "", "GET", path, nil, nil, "Nodes-Agent-Token", life(-110*time.Second, -50*time.Second))
+	e.Must(t, "", "GET", path, nil, nil, "Nodes-Agent-Token", life(50*time.Second, 110*time.Second))
+	refused("a slow clock", "clock-skew", life(-3*time.Minute, -2*time.Minute))
+	refused("a fast clock", "clock-skew", life(2*time.Minute, 3*time.Minute))
+	_, _, body := e.Call(t, "", "GET", path, nil, "Nodes-Agent-Token", life(-3*time.Minute, -2*time.Minute))
+	if !strings.Contains(string(body), `"serverTime":"`+now.Format(time.RFC3339)+`"`) {
+		t.Errorf("%s", body)
+	}
+	// Nobody without the key learns more than that it was refused.
+	claims := e.Claims(id)
+	claims["exp"] = at(-time.Hour)
+	refused("expired and not its key", "agent-refused", testkit.Sign(t, "box", claims))
+
+	// Used tokens are forgotten once they are of no use.
+	e.Clock.Add(time.Hour)
+	e.Must(t, "", "GET", path, nil, nil, e.Agent(t, id, "laptop")...)
+	var kept int
+	if err := e.Pool.QueryRow(t.Context(), "SELECT count(*) FROM agent_token").Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("%d tokens are kept, %v", kept, err)
+	}
+	refused("the first one, much later", "clock-skew", good)
+}
+
+// A node that is removed or replaced while its agent waits gets no list any more.
+func TestARemovedNodeIsRefusedAtOnce(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop", "box")
+	e.Join(t, "laptop", "laptop")
+	e.Join(t, "box", "box")
+	path := "/nodes/api/agent/peers"
+	waiting := func(id int, name string) chan int {
+		_, header, _ := e.Call(t, "", "GET", path, nil, e.Agent(t, testkit.ID(id), name)...)
+		headers := e.Agent(t, testkit.ID(id), name, "If-None-Match", header.Get("ETag"), "Prefer", "wait=50")
+		status := make(chan int, 1)
+		go func() {
+			code, _, _ := e.Call(t, "", "GET", path, nil, headers...)
+			status <- code
+		}()
+		time.Sleep(200 * time.Millisecond)
+		return status
+	}
+	ends := func(status chan int) {
+		t.Helper()
+		select {
+		case code := <-status:
+			if code != 401 {
+				t.Errorf("%d", code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("it waits on")
+		}
+	}
+	removed := waiting(1, "laptop")
+	e.Must(t, admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+	ends(removed)
+	e.Refused(t, 401, "agent-refused", "", "GET", path, nil, e.Agent(t, testkit.ID(1), "laptop")...)
+	replaced := waiting(2, "box")
+	e.Join(t, "box", "a new box")
+	ends(replaced)
+	e.Refused(t, 401, "agent-refused", "", "GET", path, nil, e.Agent(t, testkit.ID(2), "box")...)
+}
+
+func TestTheRateIsLimited(t *testing.T) {
+	e := testkit.StartLimited(t, server.NewLimits())
+	e.Sync(t, "laptop", "box")
+	e.Join(t, "laptop", "laptop")
+	e.Join(t, "box", "box")
+	until := func(what string, most int, call func() (int, http.Header)) {
+		t.Helper()
+		for range most {
+			if status, header := call(); status == 429 {
+				if header.Get("Retry-After") == "" {
+					t.Error("without Retry-After")
+				}
+				return
+			}
+		}
+		t.Errorf("%s: %d calls and no limit", what, most)
+	}
+	agent := func(id int, name string) (int, http.Header) {
+		status, header, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(id), name)...)
+		return status, header
+	}
+	until("one agent", 60, func() (int, http.Header) { return agent(1, "laptop") })
+	if status, _ := agent(2, "box"); status != 200 {
+		t.Errorf("another agent pays for it: %d", status)
+	}
+	until("joins", 200, func() (int, http.Header) {
+		status, header, _ := e.Call(t, "", "POST", "/join", join("x", "x"))
+		return status, header
+	})
 }
 
 func TestRolesOfPeople(t *testing.T) {
@@ -633,12 +780,12 @@ func TestRolesOfPeople(t *testing.T) {
 func TestThePeerListIsReadOnceAndThenWaitedFor(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	e.Join(t, "laptop", "laptop")
-	path, own := "/nodes/api/agent/peers", []string{"X-Qits-Node-Key", testkit.Key("laptop")}
-	with := func(headers ...string) []string { return append(slices.Clone(own), headers...) }
+	path := "/nodes/api/agent/peers"
+	with := func(headers ...string) []string { return e.Agent(t, testkit.ID(2), "laptop", headers...) }
 
-	status, header, body := e.Call(t, gateway, "GET", path, nil, own...)
+	status, header, body := e.Call(t, "", "GET", path, nil, with()...)
 	tag := header.Get("ETag")
 	if status != 200 || tag == "" {
 		t.Fatalf("%d %q", status, tag)
@@ -650,16 +797,16 @@ func TestThePeerListIsReadOnceAndThenWaitedFor(t *testing.T) {
 	if n := get(t, e, "laptop"); n.LastContactAt == nil {
 		t.Error("the contact is not noted")
 	}
-	status, header, body = e.Call(t, gateway, "GET", path, nil, with("If-None-Match", tag)...)
+	status, header, body = e.Call(t, "", "GET", path, nil, with("If-None-Match", tag)...)
 	if status != 304 || header.Get("ETag") != tag || len(body) != 0 {
 		t.Errorf("%d %q %s", status, header.Get("ETag"), body)
 	}
 	start := time.Now()
-	if status, _, _ = e.Call(t, gateway, "GET", path, nil, with("If-None-Match", tag, "Prefer", "wait=1")...); status != 304 || time.Since(start) < 900*time.Millisecond {
+	if status, _, _ = e.Call(t, "", "GET", path, nil, with("If-None-Match", tag, "Prefer", "wait=1")...); status != 304 || time.Since(start) < 900*time.Millisecond {
 		t.Errorf("%d after %s", status, time.Since(start))
 	}
 	// Without a tag there is nothing to wait for.
-	if status, _, _ = e.Call(t, gateway, "GET", path, nil, with("Prefer", "wait=50")...); status != 200 {
+	if status, _, _ = e.Call(t, "", "GET", path, nil, with("Prefer", "wait=50")...); status != 200 {
 		t.Errorf("%d", status)
 	}
 
@@ -667,23 +814,20 @@ func TestThePeerListIsReadOnceAndThenWaitedFor(t *testing.T) {
 	go func() {
 		var got list
 		defer func() { changed <- got }()
-		e.Must(t, gateway, "GET", path, nil, &got, with("If-None-Match", tag, "Prefer", "respond-async, wait=50")...)
+		e.Must(t, "", "GET", path, nil, &got, with("If-None-Match", tag, "Prefer", "respond-async, wait=50")...)
 	}()
 	time.Sleep(100 * time.Millisecond)
 	e.Join(t, "box", "box")
 	select {
 	case got := <-changed:
-		if got.Revision == first.Revision || len(got.Peers) != 2 || got.Peers[1].Address != "100.97.0.3" {
+		if got.Revision == first.Revision || len(got.Peers) != 1 || got.Peers[0].Address != "100.97.0.2" {
 			t.Errorf("list %+v", got)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the change does not arrive")
 	}
-	e.Refused(t, 400, "invalid-request", gateway, "GET", path, nil, with("Prefer", "wait=soon")...)
-	e.Refused(t, 400, "invalid-request", gateway, "GET", path, nil)
-	e.Refused(t, 400, "invalid-request", gateway, "GET", path, nil, "X-Qits-Node-Key", "x")
-	e.Refused(t, 404, "unknown-node", gateway, "GET", path, nil, "X-Qits-Node-Key", testkit.Key("nobody"))
-	e.Refused(t, 400, "invalid-request", gateway, "GET", "/nodes/api/gateway/peers", nil, "Prefer", "wait=-1")
+	e.Refused(t, 400, "invalid-request", "", "GET", path, nil, with("Prefer", "wait=soon")...)
+	e.Refused(t, 400, "invalid-request", "", "GET", path, nil, with("Prefer", "wait=-1")...)
 }
 
 func TestTheNameSourceRefuses(t *testing.T) {
@@ -699,14 +843,14 @@ func TestTheNameSourceRefuses(t *testing.T) {
 func TestTheDatabaseIsAway(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	token := e.Token(t, "laptop")
 	e.Exec(t, "ALTER TABLE node RENAME TO away")
 	e.Refused(t, 503, "unavailable", "", "GET", "/nodes/api/names?project=nodes", nil)
-	e.Refused(t, 503, "unavailable", "", "POST", "/join", join(token, testkit.Key("laptop")))
-	e.Refused(t, 500, "internal", gateway, "GET", "/nodes/api/gateway/peers", nil)
+	e.Refused(t, 503, "unavailable", "", "POST", "/join", join(token, "laptop"))
+	e.Refused(t, 500, "internal", "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(2), "laptop")...)
 	e.Exec(t, "ALTER TABLE away RENAME TO node")
-	e.Must(t, "", "POST", "/join", join(token, testkit.Key("laptop")), nil)
+	e.Must(t, "", "POST", "/join", join(token, "laptop"), nil)
 }
 
 func TestProbesAndSpec(t *testing.T) {
@@ -721,7 +865,7 @@ func TestProbesAndSpec(t *testing.T) {
 func TestTheMemoryOfAnAgent(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Relay(t, "platform")
+	e.Router(t, "platform")
 	token := func(more string) string {
 		t.Helper()
 		var out struct{ Token string }
@@ -731,7 +875,7 @@ func TestTheMemoryOfAnAgent(t *testing.T) {
 	enter := func(token, name string, want int) {
 		t.Helper()
 		var got list
-		e.Must(t, "", "POST", "/join", join(token, testkit.Key(name)), &got)
+		e.Must(t, "", "POST", "/join", join(token, name), &got)
 		if got.Self.MemoryLimitMb != want || get(t, e, "laptop").MemoryLimitMb != want {
 			t.Errorf("%d MiB, want %d", got.Self.MemoryLimitMb, want)
 		}
@@ -743,17 +887,17 @@ func TestTheMemoryOfAnAgent(t *testing.T) {
 	}
 	enter(named, "b", 64)
 	path := "/nodes/api/nodes/laptop/memory-limit"
-	own := []string{"X-Qits-Node-Key", testkit.Key("b")}
-	_, before, _ := e.Call(t, gateway, "GET", "/nodes/api/agent/peers", nil, own...)
+	own := func(more ...string) []string { return e.Agent(t, testkit.ID(2), "b", more...) }
+	_, before, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, own()...)
 	e.Must(t, admin, "PUT", path, `{"memoryLimitMb":4096}`, nil)
-	status, after, body := e.Call(t, gateway, "GET", "/nodes/api/agent/peers", nil, append(own, "If-None-Match", before.Get("ETag"))...)
+	status, after, body := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, own("If-None-Match", before.Get("ETag"))...)
 	if status != 200 || after.Get("ETag") == before.Get("ETag") || !strings.Contains(string(body), `"memoryLimitMb":4096`) {
 		t.Errorf("%d %s", status, body)
 	}
 	enter(token(""), "c", 4096) // a new join keeps it
 	e.Join(t, "box", "box")
-	if _, _, body := e.Call(t, gateway, "GET", "/nodes/api/gateway/peers", nil); strings.Contains(string(body), "memoryLimitMb") {
-		t.Errorf("the gateway reads it: %s", body)
+	if _, _, body := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(3), "box")...); strings.Contains(string(body), "4096") {
+		t.Errorf("another node reads it: %s", body)
 	}
 	for _, wrong := range []string{"63", "4097", "0", "-1", `"x"`, "64.5"} {
 		e.Refused(t, 400, "invalid-request", admin, "PUT", path, `{"memoryLimitMb":`+wrong+`}`)

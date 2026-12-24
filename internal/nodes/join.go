@@ -79,9 +79,9 @@ func (n *Nodes) Uninvite(ctx context.Context, target, by string) (apigen.Node, e
 	})
 }
 
-// redeemable is the token's row and its node, if key may join with it: unused, or used by this very key,
+// redeemable is the token's row and its node, if keys may join with it: unused, or used by these very keys,
 // whose answer was lost.
-func (n *Nodes) redeemable(ctx context.Context, q *store.Queries, token, key string) (store.JoinToken, store.Node, error) {
+func (n *Nodes) redeemable(ctx context.Context, q *store.Queries, token string, keys Keys) (store.JoinToken, store.Node, error) {
 	var node store.Node
 	row, err := q.GetJoinToken(ctx, hash(token))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -93,34 +93,37 @@ func (n *Nodes) redeemable(ctx context.Context, q *store.Queries, token, key str
 	if node, err = q.GetNode(ctx, row.NodeID); err != nil {
 		return row, node, err
 	}
-	if !n.Now().Before(row.ExpiresAt) || row.UsedAt != nil && deref(node.PublicKey) != key {
+	if !n.Now().Before(row.ExpiresAt) || row.UsedAt != nil && (deref(node.PublicKey) != keys.Tunnel || deref(node.SigningKey) != keys.Signing) {
 		return row, node, ErrTokenRefused
 	}
 	return row, node, nil
 }
 
-// Join makes the machine with key the node that token is for, and answers its peer list. Any failure
+// Keys are the public keys of a machine: of its WireGuard tunnels, and of its agent's signatures.
+type Keys struct{ Tunnel, Signing string }
+
+// Join makes the machine with keys the node that token is for, and answers its peer list. Any failure
 // leaves the token as it was.
-func (n *Nodes) Join(ctx context.Context, token, key string) (list apigen.PeerList, err error) {
-	if !validKey(key) {
+func (n *Nodes) Join(ctx context.Context, token string, keys Keys) (list apigen.PeerList, err error) {
+	if !validKey(keys.Tunnel) || !validKey(keys.Signing) {
 		return list, errKey
 	}
 	if !tokenForm.MatchString(token) {
 		return list, ErrTokenRefused
 	}
 	// Anybody may call this, so a wrong token does not get as far as the lock.
-	if _, _, err := n.redeemable(ctx, store.New(n.Pool), token, key); errors.Is(err, pgx.ErrNoRows) {
+	if _, _, err := n.redeemable(ctx, store.New(n.Pool), token, keys); errors.Is(err, pgx.ErrNoRows) {
 		return list, ErrTokenRefused // its node was deleted in between
 	} else if err != nil {
 		return list, err
 	}
 	err = n.write(ctx, func(t *tx) error {
-		row, node, err := n.redeemable(ctx, t.Queries, token, key)
+		row, node, err := n.redeemable(ctx, t.Queries, token, keys)
 		if err != nil {
 			return err
 		}
 		if row.UsedAt == nil {
-			if err := n.admit(ctx, t, node, key); err != nil {
+			if err := n.admit(ctx, t, node, keys); err != nil {
 				return err
 			}
 			if row.MemoryLimitMb != nil {
@@ -133,30 +136,23 @@ func (n *Nodes) Join(ctx context.Context, token, key string) (list apigen.PeerLi
 				return err
 			}
 		}
-		list, err = n.peerList(ctx, t.Queries, key)
+		list, err = n.peerList(ctx, t.Queries, node.ID, keys.Tunnel)
 		return err
 	})
 	return list, err
 }
 
-// admit gives a node its key, and an address if it has none.
-func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, key string) error {
-	relay, err := n.relay(ctx, t.Queries)
-	if err != nil {
-		return err
-	}
-	if relay == nil || len(relay.Endpoints) == 0 {
-		return ErrNotReady
-	}
+// admit gives a node its keys, and an address if it has none.
+func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) error {
 	nodes, err := t.ListNodes(ctx)
 	if err != nil {
 		return err
 	}
-	taken, inUse := map[netip.Addr]bool{}, relay.PublicKey == key
+	taken, inUse := map[netip.Addr]bool{}, false
 	for _, other := range nodes {
 		if other.Address != nil {
 			taken[*other.Address] = true
-			inUse = inUse || other.ID != node.ID && *other.PublicKey == key
+			inUse = inUse || other.ID != node.ID && (*other.PublicKey == keys.Tunnel || *other.SigningKey == keys.Signing)
 		}
 	}
 	if inUse {
@@ -175,6 +171,8 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, key string) e
 		return err
 	}
 	now := n.now()
-	n.Log.InfoContext(ctx, "a node joins", "node", node.ID, "target", node.TargetName, "address", address, "publicKey", key, "replaces", orNone(node.PublicKey))
-	return t.JoinNode(ctx, store.JoinNodeParams{ID: node.ID, Address: address, PublicKey: &key, JoinedAt: &now, Revision: revision})
+	n.Log.InfoContext(ctx, "a node joins", "node", node.ID, "target", node.TargetName, "address", address, "publicKey", keys.Tunnel, "replaces", orNone(node.PublicKey))
+	return t.JoinNode(ctx, store.JoinNodeParams{
+		ID: node.ID, Address: address, PublicKey: &keys.Tunnel, SigningKey: &keys.Signing, JoinedAt: &now, Revision: revision,
+	})
 }

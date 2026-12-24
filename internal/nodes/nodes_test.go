@@ -61,8 +61,15 @@ func TestAChangeOfAnotherTaskArrives(t *testing.T) {
 	defer stop()
 	go other.Watch(ctx, 20*time.Millisecond)
 	e.Sync(t, "platform", "laptop")
-	e.Relay(t, "platform")
-	first, err := other.Peers(t.Context(), "", "", 0)
+	e.Join(t, "platform", "platform")
+	agent := func() nodes.Agent {
+		agent, err := other.Authenticate(t.Context(), testkit.Sign(t, "platform", e.Claims(testkit.ID(1))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent
+	}
+	first, err := other.Peers(t.Context(), agent(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +79,9 @@ func TestAChangeOfAnotherTaskArrives(t *testing.T) {
 	}
 	wait := func(known string) chan answer {
 		got := make(chan answer, 1)
+		agent := agent()
 		go func() {
-			list, err := other.Peers(t.Context(), "", known, nodes.MaxWait)
+			list, err := other.Peers(t.Context(), agent, known, nodes.MaxWait)
 			got <- answer{list, err}
 		}()
 		time.Sleep(100 * time.Millisecond)

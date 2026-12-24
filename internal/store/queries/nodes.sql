@@ -7,12 +7,6 @@ SELECT * FROM network;
 -- name: BumpRevision :one
 UPDATE network SET revision = revision + 1 RETURNING revision;
 
--- name: SetRelayKey :exec
-UPDATE network SET relay_key = $1, relay_reported_at = $2;
-
--- name: SetRelayRevision :exec
-UPDATE network SET relay_revision = $1;
-
 -- name: ListNodes :many
 SELECT * FROM node ORDER BY target_name, id;
 
@@ -22,9 +16,6 @@ SELECT * FROM node WHERE id = $1;
 -- name: GetNodeByTargetName :one
 SELECT * FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1;
 
--- name: GetNodeByKey :one
-SELECT * FROM node WHERE public_key = sqlc.arg(public_key)::text;
-
 -- name: PutTarget :exec
 INSERT INTO node (id, target_name, name_problem, revision) VALUES ($1, $2, 'in-use', 0)
 ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name;
@@ -33,10 +24,13 @@ ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name;
 UPDATE node SET name = $2, name_problem = $3, revision = $4 WHERE id = $1;
 
 -- name: JoinNode :exec
-UPDATE node SET address = $2, public_key = $3, joined_at = $4, last_contact_at = NULL, revision = $5 WHERE id = $1;
+UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6 WHERE id = $1;
+
+-- name: SetNodeRevision :exec
+UPDATE node SET revision = $2 WHERE id = $1;
 
 -- name: LeaveNode :exec
-UPDATE node SET address = NULL, public_key = NULL, joined_at = NULL, last_contact_at = NULL,
+UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
   memory_limit_mb = DEFAULT WHERE id = $1;
 
 -- name: SetMemoryLimit :exec
@@ -84,3 +78,9 @@ DELETE FROM allowed_port WHERE node_id = $1;
 
 -- name: InsertAllowedPort :exec
 INSERT INTO allowed_port (node_id, protocol, port) VALUES ($1, $2, $3);
+
+-- name: UseAgentToken :execrows
+INSERT INTO agent_token (node_id, token_id, expires_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: DeleteExpiredAgentTokens :exec
+DELETE FROM agent_token WHERE expires_at < $1;

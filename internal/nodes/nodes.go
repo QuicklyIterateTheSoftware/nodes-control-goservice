@@ -1,5 +1,5 @@
 // Package nodes is the network: its nodes with their keys, addresses and names, the join tokens, and
-// what the gateway, the agents and qits-dns read of it. docs/contract.md says what they rely on.
+// what the agents and qits-dns read of it. docs/contract.md says what they rely on.
 package nodes
 
 import (
@@ -29,18 +29,17 @@ const Project = "nodes"
 
 // Network is the address range of the nodes.
 type Network struct {
-	CIDR  netip.Prefix
-	Relay netip.Addr // the gateway
-	MTU   int32
+	CIDR netip.Prefix
+	MTU  int32
 }
 
 // Default is the network of the platform.
-var Default = Network{CIDR: netip.MustParsePrefix("100.97.0.0/24"), Relay: netip.MustParseAddr("100.97.0.1"), MTU: 1380}
+var Default = Network{CIDR: netip.MustParsePrefix("100.97.0.0/24"), MTU: 1380}
 
 // free is the lowest address no node has.
 func (n Network) free(taken map[netip.Addr]bool) (netip.Addr, bool) {
 	for a := n.CIDR.Masked().Addr().Next(); n.CIDR.Contains(a); a = a.Next() {
-		if a != n.Relay && !taken[a] && n.CIDR.Contains(a.Next()) { // the last one is the broadcast address
+		if !taken[a] && n.CIDR.Contains(a.Next()) { // the last one is the broadcast address
 			return a, true
 		}
 	}
@@ -54,22 +53,22 @@ func (e *Refusal) Error() string { return e.Message }
 
 // The refusals.
 var (
-	ErrUnknownNode    = &Refusal{"unknown-node", "no such node: its target is not known"}
-	ErrUnknownKey     = &Refusal{"unknown-node", "no joined node has this key"}
-	ErrUnknownGateway = &Refusal{"unknown-gateway", "no gateway has reported its key"}
-	ErrTokenRefused   = &Refusal{"token-refused", "the join token does not work: make a new one"}
-	ErrKeyInUse       = &Refusal{"key-in-use", "another node or the gateway has this public key: make a new key"}
-	ErrAnotherKey     = &Refusal{"another-key", "another gateway key is stored, and every node knows that one"}
-	ErrNotReady       = &Refusal{"not-ready", "the gateway has not reported its key, or its public address is not recorded"}
-	ErrNetworkFull    = &Refusal{"network-full", "the network has no free address"}
-	ErrSystem         = &Refusal{"system-unavailable", "the target is not known here, and qits-system cannot be asked now"}
-	ErrRelayElsewhere = &Refusal{"relay-elsewhere", "another node has the public address of the relay: remove it there first"}
-	ErrTooManyPublic  = &Refusal{"too-many-public-names", fmt.Sprintf("%d nodes have public addresses already, which is the limit", maxPublicNodes)}
+	ErrUnknownNode    = refusal("unknown-node", "no such node: its target is not known")
+	ErrTokenRefused   = refusal("token-refused", "the join token does not work: make a new one")
+	ErrKeyInUse       = refusal("key-in-use", "another node has one of these public keys: make new keys")
+	ErrNetworkFull    = refusal("network-full", "the network has no free address")
+	ErrSystem         = refusal("system-unavailable", "the target is not known here, and qits-system cannot be asked now")
+	ErrTooManyRouters = refusal("too-many-routers", "%d nodes are routers already, which is the limit", maxRouters)
+	ErrTooManyPublic  = refusal("too-many-public-names", "%d nodes have public addresses already, which is the limit", maxPublicNodes)
 )
+
+func refusal(code, format string, args ...any) *Refusal {
+	return &Refusal{Code: code, Message: fmt.Sprintf(format, args...)}
+}
 
 // Invalid is input that has the wrong form.
 func Invalid(format string, args ...any) *Refusal {
-	return &Refusal{"invalid-request", fmt.Sprintf(format, args...)}
+	return refusal("invalid-request", format, args...)
 }
 
 // Targets are the targets of qits-system.
@@ -116,15 +115,6 @@ func (t *tx) change(ctx context.Context) (int64, error) {
 	var err error
 	t.revision, err = t.BumpRevision(ctx)
 	return t.revision, err
-}
-
-// changeRelay says that the relay's entry of the peer lists is another one now.
-func (t *tx) changeRelay(ctx context.Context) error {
-	revision, err := t.change(ctx)
-	if err != nil {
-		return err
-	}
-	return t.SetRelayRevision(ctx, revision)
 }
 
 func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
@@ -342,8 +332,10 @@ const (
 	maxPublicAddresses = 8
 	// maxNames is qits-dns's limit for one name source. An answer beyond it would freeze every name.
 	maxNames = 300
-	// maxPublicNodes keeps the names of a full network below it: 253 nodes and these.
-	maxPublicNodes = maxNames - 253
+	// maxPublicNodes keeps the names of a full network below it: 254 nodes and these.
+	maxPublicNodes = maxNames - 254
+	// maxRouters bounds the tunnels of an agent: it holds one to each router.
+	maxRouters = 4
 )
 
 // PutAllowedPorts replaces what the other nodes may open on a node.
@@ -435,7 +427,7 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 		return apigen.Node{}, Invalid("%d addresses, more than %d", len(addresses), maxPublicAddresses)
 	}
 	rows := make([]store.InsertPublicAddressParams, 0, len(addresses))
-	relay := false
+	routerPort := int32(0) // 0 for no router
 	for _, a := range addresses {
 		address, err := publicAddress(a.Address)
 		if err != nil {
@@ -445,13 +437,16 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 			return apigen.Node{}, err
 		}
 		switch a.Purpose {
-		case apigen.PurposeRelay:
+		case apigen.PurposeRouter:
 			if a.Protocol != apigen.ProtocolUdp {
-				return apigen.Node{}, Invalid("the relay is reached with udp")
+				return apigen.Node{}, Invalid("a router is reached with udp")
 			}
-			relay = true
+			if routerPort != 0 && routerPort != a.Port {
+				return apigen.Node{}, Invalid("a router listens on one port, not on %d and %d", routerPort, a.Port)
+			}
+			routerPort = a.Port
 		case apigen.Purpose{}:
-			return apigen.Node{}, Invalid("a purpose is missing: relay or ingress")
+			return apigen.Node{}, Invalid("a purpose is missing: router or ingress")
 		}
 		row := store.InsertPublicAddressParams{Address: address, Protocol: a.Protocol.String(), Port: a.Port, Purpose: a.Purpose.String()}
 		if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool {
@@ -466,22 +461,28 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 		if err != nil {
 			return err
 		}
-		others, hadRelay := map[string]bool{}, false
+		others, routers := map[string]bool{}, map[string]bool{}
 		for _, a := range before {
-			isRelay := a.Purpose == apigen.PurposeRelay.String()
-			if a.NodeID == node.ID {
-				hadRelay = hadRelay || isRelay
-				continue
-			}
-			if others[a.NodeID] = true; relay && isRelay {
-				return ErrRelayElsewhere
+			others[a.NodeID] = true
+			if a.Purpose == apigen.PurposeRouter.String() {
+				routers[a.NodeID] = true
 			}
 		}
+		wasRouter := routers[node.ID]
+		delete(others, node.ID)
+		delete(routers, node.ID)
 		if len(rows) > 0 && len(others) >= maxPublicNodes {
 			return ErrTooManyPublic
 		}
-		if relay || hadRelay {
-			if err := t.changeRelay(ctx); err != nil {
+		if routerPort != 0 && len(routers) >= maxRouters {
+			return ErrTooManyRouters
+		}
+		if routerPort != 0 || wasRouter {
+			revision, err := t.change(ctx)
+			if err != nil {
+				return err
+			}
+			if err := t.SetNodeRevision(ctx, store.SetNodeRevisionParams{ID: node.ID, Revision: revision}); err != nil {
 				return err
 			}
 		}
@@ -499,65 +500,13 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 	})
 }
 
-// validKey reports whether key is a WireGuard public key as wg prints it.
+// validKey reports whether key is 32 bytes in base64, as wg prints a public key.
 func validKey(key string) bool {
 	raw, err := base64.StdEncoding.Strict().DecodeString(key)
 	return err == nil && len(raw) == 32 && len(key) == 44
 }
 
-var errKey = Invalid("publicKey is no WireGuard public key: 44 characters of base64")
-
-// Gateway is the stored key of the gateway.
-func (n *Nodes) Gateway(ctx context.Context) (apigen.GatewayIdentity, error) {
-	network, err := store.New(n.Pool).GetNetwork(ctx)
-	if err != nil {
-		return apigen.GatewayIdentity{}, err
-	}
-	if network.RelayKey == nil {
-		return apigen.GatewayIdentity{}, ErrUnknownGateway
-	}
-	return apigen.GatewayIdentity{PublicKey: *network.RelayKey, ReportedAt: *network.RelayReportedAt}, nil
-}
-
-// ReportGateway stores the gateway's key. A second key is refused: every node knows the first.
-func (n *Nodes) ReportGateway(ctx context.Context, key string) (apigen.GatewayIdentity, error) {
-	if !validKey(key) {
-		return apigen.GatewayIdentity{}, errKey
-	}
-	now := n.now()
-	err := n.write(ctx, func(t *tx) error {
-		if t.network.RelayKey != nil && *t.network.RelayKey != key {
-			return ErrAnotherKey
-		}
-		if t.network.RelayKey == nil {
-			if _, err := t.GetNodeByKey(ctx, key); err == nil {
-				return ErrKeyInUse
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err := t.changeRelay(ctx); err != nil {
-				return err
-			}
-			n.Log.InfoContext(ctx, "the gateway reported its key", "publicKey", key)
-		}
-		return t.SetRelayKey(ctx, store.SetRelayKeyParams{RelayKey: &key, RelayReportedAt: &now})
-	})
-	return apigen.GatewayIdentity{PublicKey: key, ReportedAt: now}, err
-}
-
-// ForgetGateway drops the gateway's key, so that it can report another one.
-func (n *Nodes) ForgetGateway(ctx context.Context, by string) error {
-	return n.write(ctx, func(t *tx) error {
-		if t.network.RelayKey == nil {
-			return nil
-		}
-		if err := t.changeRelay(ctx); err != nil {
-			return err
-		}
-		n.Log.WarnContext(ctx, "the gateway's key is forgotten: every node has to join again", "publicKey", *t.network.RelayKey, "by", by)
-		return t.SetRelayKey(ctx, store.SetRelayKeyParams{RelayKey: nil, RelayReportedAt: nil})
-	})
-}
+var errKey = Invalid("publicKey and signingKey are 44 characters of base64 each")
 
 // Names is what qits-dns reads: every name of the nodes, relative to the project's domain.
 func (n *Nodes) Names(ctx context.Context) ([]apigen.Name, error) {

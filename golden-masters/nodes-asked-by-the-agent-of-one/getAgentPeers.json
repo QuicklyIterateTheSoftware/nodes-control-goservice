@@ -1,16 +1,17 @@
 {
   "version": 1,
-  "revision": 6,
+  "revision": 5,
   "network": {
     "cidr": "100.97.0.0/24",
-    "relayAddress": "100.97.0.1",
     "mtu": 1380
   },
   "self": {
     "id": "00000000-0000-4000-8000-000000000001",
     "name": "laptop",
-    "address": "100.97.0.3",
+    "address": "100.97.0.2",
     "publicKey": "bGFwdG9wICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+    "role": "node",
+    "endpoints": [],
     "allowedPorts": [
       {
         "protocol": "tcp",
@@ -21,11 +22,11 @@
   },
   "peers": [
     {
-      "id": "relay",
-      "name": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "platform",
       "address": "100.97.0.1",
-      "publicKey": "Z2F0ZXdheSAgICAgICAgICAgICAgICAgICAgICAgICA=",
-      "role": "relay",
+      "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
+      "role": "router",
       "endpoints": [
         {
           "kind": "public",
@@ -35,15 +36,6 @@
         }
       ],
       "revision": 3
-    },
-    {
-      "id": "00000000-0000-4000-8000-000000000002",
-      "name": "platform",
-      "address": "100.97.0.2",
-      "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
-      "role": "node",
-      "endpoints": [],
-      "revision": 4
     }
   ]
 }

@@ -104,26 +104,13 @@ func (n *Nodes) gone(ctx context.Context, targets []system.Target) (out []string
 
 // drop deletes a node whose target is gone.
 func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
-	addresses, err := t.ListPublicAddresses(ctx)
-	if err != nil {
-		return err
-	}
 	deleted, err := t.DeleteNode(ctx, id)
 	if err != nil || deleted == 0 {
 		return err
 	}
 	n.Log.InfoContext(ctx, "a node is deleted with its target", "node", id)
-	if hasRelay(addresses, id) {
-		return t.changeRelay(ctx)
-	}
 	_, err = t.change(ctx)
 	return err
-}
-
-func hasRelay(addresses []store.PublicAddress, node string) bool {
-	return slices.ContainsFunc(addresses, func(a store.PublicAddress) bool {
-		return a.NodeID == node && a.Purpose == apigen.PurposeRelay.String()
-	})
 }
 
 // TargetDeleted deletes the node of a deleted target.
@@ -171,10 +158,6 @@ func (n *Nodes) rename(ctx context.Context, t *tx) error {
 	if len(changed) == 0 {
 		return nil
 	}
-	addresses, err := t.ListPublicAddresses(ctx)
-	if err != nil {
-		return err
-	}
 	revision, err := t.change(ctx)
 	if err != nil {
 		return err
@@ -188,11 +171,6 @@ func (n *Nodes) rename(ctx context.Context, t *tx) error {
 		c.to.Revision = revision
 		if err := t.SetName(ctx, c.to); err != nil {
 			return err
-		}
-		if hasRelay(addresses, c.node.ID) {
-			if err := t.changeRelay(ctx); err != nil {
-				return err
-			}
 		}
 		if c.to.NameProblem != nil {
 			n.Log.WarnContext(ctx, "a node has no name, because its target's name cannot be one", "node", c.node.ID,

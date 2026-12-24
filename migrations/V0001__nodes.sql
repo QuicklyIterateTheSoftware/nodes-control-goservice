@@ -3,14 +3,10 @@
 -- One row. Every write locks it first, so writes go one after the other: no two nodes can get one
 -- address, and a join token is spent once.
 CREATE TABLE network (
-  one               boolean PRIMARY KEY DEFAULT true CHECK (one),
-  revision          bigint NOT NULL,       -- rises with every change that a peer list or a name shows
-  relay_key         text,                  -- the gateway's public key, as it reported it
-  relay_reported_at timestamptz,
-  relay_revision    bigint NOT NULL,       -- the revision at which the relay's entry last changed
-  CHECK ((relay_key IS NULL) = (relay_reported_at IS NULL))
+  one      boolean PRIMARY KEY DEFAULT true CHECK (one),
+  revision bigint NOT NULL                 -- rises with every change that a peer list or a name shows
 );
-INSERT INTO network (revision, relay_revision) VALUES (0, 0);
+INSERT INTO network (revision) VALUES (0);
 
 -- Every target of qits-system, joined or not.
 CREATE TABLE node (
@@ -19,13 +15,15 @@ CREATE TABLE node (
   name            text UNIQUE,             -- target_name, when it can be a DNS name here
   name_problem    text CHECK (name_problem IN ('not-a-dns-label', 'in-use')),
   address         inet UNIQUE,
-  public_key      text UNIQUE,
+  public_key      text UNIQUE,             -- of its WireGuard tunnels
+  signing_key     text UNIQUE,             -- Ed25519, of its agent's calls
   joined_at       timestamptz,
-  last_contact_at timestamptz,             -- the last call of its agent through the gateway
+  last_contact_at timestamptz,             -- the last call of its agent
   memory_limit_mb integer NOT NULL DEFAULT 128 CHECK (memory_limit_mb BETWEEN 64 AND 4096), -- for its agent
   revision        bigint NOT NULL,         -- the revision at which its entry last changed
   CHECK ((name IS NULL) = (name_problem IS NOT NULL)),
-  CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL))
+  CHECK ((address IS NULL) = (public_key IS NULL) AND (address IS NULL) = (joined_at IS NULL)
+    AND (address IS NULL) = (signing_key IS NULL))
 );
 CREATE INDEX node_target_name ON node (target_name);
 
@@ -45,7 +43,7 @@ CREATE TABLE public_address (
   address  inet NOT NULL,
   protocol text NOT NULL CHECK (protocol IN ('tcp', 'udp')),
   port     integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
-  purpose  text NOT NULL CHECK (purpose IN ('relay', 'ingress')),
+  purpose  text NOT NULL CHECK (purpose IN ('router', 'ingress')),
   PRIMARY KEY (node_id, address, protocol, port)
 );
 
@@ -56,3 +54,12 @@ CREATE TABLE allowed_port (
   port     integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
   PRIMARY KEY (node_id, protocol, port)
 );
+
+-- The signed tokens of agents that were used and have not expired: each works once.
+CREATE TABLE agent_token (
+  node_id    uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  token_id   text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (node_id, token_id)
+);
+CREATE INDEX agent_token_expires ON agent_token (expires_at);
