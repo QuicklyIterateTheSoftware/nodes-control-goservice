@@ -314,3 +314,30 @@ func TestWhoMayDecideASuggestion(t *testing.T) {
 		t.Errorf("the called machine is replaced: %+v", got)
 	}
 }
+
+// A time that cannot be written as JSON would end every answer that has it.
+func TestTimesThatNobodyCanRead(t *testing.T) {
+	h := atHome(t)
+	report := func(since, testedAt string) string {
+		return fmt.Sprintf(`{"port":27812,"wsl2Nat":false,"addresses":[{"address":"192.168.1.20","interface":"eth0","kind":"lan"}],
+			"paths":[{"peer":%q,"way":"none","since":%q}],
+			"tests":[{"peer":%q,"address":"192.168.1.5","port":27812,"roundTripMicros":9,"testedAt":%q}]}`, testkit.ID(3), since, testkit.ID(3), testedAt)
+	}
+	now := h.Clock.Now()
+	good, at := now.Format(time.RFC3339), func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	send := func(body string, want int) {
+		t.Helper()
+		if status, _, answer := h.Call(t, "", "PUT", "/nodes/api/agent/report", body, h.Agent(t, testkit.ID(2), "laptop")...); status != want {
+			t.Errorf("%s: %d %s, want %d", body, status, answer, want)
+		}
+	}
+	for _, wrong := range []string{"9999-12-31T23:59:59-23:00", "0000-01-01T00:00:00+23:00", "1999-12-31T23:59:59Z", "2101-01-01T00:00:00Z", "2100-12-31T23:59:59-01:00"} {
+		send(report(wrong, good), 400)
+		send(report(good, wrong), 400)
+	}
+	send(report(good, at(61*time.Second)), 400)
+	send(report(good, at(59*time.Second)), 204)
+	send(report("2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z"), 204)
+	h.Must(t, admin, "GET", "/nodes/api/suggestions", nil, nil)
+	h.Must(t, admin, "GET", "/nodes/api/nodes/laptop/paths", nil, nil)
+}

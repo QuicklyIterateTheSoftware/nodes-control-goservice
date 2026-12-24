@@ -256,13 +256,13 @@ one. The body is at most 512 KiB.
 | `paths[].peer` | string | The peer's `id` |
 | `paths[].way` | string | `direct`: by the defined direct connection, whoever called. `gateway`: through a gateway; also when that gateway is the peer or this node itself. `none`: they do not reach each other |
 | `paths[].gateway` | string | The gateway's `id`. Required with way `gateway`, refused with another |
-| `paths[].since` | string | Since when the packets go this way |
+| `paths[].since` | string | Since when the packets go this way. Its year is 2000 to 2100, in UTC |
 | `paths[].problem` | string, optional, 1 to 200 printable characters | Why the defined direct connection is not in use, for people. Left out when none is defined or it is in use. That the called side cannot dial back is **no** problem |
 | `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Used only from a gateway |
 | `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
 | `tests[].peer`, `.address`, `.port` | | As in the peer list |
 | `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
-| `tests[].testedAt` | string | When |
+| `tests[].testedAt` | string | When. Its year is 2000 to 2100, in UTC, and it is at most 60 s ahead of the control service's clock. After a correction of its clock (`clock-skew`) the agent sets later times to the present |
 
 - **When:** after the start, after each join, on every change, and every 10 minutes without one. Changes
   within 5 s go together.

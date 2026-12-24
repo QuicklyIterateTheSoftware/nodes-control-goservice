@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/netip"
 	"slices"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -67,6 +68,10 @@ func (n *Nodes) reportedAddresses(node string, in []apigen.ReportedAddress) ([]s
 	return out, nil
 }
 
+// sane reports whether a time from outside can be real. One whose year does not have four digits in UTC cannot
+// even be written as JSON, and would end every answer that has it.
+func sane(t time.Time) bool { return t.UTC().Year() >= 2000 && t.UTC().Year() <= 2100 }
+
 func reportedPaths(node string, in []apigen.ReportedPath) ([]store.InsertPathParams, error) {
 	if len(in) > maxPaths {
 		return nil, Invalid("%d paths, more than %d", len(in), maxPaths)
@@ -77,8 +82,8 @@ func reportedPaths(node string, in []apigen.ReportedPath) ([]store.InsertPathPar
 		switch {
 		case p.Way.IsZero():
 			return nil, Invalid("a way is missing: direct, gateway or none")
-		case p.Since.IsZero():
-			return nil, Invalid("since is missing")
+		case !sane(p.Since):
+			return nil, Invalid("since is missing, or its year is not 2000 to 2100")
 		case (p.Way == apigen.PathWayGateway) != (p.Gateway != ""):
 			return nil, Invalid("a path names its gateway when its way is gateway, and only then")
 		case p.Problem != "" && !printable(p.Problem, maxProblem):
@@ -104,7 +109,7 @@ func reportedPaths(node string, in []apigen.ReportedPath) ([]store.InsertPathPar
 	return out, nil
 }
 
-func reportedTests(node string, in []apigen.ReportedTest) ([]store.InsertTestParams, error) {
+func reportedTests(node string, now time.Time, in []apigen.ReportedTest) ([]store.InsertTestParams, error) {
 	if len(in) > maxTests {
 		return nil, Invalid("%d tests, more than %d", len(in), maxTests)
 	}
@@ -125,8 +130,10 @@ func reportedTests(node string, in []apigen.ReportedTest) ([]store.InsertTestPar
 		switch {
 		case r.RoundTripMicros != nil && *r.RoundTripMicros < 1:
 			return nil, Invalid("roundTripMicros is %d; it is left out when no answer came", *r.RoundTripMicros)
-		case r.TestedAt.IsZero():
-			return nil, Invalid("testedAt is missing")
+		case !sane(r.TestedAt):
+			return nil, Invalid("testedAt is missing, or its year is not 2000 to 2100")
+		case r.TestedAt.After(now.Add(clockSkew)):
+			return nil, Invalid("testedAt is in the future: %s", r.TestedAt.UTC().Format(time.RFC3339))
 		case seen[at{r.Peer, address}]:
 			return nil, Invalid("the test of %.80q at %s is listed twice", r.Peer, address)
 		}
@@ -150,7 +157,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 	if err != nil {
 		return err
 	}
-	tests, err := reportedTests(agent.id, report.Tests)
+	tests, err := reportedTests(agent.id, n.now(), report.Tests)
 	if err != nil {
 		return err
 	}
