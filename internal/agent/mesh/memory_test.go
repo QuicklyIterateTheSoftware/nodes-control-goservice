@@ -239,20 +239,22 @@ func TestAFloodStaysBelowTheLimit(t *testing.T) {
 					}
 				})
 			}
-			answered, asked, before := 0, 0, counts()
+			// Of the program file's pages the kernel takes back what it needs, so they do not count for a limit.
+			answered, asked, own, before := 0, 0, 0, counts()
 			for end := time.Now().Add(12 * time.Second); time.Now().Before(end); asked++ {
 				if x.host.Ping(y.host, 500*time.Millisecond) == nil {
 					answered++
 				}
+				own = max(own, memory("RssAnon"))
 				time.Sleep(50 * time.Millisecond)
 			}
 			c, peak := counts(), memory("VmHWM")
 			close(stop)
 			wg.Wait()
-			t.Logf("limit %d MiB: %d MiB idle, %d MiB at most; %d packets passed on, %d of its own, %d dropped as busy; %d of %d pings of others answered",
-				mib, idle, peak, c.Forwarded-before.Forwarded, c.Sent-before.Sent, c.Busy-before.Busy, answered, asked)
-			if peak > mib*9/10 || peak < 0 {
-				t.Errorf("%d of %d MiB", peak, mib)
+			t.Logf("limit %d MiB: %d MiB idle, %d MiB at most, %d without the program file; %d packets passed on, %d of its own, %d dropped as busy; %d of %d pings of others answered",
+				mib, idle, peak, own, c.Forwarded-before.Forwarded, c.Sent-before.Sent, c.Busy-before.Busy, answered, asked)
+			if own > mib*8/10 || own <= 0 || peak > mib {
+				t.Errorf("%d and %d of %d MiB", own, peak, mib)
 			}
 			if answered < asked/2 {
 				t.Errorf("only %d of %d pings during the flood", answered, asked)
