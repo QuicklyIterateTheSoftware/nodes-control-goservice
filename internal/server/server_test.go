@@ -765,6 +765,14 @@ func TestTheRateIsLimited(t *testing.T) {
 	if status, _ := agent(2, "box"); status != 200 {
 		t.Errorf("another agent pays for it: %d", status)
 	}
+	// Calls that nobody signed run into the shared limit, and take nothing from the nodes.
+	until("unsigned calls", 1000, func() (int, http.Header) {
+		status, header, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, "Nodes-Agent-Token", "junk")
+		return status, header
+	})
+	if status, _ := agent(2, "box"); status != 200 {
+		t.Errorf("strangers lock an agent out: %d", status)
+	}
 	until("joins", 200, func() (int, http.Header) {
 		status, header, _ := e.Call(t, "", "POST", "/join", join("x", "x"))
 		return status, header

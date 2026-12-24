@@ -214,8 +214,8 @@ starts with its stored list, before it asks anybody.
 | Calls | Limit |
 |---|---|
 | `POST /join`, all callers together | 5 a second, 20 at once |
-| `/nodes/api/agent`, all callers together, before a signature is checked | 50 a second, 300 at once |
-| each node | 1 a second, 10 at once |
+| `/nodes/api/agent`, each node | 1 a second, 10 at once |
+| `/nodes/api/agent`, all calls together that section 4.1 refuses with `401` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here |
 
 ### 4.5 `PUT /nodes/api/agent/report`
 

@@ -296,11 +296,10 @@ func (d Deps) ListNames(ctx context.Context, call apigen.ListNamesCall) (apigen.
 
 // agent is the node whose agent signed token.
 func (d Deps) agent(ctx context.Context, token string) (nodes.Agent, error) {
-	if !d.Limits.call() {
-		return nodes.Agent{}, errRateLimited
-	}
 	agent, err := d.Nodes.Authenticate(ctx, token)
-	if err == nil && !d.Limits.callOf(agent.ID()) {
+	refusal := new(nodes.Refusal)
+	switch {
+	case err == nil && !d.Limits.callOf(agent.ID()), errors.As(err, &refusal) && !d.Limits.refusedCall():
 		err = errRateLimited
 	}
 	return agent, err

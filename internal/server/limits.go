@@ -11,11 +11,12 @@ import (
 
 // Limits bound what callers without a sign-in can make the service do. The public ingress passes on no
 // client address, so there is none to count by: it has its own limit for each. What is counted here is
-// all calls together, and those of each node once its signature is checked, so that no node takes the
-// others' share.
+// all joins together, the calls of each node once its signature is checked, and all calls together whose
+// signature is refused. So neither a node nor a stranger takes an agent's share. A refused call has cost
+// its check by then, which is one read and one signature: what bounds their number is the ingress.
 type Limits struct {
-	joins, calls *rate.Limiter
-	perNode      func() *rate.Limiter
+	joins, refused *rate.Limiter
+	perNode        func() *rate.Limiter
 
 	mu    sync.Mutex
 	nodes map[string]*rate.Limiter // of joined nodes only
@@ -26,14 +27,14 @@ type Limits struct {
 func NewLimits() *Limits {
 	return &Limits{
 		joins:   rate.NewLimiter(5, 20),
-		calls:   rate.NewLimiter(50, 300),
+		refused: rate.NewLimiter(50, 300),
 		perNode: func() *rate.Limiter { return rate.NewLimiter(1, 10) },
 		nodes:   map[string]*rate.Limiter{},
 	}
 }
 
-func (l *Limits) join() bool { return l == nil || l.joins.Allow() }
-func (l *Limits) call() bool { return l == nil || l.calls.Allow() }
+func (l *Limits) join() bool        { return l == nil || l.joins.Allow() }
+func (l *Limits) refusedCall() bool { return l == nil || l.refused.Allow() }
 
 func (l *Limits) callOf(node string) bool {
 	if l == nil {
