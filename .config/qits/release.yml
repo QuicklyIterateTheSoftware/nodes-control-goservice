@@ -12,6 +12,8 @@ contracts:
   entities: docs/entities.json
   database: docs/database/
   pacts:
+    # The agent's, which is in this repository too.
+    nodes-control-goservice: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }

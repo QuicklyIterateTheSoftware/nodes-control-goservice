@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -45,13 +46,14 @@ var list = []string{
 type swap struct {
 	key  any
 	text string
+	now  func() time.Time
 }
 
 func (s *swap) RoundTrip(r *http.Request) (*http.Response, error) {
 	const header = "Nodes-Agent-Token"
 	if token := r.Header.Get(header); token != "" {
 		_, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return s.key, nil },
-			jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithAudience(audience), jwt.WithSubject(laptop), jwt.WithIssuedAt(), jwt.WithExpirationRequired())
+			jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithAudience(audience), jwt.WithSubject(laptop), jwt.WithIssuedAt(), jwt.WithTimeFunc(s.now), jwt.WithExpirationRequired())
 		if err != nil {
 			return nil, err
 		}
@@ -67,14 +69,17 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	client := func(base string, op contracts.Operation) *control.Client {
 		seed := sha256.Sum256([]byte("laptop"))
 		key := ed25519.NewKeyFromSeed(seed[:])
-		return &control.Client{
-			Base: base, Audience: audience, HTTP: &http.Client{Transport: &swap{key.Public(), op.Params["agentToken"]}},
-			Now: time.Now, ID: laptop, Key: key,
-		}
+		c := &control.Client{Base: base, Audience: audience, Now: time.Now, ID: laptop, Key: key}
+		c.HTTP = &http.Client{Transport: &swap{key.Public(), op.Params["agentToken"], func() time.Time { return time.Now().Add(c.Skew()) }}}
+		return c
 	}
 	refused := func(err error, status int, code string) error {
 		if !control.Is(err, status, code) {
 			return fmt.Errorf("not refused as %d %s: %w", status, code, err)
+		}
+		var r *control.Refusal
+		if errors.As(err, &r); status == http.StatusTooManyRequests && r.RetryAfter == 0 {
+			return errors.New("not read when to come back")
 		}
 		return nil
 	}
@@ -105,7 +110,6 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		joinCall = "internal/agent/control.Client.Join"
 		call     = "internal/agent/control.Client.once"
 		one      = "nodes, asked by the agent of one"
-		home     = "two nodes at one place, asked by the agent of one"
 	)
 	command, loop := contracts.OnCall("nodes-agent join"), contracts.OnSchedule("nodes-agent run")
 	rows := []contracts.GoldenRow{
@@ -127,15 +131,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 			},
 		},
 		{
-			Trigger: command, State: "a join token that was used", OperationID: "join", Variant: "(refused)", Client: joinCall,
-			Consumes: []string{"code", "message"}, Exact: []string{"code"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				_, err := join(ctx, base, op)
-				return refused(err, 403, control.TokenRefused)
-			},
-		},
-		{
-			Trigger: loop, State: one, OperationID: "getAgentPeers", Client: call,
+			Trigger: loop, State: one, OperationID: "getAgentPeers", Client: call, ReadsHeaders: []string{"ETag"},
 			Consumes: append([]string{
 				"self.allowedPorts[].protocol", "self.allowedPorts[].port", "peers[].endpoints[].kind", "peers[].endpoints[].address",
 				"peers[].endpoints[].port", "peers[].endpoints[].host", "peers[].direct.caller", "peers[].direct.address", "peers[].direct.port",
@@ -148,23 +144,103 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 				return nil
 			}),
 		},
-		// Missing: a list with a test. The peers of the recording have different fields, which the kit cannot express;
-		// it needs one where every peer has a test. TestTheRecordedListIsRead reads the recording meanwhile.
 		{
-			Trigger: loop, State: "a node that was removed, asked by its agent", OperationID: "getAgentPeers", Variant: "(refused)", Client: call,
-			Consumes: []string{"code", "message"}, Exact: []string{"code"},
+			Trigger: loop, State: "a node at the place of its gateway, asked by the agent of the node", OperationID: "getAgentPeers", Variant: "(with a test)",
+			Client: call, ReadsHeaders: []string{"ETag"}, Exact: []string{"self.publicKey"},
+			Consumes: append([]string{"peers[].endpoints", "peers[].test.addresses[]", "peers[].test.port"}, list...),
+			Call: peers(func(l *control.List) error {
+				if len(l.Peers) == 0 || l.Peers[0].Test == nil {
+					return fmt.Errorf("no test in %+v", l)
+				}
+				return nil
+			}),
+		},
+		{
+			Trigger: loop, State: one + " that has the list already", OperationID: "getAgentPeers", Variant: "(unchanged)", Client: call,
+			RequestHeaders: map[string]string{"If-None-Match": "{etag}"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				_, _, err := client(base, op).Peers(ctx, "", 0)
-				return refused(err, 401, control.AgentRefused)
+				raw, etag, err := client(base, op).Peers(ctx, op.Params["etag"], control.MaxWait)
+				if err == nil && (raw != nil || etag != op.Params["etag"]) {
+					err = fmt.Errorf("a new list: %s", raw)
+				}
+				return err
 			},
 		},
 		{Trigger: loop, State: one, OperationID: "putAgentReport", Client: call, Call: report},
-		{Trigger: loop, State: home, OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},
+		{Trigger: loop, State: "two nodes at one place, asked by the agent of one", OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},
+	}
+
+	for _, r := range []struct {
+		state  string
+		status int
+		code   string
+	}{
+		{"a join token, and a key that is none", 400, control.InvalidRequest},
+		{"a join token that was used", 403, control.TokenRefused},
+		{"a join token, and keys that another node has", 409, control.KeyInUse},
+		{"too many joins", 429, control.RateLimited},
+		{"a join token, and no free address", 503, control.NetworkFull},
+		{"a join while the service has no database", 503, control.Unavailable},
+	} {
+		row := refusal(r.state, r.status, r.code)
+		row.Trigger, row.OperationID, row.Client, row.Variant = command, "join", joinCall, "("+r.code+")"
+		row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+			_, err := join(ctx, base, op)
+			return refused(err, r.status, r.code)
+		}
+		rows = append(rows, row)
+	}
+	for _, r := range []struct {
+		state  string
+		status int
+		code   string
+	}{
+		{"a node that was removed, asked by its agent", 401, control.AgentRefused},
+		{one + " whose clock is ten minutes slow", 401, control.ClockSkew},
+		{one + " with a token that was used", 401, control.TokenReplayed},
+		{"nodes, asked too often by the agent of one", 429, control.RateLimited},
+		{one + " with wrong values", 400, control.InvalidRequest},
+	} {
+		for _, operation := range []string{"getAgentPeers", "putAgentReport"} {
+			if r.status == 400 && operation != "putAgentReport" {
+				continue
+			}
+			row := refusal(r.state, r.status, r.code)
+			row.Trigger, row.OperationID, row.Client, row.Variant = loop, operation, call, "("+r.code+")"
+			row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(base, op), error(nil)
+				if operation == "getAgentPeers" {
+					_, _, err = c.Peers(ctx, "", 0)
+				} else {
+					err = report(ctx, base, op)
+				}
+				if r.code == control.ClockSkew && operation == "getAgentPeers" && c.Skew() == 0 {
+					return fmt.Errorf("the service's time was not read: %w", err)
+				}
+				return refused(err, r.status, r.code)
+			}
+			rows = append(rows, row)
+		}
 	}
 	for i := range rows {
 		if rows[i].Client == call {
-			rows[i].RequestHeaders = map[string]string{"Nodes-Agent-Token": "{agentToken}"}
+			if rows[i].RequestHeaders == nil {
+				rows[i].RequestHeaders = map[string]string{}
+			}
+			rows[i].RequestHeaders["Nodes-Agent-Token"] = "{agentToken}"
 		}
 	}
 	return contracts.MustReadGoldenMasters(t, golden, Provider).Pact(t, Consumer, nil, rows...)
+}
+
+// refusal is what the agent reads of one.
+func refusal(state string, status int, code string) contracts.GoldenRow {
+	row := contracts.GoldenRow{State: state, Consumes: []string{"code", "message"}, Exact: []string{"code"}}
+	if status == http.StatusTooManyRequests {
+		row.ReadsHeaders = []string{"Retry-After"}
+	}
+	if code == control.ClockSkew {
+		row.Consumes = append(row.Consumes, "serverTime")
+	}
+	return row
 }

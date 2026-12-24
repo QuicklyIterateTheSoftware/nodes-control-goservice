@@ -24,11 +24,15 @@ import (
 
 // The codes of refusals that the agent reacts to.
 const (
-	AgentRefused  = "agent-refused"
-	ClockSkew     = "clock-skew"
-	TokenReplayed = "token-replayed"
-	TokenRefused  = "token-refused"
-	KeyInUse      = "key-in-use"
+	AgentRefused   = "agent-refused"
+	ClockSkew      = "clock-skew"
+	TokenReplayed  = "token-replayed"
+	TokenRefused   = "token-refused"
+	KeyInUse       = "key-in-use"
+	NetworkFull    = "network-full"
+	Unavailable    = "unavailable"
+	RateLimited    = "rate-limited"
+	InvalidRequest = "invalid-request"
 )
 
 const (

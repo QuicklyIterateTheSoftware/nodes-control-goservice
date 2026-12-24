@@ -4,11 +4,13 @@ import "time"
 
 // Report is what an agent says of its machine and of its ways to the peers (section 4.5 of the contract).
 type Report struct {
-	Port      int               `json:"port"`
-	WSL2NAT   bool              `json:"wsl2Nat"`
-	Addresses []ReportedAddress `json:"addresses"`
-	Paths     []Path            `json:"paths"`
-	Tests     []TestResult      `json:"tests,omitempty"`
+	// AgentVersion is the version that this program was built with.
+	AgentVersion string            `json:"agentVersion,omitempty"`
+	Port         int               `json:"port"`
+	WSL2NAT      bool              `json:"wsl2Nat"`
+	Addresses    []ReportedAddress `json:"addresses"`
+	Paths        []Path            `json:"paths"`
+	Tests        []TestResult      `json:"tests,omitempty"`
 }
 
 // ReportedAddress is an address of this machine.

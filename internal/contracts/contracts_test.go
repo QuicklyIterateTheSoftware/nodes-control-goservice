@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/provider"
 	"golang.org/x/time/rate"
 
+	agentcontracts "qits.wohlben.eu/nodes-control-goservice/internal/agent/contracts"
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -387,7 +389,7 @@ func TestConsumerPacts(t *testing.T) {
 // repository. It is a test of its own: a release leaves TestConsumerPacts out while nothing is deployed.
 func TestPactsOfThisRepository(t *testing.T) {
 	contracts.Verify(t, contracts.Options{
-		Provider: "nodes-control-goservice", PactDirs: []string{"../../" + contracts.PactsDir}, Request: verification(t),
+		Provider: "nodes-control-goservice", Required: true, PactDirs: []string{"../../" + contracts.PactsDir}, Request: verification(t),
 		DeployedPactsDir: t.TempDir(), ReportDir: t.TempDir(), // the deployed ones have their own test and report
 	})
 }
@@ -471,7 +473,7 @@ func TestOwnPacts(t *testing.T) {
 }
 
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../..")))})
 }
 
 func entityDocs(t *testing.T) entitydocs.Options {
