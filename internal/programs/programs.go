@@ -30,7 +30,20 @@ const (
 // Program is one released file.
 type Program struct {
 	Version, SHA256 string
-	Content         []byte
+	// Build is the same in every release that does not change the agent: docker/Dockerfile takes it from a program
+	// without a version. "" when the program names none.
+	Build   string
+	Content []byte
+}
+
+var build = regexp.MustCompile(`nodes-agent-build:([0-9a-f]{64})`)
+
+// BuildOf is the build that a program names, or "".
+func BuildOf(content []byte) string {
+	if m := build.FindSubmatch(content); m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 // Programs keeps them.
@@ -114,7 +127,7 @@ func (p *Programs) newest(ctx context.Context, name string, have Program) (none 
 	if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != digest {
 		return none, fmt.Errorf("version %s is not what its digest says", version)
 	}
-	return Program{Version: version, SHA256: digest, Content: content}, nil
+	return Program{Version: version, SHA256: digest, Build: BuildOf(content), Content: content}, nil
 }
 
 // List is the newest version of name in the store, and its SHA-256.

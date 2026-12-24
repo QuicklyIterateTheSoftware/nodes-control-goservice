@@ -13,6 +13,25 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdate",
+      "table": "agent_update",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentRollout",
+          "method": "GET",
+          "path": "/nodes/api/agent-rollout",
+          "dto": "AgentRollout",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AllowedPort",
       "table": "allowed_port",
       "marking": "domain",

@@ -172,3 +172,17 @@ DELETE FROM announcement WHERE announced_at <= $1;
 INSERT INTO announcement (one_id, other_id, address, announced_at) SELECT $1, $2, $3, $4
 WHERE (SELECT count(*) FROM announcement WHERE one_id = $1 AND other_id = $2) < sqlc.arg(most)::bigint
 ON CONFLICT DO NOTHING;
+
+-- name: ListAgentUpdates :many
+SELECT * FROM agent_update;
+
+-- name: PutAgentUpdate :exec
+INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = excluded.installed, platform_host = excluded.platform_host,
+  wanted_build = excluded.wanted_build, wanted_at = excluded.wanted_at, offered_build = excluded.offered_build,
+  offered_version = excluded.offered_version, offered_at = excluded.offered_at,
+  problem = excluded.problem, silent = excluded.silent;
+
+-- name: DeleteAgentUpdate :exec
+DELETE FROM agent_update WHERE node_id = $1;

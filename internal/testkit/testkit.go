@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -257,6 +258,8 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 		return ""
 	case caller == Admin:
 		return e.Idp.Mint(t, caller, "qits:admin")
+	case strings.HasPrefix(caller, "runner "):
+		return e.Idp.Runner(t, strings.TrimPrefix(caller, "runner "))
 	case strings.HasPrefix(caller, "qits:"):
 		return e.Idp.Mint(t, "a-"+caller, caller)
 	}
@@ -330,6 +333,7 @@ func (e *Env) Refused(t testing.TB, status int, code, caller, method, path strin
 type Store struct {
 	mu      sync.Mutex
 	version string
+	build   string
 	// Extra makes the programs larger.
 	Extra []byte
 }
@@ -338,7 +342,20 @@ type Store struct {
 func (s *Store) Release(version string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.version, s.build = version, version
+}
+
+// ReleaseUnchanged makes version the newest, with the agent of the release before.
+func (s *Store) ReleaseUnchanged(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.version = version
+}
+
+// Build is the build of the agent in the release version.
+func Build(version string) string {
+	sum := sha256.Sum256([]byte(version))
+	return hex.EncodeToString(sum[:])
 }
 
 // Get is that of programs.Programs.
@@ -347,8 +364,12 @@ func (s *Store) Get(platform string) (programs.Program, bool) {
 	defer s.mu.Unlock()
 	content := []byte("nodes-agent " + s.version + " for " + platform + "\n")
 	content = append(content, s.Extra...)
+	build := ""
+	if s.build != "" {
+		build = Build(s.build)
+	}
 	sum := sha256.Sum256(content)
-	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Content: content}, s.version != ""
+	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Build: build, Content: content}, s.version != ""
 }
 
 // Events keeps what is published.
@@ -524,6 +545,17 @@ func NewIdp(t testing.TB) *Idp {
 // Mint signs a token for sub holding roles.
 func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
 	t.Helper()
+	return i.mint(t, sub, nil, roles...)
+}
+
+// Runner is the token of the runner of a target.
+func (i *Idp) Runner(t testing.TB, target string) string {
+	t.Helper()
+	return i.mint(t, "dyn-runner", jwt.MapClaims{"context_kind": "target-runner", "context_id": target}, "qits:target-runner")
+}
+
+func (i *Idp) mint(t testing.TB, sub string, more jwt.MapClaims, roles ...string) string {
+	t.Helper()
 	c := jwt.MapClaims{
 		"iss":    i.URL,
 		"aud":    auth.Audience,
@@ -532,6 +564,7 @@ func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
 		"iat":    time.Now().Unix(),
 		"groups": roles,
 	}
+	maps.Copy(c, more)
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
 	tok.Header["kid"] = "k1"
 	s, err := tok.SignedString(i.key)

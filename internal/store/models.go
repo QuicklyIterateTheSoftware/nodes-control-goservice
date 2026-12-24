@@ -15,6 +15,20 @@ type AgentToken struct {
 	ExpiresAt time.Time
 }
 
+type AgentUpdate struct {
+	NodeID         string
+	AskedAt        time.Time
+	Installed      string
+	PlatformHost   bool
+	WantedBuild    string
+	WantedAt       time.Time
+	OfferedBuild   *string
+	OfferedVersion *string
+	OfferedAt      *time.Time
+	Problem        *string
+	Silent         bool
+}
+
 type AllowedPort struct {
 	NodeID   string
 	Protocol string

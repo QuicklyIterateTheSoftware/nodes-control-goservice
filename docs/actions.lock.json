@@ -160,6 +160,8 @@
         }
       ]
     },
-    "nodes suggestions list": {}
+    "nodes suggestions list": {},
+    "nodes update retry": {},
+    "nodes update show": {}
   }
 }

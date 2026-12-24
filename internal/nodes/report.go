@@ -304,6 +304,9 @@ func (t *tx) forget(ctx context.Context, node string) error {
 	if err := t.DeleteReportedAddresses(ctx, node); err != nil {
 		return err
 	}
+	if err := t.DeleteAgentUpdate(ctx, node); err != nil {
+		return err
+	}
 	if err := t.DeleteTestsWith(ctx, node); err != nil {
 		return err
 	}

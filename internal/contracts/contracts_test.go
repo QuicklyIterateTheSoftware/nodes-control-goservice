@@ -55,6 +55,8 @@ const (
 	admin  = bearer + "qits-admin"
 	robot  = bearer + "qits-agent"
 	nobody = bearer + "no-role"
+	// The runner of the target laptop.
+	runner = bearer + "runner-of-laptop"
 	// Tokens that the agent of the node laptop signs.
 	agent           = "contract-agent-of-laptop"
 	agentWrongClock = "contract-agent-of-laptop-ten-minutes-ago"
@@ -98,6 +100,8 @@ func start(t *testing.T) (*platform, string) {
 			switch caller {
 			case "qits:admin":
 				caller = testkit.Admin
+			case "runner-of-laptop":
+				caller = "runner " + testkit.ID(2)
 			case "no-role":
 				caller = "qits:contracts-stranger"
 			}
@@ -171,7 +175,55 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	}
 	// all names what every operation with roles needs. Whoever is refused by role is refused before it is read.
 	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion}
+	// asks is what the runner of laptop says of its machine.
+	asks := func(installed string) map[string]any {
+		return params(runner, "node", testkit.ID(2), "platform", "linux-amd64", "installed", testkit.Build(installed))
+	}
+	const newer = "2026.1225.1"
+	ask := func(node int, installed string, failed any) (out struct{ OfferedAt *time.Time }) {
+		e.Must(t, "runner "+testkit.ID(node), "POST", "/nodes/api/nodes/"+testkit.ID(node)+"/agent-update", map[string]any{
+			"platform": "linux-amd64", "installed": testkit.Build(installed), "platformHost": false, "failed": failed}, &out)
+		return out
+	}
 	return map[string]func() map[string]any{
+		"a new release of the agent, asked by the runner of a node": func() map[string]any {
+			network()
+			ask(1, testkit.AgentVersion, nil)
+			e.Store.Release(newer)
+			return asks(testkit.AgentVersion)
+		},
+		"a new release of the agent that another node installs first, asked by the runner of a node": func() map[string]any {
+			e.Sync(t, "platform", "laptop")
+			e.Join(t, "platform", "platform")
+			e.Join(t, "laptop", "laptop")
+			e.Store.Release(newer)
+			ask(1, testkit.AgentVersion, nil)
+			return asks(testkit.AgentVersion)
+		},
+		"the newest agent, asked by the runner of a node": func() map[string]any {
+			network()
+			return asks(testkit.AgentVersion)
+		},
+		"nodes, asked by the runner of one with wrong values": func() map[string]any { network(); return asks(testkit.AgentVersion) },
+		"a node that was removed, asked by its runner": func() map[string]any {
+			network()
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+			return asks(testkit.AgentVersion)
+		},
+		"no release of the agent, asked by the runner of a node": func() map[string]any {
+			network()
+			e.Store.Release("")
+			return asks(testkit.AgentVersion)
+		},
+		"an update of the agents that has stopped, asked by an admin": func() map[string]any {
+			network()
+			ask(1, testkit.AgentVersion, nil)
+			e.Store.Release(newer)
+			offer := ask(2, testkit.AgentVersion, nil)
+			ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
+			return params(admin)
+		},
+
 		// Refused before the operation: by the gate without a credential, by the roles with one.
 		"nodes, asked without a sign-in": func() map[string]any {
 			network()
@@ -534,6 +586,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"test":              entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
 			"public_address":    view,
 			"allowed_port":      view,
+			"agent_update":      entitydocs.Domain("getAgentRollout"),
 			"agent_token":       entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"join_token":        entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
 		},
