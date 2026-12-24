@@ -170,6 +170,9 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	if err != nil {
 		return err
 	}
+	if err := t.forget(ctx, node.ID); err != nil {
+		return err
+	}
 	now := n.now()
 	n.Log.InfoContext(ctx, "a node joins", "node", node.ID, "target", node.TargetName, "address", address, "publicKey", keys.Tunnel, "replaces", orNone(node.PublicKey))
 	return t.JoinNode(ctx, store.JoinNodeParams{

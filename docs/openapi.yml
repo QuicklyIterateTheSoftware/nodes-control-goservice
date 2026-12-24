@@ -13,6 +13,30 @@ components:
   securitySchemes:
     SecurityScheme: { type: http, scheme: bearer, bearerFormat: JWT }
   schemas:
+    AddressKind:
+      type: string
+      enum: [lan, public, other]
+      description: "lan: a private address. public: one that the internet can reach. other: any else."
+    AddressState:
+      type: string
+      enum: [reported, no-longer-reported, free]
+      description: "reported: the callee reports this address. no-longer-reported: it did when the connection was defined. free: it did not even then."
+    AgentReport:
+      type: object
+      required: [port, wsl2Nat, addresses, paths]
+      description: What an agent says of its machine, whole each time.
+      properties:
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: The UDP port it listens on. }
+        wsl2Nat: { type: boolean, description: "It runs in a WSL2 in its default mode, whose addresses no other machine can reach." }
+        addresses:
+          type: array
+          maxItems: 32
+          items: { $ref: "#/components/schemas/ReportedAddress" }
+        paths:
+          type: array
+          maxItems: 253
+          description: One for each peer. A peer that is not in the network is ignored.
+          items: { $ref: "#/components/schemas/ReportedPath" }
     AllowedPort:
       type: object
       required: [protocol, port]
@@ -29,6 +53,33 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    DirectConnection:
+      type: object
+      required: [caller, callee, address, port, dialledPort, addressState, definedBy, definedAt]
+      description: "The caller dials the callee there. Once it is up, traffic flows both ways. It opens no port."
+      properties:
+        caller: { $ref: "#/components/schemas/NodeRef" }
+        callee: { $ref: "#/components/schemas/NodeRef" }
+        address: { type: string }
+        port: { type: [integer, "null"], format: int32, description: "As it was defined. Null: the port that the callee reports." }
+        dialledPort: { type: [integer, "null"], format: int32, description: "The port in use. Null while the callee has reported none; the connection waits for it." }
+        addressState: { $ref: "#/components/schemas/AddressState" }
+        definedBy: { type: string, description: The subject of who defined it. }
+        definedAt: { type: string, format: date-time }
+    DirectConnectionRequest:
+      type: object
+      required: [address]
+      properties:
+        address: { type: string, description: "Where the caller reaches the callee, an IPv4 or IPv6 literal." }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "Left out, it is the port that the callee reports. A container may publish another." }
+    DirectPeer:
+      type: object
+      required: [caller, address, port]
+      description: A direct connection that is defined with a peer.
+      properties:
+        caller: { type: string, description: "The id of the node that dials: this one, or the peer." }
+        address: { type: string, description: Where the caller dials the other one. }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: UDP. }
     Endpoint:
       type: object
       required: [kind, address, port]
@@ -40,7 +91,7 @@ components:
         host: { type: string, description: "A full name for the same endpoint, for when the address stops answering." }
     EndpointKind:
       type: string
-      enum: [public, lan]
+      enum: [public]
     Join:
       type: object
       required: [token, publicKey, signingKey]
@@ -101,7 +152,7 @@ components:
         mtu: { type: integer, format: int32 }
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -114,7 +165,7 @@ components:
         address: { type: [string, "null"], description: Its address in the network. Null until it joins. }
         publicKey: { type: [string, "null"], description: Its WireGuard public key. Null until it joins. }
         joinedAt: { type: [string, "null"], format: date-time }
-        lastContactAt: { type: [string, "null"], format: date-time, description: When its agent last asked for the peer list. }
+        lastContactAt: { type: [string, "null"], format: date-time, description: When its agent last called. }
         joinTokenExpiresAt: { type: [string, "null"], format: date-time, description: Until when an unused join token works. Null without one. }
         publicAddresses:
           type: array
@@ -123,10 +174,49 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+        report:
+          description: Null until its agent has reported.
+          oneOf:
+          - $ref: "#/components/schemas/NodeReport"
+          - type: "null"
     NameProblem:
       type: string
       enum: [not-a-dns-label, in-use]
       description: "not-a-dns-label: the target's name cannot be a DNS name. in-use: another node still has it."
+    NodePath:
+      type: object
+      required: [peer, way, gateway, since, problem]
+      description: "How a node's packets reach a peer, as its agent reported it."
+      properties:
+        peer: { $ref: "#/components/schemas/NodeRef" }
+        way: { $ref: "#/components/schemas/PathWay" }
+        gateway:
+          oneOf:
+          - $ref: "#/components/schemas/NodeRef"
+          - type: "null"
+        since: { type: string, format: date-time }
+        problem: { type: [string, "null"], description: "Why a direct connection that is defined is not in use, for people." }
+    NodeRef:
+      type: object
+      required: [id, target]
+      properties:
+        id: { type: string }
+        target: { type: string, description: "The target's name in qits-system." }
+    NodeReport:
+      type: object
+      required: [reportedAt, port, wsl2Nat, addresses]
+      description: What the agent of a node last said of its machine.
+      properties:
+        reportedAt: { type: string, format: date-time }
+        port: { type: integer, format: int32, description: The UDP port it listens on. }
+        wsl2Nat: { type: boolean, description: "A WSL2 in its default mode: no other machine can reach its addresses, so it can only call out." }
+        addresses:
+          type: array
+          items: { $ref: "#/components/schemas/ReportedAddress" }
+    PathWay:
+      type: string
+      enum: [direct, gateway, none]
+      description: "direct: by the direct connection that is defined. gateway: through a gateway, which can be one of the two. none: they do not reach each other."
     Peer:
       type: object
       required: [id, name, address, publicKey, role, endpoints, revision]
@@ -139,6 +229,7 @@ components:
         endpoints:
           type: array
           items: { $ref: "#/components/schemas/Endpoint" }
+        direct: { $ref: "#/components/schemas/DirectPeer" }
         revision: { type: integer, format: int64, description: The revision at which this entry last changed. }
     PeerList:
       type: object
@@ -200,6 +291,22 @@ components:
           maxItems: 8
           description: The whole list, all with one port. With an entry the node is a gateway.
           items: { $ref: "#/components/schemas/PublicAddress" }
+    ReportedAddress:
+      type: object
+      required: [address, interface, kind]
+      properties:
+        address: { type: string, description: An IPv4 or IPv6 literal. }
+        interface: { type: string, description: "The name of its network interface, 1 to 64 characters." }
+        kind: { $ref: "#/components/schemas/AddressKind" }
+    ReportedPath:
+      type: object
+      required: [peer, way, since]
+      properties:
+        peer: { type: string, description: "The peer's id." }
+        way: { $ref: "#/components/schemas/PathWay" }
+        gateway: { type: string, description: "The id of the gateway, with way gateway and only then." }
+        since: { type: string, format: date-time, description: Since when it is this way. }
+        problem: { type: string, description: "Why a direct connection that is defined is not in use, for people, at most 200 characters. Only then." }
 paths:
   /join:
     post:
@@ -523,6 +630,129 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/paths:
+    get:
+      summary: How a node reaches its peers
+      description: What its agent last reported, with the report's time in the node.
+      operationId: listNodePaths
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: "One entry for each peer it reported, by the target's name"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NodePath" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/direct-connections:
+    get:
+      summary: Every direct connection that is defined
+      operationId: listDirectConnections
+      tags: [DirectConnections]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: The oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DirectConnection" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/direct-connections/{caller}/{callee}:
+    put:
+      summary: Let one node dial another at an address
+      description: >-
+        It replaces the direct connection of the pair, in whichever direction that was. It opens no port:
+        the allowed ports stay as they are. An address that the callee does not report needs one of the roles
+        qits:admin, qits:admin-agent and qits:desk-admin.
+      operationId: putDirectConnection
+      tags: [DirectConnections]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: caller
+        in: path
+        required: true
+        description: By its target's name in qits-system or its id.
+        schema: { type: string }
+      - name: callee
+        in: path
+        required: true
+        description: By its target's name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DirectConnectionRequest" }
+      responses:
+        "200":
+          description: The direct connection
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectConnection" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "address-not-reported: the callee does not report this address, and the caller has no role that may use another"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: End the direct connection of two nodes
+      description: The order of the two does not matter. They go through a gateway again.
+      operationId: deleteDirectConnection
+      tags: [DirectConnections]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: caller
+        in: path
+        required: true
+        description: By its target's name in qits-system or its id.
+        schema: { type: string }
+      - name: callee
+        in: path
+        required: true
+        description: By its target's name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "204": { description: It is gone }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node, or no-direct-connection: the two have none"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/agent/peers:
     get:
       summary: The peer list of the node whose agent asks
@@ -552,6 +782,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PeerList" }
         "304": { description: Nothing changed }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/report:
+    put:
+      summary: What an agent says of its machine and of its ways to the peers
+      operationId: putAgentReport
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentReport" }
+      responses:
+        "204": { description: It replaces the last report }
         "400":
           description: "invalid-request: the message says what is wrong"
           content:

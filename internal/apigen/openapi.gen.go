@@ -9,6 +9,105 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
 )
 
+// AddressKind: lan: a private address. public: one that the internet can reach. other: any
+// else.
+type AddressKind struct{ isAddressKind string }
+
+// The values of AddressKind. There are no others: the zero AddressKind is no value, and is not written.
+var (
+	AddressKindLan    = AddressKind{"lan"}
+	AddressKindPublic = AddressKind{"public"}
+	AddressKindOther  = AddressKind{"other"}
+)
+
+// ParseAddressKind is the AddressKind that s names, or an *apicall.EnumError.
+func ParseAddressKind(s string) (AddressKind, error) {
+	switch s {
+	case "lan":
+		return AddressKindLan, nil
+	case "public":
+		return AddressKindPublic, nil
+	case "other":
+		return AddressKindOther, nil
+	}
+	return AddressKind{}, &apicall.EnumError{Enum: "AddressKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AddressKind.
+func (e AddressKind) String() string { return e.isAddressKind }
+
+// IsZero reports whether e is no value.
+func (e AddressKind) IsZero() bool { return e == AddressKind{} }
+
+// MarshalText refuses the zero AddressKind.
+func (e AddressKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AddressKind"}
+	}
+	return []byte(e.isAddressKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AddressKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAddressKind(string(text))
+	return err
+}
+
+// AddressState: reported: the callee reports this address. no-longer-reported: it did when
+// the connection was defined. free: it did not even then.
+type AddressState struct{ isAddressState string }
+
+// The values of AddressState. There are no others: the zero AddressState is no value, and is not written.
+var (
+	AddressStateReported         = AddressState{"reported"}
+	AddressStateNoLongerReported = AddressState{"no-longer-reported"}
+	AddressStateFree             = AddressState{"free"}
+)
+
+// ParseAddressState is the AddressState that s names, or an *apicall.EnumError.
+func ParseAddressState(s string) (AddressState, error) {
+	switch s {
+	case "reported":
+		return AddressStateReported, nil
+	case "no-longer-reported":
+		return AddressStateNoLongerReported, nil
+	case "free":
+		return AddressStateFree, nil
+	}
+	return AddressState{}, &apicall.EnumError{Enum: "AddressState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AddressState.
+func (e AddressState) String() string { return e.isAddressState }
+
+// IsZero reports whether e is no value.
+func (e AddressState) IsZero() bool { return e == AddressState{} }
+
+// MarshalText refuses the zero AddressState.
+func (e AddressState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AddressState"}
+	}
+	return []byte(e.isAddressState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AddressState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAddressState(string(text))
+	return err
+}
+
+// AgentReport: What an agent says of its machine, whole each time.
+type AgentReport struct {
+	// The UDP port it listens on.
+	Port int32 `json:"port"`
+	// It runs in a WSL2 in its default mode, whose addresses no other machine can reach.
+	Wsl2Nat   bool              `json:"wsl2Nat"`
+	Addresses []ReportedAddress `json:"addresses"`
+	// One for each peer. A peer that is not in the network is ignored.
+	Paths []ReportedPath `json:"paths"`
+}
+
 // AllowedPort: A port that the other nodes may open on a node.
 type AllowedPort struct {
 	Protocol Protocol `json:"protocol"`
@@ -19,6 +118,40 @@ type AllowedPort struct {
 type AllowedPorts struct {
 	// The whole list. Empty is ping only.
 	Ports []AllowedPort `json:"ports"`
+}
+
+// DirectConnection: The caller dials the callee there. Once it is up, traffic flows both
+// ways. It opens no port.
+type DirectConnection struct {
+	Caller  NodeRef `json:"caller"`
+	Callee  NodeRef `json:"callee"`
+	Address string  `json:"address"`
+	// As it was defined. Null: the port that the callee reports.
+	Port *int32 `json:"port"`
+	// The port in use. Null while the callee has reported none; the connection waits for it.
+	DialledPort  *int32       `json:"dialledPort"`
+	AddressState AddressState `json:"addressState"`
+	// The subject of who defined it.
+	DefinedBy string    `json:"definedBy"`
+	DefinedAt time.Time `json:"definedAt"`
+}
+
+// DirectConnectionRequest is the document's schema.
+type DirectConnectionRequest struct {
+	// Where the caller reaches the callee, an IPv4 or IPv6 literal.
+	Address string `json:"address"`
+	// Left out, it is the port that the callee reports. A container may publish another.
+	Port *int32 `json:"port,omitempty"`
+}
+
+// DirectPeer: A direct connection that is defined with a peer.
+type DirectPeer struct {
+	// The id of the node that dials: this one, or the peer.
+	Caller string `json:"caller"`
+	// Where the caller dials the other one.
+	Address string `json:"address"`
+	// UDP.
+	Port int32 `json:"port"`
 }
 
 // Endpoint: Where a peer can be dialled with UDP.
@@ -37,7 +170,6 @@ type EndpointKind struct{ isEndpointKind string }
 // The values of EndpointKind. There are no others: the zero EndpointKind is no value, and is not written.
 var (
 	EndpointKindPublic = EndpointKind{"public"}
-	EndpointKindLan    = EndpointKind{"lan"}
 )
 
 // ParseEndpointKind is the EndpointKind that s names, or an *apicall.EnumError.
@@ -45,8 +177,6 @@ func ParseEndpointKind(s string) (EndpointKind, error) {
 	switch s {
 	case "public":
 		return EndpointKindPublic, nil
-	case "lan":
-		return EndpointKindLan, nil
 	}
 	return EndpointKind{}, &apicall.EnumError{Enum: "EndpointKind", Value: s}
 }
@@ -186,7 +316,7 @@ type Node struct {
 	// Its WireGuard public key. Null until it joins.
 	PublicKey *string    `json:"publicKey"`
 	JoinedAt  *time.Time `json:"joinedAt"`
-	// When its agent last asked for the peer list.
+	// When its agent last called.
 	LastContactAt *time.Time `json:"lastContactAt"`
 	// Until when an unused join token works. Null without one.
 	JoinTokenExpiresAt *time.Time      `json:"joinTokenExpiresAt"`
@@ -194,6 +324,8 @@ type Node struct {
 	AllowedPorts       []AllowedPort   `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+	// Null until its agent has reported.
+	Report *NodeReport `json:"report"`
 }
 
 // NameProblem: not-a-dns-label: the target's name cannot be a DNS name. in-use: another node
@@ -237,15 +369,88 @@ func (e *NameProblem) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// NodePath: How a node's packets reach a peer, as its agent reported it.
+type NodePath struct {
+	Peer    NodeRef   `json:"peer"`
+	Way     PathWay   `json:"way"`
+	Gateway *NodeRef  `json:"gateway"`
+	Since   time.Time `json:"since"`
+	// Why a direct connection that is defined is not in use, for people.
+	Problem *string `json:"problem"`
+}
+
+// NodeRef is the document's schema.
+type NodeRef struct {
+	ID string `json:"id"`
+	// The target's name in qits-system.
+	Target string `json:"target"`
+}
+
+// NodeReport: What the agent of a node last said of its machine.
+type NodeReport struct {
+	ReportedAt time.Time `json:"reportedAt"`
+	// The UDP port it listens on.
+	Port int32 `json:"port"`
+	// A WSL2 in its default mode: no other machine can reach its addresses, so it can only call
+	// out.
+	Wsl2Nat   bool              `json:"wsl2Nat"`
+	Addresses []ReportedAddress `json:"addresses"`
+}
+
+// PathWay: direct: by the direct connection that is defined. gateway: through a gateway,
+// which can be one of the two. none: they do not reach each other.
+type PathWay struct{ isPathWay string }
+
+// The values of PathWay. There are no others: the zero PathWay is no value, and is not written.
+var (
+	PathWayDirect  = PathWay{"direct"}
+	PathWayGateway = PathWay{"gateway"}
+	PathWayNone    = PathWay{"none"}
+)
+
+// ParsePathWay is the PathWay that s names, or an *apicall.EnumError.
+func ParsePathWay(s string) (PathWay, error) {
+	switch s {
+	case "direct":
+		return PathWayDirect, nil
+	case "gateway":
+		return PathWayGateway, nil
+	case "none":
+		return PathWayNone, nil
+	}
+	return PathWay{}, &apicall.EnumError{Enum: "PathWay", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero PathWay.
+func (e PathWay) String() string { return e.isPathWay }
+
+// IsZero reports whether e is no value.
+func (e PathWay) IsZero() bool { return e == PathWay{} }
+
+// MarshalText refuses the zero PathWay.
+func (e PathWay) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "PathWay"}
+	}
+	return []byte(e.isPathWay), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *PathWay) UnmarshalText(text []byte) (err error) {
+	*e, err = ParsePathWay(string(text))
+	return err
+}
+
 // Peer is the document's schema.
 type Peer struct {
 	// The node's id.
-	ID        string     `json:"id"`
-	Name      *string    `json:"name"`
-	Address   string     `json:"address"`
-	PublicKey string     `json:"publicKey"`
-	Role      PeerRole   `json:"role"`
-	Endpoints []Endpoint `json:"endpoints"`
+	ID        string      `json:"id"`
+	Name      *string     `json:"name"`
+	Address   string      `json:"address"`
+	PublicKey string      `json:"publicKey"`
+	Role      PeerRole    `json:"role"`
+	Endpoints []Endpoint  `json:"endpoints"`
+	Direct    *DirectPeer `json:"direct,omitempty"`
 	// The revision at which this entry last changed.
 	Revision int64 `json:"revision"`
 }
@@ -377,6 +582,29 @@ type PublicAddress struct {
 type PublicAddresses struct {
 	// The whole list, all with one port. With an entry the node is a gateway.
 	Addresses []PublicAddress `json:"addresses"`
+}
+
+// ReportedAddress is the document's schema.
+type ReportedAddress struct {
+	// An IPv4 or IPv6 literal.
+	Address string `json:"address"`
+	// The name of its network interface, 1 to 64 characters.
+	Interface string      `json:"interface"`
+	Kind      AddressKind `json:"kind"`
+}
+
+// ReportedPath is the document's schema.
+type ReportedPath struct {
+	// The peer's id.
+	Peer string  `json:"peer"`
+	Way  PathWay `json:"way"`
+	// The id of the gateway, with way gateway and only then.
+	Gateway string `json:"gateway,omitempty"`
+	// Since when it is this way.
+	Since time.Time `json:"since"`
+	// Why a direct connection that is defined is not in use, for people, at most 200 characters.
+	// Only then.
+	Problem string `json:"problem,omitempty"`
 }
 
 // OpJoin is the operation join.
@@ -759,6 +987,178 @@ func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }
 
+// OpListNodePaths is the operation listNodePaths.
+var OpListNodePaths = apicall.Operation{ID: "listNodePaths", Pattern: "GET /nodes/api/nodes/{node}/paths"}
+
+// ListNodePathsCall is a call of listNodePaths.
+type ListNodePathsCall struct{ isListNodePathsCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListNodePathsCall) Node() string { return c.isListNodePathsCall.Text("path", "node") }
+
+// ListNodePathsAnswer is an answer of listNodePaths. Only the functions below make one.
+type ListNodePathsAnswer struct{ isListNodePathsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodePathsAnswer) With(name, value string) ListNodePathsAnswer {
+	return ListNodePathsAnswer{a.isListNodePathsAnswer.With(name, value)}
+}
+
+// ListNodePaths200 answers 200. One entry for each peer it reported, by the target's name
+func ListNodePaths200(body []NodePath) ListNodePathsAnswer {
+	return ListNodePathsAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodePaths401 answers 401. Not signed in
+func ListNodePaths401() ListNodePathsAnswer { return ListNodePathsAnswer{apicall.Empty(401)} }
+
+// ListNodePaths403 answers 403. The caller has none of the roles
+func ListNodePaths403() ListNodePathsAnswer { return ListNodePathsAnswer{apicall.Empty(403)} }
+
+// ListNodePaths404 answers 404. unknown-node: no target of that name or id is known
+func ListNodePaths404(body Problem) ListNodePathsAnswer {
+	return ListNodePathsAnswer{apicall.JSON(404, body)}
+}
+
+// OpListDirectConnections is the operation listDirectConnections.
+var OpListDirectConnections = apicall.Operation{ID: "listDirectConnections", Pattern: "GET /nodes/api/direct-connections"}
+
+// ListDirectConnectionsCall is a call of listDirectConnections.
+type ListDirectConnectionsCall struct{ isListDirectConnectionsCall apicall.Call }
+
+// ListDirectConnectionsAnswer is an answer of listDirectConnections. Only the functions below make one.
+type ListDirectConnectionsAnswer struct{ isListDirectConnectionsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListDirectConnectionsAnswer) With(name, value string) ListDirectConnectionsAnswer {
+	return ListDirectConnectionsAnswer{a.isListDirectConnectionsAnswer.With(name, value)}
+}
+
+// ListDirectConnections200 answers 200. The oldest first
+func ListDirectConnections200(body []DirectConnection) ListDirectConnectionsAnswer {
+	return ListDirectConnectionsAnswer{apicall.JSON(200, body)}
+}
+
+// ListDirectConnections401 answers 401. Not signed in
+func ListDirectConnections401() ListDirectConnectionsAnswer {
+	return ListDirectConnectionsAnswer{apicall.Empty(401)}
+}
+
+// ListDirectConnections403 answers 403. The caller has none of the roles
+func ListDirectConnections403() ListDirectConnectionsAnswer {
+	return ListDirectConnectionsAnswer{apicall.Empty(403)}
+}
+
+// OpPutDirectConnection is the operation putDirectConnection.
+var OpPutDirectConnection = apicall.Operation{ID: "putDirectConnection", Pattern: "PUT /nodes/api/direct-connections/{caller}/{callee}"}
+
+// PutDirectConnectionCall is a call of putDirectConnection.
+type PutDirectConnectionCall struct{ isPutDirectConnectionCall apicall.Call }
+
+// Caller is the path parameter caller. By its target's name in qits-system or its id.
+func (c PutDirectConnectionCall) Caller() string {
+	return c.isPutDirectConnectionCall.Text("path", "caller")
+}
+
+// Callee is the path parameter callee. By its target's name in qits-system or its id.
+func (c PutDirectConnectionCall) Callee() string {
+	return c.isPutDirectConnectionCall.Text("path", "callee")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutDirectConnectionCall) Body(limit int64) (DirectConnectionRequest, error) {
+	return apicall.Body[DirectConnectionRequest](c.isPutDirectConnectionCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutDirectConnectionCall) ContentType() string {
+	return c.isPutDirectConnectionCall.ContentType()
+}
+
+// PutDirectConnectionAnswer is an answer of putDirectConnection. Only the functions below make one.
+type PutDirectConnectionAnswer struct{ isPutDirectConnectionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutDirectConnectionAnswer) With(name, value string) PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{a.isPutDirectConnectionAnswer.With(name, value)}
+}
+
+// PutDirectConnection200 answers 200. The direct connection
+func PutDirectConnection200(body DirectConnection) PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.JSON(200, body)}
+}
+
+// PutDirectConnection400 answers 400. invalid-request: the message says what is wrong
+func PutDirectConnection400(body Problem) PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.JSON(400, body)}
+}
+
+// PutDirectConnection401 answers 401. Not signed in
+func PutDirectConnection401() PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.Empty(401)}
+}
+
+// PutDirectConnection403 answers 403. The caller has none of the roles
+func PutDirectConnection403() PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.Empty(403)}
+}
+
+// PutDirectConnection404 answers 404. unknown-node: no target of that name or id is known
+func PutDirectConnection404(body Problem) PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.JSON(404, body)}
+}
+
+// PutDirectConnection409 answers 409. address-not-reported: the callee does not report this
+// address, and the caller has no role that may use another
+func PutDirectConnection409(body Problem) PutDirectConnectionAnswer {
+	return PutDirectConnectionAnswer{apicall.JSON(409, body)}
+}
+
+// OpDeleteDirectConnection is the operation deleteDirectConnection.
+var OpDeleteDirectConnection = apicall.Operation{ID: "deleteDirectConnection", Pattern: "DELETE /nodes/api/direct-connections/{caller}/{callee}"}
+
+// DeleteDirectConnectionCall is a call of deleteDirectConnection.
+type DeleteDirectConnectionCall struct{ isDeleteDirectConnectionCall apicall.Call }
+
+// Caller is the path parameter caller. By its target's name in qits-system or its id.
+func (c DeleteDirectConnectionCall) Caller() string {
+	return c.isDeleteDirectConnectionCall.Text("path", "caller")
+}
+
+// Callee is the path parameter callee. By its target's name in qits-system or its id.
+func (c DeleteDirectConnectionCall) Callee() string {
+	return c.isDeleteDirectConnectionCall.Text("path", "callee")
+}
+
+// DeleteDirectConnectionAnswer is an answer of deleteDirectConnection. Only the functions below make one.
+type DeleteDirectConnectionAnswer struct{ isDeleteDirectConnectionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteDirectConnectionAnswer) With(name, value string) DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{a.isDeleteDirectConnectionAnswer.With(name, value)}
+}
+
+// DeleteDirectConnection204 answers 204. It is gone
+func DeleteDirectConnection204() DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{apicall.Empty(204)}
+}
+
+// DeleteDirectConnection401 answers 401. Not signed in
+func DeleteDirectConnection401() DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{apicall.Empty(401)}
+}
+
+// DeleteDirectConnection403 answers 403. The caller has none of the roles
+func DeleteDirectConnection403() DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{apicall.Empty(403)}
+}
+
+// DeleteDirectConnection404 answers 404. unknown-node, or no-direct-connection: the two have
+// none
+func DeleteDirectConnection404(body Problem) DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{apicall.JSON(404, body)}
+}
+
 // OpGetAgentPeers is the operation getAgentPeers.
 var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /nodes/api/agent/peers"}
 
@@ -821,6 +1221,53 @@ func GetAgentPeers429(body Problem) GetAgentPeersAnswer {
 	return GetAgentPeersAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentReport is the operation putAgentReport.
+var OpPutAgentReport = apicall.Operation{ID: "putAgentReport", Pattern: "PUT /nodes/api/agent/report"}
+
+// PutAgentReportCall is a call of putAgentReport.
+type PutAgentReportCall struct{ isPutAgentReportCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentReportCall) NodesAgentToken() string {
+	return c.isPutAgentReportCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentReportCall) Body(limit int64) (AgentReport, error) {
+	return apicall.Body[AgentReport](c.isPutAgentReportCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentReportCall) ContentType() string { return c.isPutAgentReportCall.ContentType() }
+
+// PutAgentReportAnswer is an answer of putAgentReport. Only the functions below make one.
+type PutAgentReportAnswer struct{ isPutAgentReportAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentReportAnswer) With(name, value string) PutAgentReportAnswer {
+	return PutAgentReportAnswer{a.isPutAgentReportAnswer.With(name, value)}
+}
+
+// PutAgentReport204 answers 204. It replaces the last report
+func PutAgentReport204() PutAgentReportAnswer { return PutAgentReportAnswer{apicall.Empty(204)} }
+
+// PutAgentReport400 answers 400. invalid-request: the message says what is wrong
+func PutAgentReport400(body Problem) PutAgentReportAnswer {
+	return PutAgentReportAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentReport401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentReport401(body Problem) PutAgentReportAnswer {
+	return PutAgentReportAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentReport429 answers 429. rate-limited: too many calls, try again after Retry-After
+func PutAgentReport429(body Problem) PutAgentReportAnswer {
+	return PutAgentReportAnswer{apicall.JSON(429, body)}
+}
+
 // JoiningEndpoints are the operations of the tag Joining.
 type JoiningEndpoints interface {
 	// Join answers POST /join.
@@ -879,6 +1326,9 @@ type NodesEndpoints interface {
 	// CreateJoinToken answers POST /nodes/api/join-tokens.
 	// Make a join token for a target
 	CreateJoinToken(ctx context.Context, call CreateJoinTokenCall) (CreateJoinTokenAnswer, error)
+	// ListNodePaths answers GET /nodes/api/nodes/{node}/paths.
+	// How a node reaches its peers
+	ListNodePaths(ctx context.Context, call ListNodePathsCall) (ListNodePathsAnswer, error)
 }
 
 // RegisterNodes registers them on mux, each behind gate. fail is the body of a 500.
@@ -916,6 +1366,40 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 		a, err := h.CreateJoinToken(ctx, CreateJoinTokenCall{c})
 		return a.isCreateJoinTokenAnswer, err
 	}, options...)))
+	mux.Handle(OpListNodePaths.Pattern, gate(OpListNodePaths, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodePaths(ctx, ListNodePathsCall{c})
+		return a.isListNodePathsAnswer, err
+	}, options...)))
+}
+
+// DirectConnectionsEndpoints are the operations of the tag DirectConnections.
+type DirectConnectionsEndpoints interface {
+	// ListDirectConnections answers GET /nodes/api/direct-connections.
+	// Every direct connection that is defined
+	ListDirectConnections(ctx context.Context, call ListDirectConnectionsCall) (ListDirectConnectionsAnswer, error)
+	// PutDirectConnection answers PUT /nodes/api/direct-connections/{caller}/{callee}.
+	// Let one node dial another at an address
+	PutDirectConnection(ctx context.Context, call PutDirectConnectionCall) (PutDirectConnectionAnswer, error)
+	// DeleteDirectConnection answers DELETE /nodes/api/direct-connections/{caller}/{callee}.
+	// End the direct connection of two nodes
+	DeleteDirectConnection(ctx context.Context, call DeleteDirectConnectionCall) (DeleteDirectConnectionAnswer, error)
+}
+
+// RegisterDirectConnections registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterDirectConnections(mux apicall.Mux, h DirectConnectionsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListDirectConnections.Pattern, gate(OpListDirectConnections, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListDirectConnections(ctx, ListDirectConnectionsCall{c})
+		return a.isListDirectConnectionsAnswer, err
+	}, options...)))
+	mux.Handle(OpPutDirectConnection.Pattern, gate(OpPutDirectConnection, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutDirectConnection(ctx, PutDirectConnectionCall{c})
+		return a.isPutDirectConnectionAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteDirectConnection.Pattern, gate(OpDeleteDirectConnection, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteDirectConnection(ctx, DeleteDirectConnectionCall{c})
+		return a.isDeleteDirectConnectionAnswer, err
+	}, options...)))
 }
 
 // AgentsEndpoints are the operations of the tag Agents.
@@ -923,6 +1407,9 @@ type AgentsEndpoints interface {
 	// GetAgentPeers answers GET /nodes/api/agent/peers.
 	// The peer list of the node whose agent asks
 	GetAgentPeers(ctx context.Context, call GetAgentPeersCall) (GetAgentPeersAnswer, error)
+	// PutAgentReport answers PUT /nodes/api/agent/report.
+	// What an agent says of its machine and of its ways to the peers
+	PutAgentReport(ctx context.Context, call PutAgentReportCall) (PutAgentReportAnswer, error)
 }
 
 // RegisterAgents registers them on mux, each behind gate. fail is the body of a 500.
@@ -931,5 +1418,9 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpGetAgentPeers.Pattern, gate(OpGetAgentPeers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgentPeers(ctx, GetAgentPeersCall{c})
 		return a.isGetAgentPeersAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentReport.Pattern, gate(OpPutAgentReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentReport(ctx, PutAgentReportCall{c})
+		return a.isPutAgentReportAnswer, err
 	}, options...)))
 }

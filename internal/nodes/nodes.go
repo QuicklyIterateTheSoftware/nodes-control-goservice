@@ -168,10 +168,11 @@ type details struct {
 	addresses map[string][]store.PublicAddress
 	ports     map[string][]store.AllowedPort
 	tokens    map[string]store.ListJoinTokensRow
+	reported  map[string][]store.ReportedAddress
 }
 
 func readDetails(ctx context.Context, q *store.Queries) (details, error) {
-	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}}
+	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}}
 	addresses, err := q.ListPublicAddresses(ctx)
 	if err != nil {
 		return d, err
@@ -185,6 +186,13 @@ func readDetails(ctx context.Context, q *store.Queries) (details, error) {
 	}
 	for _, p := range ports {
 		d.ports[p.NodeID] = append(d.ports[p.NodeID], p)
+	}
+	reported, err := q.ListReportedAddresses(ctx)
+	if err != nil {
+		return d, err
+	}
+	for _, a := range reported {
+		d.reported[a.NodeID] = append(d.reported[a.NodeID], a)
 	}
 	tokens, err := q.ListJoinTokens(ctx)
 	for _, t := range tokens {
@@ -247,7 +255,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
-		MemoryLimitMb: node.MemoryLimitMb,
+		MemoryLimitMb: node.MemoryLimitMb, Report: nil,
 	}
 	if node.NameProblem != nil {
 		problem, err := apigen.ParseNameProblem(*node.NameProblem)
@@ -265,6 +273,16 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 	}
 	for _, a := range d.addresses[node.ID] {
 		out.PublicAddresses = append(out.PublicAddresses, apigen.PublicAddress{Address: a.Address.String(), Port: a.Port})
+	}
+	if node.ReportedAt != nil {
+		out.Report = &apigen.NodeReport{ReportedAt: *node.ReportedAt, Port: *node.ListenPort, Wsl2Nat: node.Wsl2Nat, Addresses: []apigen.ReportedAddress{}}
+		for _, a := range d.reported[node.ID] {
+			kind, err := apigen.ParseAddressKind(a.Kind)
+			if err != nil {
+				return out, err
+			}
+			out.Report.Addresses = append(out.Report.Addresses, apigen.ReportedAddress{Address: a.Address.String(), Interface: a.Interface, Kind: kind})
+		}
 	}
 	var err error
 	out.AllowedPorts, err = portsOf(d.ports[node.ID])
@@ -299,13 +317,17 @@ func (n *Nodes) changeNode(ctx context.Context, target string, do func(*tx, stor
 	return out, err
 }
 
-// Remove takes a node out of the network. Its public addresses stay: they are the machine's.
+// Remove takes a node out of the network. Its public addresses stay: they are the machine's. So do its
+// direct connections, which work again when it is back.
 func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		if err := t.DeleteJoinToken(ctx, node.ID); err != nil {
 			return err
 		}
 		if err := t.DeleteAllowedPorts(ctx, node.ID); err != nil {
+			return err
+		}
+		if err := t.forget(ctx, node.ID); err != nil {
 			return err
 		}
 		if node.Address != nil {
@@ -445,11 +467,7 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 		if len(rows) > 0 && len(others) >= maxGateways {
 			return ErrTooManyGateways
 		}
-		revision, err := t.change(ctx)
-		if err != nil {
-			return err
-		}
-		if err := t.SetNodeRevision(ctx, store.SetNodeRevisionParams{ID: node.ID, Revision: revision}); err != nil {
+		if err := t.touch(ctx, node.ID); err != nil {
 			return err
 		}
 		if err := t.DeletePublicAddresses(ctx, node.ID); err != nil {

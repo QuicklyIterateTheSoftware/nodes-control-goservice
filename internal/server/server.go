@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ import (
 const (
 	maxBody = 4 << 10
 	maxList = 64 << 10 // the body of a list of ports or addresses
+	// maxReport is the body of an agent's report: 253 paths and 32 addresses, with their longest texts.
+	maxReport = 512 << 10
 
 	// patience is how long an operation that callers of this platform's network wait for may take, the
 	// waits for a database that is away included. qits-dns gives up after 10 s.
@@ -68,8 +71,14 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutAllowedPorts:    writers,
 		apigen.OpPutMemoryLimit:     writers,
 		apigen.OpCreateJoinToken:    writers,
+		apigen.OpListNodePaths:      readers,
+
+		apigen.OpListDirectConnections:  readers,
+		apigen.OpPutDirectConnection:    readers, // they open no port; who says to use any address
+		apigen.OpDeleteDirectConnection: readers,
 	})
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(mux, d, apicall.Open, d.failed, wire)
@@ -83,8 +92,8 @@ var (
 
 // status is the status of each refusal.
 var status = map[string]int{
-	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404,
-	"key-in-use": 409, "too-many-gateways": 409,
+	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404,
+	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503,
 }
 
@@ -127,6 +136,12 @@ func unreadable(err error) error {
 }
 
 func by(ctx context.Context) string { return auth.ClaimsFrom(ctx).Subject }
+
+// who is the caller, and whether it may use an address that no agent reports.
+func who(ctx context.Context) nodes.Who {
+	claims := auth.ClaimsFrom(ctx)
+	return nodes.Who{Subject: claims.Subject, AnyAddress: slices.ContainsFunc(append([]string{auth.RoleSystem}, writers...), claims.HasRole)}
+}
 
 func (d Deps) ListNodes(ctx context.Context, _ apigen.ListNodesCall) (none apigen.ListNodesAnswer, _ error) {
 	list, err := d.Nodes.List(ctx)
@@ -304,6 +319,63 @@ func (d Deps) GetAgentPeers(ctx context.Context, call apigen.GetAgentPeersCall) 
 		return apigen.GetAgentPeers304().With("ETag", call.IfNoneMatch()), nil
 	}
 	return apigen.GetAgentPeers200(found.List).With("ETag", found.Tag).With("Cache-Control", "no-store"), nil
+}
+
+func (d Deps) PutAgentReport(ctx context.Context, call apigen.PutAgentReportCall) (apigen.PutAgentReportAnswer, error) {
+	agent, err := d.agent(ctx, call.NodesAgentToken())
+	if err == nil {
+		var body apigen.AgentReport
+		switch body, err = call.Body(maxReport); {
+		case err != nil:
+			err = unreadable(err)
+		case body.Addresses == nil || body.Paths == nil:
+			err = nodes.Invalid("addresses or paths is missing; [] is none")
+		default:
+			err = d.Nodes.Report(ctx, agent, body)
+		}
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAgentReportAnswer]{400: apigen.PutAgentReport400, 401: withTime(d, apigen.PutAgentReport401), 429: later(apigen.PutAgentReport429)})
+	}
+	return apigen.PutAgentReport204(), nil
+}
+
+func (d Deps) ListNodePaths(ctx context.Context, call apigen.ListNodePathsCall) (apigen.ListNodePathsAnswer, error) {
+	paths, err := d.Nodes.Paths(ctx, call.Node())
+	if err != nil {
+		return refused(err, problems[apigen.ListNodePathsAnswer]{404: apigen.ListNodePaths404})
+	}
+	return apigen.ListNodePaths200(paths), nil
+}
+
+func (d Deps) ListDirectConnections(ctx context.Context, _ apigen.ListDirectConnectionsCall) (none apigen.ListDirectConnectionsAnswer, _ error) {
+	list, err := d.Nodes.DirectConnections(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListDirectConnections200(list), nil
+}
+
+func (d Deps) PutDirectConnection(ctx context.Context, call apigen.PutDirectConnectionCall) (apigen.PutDirectConnectionAnswer, error) {
+	body, err := call.Body(maxBody)
+	var direct apigen.DirectConnection
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		direct, err = d.Nodes.Connect(ctx, call.Caller(), call.Callee(), body.Address, body.Port, who(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutDirectConnectionAnswer]{
+			400: apigen.PutDirectConnection400, 404: apigen.PutDirectConnection404, 409: apigen.PutDirectConnection409})
+	}
+	return apigen.PutDirectConnection200(direct), nil
+}
+
+func (d Deps) DeleteDirectConnection(ctx context.Context, call apigen.DeleteDirectConnectionCall) (apigen.DeleteDirectConnectionAnswer, error) {
+	if err := d.Nodes.Disconnect(ctx, call.Caller(), call.Callee(), by(ctx)); err != nil {
+		return refused(err, problems[apigen.DeleteDirectConnectionAnswer]{404: apigen.DeleteDirectConnection404})
+	}
+	return apigen.DeleteDirectConnection204(), nil
 }
 
 // waitOf reads "wait=<seconds>" of a Prefer header (RFC 7240). Other preferences are left alone.

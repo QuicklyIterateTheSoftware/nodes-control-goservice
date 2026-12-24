@@ -20,11 +20,16 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
   token lives two minutes at most and works once. `internal/nodes/agent.go` has the checks.
 - **Gateways** are nodes with a recorded public address, up to 46. None is special, and the network starts
   without one.
+- **Agents report** their machine's addresses, their port and the way to each peer (`internal/nodes/report.go`).
+  A node shows the last report.
+- **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
+  gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
+  that the called node does not report.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
 - **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its public
-  addresses stay: they say where the machine is.
+  addresses stay: they say where the machine is. So do its direct connections.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
