@@ -571,7 +571,9 @@ func TestOwnPacts(t *testing.T) {
 }
 
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../..")))})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
+		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
+	}})
 }
 
 func entityDocs(t *testing.T) entitydocs.Options {

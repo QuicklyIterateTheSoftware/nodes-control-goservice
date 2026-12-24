@@ -129,19 +129,22 @@ contract; the pact in `pacts/` holds it to the golden masters.
 
 A machine becomes a node, or gets the newest agent, with one line:
 
-    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo sh
+    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
-That is in the private network. From outside, the script and the agent come as public artifacts of qits-artifacts, and the
-line says which control service to join. The agent changes between the two addresses of the service by itself
-(`internal/agent/control/way.go`): so a node that joined through a tunnel goes on without it. That needs an agent of a
-release with qits-5016. The runner of qits-system brings it to a node that has joined (**Releases** below). Only where no
-runner runs, or it does not reach the service, somebody runs the same line there and enters nothing for the token.
+`qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`). It names the
+private address. The line for a machine outside is written, but off (`publicLine`): it takes the script and the agent from
+the public artifacts of qits-artifacts, and names the public address of this service. It is switched on when both are live.
+
+The agent changes between the two addresses of the service by itself (`internal/agent/control/way.go`): so a node that
+joined through a tunnel goes on without it. That needs an agent of a release with qits-5016. The runner of qits-system
+brings it to a node that has joined (**Releases** below). Only where no runner runs, or it does not reach the service,
+somebody runs the same line there without the token, and enters nothing when it asks for one.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
-`nodes-agent join`, which asks for the join token (`qits nodes invite`), installs the systemd service and says whether
-the node works. `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
+`nodes-agent join`, which installs the systemd service, says whether the node works, and compares the machine before and
+after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, which it also watches meanwhile). `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
 `systemd=true` in `/etc/wsl.conf`.
 
 **Releases.** Each release publishes the agent as the daemons `nodes-agent-linux-amd64` and `nodes-agent-linux-arm64`

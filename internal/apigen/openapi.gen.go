@@ -555,7 +555,10 @@ type Join struct {
 type JoinToken struct {
 	// The token: a secret, a dot, and the public key of this service, which the new node checks
 	// answers with. Copy all of it. It is shown this once and stored nowhere.
-	Token     string    `json:"token"`
+	Token string `json:"token"`
+	// What to paste on the machine of the target, as it is: it downloads the agent, joins with
+	// the token, and says whether the node works. It has the token in it, so it is as secret.
+	Line      string    `json:"line"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	Node      Node      `json:"node"`
 }

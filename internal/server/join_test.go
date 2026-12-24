@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net"
@@ -38,38 +39,82 @@ func TestTheJoinScript(t *testing.T) {
 		t.Fatalf("%d %s\n%s", res.StatusCode, res.Header, script)
 	}
 	host := "https://nodes." + testkit.Domain
-	if !strings.Contains(script, "join --url '"+host+"' --audience 'nodes-control."+testkit.Domain+"'") {
+	if !strings.Contains(script, "url='"+host+"'\n    audience='nodes-control."+testkit.Domain+"'\n") {
 		t.Error("the script names another service")
 	}
 	_, program := fetch(t, e.URL+"/join/nodes-agent/linux-amd64")
 
-	run := func(name, script string, fetched string) (string, error) {
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(program)))
+	if !strings.Contains(script, "sum='"+sum+"'") {
+		t.Error("the script has not the checksum of the program that is served")
+	}
+
+	const secret = "qits_node_a-secret.with/a+key="
+	run := func(name, script, fetched string, env ...string) (string, error) {
 		dir := t.TempDir()
-		started := "#!/bin/sh\necho \"started: $*\"\n"
-		_ = os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\nprintf '%s' '"+fetched+"' > \"$1\"\n"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\necho 0\n"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "uname"), []byte("#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 || echo Linux\n"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "started"), []byte(started), 0o755)
+		stub := func(file, content string) {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte("#!/bin/sh\n"+content+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stub("curl", `echo "curl: $* ${QITS_NODES_TOKEN:-}" >> '`+dir+`/calls'
+while [ $# -gt 1 ]; do shift; done
+printf '%s' '`+fetched+`' > "$1"`)
+		stub("id", "echo 0")
+		stub("uname", `[ "$1" = -m ] && echo x86_64 || echo Linux`)
+		stub("started", `echo "started: $*"; [ "${QITS_NODES_TOKEN:-}" = '`+secret+`' ] && echo "with the token"; exit 0`)
 		bin := filepath.Join(dir, "bin")
-		script = strings.NewReplacer("/usr/local/bin", bin, "/dev/tty", "/dev/null", `"$file" join`, filepath.Join(dir, "started")+" join").Replace(script)
+		script = strings.NewReplacer("/usr/local/bin", bin, "/dev/tty", filepath.Join(dir, "tty"), `"$file" join`, filepath.Join(dir, "started")+" join").Replace(script)
+		if name != "no terminal" {
+			_ = os.WriteFile(filepath.Join(dir, "tty"), nil, 0o600)
+		}
 		cmd := exec.Command("sh")
-		cmd.Stdin, cmd.Env = strings.NewReader(script), []string{"PATH=" + dir + ":" + os.Getenv("PATH")}
+		cmd.Stdin, cmd.Env = strings.NewReader(script), append(env, "PATH="+dir+":"+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		if left, _ := os.ReadDir(bin); len(left) != 0 {
 			t.Errorf("%s: %d files are left", name, len(left))
 		}
-		return string(out), err
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		if strings.Contains(string(out)+string(calls), "a-secret") {
+			t.Errorf("%s: the token is shown: %s %s", name, out, calls)
+		}
+		return string(out) + string(calls), err
 	}
-	program = strings.TrimSuffix(program, "\n")
-	if out, err := run("another file", script, program); err == nil || strings.Contains(out, "started") || !strings.Contains(out, "Nothing was changed") {
+	with := "QITS_NODES_TOKEN=" + secret
+	if out, err := run("another file", script, program+"x", with); err == nil || strings.Contains(out, "started") || !strings.Contains(out, "Nothing was changed") {
 		t.Errorf("a file with another checksum: %v %s", err, out)
 	}
-	if out, err := run("the file", script, program+"\n"); err != nil || !strings.Contains(out, "started: join --url "+host) {
+	if out, err := run("no token", script, program); err != nil || !strings.Contains(out, "started: join --url "+host) || strings.Contains(out, "with the token") {
+		t.Errorf("%v %s", err, out)
+	}
+	if out, err := run("no terminal", script, program, with); err != nil || !strings.Contains(out, "started: join --url "+host+" --audience nodes-control."+testkit.Domain+"\nwith the token") {
+		t.Errorf("%v %s", err, out)
+	}
+	if out, err := run("no terminal", script, program); err == nil || strings.Contains(out, "curl") || !strings.Contains(out, "qits nodes invite") {
+		t.Errorf("neither a token nor a terminal: %v %s", err, out)
+	}
+	if out, err := run("a strange token", script, program, with+"; reboot"); err == nil || strings.Contains(out, "curl") {
 		t.Errorf("%v %s", err, out)
 	}
 	for cut := 1; cut < len(script)-2; cut += 97 { // a download that ends early
-		if out, _ := run("cut", script[:cut], program+"\n"); strings.Contains(out, "started") || strings.Contains(out, "Downloading") {
+		if out, _ := run("cut", script[:cut], program, with); strings.Contains(out, "started") || strings.Contains(out, "Downloading") {
 			t.Fatalf("cut after %d bytes it runs: %s", cut, out)
+		}
+	}
+
+	// The plain file, in which the release fills in only the version and the checksums.
+	raw, err := os.ReadFile("join.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := strings.NewReplacer("{{VERSION}}", "2026.1224.1", "{{SHA256_AMD64}}", sum, "{{SHA256_ARM64}}", sum).Replace(string(raw))
+	if out, err := run("plain", plain, program, with, "QITS_NODES_URL=https://nodes.example.net", "QITS_NODES_FILES=https://files.example.net/x"); err != nil ||
+		!strings.Contains(out, "started: join --url https://nodes.example.net --audience \nwith") || !strings.Contains(out, "https://files.example.net/x/nodes-agent-linux-amd64/2026.1224.1 ") {
+		t.Errorf("%v %s", err, out)
+	}
+	for _, env := range [][]string{{with}, {with, "QITS_NODES_URL=http://nodes.example.net"}, {with, "QITS_NODES_URL=https://nodes.example.net", "QITS_NODES_FILES=http://x"}} {
+		if out, err := run("plain", plain, program, env...); err == nil || strings.Contains(out, "curl") || !strings.Contains(out, "not complete") {
+			t.Errorf("%v: %v %s", env[1:], err, out)
 		}
 	}
 
@@ -134,15 +179,13 @@ func TestTheScriptTriesAgain(t *testing.T) {
 	limits.Downloads.Allow()
 	e := testkit.StartLimited(t, limits)
 	_, script := fetch(t, e.URL+"/join/sh")
-	start := strings.Index(script, "  curl --proto '=https' -fsSL --")
-	end := strings.Index(script, " ||\n    die 'the download failed")
+	start := strings.Index(script, "fetch() {")
+	end := strings.Index(script, "main() {")
 	if start < 0 || end < start {
 		t.Fatal("the script has another form")
 	}
 	to := filepath.Join(t.TempDir(), "agent")
-	line := strings.ReplaceAll(strings.Replace(script[start:end], " --proto '=https'", "", 1), // the service here has no certificate
-		"https://nodes."+testkit.Domain, e.URL)
-	cmd := exec.Command("sh", "-c", "platform=linux-amd64 file="+to+"\n"+line)
+	cmd := exec.Command("sh", "-c", strings.Replace(script[start:end], "--proto '=https' ", "", 1)+"fetch "+e.URL+"/join/nodes-agent/linux-amd64 -o "+to)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
