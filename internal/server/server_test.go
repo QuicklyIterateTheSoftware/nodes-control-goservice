@@ -15,6 +15,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"golang.org/x/time/rate"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
@@ -145,7 +147,7 @@ func TestAMachineJoins(t *testing.T) {
 	// The first node, on an empty network.
 	var got list
 	e.Must(t, "", "POST", "/join", join(invited.Token, "laptop"), &got)
-	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.MTU != 1360 || got.Peers == nil || len(got.Peers) != 0 {
+	if got.Version != 1 || got.Network.CIDR != "100.97.0.0/24" || got.Network.MTU != 1280 || got.Peers == nil || len(got.Peers) != 0 {
 		t.Errorf("list %+v", got)
 	}
 	if s := got.Self; s.ID != testkit.ID(2) || str(s.Name) != "laptop" || s.Address != "100.97.0.1" || s.PublicKey != testkit.Key("laptop") ||
@@ -784,6 +786,59 @@ func TestTheRateIsLimited(t *testing.T) {
 		status, header, _ := e.Call(t, "", "POST", "/join", join("x", "x"))
 		return status, header
 	})
+}
+
+// What a node may do is counted before anything is stored, so many calls at once leave no more tokens than the
+// limit lets through.
+func TestALimitedNodeStoresNothing(t *testing.T) {
+	limits := server.NewLimits()
+	limits.PerNode = func() *rate.Limiter { return rate.NewLimiter(0, 10) }
+	e := testkit.StartLimited(t, limits)
+	e.Sync(t, "laptop")
+	e.Join(t, "laptop", "laptop")
+	var calls sync.WaitGroup
+	for range 16 {
+		calls.Go(func() {
+			for range 10 {
+				e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(1), "laptop")...)
+			}
+		})
+	}
+	calls.Wait()
+	var kept int
+	if err := e.Pool.QueryRow(t.Context(), "SELECT count(*) FROM agent_token").Scan(&kept); err != nil || kept != 10 {
+		t.Errorf("160 calls left %d tokens, %v; the limit lets 10 through", kept, err)
+	}
+}
+
+// Strangers use up their own limit only: a node still learns what is wrong with its token. That counts for the node.
+func TestStrangersDoNotHideWhatIsWrong(t *testing.T) {
+	limits := server.NewLimits()
+	limits.Refused = rate.NewLimiter(0, 0)
+	limits.PerNode = func() *rate.Limiter { return rate.NewLimiter(0, 4) }
+	e := testkit.StartLimited(t, limits)
+	e.Sync(t, "laptop", "box")
+	e.Join(t, "laptop", "laptop")
+	e.Join(t, "box", "box")
+	refused := func(status int, code, token string) {
+		t.Helper()
+		e.Refused(t, status, code, "", "GET", "/nodes/api/agent/peers", nil, "Nodes-Agent-Token", token)
+	}
+	slow := func(id int, name string) string {
+		claims := e.Claims(testkit.ID(id))
+		then := e.Clock.Now().Add(-10 * time.Minute)
+		claims["iat"], claims["exp"] = then.Unix(), then.Add(time.Minute).Unix()
+		return testkit.Sign(t, name, claims)
+	}
+	refused(429, "rate-limited", "junk")
+	refused(429, "rate-limited", slow(1, "box")) // not its key
+	good := e.Agent(t, testkit.ID(1), "laptop")
+	e.Must(t, "", "GET", "/nodes/api/agent/peers", nil, nil, good...)
+	refused(401, "token-replayed", good[1])
+	refused(401, "clock-skew", slow(1, "laptop"))
+	refused(401, "clock-skew", slow(1, "laptop"))
+	refused(429, "rate-limited", slow(1, "laptop")) // its fifth call
+	refused(401, "clock-skew", slow(2, "box"))
 }
 
 func TestRolesOfPeople(t *testing.T) {

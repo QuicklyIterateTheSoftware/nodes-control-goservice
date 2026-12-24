@@ -169,4 +169,6 @@ WHERE id = $1;
 DELETE FROM announcement WHERE announced_at <= $1;
 
 -- name: InsertAnnouncement :execrows
-INSERT INTO announcement (one_id, other_id, address, announced_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING;
+INSERT INTO announcement (one_id, other_id, address, announced_at) SELECT $1, $2, $3, $4
+WHERE (SELECT count(*) FROM announcement WHERE one_id = $1 AND other_id = $2) < sqlc.arg(most)::bigint
+ON CONFLICT DO NOTHING;

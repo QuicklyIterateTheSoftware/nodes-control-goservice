@@ -29,6 +29,7 @@ const (
 var (
 	ErrAgentRefused  = refusal("agent-refused", "no joined node has signed this: the node was removed or replaced, or the token is wrong")
 	ErrClockSkew     = refusal("clock-skew", "the token is expired or not valid yet: sign with the time of serverTime")
+	ErrRateLimited   = refusal("rate-limited", "too many calls: try again later")
 	ErrTokenReplayed = refusal("token-replayed", "the token was used already: sign a new one for each call")
 )
 
@@ -49,7 +50,10 @@ func (n *Nodes) AgentAudience() string { return "nodes-control." + n.Domain }
 
 // Authenticate checks an agent's token: signed with the key of the node's last join, for this service,
 // short-lived, and not used before. The node is read each time, so a removed one is refused at once.
-func (n *Nodes) Authenticate(ctx context.Context, token string) (Agent, error) {
+// Once the signature is right, mayCall says whether the node may make one more call. It is asked before
+// anything is stored, and also for a token that is refused for its time or as used: only the node's own agent
+// can make those.
+func (n *Nodes) Authenticate(ctx context.Context, token string, mayCall func(node string) bool) (Agent, error) {
 	if len(token) > maxTokenText {
 		return Agent{}, ErrAgentRefused
 	}
@@ -86,12 +90,18 @@ func (n *Nodes) Authenticate(ctx context.Context, token string) (Agent, error) {
 	case errors.Is(err, jwt.ErrTokenInvalidAudience):
 		return Agent{}, ErrAgentRefused
 	case errors.Is(err, jwt.ErrTokenExpired), errors.Is(err, jwt.ErrTokenUsedBeforeIssued), errors.Is(err, jwt.ErrTokenNotValidYet):
+		if !mayCall(node.ID) {
+			return Agent{}, ErrRateLimited
+		}
 		return Agent{}, ErrClockSkew
 	case err != nil, claims.IssuedAt == nil, !tokenID.MatchString(claims.ID):
 		return Agent{}, ErrAgentRefused
 	}
 	if life := claims.ExpiresAt.Sub(claims.IssuedAt.Time); life <= 0 || life > maxAgentToken {
 		return Agent{}, ErrAgentRefused
+	}
+	if !mayCall(node.ID) {
+		return Agent{}, ErrRateLimited
 	}
 	return Agent{node.ID, keysOf(node), node.LastContactAt}, n.useAgentToken(ctx, q, node.ID, claims)
 }

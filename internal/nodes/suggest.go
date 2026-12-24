@@ -308,15 +308,18 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 	return slices.DeleteFunc(all, func(g apigen.Suggestion) bool { return !slices.Contains(fresh, g.ID) }), err
 }
 
-// announceEvery is how often a pair is announced at one address, at most.
-const announceEvery = 24 * time.Hour
+// A pair is announced at most once at an address, and maxAnnouncements times in all, within announceEvery.
+const (
+	announceEvery    = 24 * time.Hour
+	maxAnnouncements = 3
+)
 
-// isNews reports whether a pair was not announced at this address lately, and notes that it is now.
+// isNews reports whether a pair is to be announced at this address, and notes that it is now.
 func (n *Nodes) isNews(ctx context.Context, t *tx, pair call, address netip.Addr) (bool, error) {
 	if err := t.DeleteAnnouncementsUntil(ctx, n.now().Add(-announceEvery)); err != nil {
 		return false, err
 	}
-	added, err := t.InsertAnnouncement(ctx, store.InsertAnnouncementParams{OneID: pair.caller, OtherID: pair.callee, Address: address, AnnouncedAt: n.now()})
+	added, err := t.InsertAnnouncement(ctx, store.InsertAnnouncementParams{OneID: pair.caller, OtherID: pair.callee, Address: address, AnnouncedAt: n.now(), Most: maxAnnouncements})
 	return added > 0, err
 }
 

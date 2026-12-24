@@ -34,7 +34,7 @@ How the agents build and choose the paths between them is in section 10. The con
 |---|---|
 | Network | `100.97.0.0/24` |
 | Node addresses | `100.97.0.1` to `100.97.0.254`, lowest free first. No address has a special meaning |
-| MTU of the tunnel | `1360`: a packet through a gateway is encrypted twice, 60 bytes inside and 80 outside over IPv6, and 1360 is the most that fits into 1500 |
+| MTU of the tunnel | `1280` for all nodes. Section 10.2 has the sizes |
 
 ## 2. Rules for every JSON document here
 
@@ -65,7 +65,7 @@ The answer to a join, and what each agent reads.
 {
   "version": 1,
   "revision": 42,
-  "network": { "cidr": "100.97.0.0/24", "mtu": 1360 },
+  "network": { "cidr": "100.97.0.0/24", "mtu": 1280 },
   "self": {
     "id": "0198c0de-0000-7000-8000-000000000002",
     "name": "ws-proof",
@@ -118,7 +118,7 @@ The answer to a join, and what each agent reads.
 | `version` | integer | `1` |
 | `revision` | integer, 0 to 2^53 - 1 | Changes with every change of the network. **Compare for equality only.** It rises, but after a restored database it can be lower |
 | `network.cidr` | string | IPv4 network, always a `/24`: agents derive addresses from the last number of a node's address (section 10.2) |
-| `network.mtu` | integer, 1280 to 1500 | Agents use the smaller of this and 1360 |
+| `network.mtu` | integer, 1280 to 1500 | Always 1280 today. Agents use the smaller of this and 1280 |
 | `self` | object | The node that asks. An agent refuses a list whose `self.publicKey` is not its own |
 | `self.id`, `peers[].id` | string, 1 to 64 characters | The UUID of the node's target in qits-system. It stays after a rename |
 | `self.name`, `peers[].name` | string or null, at most 63 characters | A DNS label. `null` when the target's name is none, or is in use. For people and logs; nothing may depend on it |
@@ -218,8 +218,8 @@ starts with its stored list, before it asks anybody.
 | Calls | Limit |
 |---|---|
 | `POST /join`, all callers together | 5 a second, 20 at once |
-| `/nodes/api/agent`, each node | 1 a second, 10 at once |
-| `/nodes/api/agent`, all calls together that section 4.1 refuses with `401` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here |
+| `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
+| `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
 
@@ -263,13 +263,15 @@ one. The body is at most 512 KiB.
 | `paths[].way` | string | `direct`: by the defined direct connection, whoever called. `gateway`: through a gateway; also when that gateway is the peer or this node itself. `none`: they do not reach each other |
 | `paths[].gateway` | string | The gateway's `id`. Required with way `gateway`, refused with another |
 | `paths[].since` | string | Since when the packets go this way. Its year is 2000 to 2100, in UTC |
-| `paths[].problem` | string, optional, 1 to 200 printable characters | Why the defined direct connection is not in use, for people. Left out when none is defined or it is in use. That the called side cannot dial back is **no** problem |
+| `paths[].problem` | string, optional, 1 to 200 printable characters | What is wrong with the way, for people: why the defined direct connection is not in use, or that the way loses large packets (section 10.4). Left out otherwise. That the called side cannot dial back is **no** problem |
 | `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Only of a peer that calls it at its public address; left out for a direct connection and for a path through another gateway. Used only from a gateway, and only when it is a public address |
 | `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
 | `tests[].peer`, `.address`, `.port` | | As in the peer list |
 | `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
 | `tests[].testedAt` | string | When. Its year is 2000 to 2100, in UTC, and it is at most 60 s ahead of the control service's clock. After a correction of its clock (`clock-skew`) the agent sets later times to the present |
 
+- **A clock before 2000** has not been set yet: the agent sends the present, as it knows it from `serverTime`, in place
+  of a `since` or `testedAt` before 2000.
 - **When:** after the start, after each join, on every change, and every 10 minutes without one. Changes
   within 5 s go together.
 - A report changes the peer lists only where it changes a `direct` or a `test`.
@@ -429,8 +431,9 @@ Two nodes without a direct connection, both of which have reported. The caller t
 
 Two nodes are not at the same outside address when any other gateway sees them at different ones, or when a gateway
 sees more than 32 nodes there. So a gateway that is wrong, or lies, is overruled by one that is right. With a single
-gateway nothing contradicts it: then it can bring at most 32 nodes at a time to ask each other's private addresses,
-4 for each node, in their own networks.
+gateway nothing contradicts it. Then each place that it names can hold 32 nodes, and it can name as many places as it
+likes. So in the end it can bring all nodes to ask private addresses of others, in their own networks: each node at
+most 31 others at a time, 4 addresses each, within the limits of section 9.2.
 
 Each direction is asked for by itself, as `test` in the caller's entry of the other.
 
@@ -512,9 +515,10 @@ A suggestion has `id`, `caller` and `callee` (`id`, `target`), `address`, `port`
 
 ### 9.4 The event
 
-`NodeDirectConnectionSuggested`, for each new suggestion, on the platform's event bus. A pair is announced at the same
-address at most once in 24 hours, so a link that comes and goes makes one event a day, though the suggestion comes
-and goes in the list. All fields are always there:
+`NodeDirectConnectionSuggested`, for a new suggestion, on the platform's event bus. A pair is announced at the same
+address at most once in 24 hours, and at most 3 times in 24 hours in all, new addresses included. So a link that comes
+and goes, or a node that reports ever new addresses, makes few events, and the list has every suggestion all the same.
+All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
@@ -523,7 +527,9 @@ and goes in the list. All fields are always there:
   "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850 }
 ```
 
-The names are those of the targets. Read the suggestion before you act on the event: it can have changed or be gone.
+The names are those of the targets. Read `GET /nodes/api/suggestions` before you act on the event. When
+`suggestionId` is no longer there, look for an open suggestion of the same two nodes, in either direction: the pair
+may have a new one that is not announced again. Without one there is nothing to do.
 
 ## 10. The paths between agents
 
@@ -550,6 +556,29 @@ gateway `100.97.0.<g>`, node `100.97.0.<n>` has the address `100.98.<g>.<n>`, UD
 only inside the tunnel to that gateway and on no machine, so no agent reports them. A gateway passes on only IPv4/UDP
 to that port, between such addresses of joined nodes, with a WireGuard message inside.
 
+**Who may send from which address.** Every tunnel accepts only its peer's own addresses as a source:
+
+- from a peer, on any path: its own `100.97.0.<n>`, and nothing else of `100.97.0.0/24`;
+- a gateway, from node `100.97.0.<n>`: also `100.98.<g>.<n>`, with its own `<g>` and that node's `<n>`. So no node can
+  send in the name of another;
+- a node, from gateway `100.97.0.<g>`: also `100.98.<g>.<any>`, but only WireGuard messages to its own
+  `100.98.<g>.<n>`. Whose they are is proved by the session inside.
+
+What has another source is dropped.
+
+**Sizes:**
+
+| Packet | Bytes |
+|---|---|
+| between two nodes, the MTU of the interface | 1280 |
+| the same in the tunnel to a gateway: 32 WireGuard, 8 UDP, 20 IPv4 more. This is the MTU of that tunnel | 1340 |
+| the same on the wire, over IPv4 or IPv6 | 1400 or 1420 |
+
+The tunnel to a gateway must have exactly 1340: WireGuard fills its content up to a multiple of 16 bytes, but never
+beyond the MTU. So also lines with less than 1500 bytes fit, such as PPPoE, DS-Lite and most mobile networks. Outer
+IPv4 packets go without "do not fragment", so that a router can split them where even less fits. Over IPv6 no router
+does that; there the questions of section 10.4 find such a path.
+
 ### 10.3 Who calls
 
 The caller sends the first handshake, and the keepalive every 25 s.
@@ -562,13 +591,23 @@ The caller sends the first handshake, and the keepalive every 25 s.
 
 ### 10.4 Is a path alive?
 
-Each side asks on every path, inside its tunnel: IPv4 protocol 253, with `q` or `a` (1 byte) and a number (4 bytes,
-big-endian) as content. The other side answers `a` with the same number on the same path. The agents handle these
-packets themselves: `allowedPorts` do not apply, and no machine sees them.
+Each side asks on every path, inside its tunnel, with an IPv4 packet of protocol 253:
 
+| Bytes of the content | |
+|---|---|
+| 0 | `q` for a question, `a` for an answer |
+| 1 to 4 | a number, big-endian |
+| 5 and more | any padding, up to 1280 bytes for the whole IPv4 packet |
+
+The other side answers on the same path with the same number and the same length. The agents handle these packets
+themselves: `allowedPorts` do not apply, and no machine sees them.
+
+- **While a path has not proved itself, every second question is 1280 bytes long,** the IPv4 header included. So a path
+  that loses large packets never gets ten answers in a row and is never preferred. It is used only when no other path
+  answers, and `problem` in the report then says so.
 - Every 500 ms while the pair had traffic in the last 30 s, otherwise every 5 s.
-- Three questions without an answer: dead. Ten answers in a row: works again. When the path in use is dead and no
-  other has proved itself, one answer is enough.
+- Three questions without an answer: dead. Ten answers in a row: the path has proved itself, and a dead one has to do
+  it again. When the path in use is dead and no other has proved itself, one answer is enough.
 - The called side of a direct connection asks only after it has heard the caller.
 - While its path is dead, the caller starts a new handshake every 5 s, and tries the peer's next address (`direct`,
   then `endpoints`, then `host`).

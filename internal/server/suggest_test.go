@@ -372,6 +372,31 @@ func TestAnAlternatingLinkIsToldOnceADay(t *testing.T) {
 }
 
 // What one node says decides where others send packets, so little of it is believed.
+// A node that goes on naming new addresses is told of a few times a day too. The list has every suggestion.
+func TestNewAddressesAreToldAFewTimesADay(t *testing.T) {
+	h := atHome(t)
+	told := func(address string) int {
+		t.Helper()
+		h.reports(3, "nas", "lan "+address)
+		h.reports(2, "laptop", "lan 192.168.1.20", result{3, address, 900})
+		if got := open(t, h.Env); got != "laptop>nas "+address {
+			t.Errorf("open: %s", got)
+		}
+		return len(h.Events.Take())
+	}
+	var got []int
+	for i := range 6 {
+		got = append(got, told(fmt.Sprint("192.168.1.", 30+i)))
+	}
+	if fmt.Sprint(got) != "[1 1 1 0 0 0]" {
+		t.Errorf("told %v", got)
+	}
+	h.Clock.Add(25 * time.Hour)
+	if n := told("192.168.1.40"); n != 1 {
+		t.Errorf("a day later: told %d", n)
+	}
+}
+
 func TestHowFarANodeIsBelieved(t *testing.T) {
 	h := atHome(t)
 	var public, private []string
