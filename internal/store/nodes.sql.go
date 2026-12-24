@@ -161,25 +161,17 @@ func (q *Queries) InsertAllowedPort(ctx context.Context, arg InsertAllowedPortPa
 }
 
 const insertPublicAddress = `-- name: InsertPublicAddress :exec
-INSERT INTO public_address (node_id, address, protocol, port, purpose) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO public_address (node_id, address, port) VALUES ($1, $2, $3)
 `
 
 type InsertPublicAddressParams struct {
-	NodeID   string
-	Address  netip.Addr
-	Protocol string
-	Port     int32
-	Purpose  string
+	NodeID  string
+	Address netip.Addr
+	Port    int32
 }
 
 func (q *Queries) InsertPublicAddress(ctx context.Context, arg InsertPublicAddressParams) error {
-	_, err := q.db.Exec(ctx, insertPublicAddress,
-		arg.NodeID,
-		arg.Address,
-		arg.Protocol,
-		arg.Port,
-		arg.Purpose,
-	)
+	_, err := q.db.Exec(ctx, insertPublicAddress, arg.NodeID, arg.Address, arg.Port)
 	return err
 }
 
@@ -309,7 +301,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 }
 
 const listPublicAddresses = `-- name: ListPublicAddresses :many
-SELECT node_id, address, protocol, port, purpose FROM public_address ORDER BY node_id, purpose, address, protocol, port
+SELECT node_id, address, port FROM public_address ORDER BY node_id, address
 `
 
 func (q *Queries) ListPublicAddresses(ctx context.Context) ([]PublicAddress, error) {
@@ -321,13 +313,7 @@ func (q *Queries) ListPublicAddresses(ctx context.Context) ([]PublicAddress, err
 	var items []PublicAddress
 	for rows.Next() {
 		var i PublicAddress
-		if err := rows.Scan(
-			&i.NodeID,
-			&i.Address,
-			&i.Protocol,
-			&i.Port,
-			&i.Purpose,
-		); err != nil {
+		if err := rows.Scan(&i.NodeID, &i.Address, &i.Port); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

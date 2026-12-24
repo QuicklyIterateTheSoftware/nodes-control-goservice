@@ -18,13 +18,13 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
   same token with the same keys answers again until it expires, for a machine that lost the answer.
 - **Agents** sign each call with an Ed25519 key of their own, whose public half came with the join. Such a
   token lives two minutes at most and works once. `internal/nodes/agent.go` has the checks.
-- **Routers** are nodes with a recorded public address of the purpose `router`. The network has up to
-  four, and starts without one.
+- **Gateways** are nodes with a recorded public address, up to 46. None is special, and the network starts
+  without one.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
-- **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its public addresses stay: they
-  say where the machine is, and the public ingress hangs on them.
+- **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its public
+  addresses stay: they say where the machine is.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.

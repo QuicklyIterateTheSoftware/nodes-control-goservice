@@ -53,13 +53,12 @@ func (e *Refusal) Error() string { return e.Message }
 
 // The refusals.
 var (
-	ErrUnknownNode    = refusal("unknown-node", "no such node: its target is not known")
-	ErrTokenRefused   = refusal("token-refused", "the join token does not work: make a new one")
-	ErrKeyInUse       = refusal("key-in-use", "another node has one of these public keys: make new keys")
-	ErrNetworkFull    = refusal("network-full", "the network has no free address")
-	ErrSystem         = refusal("system-unavailable", "the target is not known here, and qits-system cannot be asked now")
-	ErrTooManyRouters = refusal("too-many-routers", "%d nodes are routers already, which is the limit", maxRouters)
-	ErrTooManyPublic  = refusal("too-many-public-names", "%d nodes have public addresses already, which is the limit", maxPublicNodes)
+	ErrUnknownNode     = refusal("unknown-node", "no such node: its target is not known")
+	ErrTokenRefused    = refusal("token-refused", "the join token does not work: make a new one")
+	ErrKeyInUse        = refusal("key-in-use", "another node has one of these public keys: make new keys")
+	ErrNetworkFull     = refusal("network-full", "the network has no free address")
+	ErrSystem          = refusal("system-unavailable", "the target is not known here, and qits-system cannot be asked now")
+	ErrTooManyGateways = refusal("too-many-gateways", "%d nodes have public addresses already, which is the limit", maxGateways)
 )
 
 func refusal(code, format string, args ...any) *Refusal {
@@ -265,15 +264,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		out.JoinTokenExpiresAt = &t.ExpiresAt
 	}
 	for _, a := range d.addresses[node.ID] {
-		protocol, err := apigen.ParseProtocol(a.Protocol)
-		if err != nil {
-			return out, err
-		}
-		purpose, err := apigen.ParsePurpose(a.Purpose)
-		if err != nil {
-			return out, err
-		}
-		out.PublicAddresses = append(out.PublicAddresses, apigen.PublicAddress{Address: a.Address.String(), Protocol: protocol, Port: a.Port, Purpose: purpose})
+		out.PublicAddresses = append(out.PublicAddresses, apigen.PublicAddress{Address: a.Address.String(), Port: a.Port})
 	}
 	var err error
 	out.AllowedPorts, err = portsOf(d.ports[node.ID])
@@ -332,10 +323,8 @@ const (
 	maxPublicAddresses = 8
 	// maxNames is qits-dns's limit for one name source. An answer beyond it would freeze every name.
 	maxNames = 300
-	// maxPublicNodes keeps the names of a full network below it: 254 nodes and these.
-	maxPublicNodes = maxNames - 254
-	// maxRouters bounds the tunnels of an agent: it holds one to each router.
-	maxRouters = 4
+	// maxGateways keeps the names of a full network below it: 254 nodes and these.
+	maxGateways = maxNames - 254
 )
 
 // PutAllowedPorts replaces what the other nodes may open on a node.
@@ -345,7 +334,10 @@ func (n *Nodes) PutAllowedPorts(ctx context.Context, target string, ports []apig
 	}
 	seen := map[apigen.AllowedPort]bool{}
 	for _, p := range ports {
-		if err := validPort(p.Protocol, p.Port); err != nil {
+		if p.Protocol.IsZero() {
+			return apigen.Node{}, Invalid("a protocol is missing: tcp or udp")
+		}
+		if err := validPort(p.Port); err != nil {
 			return apigen.Node{}, err
 		}
 		if seen[p] {
@@ -397,10 +389,7 @@ func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by 
 	})
 }
 
-func validPort(protocol apigen.Protocol, port int32) error {
-	if protocol == (apigen.Protocol{}) {
-		return Invalid("a protocol is missing: tcp or udp")
-	}
+func validPort(port int32) error {
 	if port < 1 || port > 65535 {
 		return Invalid("%d is no port", port)
 	}
@@ -427,64 +416,41 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 		return apigen.Node{}, Invalid("%d addresses, more than %d", len(addresses), maxPublicAddresses)
 	}
 	rows := make([]store.InsertPublicAddressParams, 0, len(addresses))
-	routerPort := int32(0) // 0 for no router
 	for _, a := range addresses {
 		address, err := publicAddress(a.Address)
 		if err != nil {
 			return apigen.Node{}, err
 		}
-		if err := validPort(a.Protocol, a.Port); err != nil {
+		if err := validPort(a.Port); err != nil {
 			return apigen.Node{}, err
 		}
-		switch a.Purpose {
-		case apigen.PurposeRouter:
-			if a.Protocol != apigen.ProtocolUdp {
-				return apigen.Node{}, Invalid("a router is reached with udp")
-			}
-			if routerPort != 0 && routerPort != a.Port {
-				return apigen.Node{}, Invalid("a router listens on one port, not on %d and %d", routerPort, a.Port)
-			}
-			routerPort = a.Port
-		case apigen.Purpose{}:
-			return apigen.Node{}, Invalid("a purpose is missing: router or ingress")
+		if a.Port != addresses[0].Port {
+			return apigen.Node{}, Invalid("a node listens on one port, not on %d and %d", addresses[0].Port, a.Port)
 		}
-		row := store.InsertPublicAddressParams{Address: address, Protocol: a.Protocol.String(), Port: a.Port, Purpose: a.Purpose.String()}
-		if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool {
-			return r.Address == row.Address && r.Protocol == row.Protocol && r.Port == row.Port
-		}) {
-			return apigen.Node{}, Invalid("%s port %d/%s is listed twice", address, a.Port, a.Protocol)
+		if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool { return r.Address == address }) {
+			return apigen.Node{}, Invalid("%s is listed twice", address)
 		}
-		rows = append(rows, row)
+		rows = append(rows, store.InsertPublicAddressParams{Address: address, Port: a.Port})
 	}
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		before, err := t.ListPublicAddresses(ctx)
 		if err != nil {
 			return err
 		}
-		others, routers := map[string]bool{}, map[string]bool{}
+		others := map[string]bool{}
 		for _, a := range before {
 			others[a.NodeID] = true
-			if a.Purpose == apigen.PurposeRouter.String() {
-				routers[a.NodeID] = true
-			}
 		}
-		wasRouter := routers[node.ID]
 		delete(others, node.ID)
-		delete(routers, node.ID)
-		if len(rows) > 0 && len(others) >= maxPublicNodes {
-			return ErrTooManyPublic
+		if len(rows) > 0 && len(others) >= maxGateways {
+			return ErrTooManyGateways
 		}
-		if routerPort != 0 && len(routers) >= maxRouters {
-			return ErrTooManyRouters
+		revision, err := t.change(ctx)
+		if err != nil {
+			return err
 		}
-		if routerPort != 0 || wasRouter {
-			revision, err := t.change(ctx)
-			if err != nil {
-				return err
-			}
-			if err := t.SetNodeRevision(ctx, store.SetNodeRevisionParams{ID: node.ID, Revision: revision}); err != nil {
-				return err
-			}
+		if err := t.SetNodeRevision(ctx, store.SetNodeRevisionParams{ID: node.ID, Revision: revision}); err != nil {
+			return err
 		}
 		if err := t.DeletePublicAddresses(ctx, node.ID); err != nil {
 			return err
@@ -521,10 +487,8 @@ func (n *Nodes) Names(ctx context.Context) ([]apigen.Name, error) {
 			return err
 		}
 		public := map[string][]string{}
-		for _, a := range recorded { // sorted by purpose, so an address can come twice
-			if text := a.Address.String(); !slices.Contains(public[a.NodeID], text) {
-				public[a.NodeID] = append(public[a.NodeID], text)
-			}
+		for _, a := range recorded {
+			public[a.NodeID] = append(public[a.NodeID], a.Address.String())
 		}
 		for _, node := range nodes {
 			if node.Name == nil {

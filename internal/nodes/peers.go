@@ -66,18 +66,18 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id, key string) 
 	return out, nil
 }
 
-// endpoints are where a router is dialled. Another node has none.
+// endpoints are where a gateway is dialled. Another node has none.
 func (n *Nodes) endpoints(node store.Node, addresses []store.PublicAddress) (apigen.PeerRole, []apigen.Endpoint) {
 	role, out := apigen.PeerRoleNode, []apigen.Endpoint{}
 	for _, a := range addresses {
-		if a.NodeID != node.ID || a.Purpose != apigen.PurposeRouter.String() {
+		if a.NodeID != node.ID {
 			continue
 		}
 		endpoint := apigen.Endpoint{Kind: apigen.EndpointKindPublic, Address: a.Address.String(), Port: a.Port}
 		if node.Name != nil {
 			endpoint.Host = "public." + *node.Name + "." + Project + "." + n.Domain
 		}
-		role, out = apigen.PeerRoleRouter, append(out, endpoint)
+		role, out = apigen.PeerRoleGateway, append(out, endpoint)
 	}
 	return role, out
 }

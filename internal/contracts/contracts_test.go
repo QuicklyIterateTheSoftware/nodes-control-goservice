@@ -76,10 +76,10 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		}
 		return out
 	}
-	// platform is a router, laptop is a node with an open port, and spare has not joined.
+	// platform is a gateway, laptop is a node with an open port, and spare has not joined.
 	network := func() {
 		e.Sync(t, "platform", "laptop", "spare")
-		e.Router(t, "platform")
+		e.Gateway(t, "platform")
 		e.Join(t, "platform", "platform")
 		e.Join(t, "laptop", "laptop")
 		e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", `{"ports":[{"protocol":"tcp","port":22}]}`, nil)

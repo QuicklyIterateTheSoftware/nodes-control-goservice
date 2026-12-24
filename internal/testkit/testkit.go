@@ -148,11 +148,11 @@ func (e *Env) Sync(t testing.TB, names ...string) {
 	}
 }
 
-// Router makes target a router, once it joins.
-func (e *Env) Router(t testing.TB, target string) {
+// Gateway makes target a gateway, once it joins.
+func (e *Env) Gateway(t testing.TB, target string) {
 	t.Helper()
 	e.Must(t, Admin, "PUT", "/nodes/api/nodes/"+target+"/public-addresses", map[string]any{"addresses": []any{
-		map[string]any{"address": "203.0.113.7", "protocol": "udp", "port": 27812, "purpose": "router"},
+		map[string]any{"address": "203.0.113.7", "port": 27812},
 	}}, nil)
 }
 

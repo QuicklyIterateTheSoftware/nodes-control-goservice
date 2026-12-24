@@ -148,24 +148,24 @@ func TestAMachineJoins(t *testing.T) {
 	}
 }
 
-// A router is a node like the others, with a recorded address. There can be several, and any can go.
-func TestRouters(t *testing.T) {
+// A gateway is a node like the others, with a recorded address. There can be several, and any can go.
+func TestGateways(t *testing.T) {
 	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop", "other", "a", "b", "c")
-	e.Router(t, "platform") // before it joins
+	e.Sync(t, "platform", "laptop", "other")
+	e.Gateway(t, "platform") // before it joins
 	e.Join(t, "platform", "platform")
 	e.Join(t, "laptop", "laptop")
 	want := "[map[address:203.0.113.7 host:public.platform.nodes.example.org kind:public port:27812]]"
-	if self := peers(t, e, 1, "platform").Self; self.Role != "router" || fmt.Sprint(self.Endpoints) != want {
+	if self := peers(t, e, 1, "platform").Self; self.Role != "gateway" || fmt.Sprint(self.Endpoints) != want {
 		t.Errorf("self %+v", self)
 	}
 	before := peers(t, e, 2, "laptop")
-	if p := before.Peers; len(p) != 1 || p[0].Role != "router" || p[0].ID != testkit.ID(1) || fmt.Sprint(p[0].Endpoints) != want {
+	if p := before.Peers; len(p) != 1 || p[0].Role != "gateway" || p[0].ID != testkit.ID(1) || fmt.Sprint(p[0].Endpoints) != want {
 		t.Errorf("peers %+v", p)
 	}
 	e.Join(t, "other", "other")
-	e.Router(t, "other")
-	if p := peers(t, e, 2, "laptop").Peers; len(p) != 2 || p[0].Role != "router" || p[1].Role != "router" || p[1].Revision == before.Peers[0].Revision {
+	e.Gateway(t, "other")
+	if p := peers(t, e, 2, "laptop").Peers; len(p) != 2 || p[0].Role != "gateway" || p[1].Role != "gateway" || p[1].Revision == before.Peers[0].Revision {
 		t.Errorf("peers %+v", p)
 	}
 	e.Must(t, admin, "DELETE", "/nodes/api/nodes/platform", nil, nil)
@@ -176,17 +176,12 @@ func TestRouters(t *testing.T) {
 	if p := peers(t, e, 2, "laptop").Peers; p[0].Role != "node" || len(p[0].Endpoints) != 0 {
 		t.Errorf("peers %+v", p)
 	}
-	for _, target := range []string{"a", "b", "c"} { // platform still has its address
-		e.Router(t, target)
-	}
-	body := `{"addresses":[{"address":"203.0.113.7","protocol":"udp","port":27812,"purpose":"router"}]}`
-	e.Refused(t, 409, "too-many-routers", admin, "PUT", "/nodes/api/nodes/other/public-addresses", body)
 }
 
 func TestAJoinTokenWorksOnce(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	refused := func(token, key string) string {
 		t.Helper()
 		status, _, body := e.Call(t, "", "POST", "/join", join(token, key))
@@ -260,7 +255,7 @@ func TestATokenIsStoredAsAHash(t *testing.T) {
 func TestJoinsAtOnceWithOneToken(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	token := e.Token(t, "laptop")
 	const machines = 8
 	statuses := make([]int, machines)
@@ -286,7 +281,7 @@ func TestJoinsAtOnceOfManyTargets(t *testing.T) {
 	e := testkit.Start(t)
 	targets := []string{"platform", "a", "b", "c", "d", "e", "f"}
 	e.Sync(t, targets...)
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	var wg sync.WaitGroup
 	for _, target := range targets {
 		token := e.Token(t, target)
@@ -309,7 +304,7 @@ func TestJoinsAtOnceOfManyTargets(t *testing.T) {
 func TestANewJoinReplacesTheKeyAndKeepsTheRest(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "other")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "old")
 	e.Join(t, "other", "other")
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", map[string]any{"ports": []port{{"tcp", 22}}}, nil)
@@ -356,7 +351,7 @@ func TestTheNetworkIsFull(t *testing.T) {
 	e.Nodes.Network.CIDR = netip.MustParsePrefix("100.97.0.0/29") // .7 is the broadcast address
 	targets := []string{"a", "b", "c", "d", "e", "f", "g"}
 	e.Sync(t, targets...)
-	e.Router(t, "a")
+	e.Gateway(t, "a")
 	for _, target := range targets[:6] {
 		e.Join(t, target, target)
 	}
@@ -376,7 +371,7 @@ func TestTheNetworkIsFull(t *testing.T) {
 func TestRemove(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "platform", "platform")
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/laptop/allowed-ports", map[string]any{"ports": []port{{"tcp", 22}}}, nil)
@@ -391,14 +386,14 @@ func TestRemove(t *testing.T) {
 	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, "laptop"))
 	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(2), "laptop")...)
 	e.Must(t, admin, "DELETE", "/nodes/api/nodes/platform", nil, nil)
-	equal(t, names(t, e), []string{"public.platform public 203.0.113.7"}) // it is where the ingress is reached
+	equal(t, names(t, e), []string{"public.platform public 203.0.113.7"}) // they are the machine's
 	e.Refused(t, 404, "unknown-node", admin, "DELETE", "/nodes/api/nodes/nowhere", nil)
 }
 
 func TestTheTargetNamesTheNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "Old Box", "spare")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, testkit.ID(3), "box")
 
@@ -454,7 +449,7 @@ func TestLabels(t *testing.T) {
 func TestADeletedTargetTakesItsNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "box", "box")
 	token := e.Token(t, "laptop")
@@ -480,7 +475,7 @@ func TestADeletedTargetTakesItsNode(t *testing.T) {
 func TestAShortListTakesNoNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "platform", "platform")
 	e.System.HideInList()
 	if err := e.Nodes.Sync(t.Context()); err != nil {
@@ -495,7 +490,7 @@ func TestAShortListTakesNoNode(t *testing.T) {
 func TestSystemIsDown(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "platform", "platform")
 	before := names(t, e)
 	e.System.Fail(errors.New("qits-system did not answer"))
@@ -522,10 +517,10 @@ func TestATokenForANewTarget(t *testing.T) {
 func TestPublicAddresses(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	put := "/nodes/api/nodes/laptop/public-addresses"
-	entry := func(address, protocol string, port int, purpose string) map[string]any {
-		return map[string]any{"address": address, "protocol": protocol, "port": port, "purpose": purpose}
+	entry := func(address string, port int) map[string]any {
+		return map[string]any{"address": address, "port": port}
 	}
 	body := func(entries ...map[string]any) map[string]any {
 		if entries == nil {
@@ -534,24 +529,22 @@ func TestPublicAddresses(t *testing.T) {
 		return map[string]any{"addresses": entries}
 	}
 	var n node
-	e.Must(t, admin, "PUT", put, body(entry("2001:db8::1", "tcp", 443, "ingress"), entry("203.0.113.9", "tcp", 443, "ingress"), entry("203.0.113.9", "tcp", 80, "ingress")), &n)
-	if len(n.PublicAddresses) != 3 {
+	e.Must(t, admin, "PUT", put, body(entry("2001:db8::1", 27812), entry("203.0.113.9", 27812)), &n)
+	if len(n.PublicAddresses) != 2 {
 		t.Errorf("node %+v", n)
 	}
 	equal(t, names(t, e), []string{"public.laptop public 203.0.113.9,2001:db8::1", "public.platform public 203.0.113.7"})
 
 	for _, address := range []string{"", "x", "10.0.0.1", "192.168.1.1", "100.64.0.1", "100.97.0.1", "127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0", "255.255.255.255", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "::ffff:203.0.113.7", "203.0.113.7/32"} {
-		e.Refused(t, 400, "invalid-request", admin, "PUT", put, body(entry(address, "tcp", 443, "ingress")))
+		e.Refused(t, 400, "invalid-request", admin, "PUT", put, body(entry(address, 27812)))
 	}
-	ok := entry("203.0.113.9", "tcp", 443, "ingress")
-	for _, wrong := range []any{"", "{}", `{"addresses":null}`, body(ok, ok), body(entry("203.0.113.9", "tcp", 0, "ingress")), body(entry("203.0.113.9", "tcp", 65536, "ingress")),
-		body(entry("203.0.113.9", "sctp", 1, "ingress")), body(entry("203.0.113.9", "tcp", 1, "other")), body(entry("203.0.113.9", "tcp", 1, "router")),
-		body(map[string]any{"address": "203.0.113.9", "port": 1, "purpose": "ingress"}), body(map[string]any{"address": "203.0.113.9", "port": 1, "protocol": "tcp"}),
-		body(entry("203.0.113.9", "udp", 1, "router"), entry("2001:db8::1", "udp", 2, "router")),
-		body(slices.Repeat([]map[string]any{ok}, 9)...)} {
+	ok := entry("203.0.113.9", 27812)
+	for _, wrong := range []any{"", "{}", `{"addresses":null}`, body(ok, ok), body(entry("203.0.113.9", 0)), body(entry("203.0.113.9", 65536)),
+		body(map[string]any{"address": "203.0.113.9"}), body(map[string]any{"port": 1}),
+		body(ok, entry("2001:db8::1", 27813)), body(slices.Repeat([]map[string]any{ok}, 9)...)} {
 		e.Refused(t, 400, "invalid-request", admin, "PUT", put, wrong)
 	}
-	e.Must(t, admin, "PUT", put, body(entry("203.0.113.9", "udp", 27812, "router")), nil)
+	e.Must(t, admin, "PUT", put, body(ok), nil)
 	equal(t, names(t, e), []string{"public.laptop public 203.0.113.9", "public.platform public 203.0.113.7"})
 }
 
@@ -563,11 +556,11 @@ func TestTheNamesStayBelowTheLimitOfDNS(t *testing.T) {
 		targets = append(targets, fmt.Sprintf("node-%02d", i))
 	}
 	e.Sync(t, targets...)
-	body := map[string]any{"addresses": []any{map[string]any{"address": "203.0.113.9", "protocol": "tcp", "port": 443, "purpose": "ingress"}}}
+	body := map[string]any{"addresses": []any{map[string]any{"address": "203.0.113.9", "port": 27812}}}
 	for _, target := range targets[:46] {
 		e.Must(t, admin, "PUT", "/nodes/api/nodes/"+target+"/public-addresses", body, nil)
 	}
-	e.Refused(t, 409, "too-many-public-names", admin, "PUT", "/nodes/api/nodes/node-50/public-addresses", body)
+	e.Refused(t, 409, "too-many-gateways", admin, "PUT", "/nodes/api/nodes/node-50/public-addresses", body)
 	e.Must(t, admin, "PUT", "/nodes/api/nodes/node-00/public-addresses", body, nil)
 	if got := len(names(t, e)); got+254 != 300 {
 		t.Errorf("%d public names", got)
@@ -577,7 +570,7 @@ func TestTheNamesStayBelowTheLimitOfDNS(t *testing.T) {
 func TestAllowedPorts(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	e.Join(t, "box", "box")
 	path := "/nodes/api/nodes/laptop/allowed-ports"
@@ -780,7 +773,7 @@ func TestRolesOfPeople(t *testing.T) {
 func TestThePeerListIsReadOnceAndThenWaitedFor(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	e.Join(t, "laptop", "laptop")
 	path := "/nodes/api/agent/peers"
 	with := func(headers ...string) []string { return e.Agent(t, testkit.ID(2), "laptop", headers...) }
@@ -843,7 +836,7 @@ func TestTheNameSourceRefuses(t *testing.T) {
 func TestTheDatabaseIsAway(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	token := e.Token(t, "laptop")
 	e.Exec(t, "ALTER TABLE node RENAME TO away")
 	e.Refused(t, 503, "unavailable", "", "GET", "/nodes/api/names?project=nodes", nil)
@@ -865,7 +858,7 @@ func TestProbesAndSpec(t *testing.T) {
 func TestTheMemoryOfAnAgent(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "platform", "laptop", "box")
-	e.Router(t, "platform")
+	e.Gateway(t, "platform")
 	token := func(more string) string {
 		t.Helper()
 		var out struct{ Token string }

@@ -4,8 +4,12 @@ Version 2, 2026-12-24 (qits-5011). It replaces the version with a gateway and a 
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
-**Not decided yet: how packets travel.** The owner wants a mesh. Which node dials which, what a router
-forwards, and how an agent chooses a path are left out here and come with the mesh model. What is
+**A gateway is a node with a public address.** Every node connects directly to every node it can reach; two
+nodes that cannot reach each other go through a gateway. There can be several, and none is special or
+active. This is not the single gateway of version 1: a gateway is an ordinary node with its own key, and has
+no identity of its own kind, no door and no fixed address.
+
+**Not decided yet:** how nodes report where they can be reached, and how an agent chooses a path. What is
 written here holds in either case.
 
 ## 1. Who talks to whom
@@ -16,9 +20,8 @@ written here holds in either case.
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 
-- Every node runs the same agent. A **router** is a node with that role, not another program. There can
-  be up to 4, and none is needed for a node to join.
-- The control service, a router and the platform host need not be the same machine, and none of them
+- Every node runs the same agent, a gateway too. None has to exist for a node to join.
+- The control service, a gateway and the platform host need not be the same machine, and none of them
   has to keep its address. The control service moves no packet.
 - The agent gets the control service's URL with its join and stores it as a **name**. It resolves the
   name for each new connection and checks the certificate against it. This must work while the tunnel is
@@ -78,7 +81,7 @@ The answer to a join, and what each agent reads.
       "name": "ubuntu-16gb-fsn1-1",
       "address": "100.97.0.1",
       "publicKey": "bm9kZS1rZXktb2YtcWl0cy1sYXB0b3AtMDAwMDAwMDA=",
-      "role": "router",
+      "role": "gateway",
       "endpoints": [
         { "kind": "public", "address": "203.0.113.7", "port": 27812,
           "host": "public.ubuntu-16gb-fsn1-1.nodes.example.org" }
@@ -100,8 +103,8 @@ The answer to a join, and what each agent reads.
 | `self.name`, `peers[].name` | string or null, at most 63 characters | A DNS label. `null` when the target's name is none, or is in use. For people and logs; nothing may depend on it |
 | `self.address`, `peers[].address` | string | IPv4 address inside `network.cidr`. Unique in the list |
 | `self.publicKey`, `peers[].publicKey` | string, 44 characters | WireGuard. Unique in the list |
-| `self.role`, `peers[].role` | string | `router` or `node`. A router is a node with a recorded public address of the purpose `router` |
-| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where the node can be dialled, best first. Today only a router has any. All endpoints of a router have one port, and the router listens on it |
+| `self.role`, `peers[].role` | string | `gateway` or `node`. A gateway is a node with a recorded public address (section 6) |
+| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where the node can be dialled, best first. Today only a gateway has any: its public addresses. They have one port, and its agent listens on it |
 | `endpoints[].kind` | string | `public` or `lan`. `lan` is not sent yet |
 | `endpoints[].address` | string | IPv4 or IPv6 literal |
 | `endpoints[].port` | integer, 1 to 65535 | UDP |
@@ -212,8 +215,8 @@ Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 | `503` `unavailable` | the control service cannot work now, for example without its database: try again | unchanged |
 | `503` `network-full` | no free address | unchanged |
 
-- **The first node** joins an empty network like every other. Its `peers` is empty, and no router has to
-  exist. It becomes a router when its public address is recorded, before or after the join.
+- **The first node** joins an empty network like every other. Its `peers` is empty, and no gateway has
+  to exist. It becomes a gateway when its public address is recorded, before or after the join.
 - **One active node per target.** A join replaces both keys of an earlier one and keeps its address, name,
   allowed ports, public addresses, role and, unless the token names another, its memory limit. The machine
   with the old keys loses its tunnels.
@@ -228,26 +231,25 @@ it the node keeps its value, which is 128 at first. An admin changes it later wi
 `PUT /nodes/api/nodes/<name or id>/memory-limit` `{"memoryLimitMb": 256}`. The answer has the token once.
 A new token for the same target replaces the earlier one.
 
-## 6. Public addresses, and the router role
+## 6. Public addresses: what makes a gateway
 
 Recorded by an admin, never observed. `PUT /nodes/api/nodes/<name or id>/public-addresses` replaces the
-node's whole list, 0 to 8 entries:
+node's whole list, 0 to 8 entries. A joined node with an entry is a gateway.
 
 ```json
-{ "addresses": [ { "address": "203.0.113.7", "protocol": "udp", "port": 27812, "purpose": "router" } ] }
+{ "addresses": [ { "address": "203.0.113.7", "port": 27812 } ] }
 ```
 
 | Field | Type | Limits |
 |---|---|---|
-| `address` | string | a public IPv4 or IPv6 literal. Private, shared (`100.64.0.0/10`), loopback, link-local and multicast addresses are refused |
-| `protocol` | string | `tcp` or `udp` |
-| `port` | integer | 1 to 65535 |
-| `purpose` | string | `router`: the node is a router and listens there, with `udp` and one port. `ingress`: the public ingress on this node |
+| `address` | string | a public IPv4 or IPv6 literal, once in the list. Private, shared (`100.64.0.0/10`), loopback, link-local and multicast addresses are refused |
+| `port` | integer | 1 to 65535, the UDP port that the node's agent listens on. The same in every entry |
 
-- The entries with `router` are the node's `endpoints`. A change reaches the agents like every other.
-- At most 4 nodes are routers (`409` `too-many-routers`), and at most 46 have a public address (`409`
-  `too-many-public-names`), because of the limit in section 7.
+- The entries are the node's `endpoints`. A change reaches the agents like every other.
+- At most 46 nodes have public addresses (`409` `too-many-gateways`), because of the limit in section 7.
 - They can be recorded before the node joins. They stay when it is removed.
+- They have no purpose and no protocol. The public ingress is reached at the same addresses by the name
+  `public.<node>`, and its port is its own matter.
 
 ## 7. The name source
 

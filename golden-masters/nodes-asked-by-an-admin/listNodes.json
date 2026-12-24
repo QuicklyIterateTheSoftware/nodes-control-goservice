@@ -31,9 +31,7 @@
     "publicAddresses": [
       {
         "address": "203.0.113.7",
-        "protocol": "udp",
-        "port": 27812,
-        "purpose": "router"
+        "port": 27812
       }
     ],
     "allowedPorts": [],

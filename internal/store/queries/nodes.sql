@@ -62,13 +62,13 @@ DELETE FROM join_token WHERE node_id = $1;
 SELECT node_id, expires_at, used_at FROM join_token;
 
 -- name: ListPublicAddresses :many
-SELECT * FROM public_address ORDER BY node_id, purpose, address, protocol, port;
+SELECT * FROM public_address ORDER BY node_id, address;
 
 -- name: DeletePublicAddresses :exec
 DELETE FROM public_address WHERE node_id = $1;
 
 -- name: InsertPublicAddress :exec
-INSERT INTO public_address (node_id, address, protocol, port, purpose) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO public_address (node_id, address, port) VALUES ($1, $2, $3);
 
 -- name: ListAllowedPorts :many
 SELECT * FROM allowed_port ORDER BY node_id, port, protocol;

@@ -50,9 +50,7 @@ type Node struct {
 }
 
 type PublicAddress struct {
-	NodeID   string
-	Address  netip.Addr
-	Protocol string
-	Port     int32
-	Purpose  string
+	NodeID  string
+	Address netip.Addr
+	Port    int32
 }

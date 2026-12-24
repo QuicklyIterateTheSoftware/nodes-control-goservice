@@ -37,14 +37,13 @@ CREATE TABLE join_token (
   used_at    timestamptz
 );
 
--- What an admin recorded, never what somebody observed.
+-- Where a node can be dialled from the internet, with UDP. What an admin recorded, never what somebody
+-- observed. A node that has joined and has one is a gateway.
 CREATE TABLE public_address (
-  node_id  uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
-  address  inet NOT NULL,
-  protocol text NOT NULL CHECK (protocol IN ('tcp', 'udp')),
-  port     integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
-  purpose  text NOT NULL CHECK (purpose IN ('router', 'ingress')),
-  PRIMARY KEY (node_id, address, protocol, port)
+  node_id uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  address inet NOT NULL,
+  port    integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  PRIMARY KEY (node_id, address)
 );
 
 -- What other nodes may open on a node. No row: only ping.

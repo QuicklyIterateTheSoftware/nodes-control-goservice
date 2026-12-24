@@ -11,9 +11,7 @@
   "publicAddresses": [
     {
       "address": "203.0.113.9",
-      "protocol": "tcp",
-      "port": 443,
-      "purpose": "ingress"
+      "port": 27812
     }
   ],
   "allowedPorts": [

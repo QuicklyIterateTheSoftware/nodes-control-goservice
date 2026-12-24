@@ -26,7 +26,7 @@
       "name": "platform",
       "address": "100.97.0.1",
       "publicKey": "cGxhdGZvcm0gICAgICAgICAgICAgICAgICAgICAgICA=",
-      "role": "router",
+      "role": "gateway",
       "endpoints": [
         {
           "kind": "public",

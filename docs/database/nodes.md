@@ -49,9 +49,7 @@ erDiagram
   public_address {
     uuid node_id PK, FK "not null"
     inet address PK "not null"
-    text protocol PK "not null"
-    integer port PK "not null"
-    text purpose "not null"
+    integer port "not null"
   }
   agent_token }o--|| node : "node_id"
   allowed_port }o--|| node : "node_id"

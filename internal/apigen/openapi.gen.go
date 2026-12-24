@@ -260,20 +260,20 @@ type PeerList struct {
 	Peers    []Peer   `json:"peers"`
 }
 
-// PeerRole is the document's schema.
+// PeerRole: gateway: a node with a public address.
 type PeerRole struct{ isPeerRole string }
 
 // The values of PeerRole. There are no others: the zero PeerRole is no value, and is not written.
 var (
-	PeerRoleRouter = PeerRole{"router"}
-	PeerRoleNode   = PeerRole{"node"}
+	PeerRoleGateway = PeerRole{"gateway"}
+	PeerRoleNode    = PeerRole{"node"}
 )
 
 // ParsePeerRole is the PeerRole that s names, or an *apicall.EnumError.
 func ParsePeerRole(s string) (PeerRole, error) {
 	switch s {
-	case "router":
-		return PeerRoleRouter, nil
+	case "gateway":
+		return PeerRoleGateway, nil
 	case "node":
 		return PeerRoleNode, nil
 	}
@@ -308,7 +308,7 @@ type PeerSelf struct {
 	Address   string   `json:"address"`
 	PublicKey string   `json:"publicKey"`
 	Role      PeerRole `json:"role"`
-	// Where a router is dialled. It listens on their port.
+	// Where a gateway is dialled. It listens on their port.
 	Endpoints    []Endpoint    `json:"endpoints"`
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
@@ -365,60 +365,18 @@ func (e *Protocol) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// PublicAddress is the document's schema.
+// PublicAddress: Where a node can be dialled from the internet, with UDP.
 type PublicAddress struct {
 	// A public IPv4 or IPv6 address.
-	Address  string   `json:"address"`
-	Protocol Protocol `json:"protocol"`
-	Port     int32    `json:"port"`
-	Purpose  Purpose  `json:"purpose"`
+	Address string `json:"address"`
+	// The port its agent listens on.
+	Port int32 `json:"port"`
 }
 
 // PublicAddresses is the document's schema.
 type PublicAddresses struct {
-	// The whole list.
+	// The whole list, all with one port. With an entry the node is a gateway.
 	Addresses []PublicAddress `json:"addresses"`
-}
-
-// Purpose: router: the UDP endpoint of this node as a router, which makes it one. ingress:
-// the public ingress.
-type Purpose struct{ isPurpose string }
-
-// The values of Purpose. There are no others: the zero Purpose is no value, and is not written.
-var (
-	PurposeRouter  = Purpose{"router"}
-	PurposeIngress = Purpose{"ingress"}
-)
-
-// ParsePurpose is the Purpose that s names, or an *apicall.EnumError.
-func ParsePurpose(s string) (Purpose, error) {
-	switch s {
-	case "router":
-		return PurposeRouter, nil
-	case "ingress":
-		return PurposeIngress, nil
-	}
-	return Purpose{}, &apicall.EnumError{Enum: "Purpose", Value: s}
-}
-
-// String is the value as the document writes it, "" for the zero Purpose.
-func (e Purpose) String() string { return e.isPurpose }
-
-// IsZero reports whether e is no value.
-func (e Purpose) IsZero() bool { return e == Purpose{} }
-
-// MarshalText refuses the zero Purpose.
-func (e Purpose) MarshalText() ([]byte, error) {
-	if e.IsZero() {
-		return nil, &apicall.EnumError{Enum: "Purpose"}
-	}
-	return []byte(e.isPurpose), nil
-}
-
-// UnmarshalText refuses a value the document lacks.
-func (e *Purpose) UnmarshalText(text []byte) (err error) {
-	*e, err = ParsePurpose(string(text))
-	return err
 }
 
 // OpJoin is the operation join.
@@ -655,7 +613,7 @@ func PutPublicAddresses404(body Problem) PutPublicAddressesAnswer {
 	return PutPublicAddressesAnswer{apicall.JSON(404, body)}
 }
 
-// PutPublicAddresses409 answers 409. too-many-routers or too-many-public-names
+// PutPublicAddresses409 answers 409. too-many-gateways: 46 nodes have public addresses
 func PutPublicAddresses409(body Problem) PutPublicAddressesAnswer {
 	return PutPublicAddressesAnswer{apicall.JSON(409, body)}
 }

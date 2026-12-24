@@ -155,7 +155,8 @@ components:
           items: { $ref: "#/components/schemas/Peer" }
     PeerRole:
       type: string
-      enum: [router, node]
+      enum: [gateway, node]
+      description: "gateway: a node with a public address."
     PeerSelf:
       type: object
       required: [id, name, address, publicKey, role, endpoints, allowedPorts, memoryLimitMb]
@@ -167,7 +168,7 @@ components:
         role: { $ref: "#/components/schemas/PeerRole" }
         endpoints:
           type: array
-          description: Where a router is dialled. It listens on their port.
+          description: Where a gateway is dialled. It listens on their port.
           items: { $ref: "#/components/schemas/Endpoint" }
         allowedPorts:
           type: array
@@ -185,12 +186,11 @@ components:
       enum: [tcp, udp]
     PublicAddress:
       type: object
-      required: [address, protocol, port, purpose]
+      required: [address, port]
+      description: Where a node can be dialled from the internet, with UDP.
       properties:
         address: { type: string, description: A public IPv4 or IPv6 address. }
-        protocol: { $ref: "#/components/schemas/Protocol" }
-        port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
-        purpose: { $ref: "#/components/schemas/Purpose" }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: The port its agent listens on. }
     PublicAddresses:
       type: object
       required: [addresses]
@@ -198,12 +198,8 @@ components:
         addresses:
           type: array
           maxItems: 8
-          description: The whole list.
+          description: The whole list, all with one port. With an entry the node is a gateway.
           items: { $ref: "#/components/schemas/PublicAddress" }
-    Purpose:
-      type: string
-      enum: [router, ingress]
-      description: "router: the UDP endpoint of this node as a router, which makes it one. ingress: the public ingress."
 paths:
   /join:
     post:
@@ -414,7 +410,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "too-many-routers or too-many-public-names"
+          description: "too-many-gateways: 46 nodes have public addresses"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
