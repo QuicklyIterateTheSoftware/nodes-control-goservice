@@ -382,3 +382,34 @@ func TestASkippedNodeThatReportsAfterAllIsCurrent(t *testing.T) {
 		m.Refused(t, 400, "invalid-request", admin, "POST", "/nodes/api/agent-rollout/retry", body)
 	}
 }
+
+// Nobody waits for the report of an agent that was silent before. But when the old program could not be put back, the new
+// one is installed and does not work.
+func TestAProblemOfASilentNodeStopsAllToo(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	m.Clock.Add(16 * time.Minute)
+	u := m.wants("laptop", "install", "")
+	if u.ExpectReport {
+		t.Fatal("a report is expected of an agent that has not called for long")
+	}
+	const reason = "the new agent did not stay up, and the old program could not be put back: the new one is still installed"
+	m.installed["laptop"] = testkit.Build(next)
+	m.failed["laptop"] = map[string]any{"offeredAt": u.OfferedAt, "reason": reason}
+	if u := m.wants("laptop", "current", ""); u.Confirmed {
+		t.Error("confirmed with a problem")
+	}
+	delete(m.failed, "laptop") // the runner tells it once
+	m.wants("laptop", "current", "")
+	m.wants("nas", "wait", "laptop was told")
+	if r := m.rollout(); r.StoppedBy == nil || r.StoppedBy.Node.Target != "laptop" || r.StoppedBy.Reason != reason {
+		t.Errorf("%s %+v", r.states(), r.StoppedBy)
+	}
+
+	// Somebody repairs it, and its agent reports.
+	m.reports("laptop", next)
+	if u := m.wants("laptop", "current", ""); !u.Confirmed {
+		t.Error("not confirmed")
+	}
+	m.wants("nas", "install", "")
+}
