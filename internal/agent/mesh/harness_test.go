@@ -1,0 +1,179 @@
+package mesh
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+)
+
+// world is a network of nodes, and the control service in a few lines: it knows what all lists are made from.
+type world struct {
+	t       testing.TB
+	net     *agenttest.Internet
+	limit   int64
+	nodes   []*node
+	directs []direct
+	lists   int64
+}
+
+type direct struct {
+	caller, callee *node
+	at             string
+}
+
+type node struct {
+	control.Node
+	private []byte
+	ports   []control.Port
+	machine *agenttest.Machine
+	host    *agenttest.Host
+	mesh    *Mesh
+	removed bool
+	test    []control.Test // of others, by hand
+}
+
+func newWorld(t testing.TB, delay time.Duration) *world {
+	return &world{t: t, net: agenttest.New(delay), limit: 128 << 20}
+}
+
+func (w *world) add(n byte, name, lan, wan string, gateway bool) *node {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	a := &node{private: key.Bytes()}
+	a.Node = control.Node{
+		ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", n), Name: name, Addr: netip.AddrFrom4([4]byte{100, 97, 0, n}),
+		Key: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()),
+	}
+	nat := false
+	if wan == "nat" {
+		nat, wan = true, fmt.Sprintf("198.51.100.%d", n)
+	}
+	a.machine = w.net.Machine(name, lan, wan, nat)
+	if gateway {
+		a.Gateway = true
+		a.Endpoints = []control.Endpoint{{AddrPort: netip.MustParseAddrPort(wan + ":27812")}}
+	}
+	a.host = agenttest.NewHost(w.t, a.Addr)
+	w.nodes = append(w.nodes, a)
+	return a
+}
+
+func (w *world) list(a *node) *control.List {
+	w.lists++
+	l := &control.List{
+		Revision: w.lists, Network: netip.MustParsePrefix("100.97.0.0/24"), MTU: MaxMTU,
+		Self: control.Self{Node: a.Node, Ports: a.ports, MemoryMb: int(w.limit >> 20)},
+	}
+	for _, b := range w.nodes {
+		if b == a || b.removed {
+			continue
+		}
+		p := control.Peer{Node: b.Node}
+		for _, d := range w.directs {
+			if d.caller == a && d.callee == b || d.caller == b && d.callee == a {
+				p.Direct = &control.Direct{Caller: d.caller.ID, At: netip.MustParseAddrPort(d.at + ":27812")}
+			}
+		}
+		l.Peers = append(l.Peers, p)
+	}
+	return l
+}
+
+func (w *world) start(nodes ...*node) {
+	w.t.Helper()
+	if len(nodes) == 0 {
+		nodes = w.nodes
+	}
+	for _, a := range nodes {
+		memory, err := Divide(w.limit)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		a.mesh, err = Start(Options{
+			PrivateKey: a.private, Port: 27812, Memory: memory, TUN: a.host.TUN.Plug(), Bind: a.machine, Now: time.Now,
+			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
+		}, w.list(a))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		m := a.mesh
+		w.t.Cleanup(m.Close)
+	}
+}
+
+type logTo struct{ t testing.TB }
+
+func (l logTo) Write(b []byte) (int, error) {
+	if testing.Verbose() {
+		l.t.Log(time.Now().Format("05.000 ") + string(b[slices.Index(b, 'l'):len(b)-1]))
+	}
+	return len(b), nil
+}
+
+// apply gives all nodes their new lists.
+func (w *world) apply() {
+	w.t.Helper()
+	for _, a := range w.nodes {
+		if a.mesh != nil && !a.removed {
+			if err := a.mesh.Apply(w.list(a)); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+	}
+}
+
+// way is the path from a to b as a reports it.
+func (a *node) way(b *node) string {
+	for _, p := range a.mesh.Paths() {
+		if p.Peer == b.ID {
+			for g := range a.mesh.peers {
+				if q := a.mesh.peers[g].Load(); q != nil && q.ID == p.Gateway {
+					return p.Way + " " + q.Name
+				}
+			}
+			return p.Way
+		}
+	}
+	return "unknown"
+}
+
+func eventually(t testing.TB, what string, within time.Duration, ok func() bool) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for !ok() {
+		if time.Since(start) > within {
+			t.Fatalf("not within %s: %s", within, what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return time.Since(start)
+}
+
+// both waits until a and b use the way to each other.
+func both(t testing.TB, a, b *node, way string, within time.Duration) time.Duration {
+	t.Helper()
+	took := eventually(t, fmt.Sprintf("%s and %s by %s", a.Name, b.Name, way), within, func() bool { return a.way(b) == way && b.way(a) == way })
+	return took
+}
+
+// home is two gateways, and two nodes at one place that have a direct connection. a calls b.
+func home(t testing.TB, delay time.Duration) (w *world, a, b, g1, g2 *node) {
+	w = newWorld(t, delay)
+	g1 = w.add(1, "g1", "", "203.0.113.1", true)
+	g2 = w.add(2, "g2", "", "203.0.113.2", true)
+	a = w.add(3, "a", "192.168.1.3", "nat", false)
+	b = w.add(4, "b", "192.168.1.4", "nat", false)
+	w.directs = []direct{{a, b, "192.168.1.4"}}
+	return
+}
