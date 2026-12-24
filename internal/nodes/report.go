@@ -109,7 +109,7 @@ func reportedPaths(node string, in []apigen.ReportedPath) ([]store.InsertPathPar
 	return out, nil
 }
 
-func reportedTests(node string, now time.Time, in []apigen.ReportedTest) ([]store.InsertTestParams, error) {
+func reportedTests(now time.Time, in []apigen.ReportedTest) ([]store.Test, error) {
 	if len(in) > maxTests {
 		return nil, Invalid("%d tests, more than %d", len(in), maxTests)
 	}
@@ -118,7 +118,7 @@ func reportedTests(node string, now time.Time, in []apigen.ReportedTest) ([]stor
 		address netip.Addr
 	}
 	seen := map[at]bool{}
-	var out []store.InsertTestParams
+	var out []store.Test
 	for _, r := range in {
 		address, err := netip.ParseAddr(r.Address)
 		if err != nil || address.Zone() != "" || address.Is4In6() {
@@ -138,7 +138,7 @@ func reportedTests(node string, now time.Time, in []apigen.ReportedTest) ([]stor
 			return nil, Invalid("the test of %.80q at %s is listed twice", r.Peer, address)
 		}
 		seen[at{r.Peer, address}] = true
-		out = append(out, store.InsertTestParams{NodeID: node, PeerID: r.Peer, Address: address, Port: r.Port, RoundTripMicros: r.RoundTripMicros, TestedAt: r.TestedAt})
+		out = append(out, store.Test{PeerID: r.Peer, Address: address, Port: r.Port, RoundTripMicros: r.RoundTripMicros, TestedAt: r.TestedAt})
 	}
 	return out, nil
 }
@@ -157,7 +157,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 	if err != nil {
 		return err
 	}
-	tests, err := reportedTests(agent.id, n.now(), report.Tests)
+	tests, err := reportedTests(n.now(), report.Tests)
 	if err != nil {
 		return err
 	}
@@ -208,19 +208,40 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		if err := t.DeleteTests(ctx, agent.id); err != nil {
 			return err
 		}
-		for _, row := range tests {
-			if _, known := joined[row.PeerID]; !known || row.PeerID == agent.id {
-				continue
-			}
-			if err := t.InsertTest(ctx, row); err != nil {
-				return err
-			}
+		if err := t.putTests(ctx, agent.id, tests); err != nil {
+			return err
 		}
 		if self.ListenPort != nil && *self.ListenPort == report.Port {
 			return nil
 		}
 		return n.portChanged(ctx, t, agent.id)
 	})
+}
+
+// putTests stores the results of a node's agent, in one statement: those of tests that it is asked for.
+func (t *tx) putTests(ctx context.Context, node string, tests []store.Test) error {
+	s, err := readSituation(ctx, t.Queries)
+	if err != nil {
+		return err
+	}
+	asks := s.asksOf(node)
+	rows := store.InsertTestsParams{NodeID: node}
+	for _, r := range tests {
+		if !asks[r.PeerID].wants(r) {
+			continue
+		}
+		rows.Peers, rows.Addresses, rows.Ports = append(rows.Peers, r.PeerID), append(rows.Addresses, r.Address), append(rows.Ports, r.Port)
+		rows.TestedAt = append(rows.TestedAt, r.TestedAt)
+		micros := int32(0)
+		if r.RoundTripMicros != nil {
+			micros = *r.RoundTripMicros
+		}
+		rows.RoundTrips = append(rows.RoundTrips, micros)
+	}
+	if rows.Peers == nil {
+		return nil
+	}
+	return t.InsertTests(ctx, rows)
 }
 
 // portChanged tells both ends of each direct connection that dials the port this node reports.

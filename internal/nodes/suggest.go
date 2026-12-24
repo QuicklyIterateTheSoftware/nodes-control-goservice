@@ -34,6 +34,11 @@ type ask struct {
 
 func (a ask) equal(b ask) bool { return a.port == b.port && slices.Equal(a.addresses, b.addresses) }
 
+// wants reports whether this is a result of the test.
+func (a ask) wants(r store.Test) bool {
+	return a.port == r.Port && slices.Contains(a.addresses, r.Address)
+}
+
 // situation is what decides which nodes test each other.
 type situation struct {
 	nodes       []store.Node // that have joined and reported
@@ -188,23 +193,30 @@ func (s situation) asks() map[call]ask {
 	return out
 }
 
-// peerTests are the tests that the agent of node is asked for, by the peer's id.
-func (s situation) peerTests(node string) map[string]*apigen.PeerTest {
-	out := map[string]*apigen.PeerTest{}
+// asksOf are the tests that the agent of node is asked for, by the peer's id.
+func (s situation) asksOf(node string) map[string]ask {
+	out := map[string]ask{}
 	at := slices.IndexFunc(s.nodes, func(n store.Node) bool { return n.ID == node })
 	if at < 0 {
 		return out
 	}
 	for _, peer := range s.nodes {
-		a := s.ask(s.nodes[at], peer)
-		if a.addresses == nil {
-			continue
+		if a := s.ask(s.nodes[at], peer); a.addresses != nil {
+			out[peer.ID] = a
 		}
+	}
+	return out
+}
+
+// peerTests are the same as the peer list has them.
+func (s situation) peerTests(node string) map[string]*apigen.PeerTest {
+	out := map[string]*apigen.PeerTest{}
+	for peer, a := range s.asksOf(node) {
 		addresses := make([]string, 0, len(a.addresses))
 		for _, address := range a.addresses {
 			addresses = append(addresses, address.String())
 		}
-		out[peer.ID] = &apigen.PeerTest{Addresses: addresses, Port: a.port}
+		out[peer] = &apigen.PeerTest{Addresses: addresses, Port: a.port}
 	}
 	return out
 }
@@ -239,7 +251,7 @@ func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]ap
 	passed := map[call][]store.Test{}
 	for _, test := range tests {
 		c := call{test.NodeID, test.PeerID}
-		if a := asks[c]; a.port == test.Port && slices.Contains(a.addresses, test.Address) {
+		if asks[c].wants(test) {
 			passed[c] = append(passed[c], test)
 		}
 	}

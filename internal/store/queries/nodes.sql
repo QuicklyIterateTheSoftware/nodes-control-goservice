@@ -134,8 +134,10 @@ DELETE FROM test WHERE node_id = $1;
 -- name: DeleteTestsWith :exec
 DELETE FROM test WHERE node_id = $1 OR peer_id = $1;
 
--- name: InsertTest :exec
-INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at) VALUES ($1, $2, $3, $4, $5, $6);
+-- name: InsertTests :exec
+INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at)
+SELECT sqlc.arg(node_id)::uuid, unnest(sqlc.arg(peers)::uuid[]), unnest(sqlc.arg(addresses)::inet[]), unnest(sqlc.arg(ports)::integer[]),
+  nullif(unnest(sqlc.arg(round_trips)::integer[]), 0), unnest(sqlc.arg(tested_at)::timestamptz[]);
 
 -- name: ListPassedTests :many
 SELECT * FROM test WHERE round_trip_micros IS NOT NULL ORDER BY round_trip_micros, address;

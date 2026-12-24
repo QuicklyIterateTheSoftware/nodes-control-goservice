@@ -443,3 +443,25 @@ func TestACrowdIsNoPlace(t *testing.T) {
 		t.Errorf("33 nodes: %s", got)
 	}
 }
+
+// Only what was asked for is stored, and all of it at once.
+func TestResultsThatNobodyAskedFor(t *testing.T) {
+	h := atHome(t)
+	h.reports(3, "nas", "lan 192.168.1.5, lan 192.168.1.6")
+	h.reports(2, "laptop", "lan 192.168.1.20", result{3, "192.168.1.5", 900}, result{3, "192.168.1.6", 0}, result{3, "8.8.8.8", 1}, result{4, "192.168.1.5", 1}, result{1, "10.0.0.1", 1}, result{2, "192.168.1.20", 1}, result{77, "192.168.1.5", 1})
+	stored := func() string {
+		t.Helper()
+		var out string
+		if err := h.Pool.QueryRow(t.Context(), "SELECT coalesce(string_agg(host(address) || ' ' || coalesce(round_trip_micros::text, 'none'), ', ' ORDER BY address), '') FROM test").Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := stored(); got != "192.168.1.5 900, 192.168.1.6 none" {
+		t.Errorf("stored: %s", got)
+	}
+	h.reports(2, "laptop", "lan 192.168.1.20")
+	if got := stored(); got != "" {
+		t.Errorf("stored: %s", got)
+	}
+}

@@ -408,26 +408,28 @@ func (q *Queries) InsertReportedAddress(ctx context.Context, arg InsertReportedA
 	return err
 }
 
-const insertTest = `-- name: InsertTest :exec
-INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at) VALUES ($1, $2, $3, $4, $5, $6)
+const insertTests = `-- name: InsertTests :exec
+INSERT INTO test (node_id, peer_id, address, port, round_trip_micros, tested_at)
+SELECT $1::uuid, unnest($2::uuid[]), unnest($3::inet[]), unnest($4::integer[]),
+  nullif(unnest($5::integer[]), 0), unnest($6::timestamptz[])
 `
 
-type InsertTestParams struct {
-	NodeID          string
-	PeerID          string
-	Address         netip.Addr
-	Port            int32
-	RoundTripMicros *int32
-	TestedAt        time.Time
+type InsertTestsParams struct {
+	NodeID     string
+	Peers      []string
+	Addresses  []netip.Addr
+	Ports      []int32
+	RoundTrips []int32
+	TestedAt   []time.Time
 }
 
-func (q *Queries) InsertTest(ctx context.Context, arg InsertTestParams) error {
-	_, err := q.db.Exec(ctx, insertTest,
+func (q *Queries) InsertTests(ctx context.Context, arg InsertTestsParams) error {
+	_, err := q.db.Exec(ctx, insertTests,
 		arg.NodeID,
-		arg.PeerID,
-		arg.Address,
-		arg.Port,
-		arg.RoundTripMicros,
+		arg.Peers,
+		arg.Addresses,
+		arg.Ports,
+		arg.RoundTrips,
 		arg.TestedAt,
 	)
 	return err
