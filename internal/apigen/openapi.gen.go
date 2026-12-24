@@ -134,6 +134,9 @@ type DirectConnection struct {
 	// The port in use. Null while the callee has reported none; the connection waits for it.
 	DialledPort  *int32       `json:"dialledPort"`
 	AddressState AddressState `json:"addressState"`
+	// An admin role gave it an address that the callee did not report. Only the admin roles may
+	// replace or delete it.
+	AdminOnly bool `json:"adminOnly"`
 	// The subject of who defined it.
 	DefinedBy string    `json:"definedBy"`
 	DefinedAt time.Time `json:"definedAt"`
@@ -1198,7 +1201,8 @@ func PutDirectConnection404(body Problem) PutDirectConnectionAnswer {
 }
 
 // PutDirectConnection409 answers 409. address-not-reported: the callee does not report this
-// address, and the caller has no role that may use another
+// address, and the caller has no role that may use another; or admin-only: the pair has a
+// connection that only the admin roles may replace
 func PutDirectConnection409(body Problem) PutDirectConnectionAnswer {
 	return PutDirectConnectionAnswer{apicall.JSON(409, body)}
 }
@@ -1246,6 +1250,11 @@ func DeleteDirectConnection403() DeleteDirectConnectionAnswer {
 // none
 func DeleteDirectConnection404(body Problem) DeleteDirectConnectionAnswer {
 	return DeleteDirectConnectionAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteDirectConnection409 answers 409. admin-only: only the admin roles may delete it
+func DeleteDirectConnection409(body Problem) DeleteDirectConnectionAnswer {
+	return DeleteDirectConnectionAnswer{apicall.JSON(409, body)}
 }
 
 // OpListSuggestions is the operation listSuggestions.

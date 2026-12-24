@@ -13,6 +13,7 @@ import (
 var (
 	ErrNoDirectConnection = refusal("no-direct-connection", "the two nodes have no direct connection")
 	ErrNotReported        = refusal("address-not-reported", "the node to call does not report this address; another one needs an admin role")
+	ErrAdminOnly          = refusal("admin-only", "an admin role gave this direct connection an address that was not reported: only such a role may replace or delete it")
 )
 
 // Who defines a direct connection: a subject, and whether one of its roles may use an address that the
@@ -101,7 +102,7 @@ func directConnections(ctx context.Context, q *store.Queries) ([]apigen.DirectCo
 		}
 		out = append(out, apigen.DirectConnection{
 			Caller: ref(d.CallerID), Callee: ref(d.CalleeID), Address: d.Address.String(), Port: d.Port,
-			DialledPort: dialled(d, nodes[d.CalleeID]), AddressState: state, DefinedBy: d.DefinedBy, DefinedAt: d.DefinedAt,
+			DialledPort: dialled(d, nodes[d.CalleeID]), AddressState: state, AdminOnly: !d.WasReported, DefinedBy: d.DefinedBy, DefinedAt: d.DefinedAt,
 		})
 	}
 	return out, nil
@@ -118,6 +119,20 @@ func pair(ctx context.Context, t *tx, caller, callee string) (from, to store.Nod
 	return from, to, err
 }
 
+// mayTouch refuses to take away a direct connection that by could not make again.
+func (t *tx) mayTouch(ctx context.Context, one, other string, by Who) error {
+	directs, err := t.ListDirectConnections(ctx)
+	if err != nil || by.AnyAddress {
+		return err
+	}
+	if slices.ContainsFunc(directs, func(d store.DirectConnection) bool {
+		return !d.WasReported && call{d.CallerID, d.CalleeID}.pair() == call{one, other}.pair()
+	}) {
+		return ErrAdminOnly
+	}
+	return nil
+}
+
 // Connect lets caller dial callee at an address, instead of what the pair had before.
 func (n *Nodes) Connect(ctx context.Context, caller, callee, address string, port *int32, by Who) (out apigen.DirectConnection, err error) {
 	dial, err := n.machineAddress(address)
@@ -132,6 +147,9 @@ func (n *Nodes) Connect(ctx context.Context, caller, callee, address string, por
 	err = n.write(ctx, func(t *tx) error {
 		from, to, err := pair(ctx, t, caller, callee)
 		if err != nil {
+			return err
+		}
+		if err := t.mayTouch(ctx, from.ID, to.ID, by); err != nil {
 			return err
 		}
 		reported, err := t.IsReported(ctx, store.IsReportedParams{NodeID: to.ID, Address: dial})
@@ -172,10 +190,13 @@ func (n *Nodes) connect(ctx context.Context, t *tx, row store.InsertDirectConnec
 }
 
 // Disconnect ends the direct connection of two nodes, whoever of them calls.
-func (n *Nodes) Disconnect(ctx context.Context, one, other, by string) error {
+func (n *Nodes) Disconnect(ctx context.Context, one, other string, by Who) error {
 	return n.write(ctx, func(t *tx) error {
 		a, b, err := pair(ctx, t, one, other)
 		if err != nil {
+			return err
+		}
+		if err := t.mayTouch(ctx, a.ID, b.ID, by); err != nil {
 			return err
 		}
 		deleted, err := t.DeleteDirectConnection(ctx, store.DeleteDirectConnectionParams{One: a.ID, Other: b.ID})
@@ -185,7 +206,7 @@ func (n *Nodes) Disconnect(ctx context.Context, one, other, by string) error {
 		if deleted == 0 {
 			return ErrNoDirectConnection
 		}
-		n.Log.InfoContext(ctx, "a direct connection is ended", "one", a.ID, "other", b.ID, "by", by)
+		n.Log.InfoContext(ctx, "a direct connection is ended", "one", a.ID, "other", b.ID, "by", by.Subject)
 		return t.touch(ctx, a.ID, b.ID)
 	})
 }

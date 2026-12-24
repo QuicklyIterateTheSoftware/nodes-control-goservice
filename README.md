@@ -24,7 +24,7 @@ joins. It moves no packet: the agents on the nodes do that, from the peer list t
   A node shows the last report.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
-  that the called node does not report.
+  that the called node does not report, and replace or delete such a connection.
 - **Suggestions** (`internal/nodes/suggest.go`): agents test the addresses that others report, where that can work, and
   a direct connection that passed in one direction is suggested. The same roles accept or dismiss it. Every write
   works out the tests and the open suggestions again.

@@ -60,7 +60,7 @@ components:
           items: { $ref: "#/components/schemas/AllowedPort" }
     DirectConnection:
       type: object
-      required: [caller, callee, address, port, dialledPort, addressState, definedBy, definedAt]
+      required: [caller, callee, address, port, dialledPort, addressState, adminOnly, definedBy, definedAt]
       description: "The caller dials the callee there. Once it is up, traffic flows both ways. It opens no port."
       properties:
         caller: { $ref: "#/components/schemas/NodeRef" }
@@ -69,6 +69,7 @@ components:
         port: { type: [integer, "null"], format: int32, description: "As it was defined. Null: the port that the callee reports." }
         dialledPort: { type: [integer, "null"], format: int32, description: "The port in use. Null while the callee has reported none; the connection waits for it." }
         addressState: { $ref: "#/components/schemas/AddressState" }
+        adminOnly: { type: boolean, description: "An admin role gave it an address that the callee did not report. Only the admin roles may replace or delete it." }
         definedBy: { type: string, description: The subject of who defined it. }
         definedAt: { type: string, format: date-time }
     DirectConnectionRequest:
@@ -767,7 +768,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "address-not-reported: the callee does not report this address, and the caller has no role that may use another"
+          description: "address-not-reported: the callee does not report this address, and the caller has no role that may use another; or admin-only: the pair has a connection that only the admin roles may replace"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -795,6 +796,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node, or no-direct-connection: the two have none"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "admin-only: only the admin roles may delete it"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

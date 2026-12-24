@@ -189,7 +189,7 @@ func TestADirectConnection(t *testing.T) {
 	equal(t, []string{to(t, e, 2, "nas", 1)}, []string{"2 10.1.1.1 5001"})
 
 	revision = peers(t, e, 1, "laptop").Peers[0].Revision
-	e.Must(t, "qits:agent", "DELETE", path, nil, nil) // in either order
+	e.Must(t, admin, "DELETE", path, nil, nil) // in either order
 	if peers(t, e, 1, "laptop").Peers[0].Revision == revision || to(t, e, 1, "laptop", 2) != "none" || len(connections(t, e)) != 0 {
 		t.Error("it is not gone")
 	}
@@ -294,4 +294,37 @@ func TestAnAgentReportsItsWays(t *testing.T) {
 		t.Errorf("ways through a node that left: %s", got)
 	}
 	e.Refused(t, 404, "unknown-node", admin, "GET", "/nodes/api/nodes/nowhere/paths", nil)
+}
+
+// Who cannot make a connection cannot take it away.
+func TestAConnectionToAFreeAddressIsTheAdmins(t *testing.T) {
+	e := three(t)
+	e.Report(t, testkit.ID(2), "nas", 27812, []string{"192.168.1.5"})
+	path, back := "/nodes/api/direct-connections/laptop/nas", "/nodes/api/direct-connections/nas/laptop"
+	adminOnly := func(want bool) {
+		t.Helper()
+		var list []struct{ AdminOnly *bool }
+		e.Must(t, "qits:desk", "GET", "/nodes/api/direct-connections", nil, &list)
+		if len(list) != 1 || list[0].AdminOnly == nil || *list[0].AdminOnly != want {
+			t.Errorf("list %+v, want adminOnly %t", list, want)
+		}
+	}
+	e.Must(t, "qits:desk-admin", "PUT", path, `{"address":"10.9.9.9"}`, nil)
+	adminOnly(true)
+	for _, role := range []string{"qits:desk", "qits:agent"} {
+		e.Report(t, testkit.ID(1), "laptop", 27812, []string{"192.168.1.20"})
+		e.Refused(t, 409, "admin-only", role, "PUT", path, `{"address":"192.168.1.5"}`)
+		e.Refused(t, 409, "admin-only", role, "PUT", back, `{"address":"192.168.1.20"}`)
+		e.Refused(t, 409, "admin-only", role, "DELETE", path, nil)
+		e.Refused(t, 409, "admin-only", role, "DELETE", back, nil)
+	}
+	if got := to(t, e, 1, "laptop", 2); got != "1 10.9.9.9 27812" {
+		t.Errorf("it is changed: %s", got)
+	}
+	// With a reported address it is everybody's.
+	e.Must(t, admin, "PUT", path, `{"address":"192.168.1.5"}`, nil)
+	adminOnly(false)
+	e.Must(t, "qits:agent", "DELETE", path, nil, nil)
+	e.Must(t, admin, "PUT", path, `{"address":"10.9.9.9"}`, nil)
+	e.Must(t, "qits:admin-agent", "DELETE", back, nil, nil)
 }

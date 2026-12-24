@@ -97,7 +97,7 @@ var (
 // status is the status of each refusal.
 var status = map[string]int{
 	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404,
-	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "suggestion-not-open": 409,
+	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503,
 }
 
@@ -375,8 +375,8 @@ func (d Deps) PutDirectConnection(ctx context.Context, call apigen.PutDirectConn
 }
 
 func (d Deps) DeleteDirectConnection(ctx context.Context, call apigen.DeleteDirectConnectionCall) (apigen.DeleteDirectConnectionAnswer, error) {
-	if err := d.Nodes.Disconnect(ctx, call.Caller(), call.Callee(), by(ctx)); err != nil {
-		return refused(err, problems[apigen.DeleteDirectConnectionAnswer]{404: apigen.DeleteDirectConnection404})
+	if err := d.Nodes.Disconnect(ctx, call.Caller(), call.Callee(), who(ctx)); err != nil {
+		return refused(err, problems[apigen.DeleteDirectConnectionAnswer]{404: apigen.DeleteDirectConnection404, 409: apigen.DeleteDirectConnection409})
 	}
 	return apigen.DeleteDirectConnection204(), nil
 }
