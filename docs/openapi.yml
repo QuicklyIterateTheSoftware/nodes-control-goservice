@@ -606,7 +606,18 @@ paths:
       summary: Take back a join token
       operationId: revokeJoinToken
       tags: [Nodes]
-      x-qits-no-action: "No command yet. A new `qits nodes invite` of the target replaces the token."
+      x-qits-action:
+        version: 1
+        command: nodes revoke-invite
+        summary: "Take back the join token of a target that nobody has used yet: it stops working at once."
+        notes:
+        - A node that has already joined stays in the network. `qits nodes remove` takes it out.
+        examples:
+        - qits nodes revoke-invite --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: *node
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
