@@ -110,7 +110,7 @@ func TestEveryAnswerIsSigned(t *testing.T) {
 			if (status == 200) != (what != "a refused join") {
 				t.Errorf("%s: %d %s", what, status, body)
 			}
-			check(what, status, header, body, jwt.MapClaims{"req": testkit.Sum(sent)})
+			check(what, status, header, body, jwt.MapClaims{"req": testkit.Sum(sent), "method": "POST", "path": "/join", "sent": testkit.Sum(sent)})
 		}
 		var tag string
 		call := func(what string, want int, change func(jwt.MapClaims), more ...string) {
@@ -125,7 +125,7 @@ func TestEveryAnswerIsSigned(t *testing.T) {
 				t.Errorf("%s: %d %s", what, status, body)
 			}
 			tag = header.Get("ETag")
-			check(what, status, header, body, jwt.MapClaims{"req": testkit.Sum([]byte(token))})
+			check(what, status, header, body, jwt.MapClaims{"req": testkit.Sum([]byte(token)), "method": "GET", "path": peersPath, "sent": ""})
 		}
 		call("a list", 200, nil)
 		call("nothing new", 304, nil, "If-None-Match", tag)

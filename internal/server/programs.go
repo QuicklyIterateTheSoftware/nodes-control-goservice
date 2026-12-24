@@ -3,7 +3,6 @@ package server
 import (
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -57,7 +56,7 @@ func (d Deps) getJoinScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = strings.NewReplacer(
-		"{{URL}}", d.url(), "{{AUDIENCE}}", d.Nodes.AgentAudience(), "{{DOMAIN}}", d.Nodes.Domain,
+		"{{URL}}", "https://nodes."+d.Nodes.Domain, "{{AUDIENCE}}", d.Nodes.AgentAudience(), "{{DOMAIN}}", d.Nodes.Domain,
 		"{{VERSION}}", amd64.Version, "{{SHA256_AMD64}}", amd64.SHA256, "{{SHA256_ARM64}}", arm64.SHA256,
 	).WriteString(w, joinScript)
 }
@@ -73,14 +72,11 @@ func (d Deps) getAgentProgram(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "60")
 		problem(w, http.StatusServiceUnavailable, noProgram)
 		return
-	}
-	done, ok := d.mayDownload(r)
-	if !ok {
+	case !d.Limits.download():
 		w.Header().Set("Retry-After", "5")
 		problem(w, http.StatusTooManyRequests, apigen.Problem{Code: "rate-limited", Message: "too many downloads, try again"})
 		return
 	}
-	defer done()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="nodes-agent"`)
 	w.Header().Set("Content-Length", strconv.Itoa(len(p.Content)))
@@ -92,38 +88,9 @@ func (d Deps) getAgentProgram(w http.ResponseWriter, r *http.Request) {
 	if err := conn.SetWriteDeadline(time.Now().Add(downloadTime)); err != nil {
 		d.Log.WarnContext(r.Context(), "a download has no time limit", "error", err)
 	}
-	if d.send(w, p.Content) == nil && conn.Flush() == nil {
+	if _, err := w.Write(p.Content); err == nil && conn.Flush() == nil {
 		_ = conn.SetWriteDeadline(time.Time{})
 	}
-}
-
-// Of a download through the public ingress, where few places are for all: after slowStart, the client must have taken
-// slowest bytes a second on the whole.
-var (
-	slowStart = 10 * time.Second
-	slowest   = 64 << 10 // 8 MB in about two minutes
-)
-
-var errSlow = errors.New("the download is too slow")
-
-// send writes content, and gives up when a client at the public address is far too slow. The connection then ends before
-// the length that was promised, so no client takes the part for the whole.
-func (d Deps) send(w http.ResponseWriter, content []byte) error {
-	if d.public == "" {
-		_, err := w.Write(content)
-		return err
-	}
-	start, sent := time.Now(), 0
-	for part := range slices.Chunk(content, 32<<10) {
-		if _, err := w.Write(part); err != nil {
-			return err
-		}
-		sent += len(part)
-		if took := time.Since(start); took > slowStart && float64(sent) < took.Seconds()*float64(slowest) {
-			return errSlow
-		}
-	}
-	return nil
 }
 
 // downloadTime is enough for the 8 MB of a program over a line of 250 kbit/s.

@@ -30,7 +30,8 @@ type Joining struct {
 // the new join, and it keeps its keys, so that its tunnels go on. Only keys that belong to another node, as after the
 // copy of a machine, are replaced.
 func Join(ctx context.Context, j Joining) (*control.List, error) {
-	if err := checkURL(j.URL); err != nil {
+	var err error
+	if j.URL, err = control.Clean(j.URL); err != nil {
 		return nil, err
 	}
 	state, err := Load(j.StateDir)

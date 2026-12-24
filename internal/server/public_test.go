@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -18,7 +17,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// Every route of the service with every method, as an admin: six answer, all others are not there.
+// Every route of the service with every method, as an admin: three answer, all others are not there.
 func TestWhatIsPublic(t *testing.T) {
 	e := testkit.Start(t)
 	e.URL = e.Public(t, nil)
@@ -31,7 +30,7 @@ func TestWhatIsPublic(t *testing.T) {
 	}
 	paths := []string{"/", "/nodes", "/nodes/", "/nodes/q/health", "/nodes/q/health/ready", "/nodes/q/openapi", "/join/", "/join/x", "/join/sh/",
 		"/join/nodes-agent", "/join/nodes-agent/", "/join/nodes-agent/linux-386", "/nodes/api/agent", "/nodes/api/agent/", "/nodes/api/agent/x",
-		"/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64", "/join/../nodes/api/nodes", "/nodes/api/agent/../nodes", "//join", "/JOIN", "/join/%73h/x"}
+		"/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64", "/join/../nodes/api/nodes", "/nodes/api/agent/../nodes", "//join", "/JOIN", "/join/%73h/x", "/join/sh"}
 	for path := range spec.Paths {
 		paths = append(paths, strings.NewReplacer("{platform}", "linux-amd64", "{node}", "laptop", "{caller}", "laptop", "{callee}", "laptop", "{suggestion}", testkit.ID(1)).Replace(path))
 	}
@@ -54,8 +53,7 @@ func TestWhatIsPublic(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	want := []string{"GET /join/nodes-agent/linux-amd64", "GET /join/nodes-agent/linux-arm64", "GET /join/sh", "GET /nodes/api/agent/peers",
-		"POST /join", "PUT /nodes/api/agent/report"}
+	want := []string{"GET /nodes/api/agent/peers", "POST /join", "PUT /nodes/api/agent/report"}
 	if !slices.Equal(open, want) {
 		t.Errorf("public are\n%s\nwant\n%s", strings.Join(open, "\n"), strings.Join(want, "\n"))
 	}
@@ -92,11 +90,6 @@ func TestAMachineOutside(t *testing.T) {
 	e.Sync(t, "laptop", "nas")
 	token := e.Token(t, "laptop")
 	e.URL = e.Public(t, server.NewLimits())
-	res, script := fetch(t, e.URL+"/join/sh")
-	if res.StatusCode != 200 || !strings.Contains(script, "join --url '"+testkit.PublicURL+"' --audience 'nodes-control."+testkit.Domain+"'") ||
-		!strings.Contains(script, testkit.PublicURL+"/join/nodes-agent/$platform") || strings.Contains(script, "https://nodes."+testkit.Domain) {
-		t.Errorf("%d %s", res.StatusCode, script)
-	}
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
 	const peers = "/nodes/api/agent/peers"
 	_, header, _ := e.Call(t, "", "GET", peers, nil, e.Bound(t, testkit.ID(1), "laptop", "GET", peers, "")...)
@@ -154,49 +147,4 @@ func TestStrangersDoNotKeepAMachineFromJoining(t *testing.T) {
 	e.Refused(t, 429, "rate-limited", "", "POST", "/join", testkit.JoinBody("x", "x"))
 	e.Refused(t, 429, "rate-limited", "", "POST", "/join", testkit.JoinBody("qits_node_"+strings.Repeat("x", 43), "x"))
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
-}
-
-// One client's downloads end, and every other one still gets the agent.
-func TestDownloadsOfOneClient(t *testing.T) {
-	limits := server.NewLimits()
-	limits.PerClient = func() *rate.Limiter { return rate.NewLimiter(0, 5) }
-	e := testkit.Start(t)
-	private := e.URL
-	outside := e.Public(t, limits)
-	download := func(url, client string) int {
-		r, _ := http.NewRequest("GET", url+"/join/nodes-agent/linux-amd64", nil)
-		if client != "" {
-			r.Header.Set("Public-Ingress-Client", client)
-		}
-		res, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		_, _ = io.Copy(io.Discard, res.Body)
-		if res.StatusCode == 429 && res.Header.Get("Retry-After") == "" {
-			t.Error("without Retry-After")
-		}
-		return res.StatusCode
-	}
-	count := func(client string) (n int) {
-		for range 20 {
-			if download(outside, client) == 200 {
-				n++
-			}
-		}
-		return n
-	}
-	if got := []int{count("greedy"), count("b"), count("c")}; !slices.Equal(got, []int{5, 5, 5}) {
-		t.Errorf("%d downloads", got)
-	}
-	if status := download(private, ""); status != 200 {
-		t.Errorf("strangers outside lock out the private network: %d", status)
-	}
-	limits = server.NewLimits()
-	limits.PerClient = func() *rate.Limiter { return rate.NewLimiter(0, 2) }
-	outside = e.Public(t, limits)
-	if got := []int{count(""), count("")}; !slices.Equal(got, []int{2, 0}) {
-		t.Errorf("clients without a name: %d downloads", got)
-	}
 }

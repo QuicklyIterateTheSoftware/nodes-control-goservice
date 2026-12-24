@@ -67,9 +67,15 @@ func Load(dir string) (*State, error) {
 	}
 	s := &State{}
 	// The library's error can have a part of the content in it.
-	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize || checkURL(s.URL) != nil {
+	if json.Unmarshal(raw, s) != nil || s.Version != stateVersion || len(s.WireGuard) != 32 || len(s.Signing) != ed25519.SeedSize {
 		return nil, fmt.Errorf("%s is damaged, or of another version: join again with a new token to replace it", File(dir))
 	}
+	clean, err := control.Clean(s.URL)
+	if err != nil {
+		return nil, fmt.Errorf("%s names no address of a control service: join again with a new token to replace it", File(dir))
+	}
+	// A state from before can have the address as somebody typed it.
+	s.URL, s.Audience = clean, strings.TrimSuffix(strings.ToLower(s.Audience), ".")
 	if len(s.ServiceKey) != ed25519.PublicKeySize {
 		s.ServiceKey = nil
 	}
@@ -133,15 +139,6 @@ func (s *State) known() map[string][]netip.Addr {
 		known[host] = *s.addressesOf(host)
 	}
 	return known
-}
-
-// checkURL takes https and a host only: the join token and the signed calls go there.
-func checkURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("the control service is given as https://nodes.<domain> or https://nodes.public.<domain>:8443")
-	}
-	return nil
 }
 
 // audience is whom the agent's tokens are for: nodes-control.<domain>, at whichever address the service is reached.

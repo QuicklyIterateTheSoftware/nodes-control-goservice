@@ -28,10 +28,12 @@ for a day before the next one.
 3. **Drain before each restart.** In maintenance a machine gets no new release and no new workspace; what runs there
    finishes. Wait until `qits targets usage` shows **0 leases running** for it, and `qits release-request preparers` shows
    no command and no memory held. `--until 4h` ends the window by itself: start it again when you need longer.
-4. **Join at the private address**, as these blocks do. At the public one a hijacked ingress could serve a script of its own,
-   which runs as root, or use the token for a machine of its own. The public address is for machines that have no other way
+4. **Join at the private address**, as these blocks do. At the public one a hijacked ingress could keep the token
+   and use it for a machine of its own. The public address is for machines that have no other way
    and hold nothing that matters. Afterwards every agent may use it: it believes only what the control service has signed.
    What a hijacked ingress still can do is keep changes from it, and read its peer list.
+   Never put an agent from before qits-5016 back on a machine that joined at the public address: it is refused there, the
+   tunnels stay, and changes stop until the newer one runs again.
 5. **Copy the whole token**, with the dot and what is behind it.
 6. Copy a block as a whole, with its brackets. It stops by itself where it has to.
 
@@ -45,7 +47,7 @@ It takes a snapshot, watches the old tunnel, joins, and compares.
 | `... REACHES NO OTHER NODE` | expected on machines 2 to 4 until the next block of their section |
 | `... HAS NOT REACHED THE CONTROL SERVICE`, `THE AGENT DOES NOT RUN` | `sudo journalctl -u nodes-agent -n 50`, then the way back |
 | `goes on as it was`, `everything was taken off again` | it failed, and changed nothing for good. The reason is above it |
-| `STOP` | nothing was changed. Without the control service: these blocks reach it through the old tunnel. **A machine without that tunnel** can join (rule 4) at the public address with one line: `curl --proto '=https' -fsSL https://nodes.public.wohlben.eu:8443/join/sh \| sudo sh` |
+| `STOP` | nothing was changed. Without the control service: these blocks reach it through the old tunnel. **A machine without that tunnel** can join at the public address (rule 4), with the public script of qits-artifacts |
 | `Changed on this machine besides nodes0: NOTHING` | the old tunnel was not touched. Docker or a DHCP lease may show lines of their own; a line with `qits0`, `MainPID` or `100.96.` means: the way back |
 | `OLD TUNNEL FAILED` more than once | the way back |
 | `nodes0:unmanaged`, `nodes0:connected (externally)`, or no such line | good. Anything else: NetworkManager can take the address away. The way back |

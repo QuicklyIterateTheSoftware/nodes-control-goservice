@@ -46,18 +46,16 @@ repository too, see [The agent](#the-agent).
 Through the public ingress, at `https://nodes.public.<domain>:8443` (qits-5016), so that a machine joins and an agent
 works without any tunnel:
 
-- **Six calls, and nothing else**: the script, the agent for two platforms, the join, the peer list and the report.
+- **Three calls, and nothing else**: the join, the peer list and the report.
   `internal/server/public.go` has the list. They are on a mux of their own, without the operations that need a sign-in,
   and everything else is a `404`. `.config/qits/endpoints.yml` declares the two prefixes.
-- **Who may call them:** the script and the agent are no secrets. The join needs its token, and a used, expired, replaced,
+- **The script and the agent are not here.** They are public artifacts of qits-artifacts, so no download takes a place from
+  an agent. In the private network the service still has them, at `/join/sh`.
+- **Who may call them:** the join needs its token, and a used, expired, replaced,
   malformed or unknown one gets the same answer. The calls of an agent are signed. `Authorization` does not even arrive.
 - **Limits** (`internal/server/limits.go`): the public ingress holds one client address to 50 calls a second and 8 at
-  once, of which 4 for this service, and runs 16 calls of this service at once. It passes no address on, but a pseudonym,
-  `Public-Ingress-Client`, and downloads are counted by it: 8 MB each, 5 and then one in 20 seconds, one at a time. **4
-  downloads run at once**, so the agents keep the other places, and one that is far too slow is ended. All clients
-  together have no rate of their own: some 20 of them could use it up and keep everybody else from it. **It needs a public-ingress-goservice that sends this header.** Without it all
-  clients count as one, and one stranger can keep others from downloading. Wrong tokens and signatures
-  have a limit of their own, which takes nothing from good ones.
+  once, of which 4 for this service, and runs 16 calls of this service at once. Wrong tokens and signatures have a limit
+  of their own, which takes nothing from good ones.
 - **Nobody waits there** for a change of the list: agents ask about every 50 seconds instead.
 - **The ingress ends the TLS, but it cannot speak for the service.** Every answer to an agent is signed for that one
   request (`internal/server/sign.go`), and an agent believes nothing else there. An agent's token is good for one call, with
@@ -65,8 +63,13 @@ works without any tunnel:
 - **What an ingress in wrong hands still can do:**
   - see the peer lists and the reports of the machines that use this address;
   - keep updates from them: they go on with the last list, and `nodes-agent status` says that there is no answer;
-  - at a **join** there, serve a script or an agent of its own, which then runs as root on that machine; or keep the join
-    token and join a machine of its own as that target. The real join then fails.
+  - at a **join** there, keep the join token and join a machine of its own as that target. The real join then fails.
+    Make a new token then, and join at the private address: that replaces the strange machine.
+- **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
+- **An older agent put back** (from before qits-5016) knows only the address of its join, and its tokens do not name their
+  call. On a node that joined at the public address it is refused: its tunnels stay, but updates and reports stop until a
+  newer agent runs again (the join line, with nothing entered for the token). On a node that joined at the private address
+  it goes on as before.
 - **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
   platform's own network. After it they may use the public one: only the join trusts it.
 - The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
@@ -126,13 +129,13 @@ contract; the pact in `pacts/` holds it to the golden masters.
 
 A machine becomes a node, or gets the newest agent, with one line:
 
-    curl --proto '=https' -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh
+    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo sh
 
-In the private network `https://nodes.<domain>/join/sh` does the same. The script goes on with the address it came from,
-and the agent changes between the two by itself (`internal/agent/control/way.go`): so a node that joined through a tunnel
-goes on without it. That needs an agent of a release with qits-5016. The runner of qits-system brings it to a node that has
-joined (**Releases** below). Only where no runner runs, or it does not reach the service, somebody runs the same line
-there and enters nothing for the token.
+That is in the private network. From outside, the script and the agent come as public artifacts of qits-artifacts, and the
+line says which control service to join. The agent changes between the two addresses of the service by itself
+(`internal/agent/control/way.go`): so a node that joined through a tunnel goes on without it. That needs an agent of a
+release with qits-5016. The runner of qits-system brings it to a node that has joined (**Releases** below). Only where no
+runner runs, or it does not reach the service, somebody runs the same line there and enters nothing for the token.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 

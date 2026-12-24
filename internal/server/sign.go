@@ -55,13 +55,15 @@ func (d Deps) signed(next http.Handler) http.Handler {
 			}
 			r.Body = readCloser{io.MultiReader(bytes.NewReader(raw), rest), r.Body}
 		}
-		sent := sha256.New()
-		r.Body = readCloser{io.TeeReader(r.Body, sent), r.Body}
+		sent := &sentHash{from: r.Body, sum: sha256.New()}
+		r.Body = readCloser{sent, r.Body}
 		answer := &held{header: w.Header(), status: http.StatusOK}
 		next.ServeHTTP(answer, r.WithContext(context.WithValue(r.Context(), sentKey{}, sent)))
 
 		ctx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 		defer stop()
+		// The call as it arrived: somebody between could have made another one of it, to get a refusal.
+		claims["method"], claims["path"], claims["sent"] = r.Method, r.URL.Path, sent.text()
 		claims["iat"], claims["status"], claims["body"], claims["tag"] = d.Nodes.Now().Unix(), answer.status, sum64(answer.body.Bytes()), w.Header().Get("ETag")
 		key, err := d.Nodes.ServiceKey(ctx)
 		var signature string
@@ -72,7 +74,7 @@ func (d Deps) signed(next http.Handler) http.Handler {
 			d.Log.WarnContext(ctx, "an answer to an agent has no signature", "error", err)
 		} else {
 			w.Header().Set(signatureHeader, signature)
-			if d.public == "" {
+			if !d.public {
 				w.Header().Set(keyHeader, text64(key.Public().(ed25519.PublicKey)))
 			}
 		}
@@ -86,13 +88,34 @@ type readCloser struct {
 	io.Closer
 }
 
-// sentBody is the SHA-256 of what was read of the call's body.
-func sentBody(ctx context.Context) string {
-	h, ok := ctx.Value(sentKey{}).(hash.Hash)
-	if !ok {
+// sentHash is the SHA-256 of what is read of a call's body.
+type sentHash struct {
+	from io.Reader
+	sum  hash.Hash
+	read bool
+}
+
+func (s *sentHash) Read(p []byte) (int, error) {
+	n, err := s.from.Read(p)
+	s.sum.Write(p[:n])
+	s.read = true
+	return n, err
+}
+
+// text is empty when the body was not looked at: then the answer does not depend on it.
+func (s *sentHash) text() string {
+	if !s.read {
 		return ""
 	}
-	return text64(h.Sum(nil))
+	return text64(s.sum.Sum(nil))
+}
+
+// sentBody is the SHA-256 of what was read of the call's body.
+func sentBody(ctx context.Context) string {
+	if s, ok := ctx.Value(sentKey{}).(*sentHash); ok {
+		return s.text()
+	}
+	return ""
 }
 
 // held keeps an answer until it can be signed. The largest is a peer list, of at most 1 MiB.

@@ -59,9 +59,6 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	t.Setenv(publicclaim.EnvEndpointHost, "nodes.public.example.test")
 	t.Setenv(publicclaim.EnvEndpointPort, "8443")
-	if url := publicURL(); url != "https://nodes.public.example.test:8443" {
-		t.Error(url)
-	}
 	ctx, stop := context.WithCancel(t.Context())
 	done := servePublic(ctx, server.Deps{}, noToken{}, quiet)
 	select {
@@ -74,7 +71,7 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	stop()
 	ends(done)
-	if strings.Join(got.Prefixes, " ") != "/join /nodes/api/agent" || got.MaxBodyBytes != 512<<10 || strings.Join(got.ExtraHeaders, " ") != "Nodes-Agent-Token Public-Ingress-Client" {
+	if strings.Join(got.Prefixes, " ") != "/join /nodes/api/agent" || got.MaxBodyBytes != 512<<10 || strings.Join(got.ExtraHeaders, " ") != "Nodes-Agent-Token" {
 		t.Errorf("%+v", got)
 	}
 }

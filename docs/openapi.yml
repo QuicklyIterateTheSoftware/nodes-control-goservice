@@ -514,7 +514,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /join/sh:
     get:
-      summary: "The script that makes a machine a node: curl --proto '=https' -fsSL https://nodes.public.<domain>:8443/join/sh | sudo sh"
+      summary: "The script that makes a machine a node: curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo sh"
       description: It downloads the agent, checks it against the SHA-256 that it names, and runs its join.
       operationId: getJoinScript
       tags: [Joining]

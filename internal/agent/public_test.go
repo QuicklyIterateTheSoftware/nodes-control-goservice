@@ -166,6 +166,36 @@ func TestAHostileIngress(t *testing.T) {
 	if got, _, err := ahead.Peers(t.Context(), `"0-old"`, 0); err == nil {
 		t.Errorf("a newer list is kept back, and the agent does not see it: %s", got)
 	}
+	// It takes the token to another call, or changes the body, and gets a refusal that is genuine.
+	for what, change := range map[string]func(*http.Request){
+		"another call": func(r *http.Request) {
+			if r.Method == "PUT" {
+				r.Method, r.URL.Path, r.Body, r.ContentLength = "GET", "/nodes/api/agent/peers", http.NoBody, 0
+				return
+			}
+			r.Method, r.URL.Path, r.Body, r.ContentLength = "PUT", "/nodes/api/agent/report", io.NopCloser(strings.NewReader("{}")), 2
+		},
+		"another body": func(r *http.Request) { r.Body, r.ContentLength = io.NopCloser(strings.NewReader("{}")), 2 },
+		"no body":      func(r *http.Request) { r.Body, r.ContentLength = http.NoBody, 0 },
+	} {
+		c := client()
+		var status int
+		c.HTTP = &http.Client{Transport: rewriting{p, change, &status}}
+		errs := []error{c.Report(t.Context(), control.Report{AgentVersion: "dev", Port: 1, Addresses: []control.ReportedAddress{}, Paths: []control.Path{}})}
+		if status != 401 {
+			t.Errorf("%s: the service answered %d", what, status)
+		}
+		if what == "another call" {
+			_, _, err := c.Peers(t.Context(), "", 0)
+			errs = append(errs, err)
+		}
+		for _, err := range errs {
+			var refusal *control.Refusal
+			if err == nil || errors.As(err, &refusal) {
+				t.Errorf("%s: the agent believes %v", what, err)
+			}
+		}
+	}
 	if got, _, err := client().Peers(t.Context(), tag, 0); err != nil || got != nil {
 		t.Errorf("nothing new: %s %v", got, err)
 	}
@@ -261,4 +291,46 @@ func (a asking) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("If-None-Match", a.tag)
 	return a.RoundTripper.RoundTrip(r)
+}
+
+type rewriting struct {
+	http.RoundTripper
+	change func(*http.Request)
+	status *int
+}
+
+func (x rewriting) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	x.change(r)
+	res, err := x.RoundTripper.RoundTrip(r)
+	if err == nil {
+		*x.status = res.StatusCode
+	}
+	return res, err
+}
+
+// The address as somebody typed it, now or in a state from before, is the public one all the same.
+func TestCapitalLettersInTheAddress(t *testing.T) {
+	p := newPlace(t, "laptop")
+	b := p.box("laptop", "192.168.1.20", "198.51.100.1")
+	typed := strings.Replace(outside, "nodes.public", "Nodes.PUBLIC", 1)
+	token := p.Token(t, "laptop")
+	secret, _, _ := strings.Cut(token, ".")
+	if _, err := agent.Join(t.Context(), agent.Joining{StateDir: b.dir, URL: typed, Token: secret, HTTP: p.http()}); err == nil || p.called(outside) {
+		t.Errorf("a join without the key: %v", err)
+	}
+	if _, err := agent.Join(t.Context(), agent.Joining{StateDir: b.dir, URL: typed + "/", Token: token, HTTP: p.http()}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := agent.Load(b.dir)
+	if err != nil || s.URL != outside {
+		t.Fatalf("%v, saved as %s", err, s.URL)
+	}
+	s.URL, s.Audience = typed, "Nodes-Control.Example.org."
+	if err := s.Save(b.dir); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = agent.Load(b.dir); err != nil || s.URL != outside || s.Audience != "nodes-control.example.org" {
+		t.Errorf("%v, read as %s for %s", err, s.URL, s.Audience)
+	}
 }

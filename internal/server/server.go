@@ -42,7 +42,7 @@ type Deps struct {
 	Probes   *health.Registry
 	Log      *slog.Logger
 
-	public string // the URL at the public ingress; empty in the private network
+	public bool // what comes through the public ingress
 }
 
 // Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.
@@ -313,7 +313,7 @@ func (d Deps) ListNames(ctx context.Context, call apigen.ListNamesCall) (apigen.
 
 // agent is the node whose agent signed token for this call.
 func (d Deps) agent(ctx context.Context, token, method, path string) (nodes.Agent, error) {
-	agent, err := d.Nodes.Authenticate(ctx, token, nodes.Call{Method: method, Path: path, Public: d.public != ""}, d.Limits.callOf)
+	agent, err := d.Nodes.Authenticate(ctx, token, nodes.Call{Method: method, Path: path, Public: d.public}, d.Limits.callOf)
 	if errors.Is(err, nodes.ErrAgentRefused) && !d.Limits.refusedCall() {
 		err = nodes.ErrRateLimited
 	}

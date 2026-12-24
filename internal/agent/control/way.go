@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,23 +20,55 @@ const (
 	publicPort  = "8443"
 )
 
-// Public reports whether base is the public address.
-func Public(base string) bool {
+var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)*$`)
+
+// Clean writes the address of a control service in its one form: https, the host in lower case without a dot at the end,
+// and no port when it is https's own. Whether an answer needs a signature depends on the name, so there is no second way
+// to write it: a host with other characters, which could be turned into this one later, is refused too.
+func Clean(base string) (string, error) {
+	wrong := errors.New("the control service is given as https://nodes.<domain> or https://nodes.public.<domain>:8443")
 	u, err := url.Parse(base)
-	return err == nil && strings.HasPrefix(u.Hostname(), publicName)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", wrong
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !hostName.MatchString(host) {
+		return "", wrong
+	}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return "", wrong
+		}
+		if port != 443 {
+			host += ":" + strconv.FormatUint(port, 10)
+		}
+	}
+	return "https://" + host, nil
 }
 
-// Domain is the platform's, or empty when base is no address of the control service.
-func Domain(base string) string {
+// hostOf is the host of base in the form of Clean, whatever base looks like.
+func hostOf(base string) string {
 	u, err := url.Parse(base)
 	if err != nil {
 		return ""
 	}
-	if domain, ok := strings.CutPrefix(u.Hostname(), publicName); ok {
+	return strings.TrimRight(strings.ToLower(u.Hostname()), ".")
+}
+
+// Public reports whether base is the public address.
+func Public(base string) bool {
+	return strings.HasPrefix(hostOf(base), publicName)
+}
+
+// Domain is the platform's, or empty when base is no address of the control service.
+func Domain(base string) string {
+	host := hostOf(base)
+	if domain, ok := strings.CutPrefix(host, publicName); ok {
 		return domain
 	}
-	domain, _ := strings.CutPrefix(u.Hostname(), privateName)
-	if domain == u.Hostname() {
+	domain, ok := strings.CutPrefix(host, privateName)
+	if !ok {
 		return ""
 	}
 	return domain
@@ -58,8 +92,8 @@ func OtherWay(base string) string {
 // Names are the host names of base and of the other address.
 func Names(base string) (names []string) {
 	for _, way := range []string{base, OtherWay(base)} {
-		if u, err := url.Parse(way); err == nil && u.Hostname() != "" {
-			names = append(names, u.Hostname())
+		if host := hostOf(way); host != "" {
+			names = append(names, host)
 		}
 	}
 	return names

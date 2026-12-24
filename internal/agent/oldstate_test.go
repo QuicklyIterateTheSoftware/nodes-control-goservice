@@ -3,9 +3,11 @@ package agent
 import (
 	"encoding/json"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,8 +45,13 @@ type oldResult struct {
 
 func readOld(raw []byte) (*oldState, bool) {
 	s := &oldState{}
-	ok := json.Unmarshal(raw, s) == nil && s.Version == 1 && len(s.WireGuard) == 32 && len(s.Signing) == 32 && checkURL(s.URL) == nil
+	ok := json.Unmarshal(raw, s) == nil && s.Version == 1 && len(s.WireGuard) == 32 && len(s.Signing) == 32 && oldURL(s.URL)
 	return s, ok
+}
+
+func oldURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && strings.Trim(u.Path, "/") == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 func TestTheOldestSupportedReleaseReadsTheState(t *testing.T) {

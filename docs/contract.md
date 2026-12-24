@@ -17,7 +17,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | From | To | Address | Proof of who asks |
 |---|---|---|---|
 | joining machine | control service | `POST /join` | a join token |
-| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing: neither is a secret |
+| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing: neither is a secret. Only in the private network; for everybody else both are public artifacts of qits-artifacts |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
@@ -34,7 +34,7 @@ How the agents build and choose the paths between them is in section 10. The con
   | Address | Reachable | |
   |---|---|---|
   | `https://nodes.<domain>` | in the platform's private network | everything |
-  | `https://nodes.public.<domain>:8443` | from everywhere, through the public ingress | only the six calls of a new machine and of an agent: `GET /join/sh`, `GET /join/nodes-agent/linux-amd64` and `linux-arm64`, `POST /join`, `GET /nodes/api/agent/peers`, `PUT /nodes/api/agent/report`. Everything else is `404` |
+  | `https://nodes.public.<domain>:8443` | from everywhere, through the public ingress | only three calls: `POST /join`, `GET /nodes/api/agent/peers`, `PUT /nodes/api/agent/report`. Everything else is `404` |
 
   **An agent that knows one knows the other**, by these two forms of the name, and by nothing else. When the control
   service does not answer at the one in use, the agent makes the same call at the other one, with a new token, before
@@ -242,10 +242,7 @@ starts with its stored list, before it asks anybody.
 | Calls | Limit |
 |---|---|
 | `POST /join`, all calls together that are refused as `token-refused` | 5 a second, 20 at once. Beyond it they get `429`. A join with a good token is not counted, so strangers cannot keep a machine from joining |
-| `GET /join/nodes-agent/<platform>` at the private address, all callers together | 1 a second, 10 at once |
-| `GET /join/nodes-agent/<platform>` at the public address, each client | 1 in 20 s, 5 at once. A client is what the ingress says in `Public-Ingress-Client`, a pseudonym of an IPv4 address or an IPv6 `/56`. Without that header all are one client |
-| the same, downloads that run at the same time | 4, and 1 of each client. Beyond it `429`; this one is not counted above. There is no rate for all clients together, because a few could use that up for all others |
-| the same, too slow | after 10 s a download needs 64 KiB a second on average, or the connection ends |
+| `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
@@ -327,6 +324,8 @@ too, with an Ed25519 key of its own that the ingress never has:
 |---|---|
 | `iss` | `nodes-control.<domain>`, the `aud` of section 4.1 |
 | `req` | the request it answers: the SHA-256 of the whole `Nodes-Agent-Token`, or of the exact body of a join |
+| `method`, `path` | the call as the service saw it |
+| `sent` | the SHA-256 of the request's body as the service read it, or `""` when it answered without looking at the body |
 | `status` | the status, a number |
 | `body` | the SHA-256 of the exact body; without one that of nothing |
 | `tag` | the `ETag`, or `""` |
@@ -335,10 +334,14 @@ too, with an Ed25519 key of its own that the ingress never has:
 The hashes are base64url without padding.
 
 - **At the public address** an agent takes an answer only when the signature is by the key that it knows and all of `iss`,
-  `req`, `status`, `body` and `tag` fit. Every other answer is none, as if the service were down: no list, no refusal, no
+  `req`, `method`, `path`, `status`, `body` and `tag` fit, and `sent` too unless it is empty. So a refusal that the ingress
+  got by taking the token to another call, or by changing the body, is not believed. Every other answer is none, as if the service were down: no list, no refusal, no
   `serverTime`, no `Retry-After` of it counts.
 - **An old answer cannot be shown again**, nor one for another node: `req` names a token that was made for this one
   call. So nobody compares times, and a service that was restored from a backup is believed at once.
+- **Which address it is, the agent decides by the name**, so there is one form of it: `https`, the host in lower case and
+  without a dot at the end, no port 443. An agent turns what a person typed, or an older state has, into that form, and
+  refuses a host with other characters than `a-z 0-9 - .`.
 - **At the private address** the certificate says who answers. The signature is there, but it is not needed: a service from
   before has none. There, and only there, the service names its public key in `Nodes-Service-Key: <43 characters
   base64url>`, and the agent keeps the last one it heard.
@@ -346,7 +349,8 @@ The hashes are base64url without padding.
   from before has none until it hears it at the private address, and until then it does not use the public one.
 - **A new key of the service** reaches an agent at the private address at its next call. An agent that has only the public
   one keeps its tunnels and its last list, and has to join again with a new token.
-- The download and the script are not signed. Whoever joins through the ingress trusts it for them.
+- The script and the program do not come through this address. The program that joins has to be a good one already: the
+  key in the token does not help against another one.
 
 ## 5. Joining: `POST /join`
 

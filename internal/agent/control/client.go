@@ -115,7 +115,7 @@ func (c *Client) Join(ctx context.Context, token, publicKey, signingKey string) 
 		return nil, err
 	}
 	r.Header.Set("Content-Type", "application/json")
-	_, raw, err := c.send(r, sum64(body), http.StatusOK)
+	_, raw, err := c.send(r, call{sum64(body), http.MethodPost, "/join", body}, http.StatusOK)
 	return raw, err
 }
 
@@ -218,11 +218,11 @@ func (c *Client) once(ctx context.Context, method, base, path string, body func(
 		r.Header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
 	}
 	r.Header.Set("Nodes-Agent-Token", token)
-	return c.send(r, sum64([]byte(token)), good...)
+	return c.send(r, call{sum64([]byte(token)), method, path, content}, good...)
 }
 
-// send reads the whole answer to request, and turns one with another status into a Refusal.
-func (c *Client) send(r *http.Request, request string, good ...int) (*http.Response, []byte, error) {
+// send reads the whole answer to sent, which r carries, and turns one with another status into a Refusal.
+func (c *Client) send(r *http.Request, sent call, good ...int) (*http.Response, []byte, error) {
 	r.Header.Set("Accept", "application/json")
 	res, err := c.HTTP.Do(r)
 	if err != nil {
@@ -235,7 +235,7 @@ func (c *Client) send(r *http.Request, request string, good ...int) (*http.Respo
 	}
 	if !Public(r.URL.Scheme + "://" + r.URL.Host) {
 		c.learn(res.Header)
-	} else if err := c.verify(c.ServiceKey(), res, raw, request); err != nil {
+	} else if err := c.verify(c.ServiceKey(), res, raw, sent); err != nil {
 		return nil, nil, fmt.Errorf("the public address answered %d, but %w", res.StatusCode, err)
 	}
 	for _, status := range good {

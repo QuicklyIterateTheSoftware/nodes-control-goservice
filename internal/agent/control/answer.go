@@ -26,23 +26,35 @@ var ErrNoKey = errors.New("the key of the control service is not known here, so 
 type answerClaims struct {
 	jwt.RegisteredClaims
 	Request string `json:"req"`
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Sent    string `json:"sent"` // the hash of the request's body, "" when the service did not look at it
 	Status  int    `json:"status"`
 	Body    string `json:"body"`
 	Tag     string `json:"tag"`
 }
 
-// verify checks that key signed this answer to request, the hash of what no other request has: its token, or the body of
+// verify checks that key signed this answer to sent, whose name is the hash of what no other request has: its token, or the body of
 // a join. So an answer of
 // before cannot be shown again, however old, and no clock has to be right for it.
-func (c *Client) verify(key ed25519.PublicKey, res *http.Response, body []byte, request string) error {
+// The service names the call that it saw, too: with the token taken to another call, or another body, the ingress would
+// get a refusal that is genuine.
+func (c *Client) verify(key ed25519.PublicKey, res *http.Response, body []byte, sent call) error {
 	var claims answerClaims
 	_, err := jwt.NewParser(jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}), jwt.WithStrictDecoding(), jwt.WithoutClaimsValidation()).
 		ParseWithClaims(res.Header.Get(signatureHeader), &claims, func(*jwt.Token) (any, error) { return key, nil })
-	if err != nil || claims.Issuer != c.Audience || claims.Request != request ||
+	if err != nil || claims.Issuer != c.Audience || claims.Request != sent.name || claims.Method != sent.method || claims.Path != sent.path ||
+		claims.Sent != "" && claims.Sent != sum64(sent.body) ||
 		claims.Status != res.StatusCode || claims.Body != sum64(body) || claims.Tag != res.Header.Get("ETag") {
 		return errNotSigned
 	}
 	return nil
+}
+
+// call is a request as the client made it. name is what no other request has.
+type call struct {
+	name, method, path string
+	body               []byte
 }
 
 func sum64(b []byte) string {

@@ -33,7 +33,7 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 const service = "https://nodes." + testkit.Domain
 
 // outside is the service's public address.
-const outside = testkit.PublicURL
+const outside = "https://nodes.public." + testkit.Domain + ":8443"
 
 // place is a network of machines with one control service.
 type place struct {
