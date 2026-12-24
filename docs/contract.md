@@ -754,6 +754,9 @@ that comes from the machine in between.
 connection on to port 443 of `nodes.<domain>` and copies the bytes both ways. There is no protocol of its own: the caller starts with the
 TLS to `nodes.<domain>` and checks the certificate. So the one in between sees no list, no token and no report.
 
+**This holds only while no other service shares the address of `nodes.<domain>`.** The one in between passes bytes on and reads
+no host name, so with a shared address every joined machine would reach all services behind it.
+
 | | |
 |---|---|
 | Who may | nodes of the list. The port is open for them without an entry in `allowedPorts`, and only while the agent listens |
