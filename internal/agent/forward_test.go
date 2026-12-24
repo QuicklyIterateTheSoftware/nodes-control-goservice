@@ -72,6 +72,7 @@ func TestTheWayThroughOthers(t *testing.T) {
 		defer c.CloseIdleConnections()
 		res, err := c.Get("https://example.com/")
 		if err == nil {
+			_, err = io.ReadAll(res.Body)
 			_ = res.Body.Close()
 		}
 		mu.Lock()
@@ -100,11 +101,125 @@ func TestTheWayThroughOthers(t *testing.T) {
 	straight = false
 	at = map[string]string{"100.97.0.7:27813": srv.Listener.Addr().String()}
 	mu.Unlock()
+	through := l.through
+	l = newLine(o, nil, nil)
+	l.through = through
 	if _, err := get(); err == nil {
 		t.Error("a sixth node was tried at once")
 	}
 	if tried, err := get(); err != nil {
 		t.Errorf("%v: %q", err, tried)
+	}
+}
+
+// A node that passes the beginning of the TLS on and swallows everything after it is not asked first again.
+func TestANodeThatSwallowsEverything(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("it")) }))
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		defer srv.Close()
+		var swallows atomic.Bool
+		var atBad atomic.Int32
+		dial := func(_ context.Context, network, address string) (net.Conn, error) {
+			c, err := net.Dial(network, srv.Listener.Addr().String())
+			if err != nil || address != "100.97.0.2:27813" {
+				return c, err
+			}
+			atBad.Add(1)
+			return &swallowing{Conn: c, on: &swallows}, nil
+		}
+		l := newLine(Outside{
+			Roots: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, Dial: dial,
+			Lookup: func(context.Context, string, string) ([]netip.Addr, error) { return nil, errors.New("no such host") },
+		}, nil, nil)
+		bad, good := netip.MustParseAddr("100.97.0.2"), netip.MustParseAddr("100.97.0.3")
+		l.through = func() []netip.Addr { return []netip.Addr{bad, good} }
+		c := l.client()
+		get := func() error {
+			ctx, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer stop()
+			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/", nil)
+			res, err := c.Do(r)
+			if err != nil {
+				return err
+			}
+			defer res.Body.Close()
+			_, err = io.ReadAll(res.Body)
+			return err
+		}
+		if err := get(); err != nil || l.by() != bad {
+			t.Fatalf("while it is honest: %v, through %s", err, l.by())
+		}
+		swallows.Store(true)
+		if err := get(); err == nil {
+			t.Fatal("an answer out of nowhere")
+		}
+		for range 3 {
+			if err := get(); err != nil || l.by() != good {
+				t.Errorf("HTTP/2 %t: %v, through %s", h2, err, l.by())
+			}
+			c.CloseIdleConnections()
+		}
+		if atBad.Load() != 1 {
+			t.Errorf("HTTP/2 %t: it was asked %d times", h2, atBad.Load())
+		}
+		// From the start: the handshake passes, and nothing else.
+		l.answered(bad)
+		if err := get(); err == nil || l.by() == bad {
+			t.Errorf("HTTP/2 %t: %v, through %s", h2, err, l.by())
+		}
+		if err := get(); err != nil || l.by() != good {
+			t.Errorf("HTTP/2 %t, after one bad call: %v, through %s", h2, err, l.by())
+		}
+		c.CloseIdleConnections()
+	}
+}
+
+// swallowing passes a TLS handshake on, and nothing of what comes back later while on says so.
+type swallowing struct {
+	net.Conn
+	on   *atomic.Bool
+	wait atomic.Bool
+}
+
+func (s *swallowing) Write(b []byte) (int, error) {
+	if len(b) > 0 && b[0] == 23 { // the handshake is over
+		s.wait.Store(true)
+	}
+	return s.Conn.Write(b)
+}
+
+func (s *swallowing) Read(b []byte) (int, error) {
+	for {
+		n, err := s.Conn.Read(b)
+		if err != nil || !s.on.Load() || !s.wait.Load() {
+			return n, err
+		}
+	}
+}
+
+// Whatever its DNS says, a node passes calls on neither to itself nor to its link.
+func TestWhereNoCallIsPassedOn(t *testing.T) {
+	for text, want := range map[string]bool{
+		"127.0.0.1": false, "::ffff:127.0.0.1": false, "127.9.9.9": false, "::1": false, "0.0.0.0": false, "::": false, "::ffff:0.0.0.0": false,
+		"169.254.169.254": false, "::ffff:169.254.169.254": false, "fe80::1": false, "224.0.0.1": false, "ff02::1": false, "100.97.0.9": false, "::ffff:100.97.0.9": false,
+		"10.231.7.33": true, "192.168.1.1": true, "172.16.0.1": true, "fd00::4": true, "203.0.113.7": true,
+	} {
+		dialled := false
+		l := newLine(Outside{
+			Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(text)}, nil
+			},
+			Dial: func(context.Context, string, string) (net.Conn, error) {
+				dialled = true
+				return nil, errors.New("refused")
+			},
+		}, nil, nil)
+		_, _, _ = l.straight(t.Context(), "nodes.example.org:443", notForOthers)
+		if dialled != want {
+			t.Errorf("%s: dialled %t", text, dialled)
+		}
 	}
 }
 

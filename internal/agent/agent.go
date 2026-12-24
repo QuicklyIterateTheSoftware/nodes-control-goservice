@@ -214,7 +214,7 @@ func (a *agent) connect(memory mesh.Memory) error {
 func (a *agent) pass(ctx context.Context) (closeUp func()) {
 	m, at := a.mesh, netip.AddrPortFrom(a.list.Self.Addr, control.ForwardPort)
 	f := &forward{idle: forwardIdle, member: a.member, straight: func(ctx context.Context) (net.Conn, error) {
-		c, _, err := a.line.straight(ctx, address(a.client.Base))
+		c, _, err := a.line.straight(ctx, address(a.client.Base), notForOthers)
 		return c, err
 	}}
 	ctx, cancel := context.WithCancel(ctx)

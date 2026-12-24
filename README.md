@@ -138,12 +138,16 @@ port 27813 of its address in the network (`internal/agent/forward.go`, `http.go`
 - **The order:** the private address, then the gateways, then other nodes. Any node will do that reaches the service itself.
   So when the platform moves while a node is away, one node that is where it was is enough.
 - **The one in between copies bytes.** The TLS goes from the agent to the service, with the certificate of `nodes.<domain>`.
-- **It passes on to the service's own address only,** never to an address in this network, and never through a third node. So
+- **It passes on to the service's own address only,** never to one of this network, of its own machine or its link, and never through a third node. So
   nothing goes round in circles.
 - **It is the one port that is open without a rule**, and only while the agent listens there. The listener is bound to `nodes0`
   and answers members of the list only.
 - **Limits:** 2 connections for each node, 16 in all, and 3 minutes without a byte. Together they stay below 5 MiB, inside the
   memory limit of the agent. A node behind a full one tries the next.
+  Each node keeps its connection open, so **one node serves at most 16 others**, and 8 nodes in wrong hands can fill it. That
+  matters only while few nodes have a way of their own. The answer then is one more such node.
+- **A node that passes nothing on** although it takes the connection costs the caller up to 30 seconds. It goes to the end of
+  the line, and is first again only after a whole answer has come through it.
 - **ufw** sees what comes in at `nodes0`. Where it runs, the join and `nodes-agent status` print the rule:
   `sudo ufw allow in on nodes0 to any port 27813 proto tcp`. The agent does not know other firewalls.
 - `nodes-agent status` says through which node this one goes, and whether others can go through it.
