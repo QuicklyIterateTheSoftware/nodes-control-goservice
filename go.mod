@@ -8,6 +8,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	golang.org/x/time v0.15.0
+	gopkg.in/yaml.v3 v3.0.1
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261223.204742
 	qits.wohlben.eu/qits-events-golden-masters v0.20261223.61331
 	qits.wohlben.eu/qits-eventstream-golib v0.20261220.202150
@@ -58,5 +59,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

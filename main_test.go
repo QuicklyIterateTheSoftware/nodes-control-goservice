@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"log/slog"
@@ -305,6 +306,8 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 			t.Errorf("%s = %d %s, want %d with %s", tc.name, code, body, tc.want, tc.body)
 		}
 	}
+	theCycleOfAnAgent(t, client, secure, dsn, person)
+
 	// A read that waits for a change does not hold up the shutdown.
 	conn, err := pgx.Connect(t.Context(), dsn)
 	if err != nil {
@@ -312,7 +315,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 	}
 	defer conn.Close(context.Background())
 	if _, err := conn.Exec(t.Context(), `INSERT INTO node (id, target_name, name, address, public_key, signing_key, joined_at, revision)
-		VALUES ($1, 'laptop', 'laptop', '100.97.0.1', $2, $3, now(), 1)`, testkit.ID(1), testkit.Key("a"), testkit.SigningKey("a")); err != nil {
+		VALUES ($1, 'laptop', 'laptop', '100.97.0.9', $2, $3, now(), 1)`, testkit.ID(1), testkit.Key("a"), testkit.SigningKey("a")); err != nil {
 		t.Fatal(err)
 	}
 	ask := func(id string, headers ...string) *http.Request {
@@ -366,6 +369,57 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("it does not stop")
+	}
+}
+
+// theCycleOfAnAgent is all an agent does, through the certificate and the gate: it joins, reads its list and
+// reports, and none of it has a credential of the platform.
+func theCycleOfAnAgent(t *testing.T, client *http.Client, base, dsn, person string) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), "INSERT INTO node (id, target_name, name, revision) VALUES ($1, 'box', 'box', 1)", testkit.ID(2)); err != nil {
+		t.Fatal(err)
+	}
+	step := func(method, path, token string, body any, out any) {
+		t.Helper()
+		headers := map[string]string{"Host": servedHost}
+		if strings.HasPrefix(path, "/nodes/api/agent/") {
+			headers["Nodes-Agent-Token"] = testkit.Sign(t, "box", jwt.MapClaims{
+				"sub": testkit.ID(2), "aud": "nodes-control.example.test", "jti": rand.Text(),
+				"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+			})
+		}
+		var raw []byte
+		if body != nil {
+			var err error
+			if raw, err = json.Marshal(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code, answer := call(t, client, method, base+path, token, headers, string(raw))
+		if code/100 != 2 {
+			t.Fatalf("%s %s behind the gate: %d %s", method, path, code, answer)
+		}
+		if out != nil {
+			if err := json.Unmarshal(answer, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var invited struct{ Token string }
+	step("POST", "/nodes/api/join-tokens", person, map[string]any{"target": "box"}, &invited)
+	step("POST", "/join", "", testkit.JoinBody(invited.Token, "box"), nil)
+	var list struct{ Self struct{ ID string } }
+	step("GET", "/nodes/api/agent/peers", "", nil, &list)
+	step("PUT", "/nodes/api/agent/report", "", testkit.ReportBody(27812, []string{"192.168.1.5"}), nil)
+	var node struct{ Report *struct{ Port int } }
+	step("GET", "/nodes/api/nodes/box", person, nil, &node)
+	if list.Self.ID != testkit.ID(2) || node.Report == nil || node.Report.Port != 27812 {
+		t.Errorf("list %+v, node %+v", list, node)
 	}
 }
 

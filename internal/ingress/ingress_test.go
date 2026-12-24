@@ -6,8 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"qits.wohlben.eu/nodes-control-goservice/docs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -104,6 +108,36 @@ func TestWhatIsAnonymous(t *testing.T) {
 		if rec := serve(h, http.MethodGet, tc.path, nil); rec.Code != tc.want {
 			t.Errorf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
 		}
+	}
+}
+
+// What the document marks as open, and nothing else, passes without a credential.
+func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Open string `yaml:"x-qits-open"`
+		}
+	}
+	if err := yaml.Unmarshal(docs.OpenAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	var want, got []string
+	for path, operations := range spec.Paths {
+		for _, operation := range operations {
+			if operation.Open != "" && !slices.Contains(want, path) {
+				want = append(want, path)
+			}
+		}
+	}
+	for _, path := range OpenPaths {
+		if !strings.HasPrefix(path, "/nodes/q/health") { // the probes are no operations
+			got = append(got, path)
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("open are  %q\nmarked are %q", got, want)
 	}
 }
 

@@ -11,7 +11,8 @@ import (
 
 // OpenPaths are the only paths that answer without a credential, on an exact match: the deployer's
 // health probes, the names (they go into the public DNS zone), the join (its token is the proof), and
-// the calls of the agents (each carries a signed token of its own).
+// the calls of the agents (each carries a signed token of its own). Those that are operations are the ones that
+// docs/openapi.yml marks with x-qits-open.
 var OpenPaths = []string{
 	"/nodes/q/health",
 	"/nodes/q/health/live",
@@ -20,6 +21,7 @@ var OpenPaths = []string{
 	"/nodes/api/names",
 	"/join",
 	"/nodes/api/agent/peers",
+	"/nodes/api/agent/report",
 }
 
 // SessionPaths are what a browser may read with a qits-session cookie.
