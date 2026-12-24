@@ -3,6 +3,7 @@ package nodes
 import (
 	"cmp"
 	"context"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -175,6 +176,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		return err
 	}
 	return n.write(ctx, func(t *tx) error {
+		t.reported = true
 		nodes, err := t.ListNodes(ctx)
 		if err != nil {
 			return err
@@ -189,6 +191,9 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		if !ok || keysOf(self) != agent.keys {
 			return ErrAgentRefused // since the token was checked
 		}
+		if err := t.tellReport(ctx, self, report, addresses); err != nil {
+			return err
+		}
 		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Version: report.AgentVersion, Port: report.Port, Wsl2Nat: report.Wsl2Nat}); err != nil {
 			return err
 		}
@@ -199,6 +204,10 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 			if err := t.InsertReportedAddress(ctx, row); err != nil {
 				return err
 			}
+		}
+		before, err := t.ListPaths(ctx, agent.id)
+		if err != nil {
+			return err
 		}
 		if err := t.DeletePaths(ctx, agent.id); err != nil {
 			return err
@@ -215,6 +224,15 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 				return err
 			}
 		}
+		after, err := t.ListPaths(ctx, agent.id)
+		if err != nil {
+			return err
+		}
+		if !samePaths(before, after) {
+			if err := t.tell(ctx, changePaths, agent.id); err != nil {
+				return err
+			}
+		}
 		if err := t.DeleteTests(ctx, agent.id); err != nil {
 			return err
 		}
@@ -226,6 +244,49 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		}
 		return n.portChanged(ctx, t, agent.id)
 	})
+}
+
+// tellReport tells of a report that says something new, beside the paths: most repeat the last one.
+func (t *tx) tellReport(ctx context.Context, before store.Node, report apigen.AgentReport, addresses []store.InsertReportedAddressParams) error {
+	all, err := t.ListReportedAddresses(ctx)
+	if err != nil {
+		return err
+	}
+	was, is := map[store.ReportedAddress]bool{}, map[store.ReportedAddress]bool{}
+	for _, a := range all {
+		if a.NodeID == before.ID {
+			was[a] = true
+		}
+	}
+	for _, a := range addresses {
+		is[store.ReportedAddress(a)] = true
+	}
+	if before.ReportedAt != nil && *before.AgentVersion == report.AgentVersion && *before.ListenPort == report.Port &&
+		before.Wsl2Nat == report.Wsl2Nat && maps.Equal(was, is) {
+		return nil
+	}
+	return t.tell(ctx, changeReport, before.ID)
+}
+
+// samePaths reports whether two reports of a node show the same ways. Since when does not count: it is new
+// after each restart of the agent.
+func samePaths(a, b []store.Path) bool {
+	type way struct {
+		peer, way, gateway, problem string
+		seen                        netip.Addr
+	}
+	ways := func(paths []store.Path) map[way]bool {
+		out := map[way]bool{}
+		for _, p := range paths {
+			w := way{p.PeerID, p.Way, deref(p.GatewayID), deref(p.Problem), netip.Addr{}}
+			if p.SeenAt != nil {
+				w.seen = *p.SeenAt
+			}
+			out[w] = true
+		}
+		return out
+	}
+	return maps.Equal(ways(a), ways(b))
 }
 
 // AgentPins are the versions of the agent in use, each with the nodes whose agent last reported it.

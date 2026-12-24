@@ -172,3 +172,16 @@ DELETE FROM announcement WHERE announced_at <= $1;
 INSERT INTO announcement (one_id, other_id, address, announced_at) SELECT $1, $2, $3, $4
 WHERE (SELECT count(*) FROM announcement WHERE one_id = $1 AND other_id = $2) < sqlc.arg(most)::bigint
 ON CONFLICT DO NOTHING;
+
+-- name: PutUntold :exec
+INSERT INTO untold (node_id, change, hurry) VALUES ($1, $2, $3)
+ON CONFLICT (node_id, change) DO UPDATE SET hurry = untold.hurry OR excluded.hurry;
+
+-- name: CountUntold :one
+SELECT count(*) AS untold, count(*) FILTER (WHERE hurry) AS hurried FROM untold;
+
+-- name: TakeUntold :many
+DELETE FROM untold RETURNING node_id, change;
+
+-- name: SetToldAt :exec
+UPDATE network SET told_at = sqlc.arg(at)::timestamptz;

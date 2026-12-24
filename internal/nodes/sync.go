@@ -68,7 +68,20 @@ func (n *Nodes) Sync(ctx context.Context) error {
 				return err
 			}
 		}
+		nodes, err := t.ListNodes(ctx)
+		if err != nil {
+			return err
+		}
+		known := map[string]string{}
+		for _, node := range nodes {
+			known[node.ID] = node.TargetName
+		}
 		for _, target := range targets {
+			if name, ok := known[target.ID]; !ok || name != target.Name {
+				if err := t.tell(ctx, changeName, target.ID); err != nil {
+					return err
+				}
+			}
 			if err := t.PutTarget(ctx, store.PutTargetParams{ID: target.ID, TargetName: target.Name}); err != nil {
 				return err
 			}
@@ -109,6 +122,9 @@ func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
 		return err
 	}
 	n.Log.InfoContext(ctx, "a node is deleted with its target", "node", id)
+	if err := t.tell(ctx, changeDeleted, id); err != nil {
+		return err
+	}
 	_, err = t.change(ctx)
 	return err
 }
@@ -170,6 +186,9 @@ func (n *Nodes) rename(ctx context.Context, t *tx) error {
 	for _, c := range changed {
 		c.to.Revision = revision
 		if err := t.SetName(ctx, c.to); err != nil {
+			return err
+		}
+		if err := t.tell(ctx, changeName, c.node.ID); err != nil {
 			return err
 		}
 		if c.to.NameProblem != nil {

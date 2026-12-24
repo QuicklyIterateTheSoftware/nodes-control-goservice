@@ -63,7 +63,10 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	token, expires := tokenPrefix+base64.RawURLEncoding.EncodeToString(raw), n.now().Add(ttl)
 	node, err := n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "by", by)
-		return t.PutJoinToken(ctx, store.PutJoinTokenParams{NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory})
+		if err := t.PutJoinToken(ctx, store.PutJoinTokenParams{NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory}); err != nil {
+			return err
+		}
+		return t.tell(ctx, changeInvitation, node.ID)
 	})
 	if err != nil {
 		return apigen.JoinToken{}, err
@@ -75,7 +78,10 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 func (n *Nodes) Uninvite(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		n.Log.InfoContext(ctx, "a join token is taken back", "node", node.ID, "target", node.TargetName, "by", by)
-		return t.DeleteJoinToken(ctx, node.ID)
+		if err := t.DeleteJoinToken(ctx, node.ID); err != nil {
+			return err
+		}
+		return t.tell(ctx, changeInvitation, node.ID)
 	})
 }
 
@@ -174,6 +180,9 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 		return err
 	}
 	if err := t.forget(ctx, node.ID); err != nil {
+		return err
+	}
+	if err := t.tell(ctx, changeJoined, node.ID); err != nil {
 		return err
 	}
 	now := n.now()

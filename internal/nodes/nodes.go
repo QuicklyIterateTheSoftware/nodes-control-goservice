@@ -88,6 +88,8 @@ type Nodes struct {
 	Log    *slog.Logger
 	// Announce tells the platform of a new suggestion.
 	Announce func(context.Context, apigen.Suggestion)
+	// Changed tells the platform which nodes are to be read again.
+	Changed func(context.Context, []Changes)
 
 	changes changes
 	syncing sync.Mutex
@@ -106,6 +108,7 @@ type tx struct {
 	*store.Queries
 	network  store.Network
 	revision int64 // 0 before change
+	reported bool  // an agent's report: what it changes can be told later
 }
 
 // change is the revision of this write.
@@ -139,6 +142,10 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	if err != nil {
 		return err
 	}
+	changed, err := n.takeUntold(ctx, t.Queries, t.network)
+	if err != nil {
+		return err
+	}
 	if err := dbtx.Commit(ctx); err != nil {
 		return err
 	}
@@ -147,6 +154,9 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	}
 	for _, suggestion := range fresh {
 		n.Announce(ctx, suggestion)
+	}
+	if changed != nil {
+		n.Changed(ctx, changed)
 	}
 	return nil
 }
@@ -349,6 +359,9 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 			}
 			n.Log.InfoContext(ctx, "a node is removed", "node", node.ID, "target", node.TargetName, "address", node.Address, "by", by)
 		}
+		if err := t.tell(ctx, changeRemoved, node.ID); err != nil {
+			return err
+		}
 		return t.LeaveNode(ctx, node.ID)
 	})
 }
@@ -393,7 +406,7 @@ func (n *Nodes) PutAllowedPorts(ctx context.Context, target string, ports []apig
 			}
 		}
 		n.Log.InfoContext(ctx, "the allowed ports of a node are replaced", "node", node.ID, "target", node.TargetName, "ports", len(ports), "by", by)
-		return nil
+		return t.tell(ctx, changeSettings, node.ID)
 	})
 }
 
@@ -420,7 +433,10 @@ func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by 
 			return err
 		}
 		n.Log.InfoContext(ctx, "the memory limit of a node is set", "node", node.ID, "target", node.TargetName, "mb", mb, "by", by)
-		return t.SetMemoryLimit(ctx, store.SetMemoryLimitParams{ID: node.ID, MemoryLimitMb: mb})
+		if err := t.SetMemoryLimit(ctx, store.SetMemoryLimitParams{ID: node.ID, MemoryLimitMb: mb}); err != nil {
+			return err
+		}
+		return t.tell(ctx, changeSettings, node.ID)
 	})
 }
 
@@ -495,7 +511,7 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 			}
 		}
 		n.Log.InfoContext(ctx, "the public addresses of a node are replaced", "node", node.ID, "target", node.TargetName, "addresses", len(rows), "by", by)
-		return nil
+		return t.tell(ctx, changeSettings, node.ID)
 	})
 }
 
