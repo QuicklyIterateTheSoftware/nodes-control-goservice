@@ -389,11 +389,13 @@ first, so a deployed service wins over a node of the same name.
 
 Nodes are given by name or id. All of it is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`,
 `qits:desk` and `qits:agent`. The last two may only use an address that the callee reports now, else `409`
-`address-not-reported`. Any address that section 4.5 takes is open to the admin roles.
+`address-not-reported`. Any address that section 4.5 takes is open to the admin roles. A connection that they gave an
+address which was not reported at the time has `adminOnly`: `qits:desk` and `qits:agent` could not make it again, so
+they may not replace or delete it either (`409` `admin-only`).
 
 A connection has `caller` and `callee` (`id`, `target`), `address`, `port` (as given, or `null`), `dialledPort`
 (in use; `null` while the callee has reported none, and then no peer list has the connection), `addressState`
-(`reported`, `no-longer-reported`, or `free` for one that was not reported when it was defined), `definedBy` and
+(`reported`, `no-longer-reported`, or `free` for one that was not reported when it was defined), `adminOnly`, `definedBy` and
 `definedAt`.
 
 ### 8.3 What the agents do

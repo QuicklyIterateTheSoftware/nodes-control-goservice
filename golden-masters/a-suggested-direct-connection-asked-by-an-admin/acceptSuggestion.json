@@ -11,6 +11,7 @@
   "port": null,
   "dialledPort": 27812,
   "addressState": "reported",
+  "adminOnly": false,
   "definedBy": "00000000-0000-4000-8000-000000000004",
   "definedAt": "2026-01-01T00:00:00Z"
 }
