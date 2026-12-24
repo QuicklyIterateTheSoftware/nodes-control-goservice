@@ -51,6 +51,13 @@ func TestOnlyWhatMattersIsAChange(t *testing.T) {
 	if changes, _ := Changes(before.Look(), gone.Look()); !slices.ContainsFunc(changes, func(c string) bool { return strings.Contains(c, "could not be read") }) || slices.ContainsFunc(changes, func(c string) bool { return strings.Contains(c, "resolvectl") }) {
 		t.Errorf("%q", changes)
 	}
+	if got := before.Look().Unseen(); !slices.Equal(got, []string{"addresses", "DNS", "old tunnel"}) {
+		t.Errorf("%q", got)
+	}
+	policy := has(map[string]string{"iptables-save": ":INPUT DROP [0:0]\n"})
+	if changes, _ := Changes(has(map[string]string{"iptables-save": ":INPUT ACCEPT [5:6]\n"}).Look(), policy.Look()); len(changes) != 2 {
+		t.Errorf("%q", changes)
+	}
 	if text := string(before.Look().Text()); !strings.Contains(text, "== routes\n") || !strings.Contains(text, "-A INPUT") {
 		t.Error(text)
 	}

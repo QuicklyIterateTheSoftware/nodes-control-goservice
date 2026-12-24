@@ -88,7 +88,7 @@ var (
 	// noise changes by itself: how long an address or a route still counts, and the packets of a firewall's rule.
 	noise = regexp.MustCompile(` expires \d+sec| (valid|preferred)_lft \S+|\[\d+:\d+\]`)
 	// others are lines of the agent itself, of the ends of cables of containers, and comments.
-	others = regexp.MustCompile(`\b` + machine.Interface + `\b|\bveth|^\s*[#:]`)
+	others = regexp.MustCompile(`\b` + machine.Interface + `\b|\bveth|^\s*#`)
 	// dockers are lines that docker writes whenever a container starts or ends.
 	dockers = regexp.MustCompile(`(?i)docker|\bbr-[0-9a-f]{12}\b`)
 )
@@ -103,7 +103,7 @@ type Snapshot map[string][]string
 func (m Machine) Look() Snapshot {
 	out := Snapshot{}
 	for _, p := range parts {
-		lines := []string{}
+		lines, read := []string{}, false
 		for _, c := range p.commands {
 			if !m.exists(c[0]) {
 				continue
@@ -113,6 +113,7 @@ func (m Machine) Look() Snapshot {
 				lines = append(lines, "("+strings.Join(c, " ")+" could not be read)")
 				continue
 			}
+			read = true
 			for line := range strings.Lines(text) {
 				line = strings.TrimSpace(noise.ReplaceAllString(line, ""))
 				if line != "" && !others.MatchString(line) && !strings.Contains(line, own) {
@@ -120,9 +121,21 @@ func (m Machine) Look() Snapshot {
 				}
 			}
 		}
-		out[p.name] = lines
+		if read {
+			out[p.name] = lines
+		}
 	}
 	return out
+}
+
+// Unseen are the parts of which nothing could be read, so that nobody says they are as they were.
+func (s Snapshot) Unseen() (names []string) {
+	for _, p := range parts {
+		if _, ok := s[p.name]; !ok {
+			names = append(names, p.name)
+		}
+	}
+	return names
 }
 
 // Text is the snapshot for a file.

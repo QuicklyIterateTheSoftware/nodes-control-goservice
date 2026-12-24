@@ -110,15 +110,6 @@ func (s *State) list() (*control.List, error) {
 	return control.ParseList(s.List, key)
 }
 
-// Name is the node's, "" before the first join.
-func (s *State) Name() string {
-	l, err := s.list()
-	if err != nil {
-		return ""
-	}
-	return l.Self.Name
-}
-
 // checkURL takes https and a host only: the join token and the signed calls go there.
 func checkURL(raw string) error {
 	u, err := url.Parse(raw)
@@ -155,4 +146,13 @@ func MemoryLimit(dir string) (int, error) {
 		return 0, err
 	}
 	return l.Self.MemoryMb, nil
+}
+
+// Name is the node's, "" before the first join.
+func (s *State) Name() string {
+	l, err := s.list()
+	if err != nil {
+		return ""
+	}
+	return l.Self.Name
 }

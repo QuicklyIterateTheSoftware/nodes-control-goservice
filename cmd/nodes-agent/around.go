@@ -91,6 +91,9 @@ func (c *comparison) tell(out io.Writer, s service.Service) {
 			fmt.Fprint(out, " (Only Docker did something of its own meanwhile.)")
 		}
 		fmt.Fprintln(out)
+		if unseen := now.Unseen(); len(unseen) > 0 {
+			fmt.Fprintf(out, "But this could not be looked at: %s.\n", strings.Join(unseen, ", "))
+		}
 	} else {
 		fmt.Fprintln(out, "SOMETHING ELSE ON THIS MACHINE CHANGED during the join. Another program may have done it:")
 		for _, line := range changes[:min(len(changes), most)] {
