@@ -65,6 +65,11 @@ func refusal(code, format string, args ...any) *Refusal {
 	return &Refusal{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
+// NotOutside says why a machine outside cannot join.
+func NotOutside(format string, args ...any) *Refusal {
+	return refusal("outside-unavailable", format, args...)
+}
+
 // Invalid is input that has the wrong form.
 func Invalid(format string, args ...any) *Refusal {
 	return refusal("invalid-request", format, args...)

@@ -66,9 +66,10 @@ const (
 // platform is the service as it is deployed, behind its gate, and what a state can put in its place.
 type platform struct {
 	*testkit.Env
-	usual, busy, broken *url.URL
-	now                 atomic.Pointer[url.URL]
-	usedToken           atomic.Value
+	// closed is a deployment without a public host.
+	usual, busy, broken, closed *url.URL
+	now                         atomic.Pointer[url.URL]
+	usedToken                   atomic.Value
 }
 
 // start runs the service behind a proxy that turns the callers' fixed texts into real credentials. An
@@ -91,6 +92,8 @@ func start(t *testing.T) (*platform, string) {
 	p.broken = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: gone, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 	}), nil))
+	p.Outside.None = true
+	p.closed = at(p.Serve(t, p.Nodes, nil))
 	p.now.Store(p.usual)
 
 	srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -374,6 +377,15 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			network()
 			return params(admin, "node", "spare")
 		},
+		"a target that has not joined, asked by an admin for a machine outside": func() map[string]any {
+			network()
+			return params(admin, "node", "spare")
+		},
+		"a service without a public address, asked by an admin for a machine outside": func() map[string]any {
+			network()
+			e.now.Store(e.closed)
+			return params(admin, "node", "spare")
+		},
 		"no such target, asked by an admin": func() map[string]any {
 			network()
 			return params(admin, "node", "nowhere", "other", "platform")
@@ -573,6 +585,7 @@ func TestOwnPacts(t *testing.T) {
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
 		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
+		"internal/server.Outside.ask":       "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
 	}})
 }
 

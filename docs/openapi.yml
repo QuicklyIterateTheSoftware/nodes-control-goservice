@@ -248,6 +248,7 @@ components:
       required: [target]
       properties:
         target: { type: string, description: "The target the new node is, by its name in qits-system or its id." }
+        outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. Machines that matter join at the private one." }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
     MemoryLimit:
@@ -1079,6 +1080,13 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: qits-system has no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: >-
+            outside-unavailable: a machine outside cannot join now, because the public address of this service or the public
+            files do not answer. The message says which. No token was made, and an earlier one still works
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

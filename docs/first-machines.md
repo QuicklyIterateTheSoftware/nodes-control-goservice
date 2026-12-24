@@ -113,7 +113,7 @@ answers there, and only to nodes that have joined.
 ## Good to know
 
 - **The line joins at the private address.** At the public one a hijacked ingress could keep the token and use it for a machine
-  of its own. That one is for machines that have no other way.
+  of its own. That one is for machines that have no other way (`qits nodes invite --outside`).
 - **A machine without the old tunnel** hears of changes through one that has it (README, "Without the old tunnel"). Keep the
   old tunnel on these four until qits-4988. On `ubuntu-16gb-fsn1-1`, if ufw runs there:
   `sudo ufw allow in on nodes0 to any port 27813 proto tcp`. `sudo nodes-agent status` says whether others can go through

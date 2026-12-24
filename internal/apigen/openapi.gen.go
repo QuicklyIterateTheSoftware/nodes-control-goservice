@@ -567,6 +567,10 @@ type JoinToken struct {
 type JoinTokenRequest struct {
 	// The target the new node is, by its name in qits-system or its id.
 	Target string `json:"target"`
+	// The machine has no way to the private network: the line takes the script and the agent from
+	// the public files, and joins at the public address. Machines that matter join at the private
+	// one.
+	Outside *bool `json:"outside,omitempty"`
 	// The memory in MiB that the node's agent may use, from this join on. Left out, the node
 	// keeps its value, which is 128 at first.
 	MemoryLimitMb *int32 `json:"memoryLimitMb,omitempty"`
@@ -1562,6 +1566,13 @@ func CreateJoinToken403() CreateJoinTokenAnswer { return CreateJoinTokenAnswer{a
 // CreateJoinToken404 answers 404. unknown-node: qits-system has no such target
 func CreateJoinToken404(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(404, body)}
+}
+
+// CreateJoinToken409 answers 409. outside-unavailable: a machine outside cannot join now,
+// because the public address of this service or the public files do not answer. The message
+// says which. No token was made, and an earlier one still works
+func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
+	return CreateJoinTokenAnswer{apicall.JSON(409, body)}
 }
 
 // CreateJoinToken503 answers 503. system-unavailable: the target is not known here and

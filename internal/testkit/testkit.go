@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -85,6 +86,8 @@ type Env struct {
 	Events *Events
 	// Store has the releases of the agent.
 	Store *Store
+	// Outside is what a machine outside reaches.
+	Outside *Outside
 
 	tokens atomic.Int64
 }
@@ -98,13 +101,14 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log),
 	})
 	e.Reset(t)
+	e.Outside.service = e.Public(t, nil)
 	e.URL = e.Serve(t, e.Nodes, limits)
 	return e
 }
@@ -117,7 +121,12 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	client := &auth.ClientCredentials{TokenURL: e.Idp.URL + "/token", ClientID: "dev-nodes-control", ClientSecret: "secret"}
 	var probes health.Registry
 	probes.AddReadiness("database", network.Pool.Ping)
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: e.Store, Probes: &probes, Log: log})
+	outside := server.NewOutside(Domain, "nodes.public."+Domain, "8443")
+	outside.HTTP.Transport = e.Outside
+	if e.Outside.None {
+		outside.Join = ""
+	}
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: e.Store, Outside: outside, Probes: &probes, Log: log})
 	srv := httptest.NewServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -390,6 +399,53 @@ func (s *Store) Get(platform string) (programs.Program, bool) {
 	}
 	sum := sha256.Sum256(content)
 	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Build: build, Content: content}, s.version != ""
+}
+
+// Outside stands for the public ingress and the public files of qits-artifacts.
+type Outside struct {
+	// None is a deployment without a public host. It is read by Env.Serve.
+	None bool
+
+	service string
+	mu      sync.Mutex
+	fail    map[string]int
+}
+
+// Fail has everything at the public host answer with status, 0 with none at all, and http.StatusOK as usual.
+func (o *Outside) Fail(host string, status int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.fail == nil {
+		o.fail = map[string]int{}
+	}
+	o.fail[host] = status
+}
+
+func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("Authorization") != "" {
+		return nil, errors.New("a credential leaves the platform")
+	}
+	o.mu.Lock()
+	status, failing := o.fail[r.URL.Host]
+	o.mu.Unlock()
+	if failing && status == 0 {
+		return nil, errors.New("connection refused")
+	}
+	if failing && status != http.StatusOK {
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	}
+	switch r.Method + " " + r.URL.String() {
+	case "POST https://nodes.public." + Domain + ":8443/join":
+		to, err := http.NewRequestWithContext(r.Context(), r.Method, o.service+"/join", r.Body)
+		if err != nil {
+			return nil, err
+		}
+		to.Header = r.Header
+		return http.DefaultTransport.RoundTrip(to)
+	case "HEAD https://public.qits." + Domain + "/artifacts/public/cli/nodes-join/latest":
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	}
+	return nil, fmt.Errorf("nobody is at %s %s", r.Method, r.URL)
 }
 
 // Events keeps what is published.

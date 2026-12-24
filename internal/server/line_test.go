@@ -1,16 +1,72 @@
-package server
+package server_test
 
-import "testing"
+import (
+	"net/http"
+	"strings"
+	"testing"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+)
+
+// The line names the private addresses, and for a machine outside the public ones, once a machine can join there.
 func TestTheLine(t *testing.T) {
-	const private = "curl --proto '=https' -fsSL https://nodes.example.test/join/sh | sudo env QITS_NODES_TOKEN='a.b' sh"
-	if got := lineFor("example.test", "nodes-control.example.test", "a.b", false); got != private {
-		t.Error(got)
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+	invite := func(at, more string) (out struct{ Token, Line string }) {
+		t.Helper()
+		was := e.URL
+		e.URL = at
+		defer func() { e.URL = was }()
+		e.Must(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"`+more+`}`, &out)
+		return out
 	}
-	public := "curl --proto '=https' -fsSL https://public.qits.example.test/artifacts/public/cli/nodes-join/latest | sudo env QITS_NODES_TOKEN='a.b'" +
-		" QITS_NODES_URL='https://nodes.public.example.test:8443' QITS_NODES_AUDIENCE='nodes-control.example.test'" +
-		" QITS_NODES_FILES='https://public.qits.example.test/artifacts/public/cli' sh"
-	if got := lineFor("example.test", "nodes-control.example.test", "a.b", true); got != public {
-		t.Error(got)
+	const start = "curl --proto '=https' -fsSL https://"
+	for _, more := range []string{"", `,"outside":false`} {
+		if out := invite(e.URL, more); out.Line != start+"nodes.example.org/join/sh | sudo env QITS_NODES_TOKEN='"+out.Token+"' sh" {
+			t.Error(out.Line)
+		}
 	}
+	out := invite(e.URL, `,"outside":true`)
+	if out.Line != start+"public.qits.example.org/artifacts/public/cli/nodes-join/latest | sudo env QITS_NODES_TOKEN='"+out.Token+"'"+
+		" QITS_NODES_URL='https://nodes.public.example.org:8443' QITS_NODES_AUDIENCE='nodes-control.example.org'"+
+		" QITS_NODES_FILES='https://public.qits.example.org/artifacts/public/cli' sh" {
+		t.Error(out.Line)
+	}
+
+	refused := func(at, says string) {
+		t.Helper()
+		was := e.URL
+		e.URL = at
+		defer func() { e.URL = was }()
+		status, _, body := e.Call(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop","outside":true}`)
+		if status != 409 || !strings.Contains(string(body), `"outside-unavailable"`) || !strings.Contains(string(body), says) || strings.Contains(string(body), "qits_node_") {
+			t.Errorf("%d %s, want %q", status, body, says)
+		}
+	}
+	const join, files = "nodes.public.example.org:8443", "public.qits.example.org"
+	for _, c := range []struct {
+		host   string
+		status int
+		says   string
+	}{
+		{join, 0, join + "/join does not lead to this service (connection refused)"},
+		{join, http.StatusNotFound, "(the answer is 404)"}, // of the ingress: it has no code
+		{join, http.StatusServiceUnavailable, "(the answer is 503)"},
+		{files, 0, "the script is not at https://" + files},
+		{files, http.StatusNotFound, "(the answer is 404)"},
+	} {
+		e.Outside.Fail(c.host, c.status)
+		refused(e.URL, c.says)
+		invite(e.URL, "")
+		e.Outside.Fail(c.host, http.StatusOK)
+	}
+	e.Outside.None = true
+	closed := e.Serve(t, e.Nodes, nil)
+	refused(closed, "this service has no public address")
+	invite(closed, "")
+
+	// A refusal leaves the earlier token.
+	token := invite(e.URL, "").Token
+	refused(closed, "")
+	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
 }

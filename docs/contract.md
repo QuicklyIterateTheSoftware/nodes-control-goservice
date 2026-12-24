@@ -351,6 +351,15 @@ it, so nobody else builds or takes apart such a line:
 
     curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
+**For a machine without a way to the private network** the request has `"outside": true` (default `false`). Then the line takes
+the script and the agent from the public files of qits-artifacts, and joins at the public address of section 1:
+
+    curl --proto '=https' -fsSL https://public.qits.<domain>/artifacts/public/cli/nodes-join/latest | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://public.qits.<domain>/artifacts/public/cli' sh
+
+The token itself is the same and works at both addresses. The control service asks both public places first, and answers `409`
+`outside-unavailable` when one is not there. No token is made then, and an earlier one still works. The `message` is a sentence for
+people.
+
 The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
 there. A token has only the characters `A-Z a-z 0-9 _ - . = + /`, so it needs no quoting of its own. The script works as a
 plain file from another place too: `internal/server/join.sh` says which variables the line then sets.

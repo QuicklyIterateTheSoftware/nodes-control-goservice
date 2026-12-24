@@ -39,6 +39,7 @@ type Deps struct {
 	Limits *Limits
 	// Programs are the agent, for new machines; nil has none.
 	Programs Programs
+	Outside  Outside
 	Probes   *health.Registry
 	Log      *slog.Logger
 }
@@ -104,7 +105,7 @@ var (
 // status is the status of each refusal.
 var status = map[string]int{
 	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404,
-	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409,
+	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409, "outside-unavailable": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 
@@ -246,20 +247,27 @@ func (d Deps) PutMemoryLimit(ctx context.Context, call apigen.PutMemoryLimitCall
 func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCall) (apigen.CreateJoinTokenAnswer, error) {
 	body, err := call.Body(maxBody)
 	var token apigen.JoinToken
+	outside := false
 	if err != nil {
 		err = unreadable(err)
 	} else {
+		outside = body.Outside != nil && *body.Outside
 		ttl := nodes.DefaultTTL
 		if body.TTLMinutes != nil {
 			ttl = time.Duration(*body.TTLMinutes) * time.Minute
 		}
-		token, err = d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx))
+		if outside {
+			err = d.Outside.ready(ctx) // before an earlier token stops working
+		}
+		if err == nil {
+			token, err = d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx))
+		}
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
-			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 503: apigen.CreateJoinToken503})
+			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 409: apigen.CreateJoinToken409, 503: apigen.CreateJoinToken503})
 	}
-	token.Line = d.joinLine(token.Token)
+	token.Line = d.joinLine(token.Token, outside)
 	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
 }
 

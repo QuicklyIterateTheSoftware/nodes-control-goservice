@@ -45,23 +45,14 @@ func problem(w http.ResponseWriter, status int, p apigen.Problem) {
 }
 
 // joinLine is what a person pastes on the machine that is to join. The token stands between single quotes, and has no
-// character that ends them (nodes.Invite). Only this service says what the line is, so it can name other places later:
-// the script takes them from the environment (join.sh).
-func (d Deps) joinLine(token string) string {
-	return lineFor(d.Nodes.Domain, d.Nodes.AgentAudience(), token, publicLine)
-}
-
-// publicLine makes joinLine write the line for a machine that has no way to the private network. It stays off until the
-// public address of this service and the public files of qits-artifacts are live.
-const publicLine = false
-
-func lineFor(domain, audience, token string, public bool) string {
-	script := "https://nodes." + domain + "/join/sh"
+// character that ends them (nodes.Invite). Only this service says what the line is. For a machine
+// outside it names the public addresses.
+func (d Deps) joinLine(token string, outside bool) string {
+	script := "https://nodes." + d.Nodes.Domain + "/join/sh"
 	env := "QITS_NODES_TOKEN='" + token + "'"
-	if public {
-		files := "https://public.qits." + domain + "/artifacts/public/cli"
-		script = files + "/nodes-join/latest"
-		env += " QITS_NODES_URL='https://nodes.public." + domain + ":8443' QITS_NODES_AUDIENCE='" + audience + "' QITS_NODES_FILES='" + files + "'"
+	if outside { // the public script knows no address
+		script = d.Outside.scriptURL()
+		env += " QITS_NODES_URL='" + d.Outside.Join + "' QITS_NODES_AUDIENCE='" + d.Nodes.AgentAudience() + "' QITS_NODES_FILES='" + d.Outside.Files + "'"
 	}
 	return "curl --proto '=https' -fsSL " + script + " | sudo env " + env + " sh"
 }

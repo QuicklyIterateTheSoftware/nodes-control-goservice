@@ -123,8 +123,10 @@ A machine becomes a node, or gets the newest agent, with one line:
     curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
 `qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`). It names the
-private address. The line for a machine outside is written, but off (`publicLine`): it takes the script and the agent from
-the public artifacts of qits-artifacts, and names the public address of this service. It is switched on when both are live.
+private address. With `outside` in the request (`qits nodes invite --outside`) the line is for a machine that has no way there: it takes the script and
+the agent from the public artifacts of qits-artifacts, and names the public address of this service. Before such an invite the
+service asks both addresses, as the new machine will (`internal/server/outside.go`). When one does not answer, it refuses with a
+sentence that says which, and an earlier token still works.
 
 The runner of qits-system keeps the agent up to date (**Releases** below). Only where no runner runs, or it does not reach the
 service, somebody runs the same line there without the token, and enters nothing when it asks for one.
