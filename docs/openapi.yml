@@ -232,7 +232,7 @@ components:
           - $ref: "#/components/schemas/NodeRef"
           - type: "null"
         since: { type: string, format: date-time }
-        problem: { type: [string, "null"], description: "Why a direct connection that is defined is not in use, for people." }
+        problem: { type: [string, "null"], description: "What is wrong with the way, for people: why a direct connection that is defined is not in use, or that large packets do not get through." }
         seenAt: { type: [string, "null"], description: "The outside address the peer has, as this node sees it. Gateways report it." }
     NodeRef:
       type: object
@@ -355,7 +355,7 @@ components:
         way: { $ref: "#/components/schemas/PathWay" }
         gateway: { type: string, description: "The id of the gateway, with way gateway and only then." }
         since: { type: string, format: date-time, description: Since when it is this way. }
-        problem: { type: string, description: "Why a direct connection that is defined is not in use, for people, at most 200 characters. Only then." }
+        problem: { type: string, description: "What is wrong with the way, for people, at most 200 characters: why a direct connection that is defined is not in use, or that large packets do not get through. Only then." }
         seenAt: { type: string, description: "From a gateway, the address that the peer's packets come from." }
     ReportedTest:
       type: object

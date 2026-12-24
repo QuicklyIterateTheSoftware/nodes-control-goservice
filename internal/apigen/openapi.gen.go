@@ -447,7 +447,8 @@ type NodePath struct {
 	Way     PathWay   `json:"way"`
 	Gateway *NodeRef  `json:"gateway"`
 	Since   time.Time `json:"since"`
-	// Why a direct connection that is defined is not in use, for people.
+	// What is wrong with the way, for people: why a direct connection that is defined is not in
+	// use, or that large packets do not get through.
 	Problem *string `json:"problem"`
 	// The outside address the peer has, as this node sees it. Gateways report it.
 	SeenAt *string `json:"seenAt"`
@@ -686,8 +687,8 @@ type ReportedPath struct {
 	Gateway string `json:"gateway,omitempty"`
 	// Since when it is this way.
 	Since time.Time `json:"since"`
-	// Why a direct connection that is defined is not in use, for people, at most 200 characters.
-	// Only then.
+	// What is wrong with the way, for people, at most 200 characters: why a direct connection
+	// that is defined is not in use, or that large packets do not get through. Only then.
 	Problem string `json:"problem,omitempty"`
 	// From a gateway, the address that the peer's packets come from.
 	SeenAt string `json:"seenAt,omitempty"`

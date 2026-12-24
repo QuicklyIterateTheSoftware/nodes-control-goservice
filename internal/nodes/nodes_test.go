@@ -63,7 +63,7 @@ func TestAChangeOfAnotherTaskArrives(t *testing.T) {
 	e.Sync(t, "platform", "laptop")
 	e.Join(t, "platform", "platform")
 	agent := func() nodes.Agent {
-		agent, err := other.Authenticate(t.Context(), testkit.Sign(t, "platform", e.Claims(testkit.ID(1))))
+		agent, err := other.Authenticate(t.Context(), testkit.Sign(t, "platform", e.Claims(testkit.ID(1))), func(string) bool { return true })
 		if err != nil {
 			t.Fatal(err)
 		}

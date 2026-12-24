@@ -6,7 +6,6 @@ import (
 	"golang.org/x/time/rate"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
-	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 )
 
 // Limits bound what callers without a sign-in can make the service do. The public ingress passes on no
@@ -51,8 +50,6 @@ func (l *Limits) callOf(node string) bool {
 	l.mu.Unlock()
 	return limiter.Allow()
 }
-
-var errRateLimited = &nodes.Refusal{Code: "rate-limited", Message: "too many calls: try again later"}
 
 // later adds when to try again.
 func later[A interface{ With(name, value string) A }](answer func(apigen.Problem) A) func(apigen.Problem) A {

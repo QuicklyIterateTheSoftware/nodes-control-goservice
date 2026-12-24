@@ -711,7 +711,7 @@
             "listFilteredTo": null
           },
           "responseHeaders": {
-            "ETag": "\"081e5715eaf9e4ae8f530c2fb76a1e40\""
+            "ETag": "\"bf1c12031217d5c948c86bb21f91069a\""
           }
         },
         {
@@ -859,7 +859,7 @@
             "listFilteredTo": null
           },
           "responseHeaders": {
-            "ETag": "\"8f0b35f3e4e4252362597b6dea53fdce\""
+            "ETag": "\"1cdc9107fec81da92d6cab72617cbfe2\""
           }
         },
         {
@@ -2067,7 +2067,7 @@
       "slug": "nodes-asked-by-the-agent-of-one-that-has-the-list-already",
       "params": {
         "agentToken": "contract-agent-of-laptop",
-        "etag": "\"081e5715eaf9e4ae8f530c2fb76a1e40\""
+        "etag": "\"bf1c12031217d5c948c86bb21f91069a\""
       },
       "dependsOn": [],
       "operations": [
@@ -2081,7 +2081,7 @@
           },
           "status": 304,
           "responseHeaders": {
-            "ETag": "\"081e5715eaf9e4ae8f530c2fb76a1e40\""
+            "ETag": "\"bf1c12031217d5c948c86bb21f91069a\""
           },
           "file": null,
           "frozen": {
@@ -2589,7 +2589,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"72205dff6db2c01973ece9a21095802c\""
+            "ETag": "\"747c3aea11f820cfcac540befc00da5b\""
           },
           "file": "a-node-at-the-place-of-its-gateway-asked-by-the-agent-of-the-node/getAgentPeers.json",
           "frozen": {

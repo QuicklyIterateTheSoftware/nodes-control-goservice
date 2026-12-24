@@ -14,7 +14,7 @@ func TestAReportOfTheSignerBefore(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "box")
 	e.Join(t, "box", "box")
-	agent, err := e.Nodes.Authenticate(t.Context(), testkit.Sign(t, "box", e.Claims(testkit.ID(1))))
+	agent, err := e.Nodes.Authenticate(t.Context(), testkit.Sign(t, "box", e.Claims(testkit.ID(1))), func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

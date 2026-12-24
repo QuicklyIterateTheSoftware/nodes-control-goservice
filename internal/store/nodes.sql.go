@@ -297,7 +297,9 @@ func (q *Queries) InsertAllowedPort(ctx context.Context, arg InsertAllowedPortPa
 }
 
 const insertAnnouncement = `-- name: InsertAnnouncement :execrows
-INSERT INTO announcement (one_id, other_id, address, announced_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+INSERT INTO announcement (one_id, other_id, address, announced_at) SELECT $1, $2, $3, $4
+WHERE (SELECT count(*) FROM announcement WHERE one_id = $1 AND other_id = $2) < $5::bigint
+ON CONFLICT DO NOTHING
 `
 
 type InsertAnnouncementParams struct {
@@ -305,6 +307,7 @@ type InsertAnnouncementParams struct {
 	OtherID     string
 	Address     netip.Addr
 	AnnouncedAt time.Time
+	Most        int64
 }
 
 func (q *Queries) InsertAnnouncement(ctx context.Context, arg InsertAnnouncementParams) (int64, error) {
@@ -313,6 +316,7 @@ func (q *Queries) InsertAnnouncement(ctx context.Context, arg InsertAnnouncement
 		arg.OtherID,
 		arg.Address,
 		arg.AnnouncedAt,
+		arg.Most,
 	)
 	if err != nil {
 		return 0, err
