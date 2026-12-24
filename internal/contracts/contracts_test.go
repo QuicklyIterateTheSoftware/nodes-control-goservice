@@ -4,18 +4,25 @@ package contracts_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
+	"golang.org/x/time/rate"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
@@ -37,38 +44,82 @@ func TestMain(m *testing.M) {
 	testkit.Main(m)
 }
 
-// The callers of the golden masters. Their bearers are fixed texts, so that consumers can name them.
+// The callers of the golden masters. Their credentials are fixed texts, so that consumers can name them:
+// "Bearer contract-qits-agent" is somebody with the role qits:agent.
 const (
-	admin = "Bearer contract-qits-admin"
-	// agent stands for a token that the agent of the node laptop signs.
-	agent = "contract-agent-of-laptop"
+	bearer = "Bearer contract-"
+	admin  = bearer + "qits-admin"
+	robot  = bearer + "qits-agent"
+	nobody = bearer + "no-role"
+	// Tokens that the agent of the node laptop signs.
+	agent           = "contract-agent-of-laptop"
+	agentWrongClock = "contract-agent-of-laptop-ten-minutes-ago"
+	agentUsedToken  = "contract-agent-of-laptop-used"
 )
 
-// start runs the service behind a proxy that turns the callers' fixed texts into real tokens. An
+// platform is the service as it is deployed, behind its gate, and what a state can put in its place.
+type platform struct {
+	*testkit.Env
+	usual, busy, broken *url.URL
+	now                 atomic.Pointer[url.URL]
+	usedToken           atomic.Value
+}
+
+// start runs the service behind a proxy that turns the callers' fixed texts into real credentials. An
 // agent's token works once, so each call gets a new one.
-func start(t *testing.T) (*testkit.Env, string) {
+func start(t *testing.T) (*platform, string) {
 	t.Helper()
-	env := testkit.Start(t)
-	token := env.Bearer(t, testkit.Admin)
-	target, err := url.Parse(env.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(target)
-		if r.In.Header.Get("Authorization") == admin {
-			r.Out.Header.Set("Authorization", "Bearer "+token)
+	p := &platform{Env: testkit.Start(t)}
+	at := func(raw string) *url.URL {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if r.In.Header.Get("Nodes-Agent-Token") == agent {
-			r.Out.Header.Set("Nodes-Agent-Token", testkit.Sign(t, "laptop", env.Claims(testkit.ID(2))))
+		return u
+	}
+	p.usual = at(p.URL)
+	none := rate.NewLimiter(0, 0)
+	p.busy = at(p.Serve(t, p.Nodes, &server.Limits{Joins: none, Refused: none, PerNode: func() *rate.Limiter { return none }}))
+	gone := testkit.OpenDB(t)
+	gone.Close()
+	p.broken = at(p.Serve(t, nodes.New(&nodes.Nodes{
+		Pool: gone, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+	}), nil))
+	p.now.Store(p.usual)
+
+	srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(p.now.Load())
+		if role, ok := strings.CutPrefix(r.In.Header.Get("Authorization"), bearer); ok {
+			caller := strings.Replace(role, "qits-", "qits:", 1)
+			switch caller {
+			case "qits:admin":
+				caller = testkit.Admin
+			case "no-role":
+				caller = "qits:contracts-stranger"
+			}
+			r.Out.Header.Set("Authorization", "Bearer "+p.Bearer(t, caller))
+		}
+		claims := p.Claims(testkit.ID(2))
+		switch r.In.Header.Get("Nodes-Agent-Token") {
+		case agent:
+			r.Out.Header.Set("Nodes-Agent-Token", testkit.Sign(t, "laptop", claims))
+		case agentWrongClock:
+			then := p.Clock.Now().Add(-10 * time.Minute)
+			claims["iat"], claims["exp"] = then.Unix(), then.Add(time.Minute).Unix()
+			r.Out.Header.Set("Nodes-Agent-Token", testkit.Sign(t, "laptop", claims))
+		case agentUsedToken:
+			r.Out.Header.Set("Nodes-Agent-Token", p.usedToken.Load().(string))
 		}
 	}})
 	t.Cleanup(srv.Close)
-	return env, srv.URL
+	return p, srv.URL
 }
 
+// noSuggestion is the id of none.
+const noSuggestion = "00000000-0000-4000-8000-0000000000ff"
+
 // states are the provider states of the golden masters: what each sets up, and its params.
-func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
+func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	params := func(caller string, more ...string) map[string]any {
 		out := map[string]any{"authorization": caller}
 		for i := 0; i < len(more); i += 2 {
@@ -105,20 +156,149 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		e.Report(t, testkit.ID(2), "laptop", 27812, []string{"192.168.1.20"})
 		e.Report(t, testkit.ID(3), "nas", 27812, []string{"192.168.1.5"})
 	}
+	suggested := func() string {
+		home()
+		body := testkit.ReportBody(27812, []string{"192.168.1.20"})
+		body["tests"] = []any{map[string]any{"peer": testkit.ID(3), "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850, "testedAt": e.Clock.Now()}}
+		e.Must(t, "", "PUT", "/nodes/api/agent/report", body, nil, e.Agent(t, testkit.ID(2), "laptop")...)
+		var made []struct{ ID string }
+		e.Must(t, testkit.Admin, "GET", "/nodes/api/suggestions", nil, &made)
+		return made[0].ID
+	}
+	// all names what every operation with roles needs. Whoever is refused by role is refused before it is read.
+	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion}
 	return map[string]func() map[string]any{
+		// Refused before the operation: by the gate without a credential, by the roles with one.
+		"nodes, asked without a sign-in": func() map[string]any {
+			network()
+			out := params("", all...)
+			delete(out, "authorization")
+			return out
+		},
+		"nodes, asked by somebody without a role": func() map[string]any { network(); return params(nobody, all...) },
+		"nodes, asked by an agent of the platform": func() map[string]any {
+			network()
+			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7")
+		},
+
+		"no nodes, asked by an admin": func() map[string]any { return params(admin) },
+		"nodes, asked by an admin with wrong values": func() map[string]any {
+			network()
+			return params(admin, "node", "laptop", "other", "platform")
+		},
+		"as many gateways as there can be, asked by an admin": func() map[string]any {
+			network()
+			e.Exec(t, `INSERT INTO node (id, target_name, name, revision)
+				SELECT ('0198c0de-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'gateway-' || n, 'gateway-' || n, 1 FROM generate_series(100, 144) n`)
+			e.Exec(t, `INSERT INTO public_address (node_id, address, port)
+				SELECT id, '203.0.113.99', 27812 FROM node WHERE target_name LIKE 'gateway-%'`)
+			return params(admin, "node", "laptop")
+		},
+		"a target that is not known here while qits-system is away, asked by an admin": func() map[string]any {
+			network()
+			e.System.Fail(errors.New("away"))
+			return params(admin, "node", "nowhere")
+		},
+		"nodes without a direct connection, asked by an admin": func() map[string]any {
+			network()
+			return params(admin, "node", "laptop", "other", "spare")
+		},
+		"a direct connection to an address that nobody reported, asked by an agent of the platform": func() map[string]any {
+			network()
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/direct-connections/laptop/platform", `{"address":"192.168.7.7"}`, nil)
+			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.1.5")
+		},
+		"a suggestion that was accepted, asked by an admin": func() map[string]any {
+			id := suggested()
+			e.Must(t, testkit.Admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil, nil)
+			return params(admin, "suggestion", id)
+		},
+		"no such suggestion, asked by an admin": func() map[string]any { return params(admin, "suggestion", noSuggestion) },
+
+		// The agent.
+		"nodes, asked by the agent of one that has the list already": func() map[string]any {
+			network()
+			_, header, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, e.Agent(t, testkit.ID(2), "laptop")...)
+			return map[string]any{"agentToken": agent, "etag": header.Get("ETag")}
+		},
+		// The only peer has a test, so that a consumer can bind its fields: a pact has one form for all elements.
+		"a node at the place of its gateway, asked by the agent of the node": func() map[string]any {
+			e.Sync(t, "platform", "laptop")
+			e.Gateway(t, "platform")
+			e.Join(t, "platform", "platform")
+			e.Join(t, "laptop", "laptop")
+			e.Report(t, testkit.ID(1), "platform", 27812, []string{"192.168.1.5"}, map[string]any{
+				"peer": testkit.ID(2), "way": "gateway", "gateway": testkit.ID(1), "since": e.Clock.Now(), "seenAt": "203.0.113.7",
+			})
+			e.Report(t, testkit.ID(2), "laptop", 27812, []string{"192.168.1.20"})
+			return map[string]any{"agentToken": agent}
+		},
+		"nodes, asked by the agent of one with wrong values": func() map[string]any {
+			network()
+			return map[string]any{"agentToken": agent}
+		},
+		"nodes, asked by the agent of one whose clock is ten minutes slow": func() map[string]any {
+			network()
+			return map[string]any{"agentToken": agentWrongClock}
+		},
+		"nodes, asked by the agent of one with a token that was used": func() map[string]any {
+			network()
+			token := e.Agent(t, testkit.ID(2), "laptop")
+			e.Must(t, "", "GET", "/nodes/api/agent/peers", nil, nil, token...)
+			e.usedToken.Store(token[1])
+			return map[string]any{"agentToken": agentUsedToken}
+		},
+		"nodes, asked too often by the agent of one": func() map[string]any {
+			network()
+			e.now.Store(e.busy)
+			return map[string]any{"agentToken": agent}
+		},
+
+		// Joining.
+		"a join token of the first node": func() map[string]any {
+			e.Sync(t, "platform")
+			return testkit.JoinBody(e.Token(t, "platform"), "platform")
+		},
+		"a join token, and keys that another node has": func() map[string]any {
+			network()
+			return testkit.JoinBody(e.Token(t, "spare"), "laptop")
+		},
+		"a join token, and a key that is none": func() map[string]any {
+			network()
+			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			out["publicKey"] = "no key"
+			return out
+		},
+		"a join token, and no free address": func() map[string]any {
+			network()
+			e.Exec(t, `INSERT INTO node (id, target_name, name, address, public_key, signing_key, joined_at, revision)
+				SELECT gen_random_uuid(), 'node-' || n, 'node-' || n, ('100.97.0.' || n)::inet, 'k' || n, 's' || n, $1, 1
+				FROM generate_series(3, 254) n`, e.Clock.Now())
+			return testkit.JoinBody(e.Token(t, "spare"), "spare")
+		},
+		"too many joins": func() map[string]any {
+			network()
+			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			e.now.Store(e.busy)
+			return out
+		},
+		"a join while the service has no database": func() map[string]any {
+			network()
+			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			e.now.Store(e.broken)
+			return out
+		},
+
+		// The names.
+		"names of nodes, asked without a project":           func() map[string]any { network(); return map[string]any{} },
+		"names of nodes, asked for another project":         func() map[string]any { network(); return map[string]any{} },
+		"names of nodes, while the service has no database": func() map[string]any { e.now.Store(e.broken); return map[string]any{} },
+
 		"two nodes at one place, asked by the agent of one": func() map[string]any {
 			home()
 			return map[string]any{"agentToken": agent}
 		},
-		"a suggested direct connection, asked by an admin": func() map[string]any {
-			home()
-			body := testkit.ReportBody(27812, []string{"192.168.1.20"})
-			body["tests"] = []any{map[string]any{"peer": testkit.ID(3), "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850, "testedAt": e.Clock.Now()}}
-			e.Must(t, "", "PUT", "/nodes/api/agent/report", body, nil, e.Agent(t, testkit.ID(2), "laptop")...)
-			var made []struct{ ID string }
-			e.Must(t, testkit.Admin, "GET", "/nodes/api/suggestions", nil, &made)
-			return params(admin, "suggestion", made[0].ID)
-		},
+		"a suggested direct connection, asked by an admin": func() map[string]any { return params(admin, "suggestion", suggested()) },
 		"nodes, asked by an admin": func() map[string]any {
 			network()
 			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
@@ -129,7 +309,7 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 		},
 		"no such target, asked by an admin": func() map[string]any {
 			network()
-			return params(admin, "node", "nowhere")
+			return params(admin, "node", "nowhere", "other", "platform")
 		},
 		"nodes, asked by the agent of one": func() map[string]any {
 			network()
@@ -154,7 +334,7 @@ func states(t *testing.T, e *testkit.Env) map[string]func() map[string]any {
 	}
 }
 
-func setUp(env *testkit.Env) func(*testing.T, string) map[string]any {
+func setUp(env *platform) func(*testing.T, string) map[string]any {
 	return func(t *testing.T, state string) map[string]any {
 		t.Helper()
 		enter, ok := states(t, env)[state]
@@ -162,6 +342,7 @@ func setUp(env *testkit.Env) func(*testing.T, string) map[string]any {
 			t.Fatalf("no provider state %q", state)
 		}
 		env.Reset(t)
+		env.now.Store(env.usual)
 		return enter()
 	}
 }
@@ -197,9 +378,23 @@ func TestRoles(t *testing.T) {
 	})
 }
 
-// TestConsumerPacts verifies the pacts of every deployed consumer. There is none yet: the
-// agent's comes with it.
+// TestConsumerPacts verifies the pacts of every deployed consumer.
 func TestConsumerPacts(t *testing.T) {
+	contracts.Verify(t, contracts.Options{Request: verification(t)})
+}
+
+// TestPactsOfThisRepository verifies the committed pact of the agent, which is a consumer in this
+// repository. It is a test of its own: a release leaves TestConsumerPacts out while nothing is deployed.
+func TestPactsOfThisRepository(t *testing.T) {
+	contracts.Verify(t, contracts.Options{
+		Provider: "nodes-control-goservice", PactDirs: []string{"../../" + contracts.PactsDir}, Request: verification(t),
+		DeployedPactsDir: t.TempDir(), ReportDir: t.TempDir(), // the deployed ones have their own test and report
+	})
+}
+
+// verification is the service with its states, for the verifier.
+func verification(t *testing.T) provider.VerifyRequest {
+	t.Helper()
 	env, url := start(t)
 	enter := setUp(env)
 	handlers := models.StateHandlers{}
@@ -211,7 +406,7 @@ func TestConsumerPacts(t *testing.T) {
 			return enter(t, state), nil
 		}
 	}
-	contracts.Verify(t, contracts.Options{Request: provider.VerifyRequest{ProviderBaseURL: url, StateHandlers: handlers}})
+	return provider.VerifyRequest{ProviderBaseURL: url, StateHandlers: handlers}
 }
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {

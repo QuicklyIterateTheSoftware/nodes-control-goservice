@@ -52,7 +52,7 @@ How the agents build and choose the paths between them is in section 10. The con
   and the reader keeps its last one.
 - An error is `{"code": "<word>", "message": "<text for people>"}`. Decide by status and `code`,
   never by `message`. An unknown `code` counts as its status alone. The `401` and
-  `403` of the operations with roles have no body.
+  `403` of the operations with roles come from the platform's sign-in check: decide by the status alone.
 - No document holds a private key. A join token stands in two places only: the answer that makes it and
   the join request. Neither may be logged, by anybody.
 

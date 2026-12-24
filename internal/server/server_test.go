@@ -879,7 +879,11 @@ func TestTheDatabaseIsAway(t *testing.T) {
 func TestProbesAndSpec(t *testing.T) {
 	e := testkit.Start(t)
 	for _, path := range []string{"/nodes/q/health/ready", "/nodes/q/health/live", "/nodes/q/openapi"} {
-		if status, _, body := e.Call(t, "", "GET", path, nil); status != 200 || len(body) == 0 {
+		caller := ""
+		if path == "/nodes/q/openapi" {
+			caller = admin
+		}
+		if status, _, body := e.Call(t, caller, "GET", path, nil); status != 200 || len(body) == 0 {
 			t.Errorf("%s: %d", path, status)
 		}
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
+	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
@@ -79,8 +80,6 @@ type Env struct {
 	Idp    *Idp
 	// Events are what the service published.
 	Events *Events
-	// Limits are none, unless they are set before the first call.
-	Limits *server.Limits
 
 	tokens atomic.Int64
 }
@@ -94,21 +93,29 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Limits: limits, Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log),
 	})
 	e.Reset(t)
-	var probes health.Registry
-	probes.AddReadiness("database", e.Pool.Ping)
-	srv := httptest.NewServer(server.New(server.Deps{
-		Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: e.Limits, Probes: &probes, Log: log,
-	}))
-	t.Cleanup(srv.Close)
-	e.URL = srv.URL
+	e.URL = e.Serve(t, e.Nodes, limits)
 	return e
+}
+
+// Serve starts the whole server for network, behind the same gate as in a deployment, and is its URL.
+func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) string {
+	t.Helper()
+	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	validator := &auth.Validator{IdpURL: e.Idp.URL}
+	client := &auth.ClientCredentials{TokenURL: e.Idp.URL + "/token", ClientID: "dev-nodes-control", ClientSecret: "secret"}
+	var probes health.Registry
+	probes.AddReadiness("database", network.Pool.Ping)
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Probes: &probes, Log: log})
+	srv := httptest.NewServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // Reset goes back to an empty network and a qits-system without targets.

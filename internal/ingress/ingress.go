@@ -3,6 +3,7 @@
 package ingress
 
 import (
+	"log/slog"
 	"net/http"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -33,6 +34,13 @@ type Options struct {
 	Gate    *auth.Normalizer
 	CORS    bool
 	Domain  string
+}
+
+// Gated is o with the credential check and the browser's session.
+func (o Options) Gated(validator *auth.Validator, client *auth.ClientCredentials, log *slog.Logger) Options {
+	o.Gate = &auth.Normalizer{Validator: validator, Client: client, Log: log}
+	o.Session = &auth.SessionGate{Client: client, Log: log}
+	return o
 }
 
 // Wrap puts them in front of h.

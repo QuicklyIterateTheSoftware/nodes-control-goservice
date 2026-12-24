@@ -1,4 +1,4 @@
-package ingress
+package ingress_test
 
 // The callers through the gate. The service behind it is a stand-in.
 
@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"qits.wohlben.eu/nodes-control-goservice/docs"
+	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -46,14 +47,14 @@ func gated(t *testing.T) (http.Handler, *testkit.Idp) {
 	mux.HandleFunc("/nodes/api/agent/peers", open)
 	mux.HandleFunc("/nodes/q/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	session := &auth.SessionGate{Client: tokens} // no paths: Wrap names the session paths
-	h := Wrap(mux, Options{
+	h := ingress.Wrap(mux, ingress.Options{
 		CORS:    true,
 		Domain:  domain,
 		Gate:    &auth.Normalizer{Validator: validator, Client: tokens},
 		Session: session,
 	})
-	if !slices.Equal(session.Paths, SessionPaths) {
-		t.Fatalf("the session gate guards %v, want %v", session.Paths, SessionPaths)
+	if !slices.Equal(session.Paths, ingress.SessionPaths) {
+		t.Fatalf("the session gate guards %v, want %v", session.Paths, ingress.SessionPaths)
 	}
 	return h, idp
 }
@@ -129,7 +130,7 @@ func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range OpenPaths {
+	for _, path := range ingress.OpenPaths {
 		if !strings.HasPrefix(path, "/nodes/q/health") { // the probes are no operations
 			got = append(got, path)
 		}
@@ -150,7 +151,7 @@ func TestASignedInBrowserIsStillRefusedTheApiWithItsCookieAlone(t *testing.T) {
 }
 
 func TestWithNoOptionsNothingIsInFront(t *testing.T) {
-	h := Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }), Options{})
+	h := ingress.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }), ingress.Options{})
 	if rec := serve(h, http.MethodGet, nodesPath, nil); rec.Code != http.StatusTeapot {
 		t.Fatalf("got %d", rec.Code)
 	}
