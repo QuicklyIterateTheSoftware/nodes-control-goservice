@@ -231,12 +231,7 @@ func newCrowd(t *testing.T, mib int) *crowd {
 	real, ports := map[string]string{}, []uint16{}
 	outside := []string{"203.0.113.7", "192.168.1.20", "192.168.1.5", "192.168.1.6"}
 	for _, a := range outside {
-		u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		at := u.LocalAddr().(*net.UDPAddr).AddrPort()
-		_ = u.Close()
+		at := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(agenttest.FreePort(t)))
 		real[a+":27812"], ports = at.String(), append(ports, at.Port())
 	}
 	var orders []order
