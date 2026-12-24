@@ -37,8 +37,9 @@ repository too, see [The agent](#the-agent).
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **One event,** `NodeDirectConnectionSuggested`, for a new suggestion, at most once a day for a pair at one
-  address.
+- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+  address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
+  seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
 
 `POST /join` and `/nodes/api/agent` answer without a sign-in and have rate limits (`internal/server/limits.go`),
 but are reachable from the private network only. qits-5016 makes them public, and has to:

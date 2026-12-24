@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -165,7 +166,7 @@ func TestOneDirectionIsEnough(t *testing.T) {
 	if got := h.asked(3, "nas"); got != "" {
 		t.Errorf("the NAS is to call a WSL2: %s", got)
 	}
-	h.Events.Take()
+	h.Events.Take(bus.DirectConnectionSuggested)
 	before := h.Log.String()
 	h.reports(3, "nas", "lan 192.168.1.5", result{2, "172.20.0.2", 0}) // it tried
 	h.reports(2, "wsl", "lan 172.20.0.2", result{3, "192.168.1.5", 850})
@@ -176,8 +177,8 @@ func TestOneDirectionIsEnough(t *testing.T) {
 	if logged := strings.TrimPrefix(h.Log.String(), before); strings.Contains(logged, `"WARN"`) || strings.Contains(logged, `"ERROR"`) {
 		t.Errorf("the direction that fails is reported: %s", logged)
 	}
-	events := h.Events.Take()
-	if len(events) != 1 || events[0].Name != "NodeDirectConnectionSuggested" || events[0].Description != "laptop can call nas directly at 192.168.1.5" {
+	events := h.Events.Take(bus.DirectConnectionSuggested)
+	if len(events) != 1 || events[0].Description != "laptop can call nas directly at 192.168.1.5" {
 		t.Fatalf("events %+v", events)
 	}
 	payload, err := json.Marshal(events[0].Payload)
@@ -205,7 +206,7 @@ func TestBothDirectionsAreOneSuggestion(t *testing.T) {
 	if got := open(t, h.Env); got != "laptop>nas 192.168.1.5" || suggestions(t, h.Env)[0].ID != id { // the lower id calls
 		t.Errorf("both work: %s", got)
 	}
-	if n := len(h.Events.Take()); n != 1 {
+	if n := len(h.Events.Take(bus.DirectConnectionSuggested)); n != 1 {
 		t.Errorf("%d events", n)
 	}
 	// A gateway is called, whatever its id is.
@@ -225,7 +226,7 @@ func TestASuggestionComesAndGoes(t *testing.T) {
 	h := atHome(t)
 	events := func(want int) {
 		t.Helper()
-		if got := h.Events.Take(); len(got) != want {
+		if got := h.Events.Take(bus.DirectConnectionSuggested); len(got) != want {
 			t.Errorf("%d events, want %d", len(got), want)
 		}
 	}
@@ -356,7 +357,7 @@ func TestAnAlternatingLinkIsToldOnceADay(t *testing.T) {
 		if got := open(t, h.Env); got != "laptop>nas "+address {
 			t.Errorf("open: %s", got)
 		}
-		if got := len(h.Events.Take()); got != want {
+		if got := len(h.Events.Take(bus.DirectConnectionSuggested)); got != want {
 			t.Errorf("%s: %d events, want %d", address, got, want)
 		}
 	}
@@ -382,7 +383,7 @@ func TestNewAddressesAreToldAFewTimesADay(t *testing.T) {
 		if got := open(t, h.Env); got != "laptop>nas "+address {
 			t.Errorf("open: %s", got)
 		}
-		return len(h.Events.Take())
+		return len(h.Events.Take(bus.DirectConnectionSuggested))
 	}
 	var got []int
 	for i := range 6 {

@@ -180,6 +180,9 @@ func (n *Nodes) connect(ctx context.Context, t *tx, row store.InsertDirectConnec
 	if err := t.touch(ctx, row.CallerID, row.CalleeID); err != nil {
 		return out, err
 	}
+	if err := t.tell(ctx, changeConnections, row.CallerID, row.CalleeID); err != nil {
+		return out, err
+	}
 	all, err := directConnections(ctx, t.Queries)
 	if err != nil {
 		return out, err
@@ -207,6 +210,9 @@ func (n *Nodes) Disconnect(ctx context.Context, one, other string, by Who) error
 			return ErrNoDirectConnection
 		}
 		n.Log.InfoContext(ctx, "a direct connection is ended", "one", a.ID, "other", b.ID, "by", by.Subject)
+		if err := t.tell(ctx, changeConnections, a.ID, b.ID); err != nil {
+			return err
+		}
 		return t.touch(ctx, a.ID, b.ID)
 	})
 }

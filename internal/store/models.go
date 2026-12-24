@@ -50,6 +50,7 @@ type JoinToken struct {
 type Network struct {
 	One      bool
 	Revision int64
+	ToldAt   *time.Time
 }
 
 type Node struct {
@@ -115,4 +116,10 @@ type Test struct {
 	Port            int32
 	RoundTripMicros *int32
 	TestedAt        time.Time
+}
+
+type Untold struct {
+	NodeID string
+	Change string
+	Hurry  bool
 }
