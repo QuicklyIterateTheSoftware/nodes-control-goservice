@@ -171,6 +171,9 @@ type Stream struct {
 
 const period = 65521
 
+// AsFastAsPossible is for NewStream, instead of a number of bytes.
+const AsFastAsPossible = period
+
 var pattern = func() []byte {
 	b := make([]byte, period)
 	for i := range b {

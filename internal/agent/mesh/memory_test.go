@@ -302,12 +302,12 @@ func TestThroughput(t *testing.T) {
 	w := newWorld(t, 0)
 	w.onLoopback(1, "g1", true)
 	a, b := w.onLoopback(3, "a", false), w.onLoopback(4, "b", false)
-	b.ports = []control.Port{{TCP: true, Port: 80}}
+	b.ports = []control.Port{{TCP: true, Port: 80}, {TCP: true, Port: 81}}
 	w.directs = []direct{{a, b, b.at().String()}}
 	w.start()
 	both(t, a, b, "direct", 25*time.Second)
-	measure := func(way string) {
-		s := agenttest.NewStream(t, a.host, b.host, 80, 65000)
+	measure := func(way string, port uint16) {
+		s := agenttest.NewStream(t, a.host, b.host, port, agenttest.AsFastAsPossible)
 		time.Sleep(time.Second)
 		before, start := s.Received(), time.Now()
 		time.Sleep(5 * time.Second)
@@ -318,9 +318,9 @@ func TestThroughput(t *testing.T) {
 		}
 		_ = s.End()
 	}
-	measure("direct")
+	measure("direct", 80)
 	w.directs = nil
 	w.apply()
 	both(t, a, b, "gateway g1", 20*time.Second)
-	measure("gateway g1")
+	measure("gateway g1", 81)
 }
