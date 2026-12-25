@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,6 +91,13 @@ type Env struct {
 	Outside *Outside
 
 	tokens atomic.Int64
+	closed sync.Map // the addresses of the clients whose connections the service closed
+}
+
+// Closed says whether the service has closed its side of the client's connection c.
+func (e *Env) Closed(c net.Conn) bool {
+	_, ok := e.closed.Load(c.LocalAddr().String())
+	return ok
 }
 
 // Start runs the service without rate limits. Nothing syncs by itself.
@@ -127,7 +135,13 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 		outside.Join = ""
 	}
 	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: e.Store, Outside: outside, Probes: &probes, Log: log})
-	srv := httptest.NewServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
+	srv := httptest.NewUnstartedServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
+	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			e.closed.Store(c.RemoteAddr().String(), true)
+		}
+	}
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv.URL
 }

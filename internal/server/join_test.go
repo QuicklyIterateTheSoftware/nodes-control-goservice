@@ -137,7 +137,12 @@ func TestADownloadEnds(t *testing.T) {
 	}
 	defer c.Close()
 	fmt.Fprint(c, "GET /join/nodes-agent/linux-amd64 HTTP/1.1\r\nHost: x\r\n\r\n")
-	time.Sleep(2 * time.Second)
+	// No fixed wait: a busy service starts late, and a client that reads by then gets everything.
+	for end := time.Now().Add(time.Minute); !e.Closed(c); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the service still holds a client that does not read")
+		}
+	}
 	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
 	n, err := io.Copy(io.Discard, c)
 	if err != nil || n >= 64<<20 {
