@@ -8,8 +8,13 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 )
 
-// PublicPrefix is what the service registers at the public ingress (qits-5016), as in .config/qits/endpoints.yml.
+// PublicPrefix is the join of a machine at the public ingress (qits-5016).
 const PublicPrefix = "/join"
+
+// PublicPrefixes are what the service registers at the public ingress, as in .config/qits/endpoints.yml: the join, and
+// the join script and the agent below it, which the ingress lets through only with a download key (nodes-3). Each has a
+// route of its own, so the ingress shows it live.
+var PublicPrefixes = []string{PublicPrefix, "/join/sh", "/join/nodes-agent"}
 
 // MaxPublicBody is that of a join.
 const MaxPublicBody = maxBody

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
@@ -30,7 +31,7 @@ func servePublic(ctx context.Context, d server.Deps, tokens trust.TokenSource, l
 	workload := &trust.Workload{URL: trust.WorkloadURL(), Tokens: tokens}
 	go workload.Run(ctx)
 	opts := publicclaim.Options{
-		Prefixes: []string{server.PublicPrefix}, Handler: server.Public(d), Workload: workload, Log: log,
+		Prefixes: slices.Clone(server.PublicPrefixes), Handler: server.Public(d), Workload: workload, Log: log,
 		MaxBodyBytes: server.MaxPublicBody,
 	}
 	publicOptions(&opts)

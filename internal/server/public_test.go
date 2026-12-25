@@ -64,7 +64,8 @@ func TestWhatIsPublic(t *testing.T) {
 }
 
 // What the service registers is what the file declares. /join is open on purpose and must say so; the join script and
-// the agent below it need the download key of a join token, which this service issues.
+// the agent below it need the download key of a join token, which this service issues. Until it serves them, they are
+// registered and answer 404 (TestWhatIsPublic).
 func TestTheDeclaredEndpoints(t *testing.T) {
 	raw, err := os.ReadFile("../../.config/qits/endpoints.yml")
 	if err != nil {
@@ -88,6 +89,9 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key"}
 	if !maps.Equal(declared, want) {
 		t.Errorf("declared %v, want %v", declared, want)
+	}
+	if registered := slices.Sorted(slices.Values(server.PublicPrefixes)); !slices.Equal(registered, slices.Sorted(maps.Keys(declared))) {
+		t.Errorf("declared %v, registered %q", declared, registered)
 	}
 }
 

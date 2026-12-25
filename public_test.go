@@ -71,7 +71,7 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	stop()
 	ends(done)
-	if strings.Join(got.Prefixes, " ") != "/join" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 {
+	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 {
 		t.Errorf("%+v", got)
 	}
 }
