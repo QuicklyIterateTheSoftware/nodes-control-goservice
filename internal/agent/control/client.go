@@ -1,5 +1,5 @@
 // Package control is the only place where the agent talks to the control service: joining, the peer list, the
-// report, and every refusal that the agent reacts to. docs/contract.md has the calls; the pact in
+// report, the measured resources, and every refusal that the agent reacts to. docs/contract.md has the calls; the pact in
 // internal/agent/contracts holds this package to the service's own recordings.
 package control
 

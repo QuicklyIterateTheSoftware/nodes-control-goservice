@@ -3026,6 +3026,772 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 12.5,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources (agent-refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node that was removed, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 12.5,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "agent-refused",
+            "message": "no joined node has signed this: the node was removed or replaced, or the token is wrong"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources (clock-skew)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one whose clock is ten minutes slow",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-ten-minutes-ago"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 12.5,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-ten-minutes-ago"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "clock-skew",
+            "message": "the token is expired or not valid yet: sign with the time of serverTime",
+            "serverTime": "2026-01-01T00:00:00Z"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.serverTime": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources (invalid-request)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one with wrong values",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 150,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "invalid-request",
+            "message": "cpu.busyPercent is 150, not 0 to 100; null until there are two samples"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 400
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources (rate-limited)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked too often by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 12.5,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "rate-limited",
+            "message": "too many calls: try again later"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Retry-After": [
+            "5"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "Retry-After": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 429
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentResources"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent run"
+          }
+        }
+      },
+      "description": "nodes-agent run: putAgentResources (token-replayed)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one with a token that was used",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-used"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "cpu": {
+              "busyPercent": 12.5,
+              "cores": 4
+            },
+            "fileSystems": [
+              {
+                "availableBytes": 138826170368,
+                "mountPoint": "/",
+                "sizeBytes": 250375106560,
+                "usedBytes": 98784247808
+              },
+              {
+                "availableBytes": 529387520,
+                "mountPoint": "/boot/efi",
+                "sizeBytes": 535805952,
+                "usedBytes": 6418432
+              }
+            ],
+            "memory": {
+              "availableBytes": 5368709120,
+              "totalBytes": 8331116544,
+              "usedBytes": 2962407424
+            },
+            "unmeasurableMountPoints": [
+              "/home"
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-used"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/resources"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "token-replayed",
+            "message": "the token was used already: sign a new one for each call"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

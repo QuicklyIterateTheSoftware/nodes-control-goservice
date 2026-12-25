@@ -137,6 +137,13 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		}
 		return client(base, op).Report(ctx, body)
 	}
+	resources := func(ctx context.Context, base string, op contracts.Operation) error {
+		var body control.Resources // the recorded one, through the agent's own types
+		if err := json.Unmarshal(op.Body, &body); err != nil {
+			return err
+		}
+		return client(base, op).Resources(ctx, body)
+	}
 	const (
 		joinCall = "internal/agent/control.Client.Join"
 		call     = "internal/agent/control.Client.once"
@@ -199,6 +206,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		},
 		{Trigger: loop, State: one, OperationID: "putAgentReport", Client: call, Call: report},
 		{Trigger: loop, State: "two nodes at one place, asked by the agent of one", OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},
+		{Trigger: loop, State: one, OperationID: "putAgentResources", Client: call, Call: resources},
 	}
 
 	for _, r := range []struct {
@@ -232,18 +240,21 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		{"nodes, asked too often by the agent of one", 429, control.RateLimited},
 		{one + " with wrong values", 400, control.InvalidRequest},
 	} {
-		for _, operation := range []string{"getAgentPeers", "putAgentReport"} {
-			if r.status == 400 && operation != "putAgentReport" {
+		for _, operation := range []string{"getAgentPeers", "putAgentReport", "putAgentResources"} {
+			if r.status == 400 && operation == "getAgentPeers" {
 				continue
 			}
 			row := refusal(r.state, r.status, r.code)
 			row.Trigger, row.OperationID, row.Client, row.Variant = loop, operation, call, "("+r.code+")"
 			row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
 				c, err := client(base, op), error(nil)
-				if operation == "getAgentPeers" {
+				switch operation {
+				case "getAgentPeers":
 					_, _, err = c.Peers(ctx, "", 0)
-				} else {
+				case "putAgentReport":
 					err = report(ctx, base, op)
+				default:
+					err = resources(ctx, base, op)
 				}
 				if r.code == control.ClockSkew && operation == "getAgentPeers" && c.Skew() == 0 {
 					return fmt.Errorf("the service's time was not read: %w", err)
