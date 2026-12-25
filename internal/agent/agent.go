@@ -480,9 +480,10 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 	a.mu.Unlock()
 	key, _, _ := a.state.publicKeys()
 	pause := time.Duration(0)
+	patience := time.Duration(0) // the first question of a run, and the first after a failure, does not wait: the status says at once that the service answers
 	for ctx.Err() == nil {
 		asked := time.Now()
-		raw, next, err := a.client.Peers(ctx, etag, control.MaxWait)
+		raw, next, err := a.client.Peers(ctx, etag, patience)
 		if ctx.Err() != nil {
 			return
 		}
@@ -492,6 +493,9 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 			if err == nil && l.Self.ID != a.client.ID {
 				err = errors.New("the list is for another node")
 			}
+		}
+		if patience = control.MaxWait; err != nil {
+			patience = 0
 		}
 		if d := a.called(err, &pause); d > 0 {
 			var refusal *control.Refusal

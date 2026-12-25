@@ -182,6 +182,7 @@ func (b *box) off() {
 		}
 		b.stop = nil
 	}
+	_ = os.RemoveAll(b.dir + "/run") // the status goes with the program, as systemd's RuntimeDirectory= does
 }
 
 func (b *box) status() (s agent.Status) {
