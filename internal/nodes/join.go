@@ -200,7 +200,11 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	}
 	now := n.now()
 	n.Log.InfoContext(ctx, "a node joins", "node", node.ID, "target", node.TargetName, "address", address, "publicKey", keys.Tunnel, "replaces", orNone(node.PublicKey))
-	return t.JoinNode(ctx, store.JoinNodeParams{
+	if err := t.JoinNode(ctx, store.JoinNodeParams{
 		ID: node.ID, Address: address, PublicKey: &keys.Tunnel, SigningKey: &keys.Signing, JoinedAt: &now, Revision: revision,
-	})
+	}); err != nil {
+		return err
+	}
+	// What the old machine measured is not the new one's; after the node's row, as in Remove.
+	return t.DeleteNodeResources(ctx, node.ID)
 }

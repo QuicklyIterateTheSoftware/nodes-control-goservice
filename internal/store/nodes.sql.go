@@ -136,6 +136,15 @@ func (q *Queries) DeleteNode(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteNodeResources = `-- name: DeleteNodeResources :exec
+DELETE FROM node_resources WHERE node_id = $1
+`
+
+func (q *Queries) DeleteNodeResources(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteNodeResources, nodeID)
+	return err
+}
+
 const deletePaths = `-- name: DeletePaths :exec
 DELETE FROM path WHERE node_id = $1
 `
@@ -681,6 +690,40 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 	return items, nil
 }
 
+const listNodeResources = `-- name: ListNodeResources :many
+SELECT node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes, cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points FROM node_resources
+`
+
+func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error) {
+	rows, err := q.db.Query(ctx, listNodeResources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NodeResource
+	for rows.Next() {
+		var i NodeResource
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ReceivedAt,
+			&i.MemoryTotalBytes,
+			&i.MemoryAvailableBytes,
+			&i.MemoryUsedBytes,
+			&i.CpuCores,
+			&i.CpuBusyPercent,
+			&i.FileSystems,
+			&i.UnmeasurableMountPoints,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodes = `-- name: ListNodes :many
 SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat FROM node ORDER BY target_name, id
 `
@@ -983,6 +1026,54 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.MemoryLimitMb,
 	)
 	return err
+}
+
+const putNodeResources = `-- name: PutNodeResources :execrows
+INSERT INTO node_resources (node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes,
+  cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points)
+SELECT node.id, $1::timestamptz, $2::bigint, $3::bigint,
+  $4::bigint, $5::integer, $6::double precision,
+  $7::jsonb, $8::text[]
+FROM node WHERE node.id = $9 AND node.address IS NOT NULL AND node.signing_key = $10::text
+FOR SHARE
+ON CONFLICT (node_id) DO UPDATE SET received_at = excluded.received_at,
+  memory_total_bytes = excluded.memory_total_bytes, memory_available_bytes = excluded.memory_available_bytes,
+  memory_used_bytes = excluded.memory_used_bytes, cpu_cores = excluded.cpu_cores, cpu_busy_percent = excluded.cpu_busy_percent,
+  file_systems = excluded.file_systems, unmeasurable_mount_points = excluded.unmeasurable_mount_points
+`
+
+type PutNodeResourcesParams struct {
+	ReceivedAt              time.Time
+	MemoryTotalBytes        int64
+	MemoryAvailableBytes    int64
+	MemoryUsedBytes         int64
+	CpuCores                int32
+	CpuBusyPercent          *float64
+	FileSystems             []byte
+	UnmeasurableMountPoints []string
+	NodeID                  string
+	SigningKey              string
+}
+
+// Only for the node as it joined with that signing key: a removal or a new join that comes first wins, and one
+// that comes later waits for this and deletes it.
+func (q *Queries) PutNodeResources(ctx context.Context, arg PutNodeResourcesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, putNodeResources,
+		arg.ReceivedAt,
+		arg.MemoryTotalBytes,
+		arg.MemoryAvailableBytes,
+		arg.MemoryUsedBytes,
+		arg.CpuCores,
+		arg.CpuBusyPercent,
+		arg.FileSystems,
+		arg.UnmeasurableMountPoints,
+		arg.NodeID,
+		arg.SigningKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const putServiceKey = `-- name: PutServiceKey :execrows

@@ -176,6 +176,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeResource",
+      "table": "node_resources",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listNodeResources",
+          "method": "GET",
+          "path": "/nodes/api/resources",
+          "dto": "NodeResources",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Path",
       "table": "path",
       "marking": "domain",

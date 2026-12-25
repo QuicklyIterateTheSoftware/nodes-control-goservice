@@ -86,6 +86,18 @@ type Node struct {
 	Wsl2Nat       bool
 }
 
+type NodeResource struct {
+	NodeID                  string
+	ReceivedAt              time.Time
+	MemoryTotalBytes        int64
+	MemoryAvailableBytes    int64
+	MemoryUsedBytes         int64
+	CpuCores                int32
+	CpuBusyPercent          *float64
+	FileSystems             []byte
+	UnmeasurableMountPoints []string
+}
+
 type Path struct {
 	NodeID    string
 	PeerID    string

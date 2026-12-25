@@ -241,6 +241,28 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7")
 		},
 
+		// laptop sent its values 5 s ago, platform 2 minutes ago, and spare has not joined.
+		"the resources of nodes, asked by an agent of the platform": func() map[string]any {
+			network()
+			measured := func(node int, name string, busy any, unmeasurable ...string) {
+				e.Must(t, "", "PUT", "/nodes/api/agent/resources", map[string]any{
+					"memory": map[string]any{"totalBytes": 8331116544, "availableBytes": 5368709120, "usedBytes": 2962407424},
+					"cpu":    map[string]any{"cores": 4, "busyPercent": busy},
+					"fileSystems": []any{
+						map[string]any{"mountPoint": "/", "sizeBytes": 250375106560, "usedBytes": 98784247808, "availableBytes": 138826170368},
+						map[string]any{"mountPoint": "/boot/efi", "sizeBytes": 535805952, "usedBytes": 6418432, "availableBytes": 529387520},
+					},
+					"unmeasurableMountPoints": append([]string{}, unmeasurable...),
+				}, nil, e.Agent(t, testkit.ID(node), name)...)
+			}
+			now := e.Clock.Now()
+			e.Clock.Set(now.Add(-2 * time.Minute))
+			measured(1, "platform", nil)
+			e.Clock.Set(now.Add(-5 * time.Second))
+			measured(2, "laptop", 12.5, "/home")
+			e.Clock.Set(now)
+			return params(robot)
+		},
 		"no nodes, asked by an admin": func() map[string]any { return params(admin) },
 		"nodes, asked by an admin with wrong values": func() map[string]any {
 			network()
@@ -629,6 +651,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"public_address":    view,
 			"allowed_port":      view,
 			"agent_update":      entitydocs.Domain("getAgentRollout"),
+			"node_resources":    entitydocs.Domain("listNodeResources"),
 			"agent_token":       entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"service_key":       entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
 			"join_token":        entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),

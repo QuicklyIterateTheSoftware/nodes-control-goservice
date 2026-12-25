@@ -368,7 +368,11 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 		if err := t.tell(ctx, changeRemoved, node.ID); err != nil {
 			return err
 		}
-		return t.LeaveNode(ctx, node.ID)
+		if err := t.LeaveNode(ctx, node.ID); err != nil {
+			return err
+		}
+		// After the node's row is written: a call of its agent that stored its values meanwhile has ended by then.
+		return t.DeleteNodeResources(ctx, node.ID)
 	})
 }
 

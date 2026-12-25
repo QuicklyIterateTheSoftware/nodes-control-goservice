@@ -26,6 +26,8 @@ const (
 	maxList = 64 << 10 // the body of a list of ports or addresses
 	// maxReport is the body of an agent's report: 253 paths and 32 addresses, with their longest texts.
 	maxReport = 512 << 10
+	// maxResources is the body of an agent's resources: 128 mount points of 4096 bytes and the numbers, with room.
+	maxResources = 1 << 20
 
 	// patience is how long an operation that callers of this platform's network wait for may take, the
 	// waits for a database that is away included. qits-dns gives up after 10 s.
@@ -69,6 +71,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListNodes:          readers,
 		apigen.OpGetNode:            readers,
 		apigen.OpListAgentPins:      readers,
+		apigen.OpListNodeResources:  readers,
 		apigen.OpRemoveNode:         writers,
 		apigen.OpRevokeJoinToken:    writers,
 		apigen.OpPutPublicAddresses: writers,
@@ -363,6 +366,30 @@ func (d Deps) PutAgentReport(ctx context.Context, call apigen.PutAgentReportCall
 		return refused(err, problems[apigen.PutAgentReportAnswer]{400: apigen.PutAgentReport400, 401: withTime(d, apigen.PutAgentReport401), 429: later(apigen.PutAgentReport429)})
 	}
 	return apigen.PutAgentReport204(), nil
+}
+
+func (d Deps) PutAgentResources(ctx context.Context, call apigen.PutAgentResourcesCall) (apigen.PutAgentResourcesAnswer, error) {
+	agent, err := d.agent(ctx, call.NodesAgentToken())
+	if err == nil {
+		var body apigen.AgentResources
+		if body, err = call.Body(maxResources); err != nil {
+			err = unreadable(err)
+		} else {
+			err = d.Nodes.PutResources(ctx, agent, body)
+		}
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAgentResourcesAnswer]{400: apigen.PutAgentResources400, 401: withTime(d, apigen.PutAgentResources401), 429: later(apigen.PutAgentResources429)})
+	}
+	return apigen.PutAgentResources204(), nil
+}
+
+func (d Deps) ListNodeResources(ctx context.Context, _ apigen.ListNodeResourcesCall) (none apigen.ListNodeResourcesAnswer, _ error) {
+	list, err := d.Nodes.Resources(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListNodeResources200(list), nil
 }
 
 func (d Deps) ListNodePaths(ctx context.Context, call apigen.ListNodePathsCall) (apigen.ListNodePathsAnswer, error) {

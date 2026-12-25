@@ -22,8 +22,8 @@ type Limits struct {
 	nodes map[string]*rate.Limiter // of joined nodes only
 }
 
-// NewLimits are the limits of the service. An agent makes about three calls a minute, and a network has
-// at most 254 of them.
+// NewLimits are the limits of the service. An agent makes about seven calls a minute: its list, its report
+// and its resources every 15 s. A network has at most 254 of them.
 func NewLimits() *Limits {
 	return &Limits{
 		Joins:     rate.NewLimiter(5, 20),

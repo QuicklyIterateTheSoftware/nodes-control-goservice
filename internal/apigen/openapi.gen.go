@@ -445,6 +445,20 @@ type AgentReport struct {
 	Tests []ReportedTest `json:"tests,omitempty"`
 }
 
+// AgentResources: What an agent measured of its machine, whole each time: the newest values
+// only.
+type AgentResources struct {
+	Memory MemoryUsage `json:"memory"`
+	Cpu    CpuUsage    `json:"cpu"`
+	// The writable file systems on block devices, each device once, by its shortest mount point.
+	// Each mount point once.
+	FileSystems []FileSystemUsage `json:"fileSystems"`
+	// Mount points of such file systems that the agent cannot measure: another mount covers them
+	// where it runs, as systemd's ProtectHome does with /home. Each once, absolute, at most 4096
+	// bytes.
+	UnmeasurableMountPoints []string `json:"unmeasurableMountPoints"`
+}
+
 // AllowedPort: A port that the other nodes may open on a node.
 type AllowedPort struct {
 	Protocol Protocol `json:"protocol"`
@@ -455,6 +469,15 @@ type AllowedPort struct {
 type AllowedPorts struct {
 	// The whole list. Empty is ping only.
 	Ports []AllowedPort `json:"ports"`
+}
+
+// CpuUsage is the document's schema.
+type CpuUsage struct {
+	// The processors that Linux counts, as nproc shows them without limits.
+	Cores int32 `json:"cores"`
+	// How busy they were between the last two samples, about 5 s apart, with one decimal. Null
+	// until there are two.
+	BusyPercent *float64 `json:"busyPercent"`
 }
 
 // DirectConnection: The caller dials the callee there. Once it is up, traffic flows both
@@ -541,6 +564,17 @@ func (e *EndpointKind) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// FileSystemUsage: One file system, as df counts it.
+type FileSystemUsage struct {
+	// Absolute, at most 4096 bytes.
+	MountPoint string `json:"mountPoint"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	UsedBytes  int64  `json:"usedBytes"`
+	// What an unprivileged user may still write: less than size minus used by what is reserved
+	// for root.
+	AvailableBytes int64 `json:"availableBytes"`
+}
+
 // Join is the document's schema.
 type Join struct {
 	// The join token.
@@ -582,6 +616,13 @@ type JoinTokenRequest struct {
 type MemoryLimit struct {
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+}
+
+// MemoryUsage: From /proc/meminfo: MemTotal, MemAvailable, and the difference.
+type MemoryUsage struct {
+	TotalBytes     int64 `json:"totalBytes"`
+	AvailableBytes int64 `json:"availableBytes"`
+	UsedBytes      int64 `json:"usedBytes"`
 }
 
 // Name is the document's schema.
@@ -748,6 +789,70 @@ type NodeReport struct {
 	// out.
 	Wsl2Nat   bool              `json:"wsl2Nat"`
 	Addresses []ReportedAddress `json:"addresses"`
+}
+
+// NodeResources: What the agent of a node last measured of its machine.
+type NodeResources struct {
+	// The id of its target.
+	NodeID string `json:"nodeId"`
+	// The target's name in qits-system.
+	Target string             `json:"target"`
+	State  NodeResourcesState `json:"state"`
+	// When the values arrived, by the clock of the service. Null while missing.
+	ReceivedAt *time.Time `json:"receivedAt"`
+	// Whole seconds since receivedAt, at the time of this answer. Null while missing.
+	AgeSeconds *int64       `json:"ageSeconds"`
+	Memory     *MemoryUsage `json:"memory"`
+	Cpu        *CpuUsage    `json:"cpu"`
+	// Empty while missing.
+	FileSystems []FileSystemUsage `json:"fileSystems"`
+	// File systems that the agent could not measure, because another mount covers them where it
+	// runs. Empty while missing.
+	UnmeasurableMountPoints []string `json:"unmeasurableMountPoints"`
+}
+
+// NodeResourcesState: current: at most 60 s old. out-of-date: older; the agent may be down,
+// or not reach the service. missing: none arrived since its last join, or it has not joined.
+type NodeResourcesState struct{ isNodeResourcesState string }
+
+// The values of NodeResourcesState. There are no others: the zero NodeResourcesState is no value, and is not written.
+var (
+	NodeResourcesStateCurrent   = NodeResourcesState{"current"}
+	NodeResourcesStateOutOfDate = NodeResourcesState{"out-of-date"}
+	NodeResourcesStateMissing   = NodeResourcesState{"missing"}
+)
+
+// ParseNodeResourcesState is the NodeResourcesState that s names, or an *apicall.EnumError.
+func ParseNodeResourcesState(s string) (NodeResourcesState, error) {
+	switch s {
+	case "current":
+		return NodeResourcesStateCurrent, nil
+	case "out-of-date":
+		return NodeResourcesStateOutOfDate, nil
+	case "missing":
+		return NodeResourcesStateMissing, nil
+	}
+	return NodeResourcesState{}, &apicall.EnumError{Enum: "NodeResourcesState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero NodeResourcesState.
+func (e NodeResourcesState) String() string { return e.isNodeResourcesState }
+
+// IsZero reports whether e is no value.
+func (e NodeResourcesState) IsZero() bool { return e == NodeResourcesState{} }
+
+// MarshalText refuses the zero NodeResourcesState.
+func (e NodeResourcesState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "NodeResourcesState"}
+	}
+	return []byte(e.isNodeResourcesState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *NodeResourcesState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseNodeResourcesState(string(text))
+	return err
 }
 
 // PathWay: direct: by the direct connection that is defined. gateway: through a gateway,
@@ -1136,6 +1241,35 @@ func ListNodes401() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(401)}
 
 // ListNodes403 answers 403. The caller has none of the roles
 func ListNodes403() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(403)} }
+
+// OpListNodeResources is the operation listNodeResources.
+var OpListNodeResources = apicall.Operation{ID: "listNodeResources", Pattern: "GET /nodes/api/resources"}
+
+// ListNodeResourcesCall is a call of listNodeResources.
+type ListNodeResourcesCall struct{ isListNodeResourcesCall apicall.Call }
+
+// ListNodeResourcesAnswer is an answer of listNodeResources. Only the functions below make one.
+type ListNodeResourcesAnswer struct{ isListNodeResourcesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodeResourcesAnswer) With(name, value string) ListNodeResourcesAnswer {
+	return ListNodeResourcesAnswer{a.isListNodeResourcesAnswer.With(name, value)}
+}
+
+// ListNodeResources200 answers 200. Every node, in the order and with the nodes of listNodes
+func ListNodeResources200(body []NodeResources) ListNodeResourcesAnswer {
+	return ListNodeResourcesAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodeResources401 answers 401. Not signed in
+func ListNodeResources401() ListNodeResourcesAnswer {
+	return ListNodeResourcesAnswer{apicall.Empty(401)}
+}
+
+// ListNodeResources403 answers 403. The caller has none of the roles
+func ListNodeResources403() ListNodeResourcesAnswer {
+	return ListNodeResourcesAnswer{apicall.Empty(403)}
+}
 
 // OpListAgentPins is the operation listAgentPins.
 var OpListAgentPins = apicall.Operation{ID: "listAgentPins", Pattern: "GET /nodes/api/pins"}
@@ -1979,6 +2113,55 @@ func PutAgentReport429(body Problem) PutAgentReportAnswer {
 	return PutAgentReportAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentResources is the operation putAgentResources.
+var OpPutAgentResources = apicall.Operation{ID: "putAgentResources", Pattern: "PUT /nodes/api/agent/resources"}
+
+// PutAgentResourcesCall is a call of putAgentResources.
+type PutAgentResourcesCall struct{ isPutAgentResourcesCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentResourcesCall) NodesAgentToken() string {
+	return c.isPutAgentResourcesCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentResourcesCall) Body(limit int64) (AgentResources, error) {
+	return apicall.Body[AgentResources](c.isPutAgentResourcesCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentResourcesCall) ContentType() string { return c.isPutAgentResourcesCall.ContentType() }
+
+// PutAgentResourcesAnswer is an answer of putAgentResources. Only the functions below make one.
+type PutAgentResourcesAnswer struct{ isPutAgentResourcesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentResourcesAnswer) With(name, value string) PutAgentResourcesAnswer {
+	return PutAgentResourcesAnswer{a.isPutAgentResourcesAnswer.With(name, value)}
+}
+
+// PutAgentResources204 answers 204. It replaces the last values
+func PutAgentResources204() PutAgentResourcesAnswer {
+	return PutAgentResourcesAnswer{apicall.Empty(204)}
+}
+
+// PutAgentResources400 answers 400. invalid-request: the message says what is wrong
+func PutAgentResources400(body Problem) PutAgentResourcesAnswer {
+	return PutAgentResourcesAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentResources401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentResources401(body Problem) PutAgentResourcesAnswer {
+	return PutAgentResourcesAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentResources429 answers 429. rate-limited: too many calls, try again after Retry-After
+func PutAgentResources429(body Problem) PutAgentResourcesAnswer {
+	return PutAgentResourcesAnswer{apicall.JSON(429, body)}
+}
+
 // JoiningEndpoints are the operations of the tag Joining.
 type JoiningEndpoints interface {
 	// Join answers POST /join.
@@ -2016,6 +2199,9 @@ type NodesEndpoints interface {
 	// ListNodes answers GET /nodes/api/nodes.
 	// Every node
 	ListNodes(ctx context.Context, call ListNodesCall) (ListNodesAnswer, error)
+	// ListNodeResources answers GET /nodes/api/resources.
+	// What the agent of each node last measured of its machine
+	ListNodeResources(ctx context.Context, call ListNodeResourcesCall) (ListNodeResourcesAnswer, error)
 	// ListAgentPins answers GET /nodes/api/pins.
 	// The versions of the agent that nodes run
 	ListAgentPins(ctx context.Context, call ListAgentPinsCall) (ListAgentPinsAnswer, error)
@@ -2060,6 +2246,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListNodes.Pattern, gate(OpListNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodes(ctx, ListNodesCall{c})
 		return a.isListNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpListNodeResources.Pattern, gate(OpListNodeResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodeResources(ctx, ListNodeResourcesCall{c})
+		return a.isListNodeResourcesAnswer, err
 	}, options...)))
 	mux.Handle(OpListAgentPins.Pattern, gate(OpListAgentPins, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListAgentPins(ctx, ListAgentPinsCall{c})
@@ -2179,6 +2369,9 @@ type AgentsEndpoints interface {
 	// PutAgentReport answers PUT /nodes/api/agent/report.
 	// What an agent says of its machine and of its ways to the peers
 	PutAgentReport(ctx context.Context, call PutAgentReportCall) (PutAgentReportAnswer, error)
+	// PutAgentResources answers PUT /nodes/api/agent/resources.
+	// What an agent measured of its machine
+	PutAgentResources(ctx context.Context, call PutAgentResourcesCall) (PutAgentResourcesAnswer, error)
 }
 
 // RegisterAgents registers them on mux, each behind gate. fail is the body of a 500.
@@ -2191,5 +2384,9 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentReport.Pattern, gate(OpPutAgentReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentReport(ctx, PutAgentReportCall{c})
 		return a.isPutAgentReportAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentResources.Pattern, gate(OpPutAgentResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentResources(ctx, PutAgentResourcesCall{c})
+		return a.isPutAgentResourcesAnswer, err
 	}, options...)))
 }

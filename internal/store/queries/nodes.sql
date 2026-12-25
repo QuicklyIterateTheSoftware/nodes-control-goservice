@@ -205,3 +205,24 @@ SELECT seed FROM service_key;
 
 -- name: PutServiceKey :execrows
 INSERT INTO service_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+
+-- name: PutNodeResources :execrows
+-- Only for the node as it joined with that signing key: a removal or a new join that comes first wins, and one
+-- that comes later waits for this and deletes it.
+INSERT INTO node_resources (node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes,
+  cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points)
+SELECT node.id, sqlc.arg(received_at)::timestamptz, sqlc.arg(memory_total_bytes)::bigint, sqlc.arg(memory_available_bytes)::bigint,
+  sqlc.arg(memory_used_bytes)::bigint, sqlc.arg(cpu_cores)::integer, sqlc.narg(cpu_busy_percent)::double precision,
+  sqlc.arg(file_systems)::jsonb, sqlc.arg(unmeasurable_mount_points)::text[]
+FROM node WHERE node.id = sqlc.arg(node_id) AND node.address IS NOT NULL AND node.signing_key = sqlc.arg(signing_key)::text
+FOR SHARE
+ON CONFLICT (node_id) DO UPDATE SET received_at = excluded.received_at,
+  memory_total_bytes = excluded.memory_total_bytes, memory_available_bytes = excluded.memory_available_bytes,
+  memory_used_bytes = excluded.memory_used_bytes, cpu_cores = excluded.cpu_cores, cpu_busy_percent = excluded.cpu_busy_percent,
+  file_systems = excluded.file_systems, unmeasurable_mount_points = excluded.unmeasurable_mount_points;
+
+-- name: ListNodeResources :many
+SELECT * FROM node_resources;
+
+-- name: DeleteNodeResources :exec
+DELETE FROM node_resources WHERE node_id = $1;

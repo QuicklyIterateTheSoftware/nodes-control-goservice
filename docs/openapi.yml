@@ -172,6 +172,23 @@ components:
           maxItems: 2048
           description: "The last result of every test it was asked for (docs/contract.md). One that is not asked for is ignored."
           items: { $ref: "#/components/schemas/ReportedTest" }
+    AgentResources:
+      type: object
+      required: [memory, cpu, fileSystems, unmeasurableMountPoints]
+      description: "What an agent measured of its machine, whole each time: the newest values only."
+      properties:
+        memory: { $ref: "#/components/schemas/MemoryUsage" }
+        cpu: { $ref: "#/components/schemas/CpuUsage" }
+        fileSystems:
+          type: array
+          maxItems: 64
+          description: "The writable file systems on block devices, each device once, by its shortest mount point. Each mount point once."
+          items: { $ref: "#/components/schemas/FileSystemUsage" }
+        unmeasurableMountPoints:
+          type: array
+          maxItems: 64
+          description: "Mount points of such file systems that the agent cannot measure: another mount covers them where it runs, as systemd's ProtectHome does with /home. Each once, absolute, at most 4096 bytes."
+          items: { type: string }
     AllowedPort:
       type: object
       required: [protocol, port]
@@ -188,6 +205,12 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    CpuUsage:
+      type: object
+      required: [cores, busyPercent]
+      properties:
+        cores: { type: integer, format: int32, minimum: 1, description: "The processors that Linux counts, as nproc shows them without limits." }
+        busyPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "How busy they were between the last two samples, about 5 s apart, with one decimal. Null until there are two." }
     DirectConnection:
       type: object
       required: [caller, callee, address, port, dialledPort, addressState, adminOnly, definedBy, definedAt]
@@ -228,6 +251,15 @@ components:
     EndpointKind:
       type: string
       enum: [public]
+    FileSystemUsage:
+      type: object
+      required: [mountPoint, sizeBytes, usedBytes, availableBytes]
+      description: One file system, as df counts it.
+      properties:
+        mountPoint: { type: string, description: "Absolute, at most 4096 bytes." }
+        sizeBytes: { type: integer, format: int64, minimum: 0 }
+        usedBytes: { type: integer, format: int64, minimum: 0 }
+        availableBytes: { type: integer, format: int64, minimum: 0, description: "What an unprivileged user may still write: less than size minus used by what is reserved for root." }
     Join:
       type: object
       required: [token, publicKey, signingKey]
@@ -256,6 +288,14 @@ components:
       required: [memoryLimitMb]
       properties:
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+    MemoryUsage:
+      type: object
+      required: [totalBytes, availableBytes, usedBytes]
+      description: "From /proc/meminfo: MemTotal, MemAvailable, and the difference."
+      properties:
+        totalBytes: { type: integer, format: int64, minimum: 0 }
+        availableBytes: { type: integer, format: int64, minimum: 0 }
+        usedBytes: { type: integer, format: int64, minimum: 0 }
     Name:
       type: object
       required: [name, exposure, target]
@@ -353,6 +393,36 @@ components:
         addresses:
           type: array
           items: { $ref: "#/components/schemas/ReportedAddress" }
+    NodeResources:
+      type: object
+      required: [nodeId, target, state, receivedAt, ageSeconds, memory, cpu, fileSystems, unmeasurableMountPoints]
+      description: What the agent of a node last measured of its machine.
+      properties:
+        nodeId: { type: string, format: uuid, description: The id of its target. }
+        target: { type: string, description: "The target's name in qits-system." }
+        state: { $ref: "#/components/schemas/NodeResourcesState" }
+        receivedAt: { type: [string, "null"], format: date-time, description: "When the values arrived, by the clock of the service. Null while missing." }
+        ageSeconds: { type: [integer, "null"], format: int64, minimum: 0, description: "Whole seconds since receivedAt, at the time of this answer. Null while missing." }
+        memory:
+          oneOf:
+          - $ref: "#/components/schemas/MemoryUsage"
+          - type: "null"
+        cpu:
+          oneOf:
+          - $ref: "#/components/schemas/CpuUsage"
+          - type: "null"
+        fileSystems:
+          type: array
+          description: Empty while missing.
+          items: { $ref: "#/components/schemas/FileSystemUsage" }
+        unmeasurableMountPoints:
+          type: array
+          description: "File systems that the agent could not measure, because another mount covers them where it runs. Empty while missing."
+          items: { type: string }
+    NodeResourcesState:
+      type: string
+      enum: [current, out-of-date, missing]
+      description: "current: at most 60 s old. out-of-date: older; the agent may be down, or not reach the service. missing: none arrived since its last join, or it has not joined."
     PathWay:
       type: string
       enum: [direct, gateway, none]
@@ -634,6 +704,27 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/resources:
+    get:
+      summary: What the agent of each node last measured of its machine
+      description: >-
+        Memory, processors and file systems, as the agents send them every 15 seconds. They do not count as a change:
+        no NodesChanged tells of them.
+      operationId: listNodeResources
+      tags: [Nodes]
+      x-qits-no-action: "Not a command yet: the CLI and the MCP service follow in a ticket of their own."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every node, in the order and with the nodes of listNodes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NodeResources" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
   /nodes/api/pins:
@@ -1451,6 +1542,40 @@ paths:
             schema: { $ref: "#/components/schemas/AgentReport" }
       responses:
         "204": { description: It replaces the last report }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/resources:
+    put:
+      summary: What an agent measured of its machine
+      operationId: putAgentResources
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentResources" }
+      responses:
+        "204": { description: It replaces the last values }
         "400":
           description: "invalid-request: the message says what is wrong"
           content:

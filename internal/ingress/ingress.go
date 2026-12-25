@@ -27,6 +27,7 @@ var OpenPaths = []string{
 	"/join/nodes-agent/linux-arm64",
 	"/nodes/api/agent/peers",
 	"/nodes/api/agent/report",
+	"/nodes/api/agent/resources",
 }
 
 // SessionPaths are what a browser may read with a qits-session cookie.
