@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/mesh"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/resources"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
@@ -60,6 +61,30 @@ type Options struct {
 	WSL2NAT   func() bool
 	Addresses func(network netip.Prefix) []control.ReportedAddress
 	Outside   Outside
+	Measure   Measure
+}
+
+// Measure is how the agent measures its machine. The zero value reads this one: memory and processors every 5 s, the
+// file systems every 60 s, and sends what it has every 15 s.
+type Measure struct {
+	Reader              *resources.Reader
+	Often, Seldom, Send time.Duration
+}
+
+func (m Measure) withDefaults() Measure {
+	if m.Reader == nil {
+		m.Reader = &resources.Reader{}
+	}
+	if m.Often <= 0 {
+		m.Often = 5 * time.Second
+	}
+	if m.Seldom <= 0 {
+		m.Seldom = time.Minute
+	}
+	if m.Send <= 0 {
+		m.Send = 15 * time.Second
+	}
+	return m
 }
 
 // ErrRestart says that the agent has to start again, for example with another memory limit.
@@ -82,7 +107,12 @@ type Status struct {
 	Paths       []control.Path    `json:"paths"`
 	Names       map[string]string `json:"names"`
 	Counts      mesh.Counts       `json:"counts"`
-	WrittenAt   time.Time         `json:"writtenAt"`
+	// Resources are what was last measured of the machine, nil before anything was. Its unmeasurable mount points are
+	// Hidden, which another mount covers here, and those whose measuring failed.
+	Resources  *control.Resources `json:"resources,omitempty"`
+	Hidden     []string           `json:"hidden,omitempty"`
+	MeasuredAt time.Time          `json:"measuredAt,omitzero"` // memory and processors; the file systems are up to a minute older
+	WrittenAt  time.Time          `json:"writtenAt"`
 }
 
 // StatusFile is its file.
@@ -97,10 +127,11 @@ type agent struct {
 	poke   chan struct{} // report soon
 	found  chan struct{} // another node can be reached, after there was none
 
-	mu     sync.Mutex // the state and the status, with their files
-	state  *State
-	status Status
-	closed string // why nobody can come to control.ForwardPort
+	mu       sync.Mutex // the state and the status, with their files, and what was measured
+	state    *State
+	status   Status
+	measured measured
+	closed   string // why nobody can come to control.ForwardPort
 }
 
 // Run runs the node until ctx ends, or something needs a new start.
@@ -166,6 +197,9 @@ func Run(ctx context.Context, o Options) error {
 		if first {
 			wg.Go(func() { a.follow(ctx, lists) })
 			wg.Go(func() { a.report(ctx) })
+			measure := o.Measure.withDefaults()
+			wg.Go(func() { a.measure(ctx, measure) })
+			wg.Go(func() { a.sendMeasured(ctx, measure.Send) })
 		}
 		closeUp := a.pass(ctx)
 		err := a.serve(ctx, lists)
@@ -372,6 +406,13 @@ func (a *agent) writeStatus() {
 	s, via := &a.status, a.line.by()
 	s.Via = ""
 	s.Version, s.WrittenAt = a.o.Version, a.o.Now().UTC()
+	s.Resources, s.Hidden, s.MeasuredAt = nil, nil, time.Time{}
+	if r, ok := a.measured.resources(); ok {
+		s.Resources, s.MeasuredAt = &r, a.measured.at
+		if a.measured.storage != nil {
+			s.Hidden = a.measured.storage.Hidden
+		}
+	}
 	if a.mesh != nil {
 		s.Paths, s.Counts = a.mesh.Paths(), a.mesh.Counts()
 	}

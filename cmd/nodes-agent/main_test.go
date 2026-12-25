@@ -82,6 +82,24 @@ func TestTheStatus(t *testing.T) {
 	if _, out := show(st); !strings.Contains(out, "through the node platform") || !strings.Contains(out, "through this one: "+st.Passes) {
 		t.Error(out)
 	}
+	busy := 12.5
+	st.Resources = &control.Resources{
+		Memory: control.Memory{TotalBytes: 16 << 30, AvailableBytes: 10 << 30, UsedBytes: 6 << 30}, CPU: control.CPU{Cores: 4, BusyPercent: &busy},
+		FileSystems:             []control.FileSystem{{MountPoint: "/", SizeBytes: 250 << 30, UsedBytes: 100 << 30, AvailableBytes: 137 << 30}},
+		UnmeasurableMountPoints: []string{"/home", "/srv"},
+	}
+	st.Hidden, st.MeasuredAt = []string{"/home"}, time.Now()
+	out := ""
+	if _, out = show(st); !strings.Contains(out, "memory: 6.0 GiB used of 16.0 GiB, 10.0 GiB available") || !strings.Contains(out, "processors: 4, 12.5 % busy") ||
+		!strings.Contains(out, "/                        100.0 GiB used of 250.0 GiB, 137.0 GiB available") ||
+		!strings.Contains(out, "/home                    hidden: another mount covers it") || !strings.Contains(out, "/srv                     cannot be measured") ||
+		strings.Contains(out, "measured ") {
+		t.Error(out)
+	}
+	st.Resources.CPU.BusyPercent, st.MeasuredAt = nil, time.Now().Add(-time.Minute)
+	if _, out = show(st); !strings.Contains(out, "how busy is known after the next sample") || !strings.Contains(out, "measured 1m0s ago") {
+		t.Error(out)
+	}
 	st.Refused = true
 	if code, _ := show(st); code != 1 {
 		t.Error("a refused node is well")

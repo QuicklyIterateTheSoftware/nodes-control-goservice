@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -447,4 +448,47 @@ func show(out io.Writer, st *agent.Status) {
 	}
 	c := st.Counts
 	fmt.Fprintf(out, "packets: %d sent, %d received, %d forwarded, %d blocked by the allowed ports, %d refused, %d lost\n", c.Sent, c.Received, c.Forwarded, c.Blocked, c.Refused, c.Busy)
+	showResources(out, st, time.Now())
+}
+
+// showResources shows what the agent measured of the machine. An agent of before measures nothing.
+func showResources(out io.Writer, st *agent.Status, now time.Time) {
+	r := st.Resources
+	if r == nil {
+		return
+	}
+	if old := now.Sub(st.MeasuredAt); old > 30*time.Second {
+		fmt.Fprintf(out, "measured %s ago:\n", old.Round(time.Second))
+	}
+	m := r.Memory
+	fmt.Fprintf(out, "memory: %s used of %s, %s available\n", bytesOf(m.UsedBytes), bytesOf(m.TotalBytes), bytesOf(m.AvailableBytes))
+	busy := "how busy is known after the next sample"
+	if r.CPU.BusyPercent != nil {
+		busy = fmt.Sprintf("%.1f %% busy", *r.CPU.BusyPercent)
+	}
+	fmt.Fprintf(out, "processors: %d, %s\n", r.CPU.Cores, busy)
+	for _, f := range r.FileSystems {
+		fmt.Fprintf(out, "  %-24s %s used of %s, %s available\n", f.MountPoint, bytesOf(f.UsedBytes), bytesOf(f.SizeBytes), bytesOf(f.AvailableBytes))
+	}
+	for _, p := range r.UnmeasurableMountPoints {
+		why := "cannot be measured, see the log"
+		if slices.Contains(st.Hidden, p) {
+			why = "hidden: another mount covers it where the agent runs, so it is not measured"
+		}
+		fmt.Fprintf(out, "  %-24s %s\n", p, why)
+	}
+}
+
+// bytesOf is a number of bytes for people, in binary units as df -h counts them.
+func bytesOf(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	value, exp := float64(n), 0
+	for value >= unit && exp < 6 {
+		value /= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", value, "KMGTPE"[exp-1])
 }

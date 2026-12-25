@@ -104,6 +104,7 @@ type box struct {
 	host    *agenttest.Host
 	log     *lines
 	ways    *agent.Outside // instead of the short way of place.RoundTrip
+	measure agent.Measure
 	stop    context.CancelFunc
 	ended   chan error
 }
@@ -164,6 +165,7 @@ func (b *box) on() *box {
 			Addresses: func(netip.Prefix) []control.ReportedAddress {
 				return []control.ReportedAddress{{Address: b.lan, Interface: "eth0", Kind: "lan"}}
 			},
+			Measure: b.measure,
 		})
 	}()
 	return b
