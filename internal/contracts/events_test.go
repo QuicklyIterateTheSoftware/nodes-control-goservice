@@ -25,14 +25,25 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
-// deletions are the targets whose nodes the listener deletes.
-type deletions []string
+// told is what the listeners of qits-system's events did.
+type told struct {
+	deleted []string
+	pokes   int
+}
 
-func (d *deletions) TargetDeleted(_ context.Context, id string) error {
-	*d = append(*d, id)
+func (n *told) TargetDeleted(_ context.Context, id string) error {
+	n.deleted = append(n.deleted, id)
 	return nil
 }
-func (*deletions) Poke() {}
+func (n *told) Poke() { n.pokes++ }
+
+// tell hands the event to the listener with that consumer id.
+func tell(ctx context.Context, consumer, name string, payload []byte) (*told, error) {
+	n := &told{}
+	listeners := bus.Listeners(n, "", slog.New(slog.DiscardHandler))
+	i := slices.IndexFunc(listeners, func(l eventstream.Listener) bool { return l.ConsumerID == consumer })
+	return n, listeners[i].Handle(ctx, nil, eventstream.Frame{Name: name, Payload: string(payload)})
+}
 
 // targetDeleted hands the event to its listener, which settles a payload that it cannot read without an error. So
 // what counts is the deletion.
@@ -41,16 +52,23 @@ func targetDeleted(ctx context.Context, payload []byte) error {
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return err
 	}
-	var deleted deletions
-	listeners := bus.Listeners(&deleted, "", slog.New(slog.DiscardHandler))
-	i := slices.IndexFunc(listeners, func(l eventstream.Listener) bool { return l.ConsumerID == bus.DeletedConsumerID })
-	if err := listeners[i].Handle(ctx, nil, eventstream.Frame{Name: bus.TargetDeleted, Payload: string(payload)}); err != nil {
+	n, err := tell(ctx, bus.DeletedConsumerID, bus.TargetDeleted, payload)
+	if err != nil {
 		return err
 	}
-	if len(deleted) != 1 || deleted[0] != event.TargetID {
-		return fmt.Errorf("deleted the nodes of %q, not of the target %q", deleted, event.TargetID)
+	if len(n.deleted) != 1 || n.deleted[0] != event.TargetID {
+		return fmt.Errorf("deleted the nodes of %q, not of the target %q", n.deleted, event.TargetID)
 	}
 	return nil
+}
+
+// targetRenamed hands the event to its listener, which then has the names read again.
+func targetRenamed(ctx context.Context, payload []byte) error {
+	n, err := tell(ctx, bus.RenamedConsumerID, bus.TargetRenamed, payload)
+	if err == nil && n.pokes != 1 {
+		err = fmt.Errorf("asked %d times for the names, not once", n.pokes)
+	}
+	return err
 }
 
 // The holder ignores an event that it does not want without an error. So what counts is whether it fetches.

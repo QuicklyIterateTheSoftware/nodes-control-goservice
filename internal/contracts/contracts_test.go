@@ -574,10 +574,17 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			row("a declared target", "getTarget", exists(true), "id"),
 			row("no target of that name", "getTarget", exists(false), "message"),
 		),
-		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").EventPact(t, "nodes-control-goservice", contracts.GoldenEvent{
-			Event: bus.TargetDeleted, State: "a declared target", OperationID: "deleteTarget", Listener: bus.DeletedConsumerID,
-			Consumes: []string{"targetId"}, Handle: targetDeleted,
-		}),
+		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").EventPact(t, "nodes-control-goservice",
+			contracts.GoldenEvent{
+				Event: bus.TargetDeleted, State: "a declared target", OperationID: "deleteTarget", Listener: bus.DeletedConsumerID,
+				Consumes: []string{"targetId"}, Handle: targetDeleted,
+			},
+			// The listener reads nothing of it, and a pact has to name something: the target is what it is about.
+			contracts.GoldenEvent{
+				Event: bus.TargetRenamed, State: "a declared target to rename", OperationID: "patchTarget", Listener: bus.RenamedConsumerID,
+				Consumes: []string{"targetId"}, Handle: targetRenamed,
+			},
+		),
 		contracts.MustReadGoldenMasters(t, certificatesgoldenmasters.FS, "qits-certificates-service").EventPact(t, "nodes-control-goservice",
 			contracts.GoldenEvent{
 				Event: tlscert.EventIssued, Scenario: "a-public-certificate-is-renewed", Listener: certificate.ListenerID,
@@ -599,9 +606,8 @@ func TestOwnPacts(t *testing.T) {
 
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
-		"internal/agent/surroundings.Ready":                           "asks the health probe before a join, which is no operation, and reads only whether anything answers",
-		"internal/server.Outside.ask":                                 "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
-		"listener:" + bus.RenamedConsumerID + "/" + bus.TargetRenamed: "qits-system-goservice records no payload of it yet: qits-5284",
+		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
+		"internal/server.Outside.ask":       "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
 	}})
 }
 

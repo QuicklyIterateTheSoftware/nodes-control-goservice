@@ -52,6 +52,52 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-system-goservice",
+            "event": "TargetRenamed",
+            "listener": "nodes-control-goservice.target-renamed",
+            "operationId": "patchTarget"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "targetId": "00000000-0000-4000-8000-000000000001"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "TargetRenamed published by patchTarget to nodes-control-goservice.target-renamed",
+      "matchingRules": {
+        "body": {
+          "$.targetId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a declared target to rename",
+          "params": {
+            "targetId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-system-goservice",
             "operationId": "getTarget"
