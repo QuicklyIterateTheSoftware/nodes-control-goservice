@@ -1,0 +1,130 @@
+{
+  "consumer": {
+    "name": "nodes-control-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-certificates-service",
+            "event": "CertificateExpiring",
+            "listener": "nodes-control-goservice.certificates",
+            "scenario": "a-holder-keeps-a-superseded-certificate"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "currentSerial": "d62b29e2c36936029d1da2921bb6e5",
+          "kind": "public",
+          "serial": "39e2c7d1a0b84f6e9d5c3b2a1f0e9d8c"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "CertificateExpiring published by a-holder-keeps-a-superseded-certificate to nodes-control-goservice.certificates",
+      "matchingRules": {
+        "body": {
+          "$.currentSerial": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.serial": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-holder-keeps-a-superseded-certificate"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-certificates-service",
+            "event": "CertificateIssued",
+            "listener": "nodes-control-goservice.certificates",
+            "scenario": "a-public-certificate-is-renewed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "kind": "public",
+          "names": [
+            "example.test"
+          ],
+          "serial": "d62b29e2c36936029d1da2921bb6e5"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "CertificateIssued published by a-public-certificate-is-renewed to nodes-control-goservice.certificates",
+      "matchingRules": {
+        "body": {
+          "$.names": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "min": 0
+              }
+            ]
+          },
+          "$.names[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.serial": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-public-certificate-is-renewed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-certificates-service"
+  }
+}

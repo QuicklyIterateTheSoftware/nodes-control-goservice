@@ -540,7 +540,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		return err
 	}, "$[*].id", "$[*].name")
 
-	return []contracts.ConsumerPact{
+	// Merge puts what is read of qits-system, answers and events, into one file.
+	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
 			Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint, Grant: auth.PactGrant,
 			IntrospectToken: auth.PactIntrospectToken, IntrospectSession: auth.PactIntrospectSession,
@@ -573,7 +574,21 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			row("a declared target", "getTarget", exists(true), "id"),
 			row("no target of that name", "getTarget", exists(false), "message"),
 		),
-	}
+		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").EventPact(t, "nodes-control-goservice", contracts.GoldenEvent{
+			Event: bus.TargetDeleted, State: "a declared target", OperationID: "deleteTarget", Listener: bus.DeletedConsumerID,
+			Consumes: []string{"targetId"}, Handle: targetDeleted,
+		}),
+		contracts.MustReadGoldenMasters(t, certificatesgoldenmasters.FS, "qits-certificates-service").EventPact(t, "nodes-control-goservice",
+			contracts.GoldenEvent{
+				Event: tlscert.EventIssued, Scenario: "a-public-certificate-is-renewed", Listener: certificate.ListenerID,
+				Consumes: []string{"kind", "serial", "names"}, Exact: []string{"kind"}, AnyLength: []string{"names"}, Handle: certificateIssued(t),
+			},
+			contracts.GoldenEvent{
+				Event: tlscert.EventExpiring, Scenario: "a-holder-keeps-a-superseded-certificate", Listener: certificate.ListenerID,
+				Consumes: []string{"kind", "serial", "currentSerial"}, Exact: []string{"kind"}, Handle: certificateExpiring(t),
+			},
+		),
+	)
 }
 
 func TestOwnPacts(t *testing.T) {
@@ -584,8 +599,9 @@ func TestOwnPacts(t *testing.T) {
 
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
-		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
-		"internal/server.Outside.ask":       "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
+		"internal/agent/surroundings.Ready":                           "asks the health probe before a join, which is no operation, and reads only whether anything answers",
+		"internal/server.Outside.ask":                                 "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
+		"listener:" + bus.RenamedConsumerID + "/" + bus.TargetRenamed: "qits-system-goservice records no payload of it yet: qits-5284",
 	}})
 }
 
