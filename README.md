@@ -48,6 +48,8 @@ any tunnel joins; everything after that comes over the inside ([Without the old 
 
 - `internal/server/public.go` puts it on a mux of its own, without the operations that need a sign-in, and everything else
   is a `404`. `.config/qits/endpoints.yml` declares the prefix `/join`.
+- **It is open on purpose** (`access: open` in `.config/qits/endpoints.yml`): the public ingress asks for no key, because
+  the join itself needs the one-time token, and the join script and the agent hold no secret (nodes-3).
 - **The script and the agent are not here.** They are public artifacts of qits-artifacts. In the private network the service
   still has them, at `/join/sh`.
 - **Who may call it:** whoever has a token. A used, expired, replaced, malformed or unknown one gets the same answer.

@@ -62,7 +62,7 @@ func TestWhatIsPublic(t *testing.T) {
 	}
 }
 
-// What the service registers is what the file declares.
+// What the service registers is what the file declares. /join is open on purpose and must say so.
 func TestTheDeclaredEndpoints(t *testing.T) {
 	raw, err := os.ReadFile("../../.config/qits/endpoints.yml")
 	if err != nil {
@@ -77,7 +77,7 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 	}
 	var declared []string
 	for _, e := range file.Endpoints {
-		if len(e) != 1 {
+		if len(e) != 2 || e["access"] != "open" {
 			t.Errorf("%v", e)
 		}
 		declared = append(declared, e["https"])

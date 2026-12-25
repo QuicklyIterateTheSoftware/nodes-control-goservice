@@ -6,3 +6,6 @@
 version: 1
 endpoints:
   - https: /join
+    # Open on purpose: the join itself needs the one-time token, and the join script and the program (the agent)
+    # hold no secret (the owner on nodes-3, 2026-12-25).
+    access: open
