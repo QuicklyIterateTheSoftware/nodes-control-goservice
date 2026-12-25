@@ -291,6 +291,61 @@ one. The body is at most 512 KiB.
 While the control service is down the agent keeps only the newest report, and sends it with the pauses of
 section 4.2.
 
+### 4.6 `PUT /nodes/api/agent/resources`
+
+What the agent measures of its machine, from Linux itself (nodes-8). It needs neither Docker nor the control service,
+and goes on while the service is down. Only the current values are kept, in memory; each call has all of them and
+replaces the last ones.
+
+```json
+{
+  "memory": { "totalBytes": 16694411264, "availableBytes": 11251363840, "usedBytes": 5443047424 },
+  "cpu": { "cores": 4, "busyPercent": 12.5 },
+  "fileSystems": [
+    { "mountPoint": "/", "sizeBytes": 250375106560, "usedBytes": 98784247808, "availableBytes": 138826170368 },
+    { "mountPoint": "/boot/efi", "sizeBytes": 535805952, "usedBytes": 6418432, "availableBytes": 529387520 }
+  ],
+  "unmeasurableMountPoints": ["/home"]
+}
+```
+
+| Field | Type | Meaning and limits |
+|---|---|---|
+| `memory.totalBytes` | integer, 0 or more | `MemTotal` of `/proc/meminfo` |
+| `memory.availableBytes` | integer, 0 or more | `MemAvailable` (`MemFree` on a kernel before 3.14) |
+| `memory.usedBytes` | integer, 0 or more | total less available |
+| `cpu.cores` | integer, 1 or more | The `cpuN` lines of `/proc/stat`: what `nproc` shows without limits |
+| `cpu.busyPercent` | number 0 to 100, or `null` | 100 × (Δtotal − Δidle − Δiowait) / Δtotal of the `cpu` line between the last two samples, about 5 s apart, with one decimal. `null` until there are two |
+| `fileSystems` | array, 0 to 64 | The writable file systems on block devices, as `df` counts them. Each mount point once |
+| `fileSystems[].mountPoint` | string | Absolute, at most 4096 bytes |
+| `fileSystems[].sizeBytes` | integer, 0 or more | blocks × fragment size of `statfs` |
+| `fileSystems[].usedBytes` | integer, 0 or more | (blocks − free) × fragment size |
+| `fileSystems[].availableBytes` | integer, 0 or more | blocks available to anybody but root × fragment size |
+| `unmeasurableMountPoints` | array of strings, 0 to 64 | Such file systems that the agent cannot measure: another mount covers them where it runs, as systemd's `ProtectHome=yes` covers `/home`, or `statfs` failed. Each once, absolute, at most 4096 bytes. `[]` when there are none |
+
+**Which file systems.** Those of `/proc/self/mountinfo` whose source is a block device (major number not 0, or a source
+under `/dev/`) and which are writable by the options of their **super block**, the field after the source. The options of
+the mount itself do not count: inside the agent's systemd unit `ProtectSystem=strict` makes every mount read-only. Never
+`tmpfs`, `overlay`, `squashfs` or `swap`. Each device once (major:minor), at its shortest mount point that no later mount of
+another device covers. When a later line of mountinfo has the same mount point with another device, `statfs` would measure
+that cover: such a device counts as unmeasurable, the agent's status lists it as hidden, and the log says so once.
+
+**When:** memory and processors about every 5 s, the file systems about every 60 s, and this call every 15 s, by itself
+and not with the report. A failure is logged quietly and the next call sends what is current then. 15 s keep it far
+below the limit of section 4.4.
+
+| Status | Meaning |
+|---|---|
+| `204` | taken over, with the time of the control service |
+| `400` `invalid-request` | a value breaks its limits. The last values stay |
+| `401`, `429` | section 4.1 |
+
+`GET /nodes/api/resources`, for the roles that may read the nodes, has the last values of every node, in the order and
+with the nodes of `GET /nodes/api/nodes`: `state` is `current` when they are at most 60 s old by the clock of the
+service, `out-of-date` when older, and `missing` when none came since the last join; `ageSeconds` counts whole seconds
+since `receivedAt`. A removal and a join delete the values, and so does the deletion of the target. They are no change of
+section 11: no `NodesChanged` tells of them.
+
 ## 5. Joining: `POST /join`
 
 **What `POST /nodes/api/join-tokens` gives is `qits_node_<43 characters>.<43 characters>`:** the secret, a dot, and the
