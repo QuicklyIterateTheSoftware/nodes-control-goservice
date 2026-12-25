@@ -58,11 +58,12 @@ func TestTheJoinScript(t *testing.T) {
 			}
 		}
 		stub("curl", `echo "curl: $* ${QITS_NODES_TOKEN:-}" >> '`+dir+`/calls'
+case "$*" in *'-H @-'*) echo "header: $(cat)" >> '`+dir+`/calls' ;; esac
 while [ $# -gt 1 ]; do shift; done
 printf '%s' '`+fetched+`' > "$1"`)
 		stub("id", "echo 0")
 		stub("uname", `[ "$1" = -m ] && echo x86_64 || echo Linux`)
-		stub("started", `echo "started: $*"; [ "${QITS_NODES_TOKEN:-}" = '`+secret+`' ] && echo "with the token"; exit 0`)
+		stub("started", `echo "started: $*"; case "${QITS_NODES_TOKEN:-}" in qits_node_*'`+strings.TrimPrefix(secret, "qits_node_")+`') echo "with the token" ;; esac; exit 0`)
 		bin := filepath.Join(dir, "bin")
 		script = strings.NewReplacer("/usr/local/bin", bin, "/dev/tty", filepath.Join(dir, "tty"), `"$file" join`, filepath.Join(dir, "started")+" join").Replace(script)
 		if name != "no terminal" {
@@ -109,7 +110,24 @@ printf '%s' '`+fetched+`' > "$1"`)
 	}
 	plain := strings.NewReplacer("{{VERSION}}", "2026.1224.1", "{{SHA256_AMD64}}", sum, "{{SHA256_ARM64}}", sum).Replace(string(raw))
 	if out, err := run("plain", plain, program, with, "QITS_NODES_URL=https://nodes.example.net", "QITS_NODES_FILES=https://files.example.net/x"); err != nil ||
-		!strings.Contains(out, "started: join --url https://nodes.example.net --audience \nwith") || !strings.Contains(out, "https://files.example.net/x/nodes-agent-linux-amd64/2026.1224.1 ") {
+		!strings.Contains(out, "started: join --url https://nodes.example.net --audience \nwith") || !strings.Contains(out, "https://files.example.net/x/nodes-agent-linux-amd64/2026.1224.1 ") ||
+		strings.Contains(out, "header") {
+		t.Errorf("%v %s", err, out)
+	}
+	// A token with a download key: the agent comes from the public host of the service, which wants the key. It goes
+	// to curl on its input, and not in its command line.
+	const key = "qk1.a-kid.a-payload.a-signature"
+	keyed := "QITS_NODES_TOKEN=qits_node_" + key + "~" + strings.TrimPrefix(secret, "qits_node_")
+	public := "https://nodes.public.example.net:8443"
+	for name, s := range map[string]string{"plain": plain, "served": script} {
+		out, err := run(name, s, program, keyed, "QITS_NODES_URL="+public, "QITS_NODES_FILES="+public+"/join")
+		if err != nil || !strings.Contains(out, "started: join --url "+public+" --audience ") || !strings.Contains(out, "with the token") ||
+			!strings.Contains(out, " -H @- "+public+"/join/nodes-agent/linux-amd64 -o ") || !strings.Contains(out, "header: Qits-Key: "+key+"\n") ||
+			strings.Contains(out, "-H @- "+key) {
+			t.Errorf("%s with a download key: %v %s", name, err, out)
+		}
+	}
+	if out, err := run("a key without its secret", script, program, "QITS_NODES_TOKEN=qits_node_"+key); err != nil || strings.Contains(out, "header") {
 		t.Errorf("%v %s", err, out)
 	}
 	for _, env := range [][]string{{with}, {with, "QITS_NODES_URL=http://nodes.example.net"}, {with, "QITS_NODES_URL=https://nodes.example.net", "QITS_NODES_FILES=http://x"}} {

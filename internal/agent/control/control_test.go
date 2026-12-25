@@ -122,8 +122,7 @@ func TestTheCallsAgainstTheService(t *testing.T) {
 	}
 	token := e.Token(t, "laptop")
 	key := func(token string) ed25519.PublicKey {
-		_, text, _ := strings.Cut(token, ".")
-		key, _ := base64.RawURLEncoding.DecodeString(text)
+		key, _ := base64.RawURLEncoding.DecodeString(testkit.ServiceKey(token))
 		return key
 	}
 	if _, err := c.Join(ctx, token, signer("another service").Public().(ed25519.PublicKey), testkit.Key("laptop"), public("laptop")); err == nil {

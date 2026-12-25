@@ -81,6 +81,9 @@ type Client struct {
 	// Now is this machine's clock.
 	Now func() time.Time
 
+	// DownloadKey is that of the join token, for the public ingress, which takes it off; "" sends none.
+	DownloadKey string
+
 	// ID and Key are the node's id and signing key; not needed to join.
 	ID  string
 	Key ed25519.PrivateKey
@@ -105,6 +108,9 @@ func (c *Client) Join(ctx context.Context, token string, serviceKey ed25519.Publ
 		return nil, err
 	}
 	r.Header.Set("Content-Type", "application/json")
+	if c.DownloadKey != "" {
+		r.Header.Set("Qits-Key", c.DownloadKey)
+	}
 	res, raw, err := c.send(r, http.StatusOK)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -20,7 +21,8 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// Every route of the service with every method, as an admin: one answers, all others are not there.
+// Every route of the service with every method, as an admin: the join, the script and the agent answer, all others are
+// not there. The public ingress asks for a download key before the script and the agent.
 func TestWhatIsPublic(t *testing.T) {
 	e := testkit.Start(t)
 	e.URL = e.Public(t, nil)
@@ -56,13 +58,15 @@ func TestWhatIsPublic(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	want := []string{"POST /join"}
+	want := []string{"GET /join/nodes-agent/linux-amd64", "GET /join/nodes-agent/linux-arm64", "GET /join/sh", "POST /join"}
 	if !slices.Equal(open, want) {
 		t.Errorf("public are\n%s\nwant\n%s", strings.Join(open, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-// What the service registers is what the file declares. /join is open on purpose and must say so.
+// What the service registers is what the file declares. /join is open on purpose and must say so; the join script and
+// the agent below it need the download key of a join token, which this service issues. Until it serves them, they are
+// registered and answer 404 (TestWhatIsPublic).
 func TestTheDeclaredEndpoints(t *testing.T) {
 	raw, err := os.ReadFile("../../.config/qits/endpoints.yml")
 	if err != nil {
@@ -70,20 +74,25 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 	}
 	var file struct {
 		Version   int
+		Issuer    bool
 		Endpoints []map[string]string
 	}
-	if err := yaml.Unmarshal(raw, &file); err != nil || file.Version != 1 {
+	if err := yaml.Unmarshal(raw, &file); err != nil || file.Version != 1 || !file.Issuer {
 		t.Fatalf("%+v %v", file, err)
 	}
-	var declared []string
+	declared := map[string]string{}
 	for _, e := range file.Endpoints {
-		if len(e) != 2 || e["access"] != "open" {
+		if len(e) != 2 {
 			t.Errorf("%v", e)
 		}
-		declared = append(declared, e["https"])
+		declared[e["https"]] = e["access"]
 	}
-	if !slices.Equal(declared, []string{server.PublicPrefix}) {
-		t.Errorf("declared %q, registered %q", declared, []string{server.PublicPrefix})
+	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key"}
+	if !maps.Equal(declared, want) {
+		t.Errorf("declared %v, want %v", declared, want)
+	}
+	if registered := slices.Sorted(slices.Values(server.PublicPrefixes)); !slices.Equal(registered, slices.Sorted(maps.Keys(declared))) {
+		t.Errorf("declared %v, registered %q", declared, registered)
 	}
 }
 
@@ -96,7 +105,7 @@ func TestTheAnswerToAJoinIsSigned(t *testing.T) {
 		e.URL = private
 		token := e.Token(t, node)
 		e.URL = url
-		_, text, _ := strings.Cut(token, ".")
+		text := testkit.ServiceKey(token)
 		key, err := base64.RawURLEncoding.DecodeString(text)
 		if err != nil || len(key) != ed25519.PublicKeySize {
 			t.Fatalf("the token names the key %q", text)

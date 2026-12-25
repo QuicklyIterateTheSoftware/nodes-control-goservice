@@ -629,7 +629,7 @@ func TestOwnPacts(t *testing.T) {
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
 		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
-		"internal/server.Outside.ask":       "asks this service itself through the public ingress, and whether a public file is there: no operation of another service",
+		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
 	}})
 }
 
@@ -639,22 +639,24 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		DSN:   pgtest.DSN(t),
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
-			"network":           entitydocs.Domain("getAgentPeers", "join"),
-			"node":              view,
-			"reported_address":  view,
-			"path":              entitydocs.Domain("listNodePaths"),
-			"direct_connection": entitydocs.Domain("listDirectConnections", "putDirectConnection"),
-			"suggestion":        entitydocs.Domain("listSuggestions"),
-			"announcement":      entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
-			"untold":            entitydocs.Technical("which nodes changed since the last NodesChanged, until the next one"),
-			"test":              entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
-			"public_address":    view,
-			"allowed_port":      view,
-			"agent_update":      entitydocs.Domain("getAgentRollout"),
-			"node_resources":    entitydocs.Domain("listNodeResources"),
-			"agent_token":       entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
-			"service_key":       entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
-			"join_token":        entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"network":            entitydocs.Domain("getAgentPeers", "join"),
+			"node":               view,
+			"reported_address":   view,
+			"path":               entitydocs.Domain("listNodePaths"),
+			"direct_connection":  entitydocs.Domain("listDirectConnections", "putDirectConnection"),
+			"suggestion":         entitydocs.Domain("listSuggestions"),
+			"announcement":       entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
+			"untold":             entitydocs.Technical("which nodes changed since the last NodesChanged, until the next one"),
+			"test":               entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
+			"public_address":     view,
+			"allowed_port":       view,
+			"node_resources":     entitydocs.Domain("listNodeResources"),
+			"agent_update":       entitydocs.Domain("getAgentRollout"),
+			"agent_token":        entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
+			"service_key":        entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
+			"join_token":         entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"download_key":       entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
+			"ended_download_key": entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
 		},
 	}
 }

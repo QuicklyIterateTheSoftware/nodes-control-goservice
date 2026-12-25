@@ -104,6 +104,26 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DownloadKey",
+      "table": "download_key",
+      "marking": "technical",
+      "reason": "the key that signs the download keys of join tokens; the public ingress learns its public half",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.EndedDownloadKey",
+      "table": "ended_download_key",
+      "marking": "technical",
+      "reason": "the download keys that ended before their expiry; the public ingress learns each one",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinToken",
       "table": "join_token",
       "marking": "technical",

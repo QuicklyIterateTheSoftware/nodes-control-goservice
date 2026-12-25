@@ -45,10 +45,10 @@ WHERE id = $1 AND (last_contact_at IS NULL OR last_contact_at < sqlc.arg(before)
 DELETE FROM node WHERE id = $1;
 
 -- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
-  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL;
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at;
 
 -- name: GetJoinToken :one
 SELECT * FROM join_token WHERE token_hash = $1;
@@ -226,3 +226,24 @@ SELECT * FROM node_resources;
 
 -- name: DeleteNodeResources :exec
 DELETE FROM node_resources WHERE node_id = $1;
+
+-- name: GetDownloadKey :one
+SELECT seed FROM download_key;
+
+-- name: PutDownloadKey :execrows
+INSERT INTO download_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+
+-- name: EndDownloadKey :many
+INSERT INTO ended_download_key (key_id, ends_at, until)
+SELECT key_id, sqlc.arg(ends_at)::timestamptz, key_expires_at FROM join_token
+WHERE node_id = $1 AND key_id IS NOT NULL AND key_expires_at > sqlc.arg(now)::timestamptz
+ON CONFLICT (key_id) DO UPDATE SET ends_at = excluded.ends_at WHERE excluded.ends_at < ended_download_key.ends_at
+RETURNING key_id, ends_at, until;
+
+-- name: ListEndedDownloadKeys :many
+SELECT key_id, until FROM ended_download_key
+WHERE ends_at > sqlc.arg(after)::timestamptz AND ends_at <= sqlc.arg(now)::timestamptz AND until > sqlc.arg(now)::timestamptz
+ORDER BY ends_at, key_id;
+
+-- name: DeleteEndedDownloadKeys :exec
+DELETE FROM ended_download_key WHERE until <= $1;

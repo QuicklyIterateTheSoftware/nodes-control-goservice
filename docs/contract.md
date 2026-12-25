@@ -17,7 +17,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | From | To | Address | Proof of who asks |
 |---|---|---|---|
 | joining machine | control service | `POST /join` | a join token |
-| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing: neither is a secret. Only in the private network; for everybody else both are public artifacts of qits-artifacts |
+| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
@@ -29,8 +29,9 @@ How the agents build and choose the paths between them is in section 10. The con
 - The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the
   name for each new connection and checks the certificate against it. Neither the DNS question nor the first try may
   depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
-- **`POST /join` is public too**, at `https://nodes.public.<domain>:8443`, through the public ingress. Nothing else is there,
-  everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
+- **`POST /join` is public too**, at `https://nodes.public.<domain>:8443`, through the public ingress, and so are
+  `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
+  and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
   address that it was started with.
 
 | What | Value |
@@ -350,10 +351,19 @@ section 11: no `NodesChanged` tells of them.
 
 ## 5. Joining: `POST /join`
 
-**What `POST /nodes/api/join-tokens` gives is `qits_node_<43 characters>.<43 characters>`:** the secret, a dot, and the
-control service's public key, base64url. A person copies it as one. The agent cuts it at the dot, keeps the key and sends the
-secret alone. A token without a key is refused by the agent, at both addresses. The service ignores what comes after a
-dot, because an agent from before sends all of it.
+**What `POST /nodes/api/join-tokens` gives is `qits_node_<download key>~<43 characters>.<43 characters>`:** the download
+key, a `~`, the secret, a dot, and the control service's public key, base64url. A person copies it as one.
+
+- **The download key** is `qk1.<kid>.<payload>.<signature>`, 135 characters with dots (qits-integrations-golib
+  `downloadkey`), signed by the control service as the issuer, and valid until the token expires. The public ingress asks
+  for it at `/join/sh` and `/join/nodes-agent` (header `Qits-Key`). Alone it joins nothing. It ends 15 minutes after the
+  token is used, and at once when the token is replaced or taken back or its node is removed; the control service tells
+  the public ingress, which refuses it from then on.
+- **The agent** takes off the download key (everything between `qits_node_` and the first `~`) first, then cuts at the dot,
+  keeps the service's key and sends `qits_node_<secret>`, with the header `Qits-Key: <download key>`. A token without the
+  service's key is refused by the agent, at both addresses.
+- **The service** takes off the same two parts, so it takes `qits_node_<secret>`, with or without either. A token of before,
+  `qits_node_<43 characters>.<43 characters>`, has no download key and joins until it expires.
 
 Without a sign-in. The body is at most 4 KiB. No name: it is the target's.
 
@@ -409,16 +419,17 @@ it, so nobody else builds or takes apart such a line:
     curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
 **For a machine without a way to the private network** the request has `"outside": true` (default `false`). Then the line takes
-the script and the agent from the public files of qits-artifacts, and joins at the public address of section 1:
+the script and the agent from the public address of section 1, with the token's download key, and joins there:
 
-    curl --proto '=https' -fsSL https://public.qits.<domain>/artifacts/public/cli/nodes-join/latest | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://public.qits.<domain>/artifacts/public/cli' sh
+    curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>:8443/join/sh | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
 
-The token itself is the same and works at both addresses. The control service asks both public places first, and answers `409`
-`outside-unavailable` when one is not there. No token is made then, and an earlier one still works. The `message` is a sentence for
+A token of before has no download key, and its line no `-H`. The token itself is the same and works at both addresses. The
+control service makes a join without a token at the public address first, and answers `409` `outside-unavailable` when that
+does not reach it. No token is made then, and an earlier one still works. The `message` is a sentence for
 people.
 
 The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
-there. A token has only the characters `A-Z a-z 0-9 _ - . = + /`, so it needs no quoting of its own. The script works as a
+there. A token has only the characters `A-Z a-z 0-9 _ - . = + / ~`, so it needs no quoting of its own. The script works as a
 plain file from another place too: `internal/server/join.sh` says which variables the line then sets.
 
 ## 6. Public addresses: what makes a gateway

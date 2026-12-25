@@ -31,7 +31,7 @@ func TestTheRecordedPublicJoin(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "laptop")
 	token := e.Token(t, "laptop")
-	_, key, _ := strings.Cut(token, ".")
+	key := testkit.ServiceKey(token)
 	body, _ := json.Marshal(testkit.JoinBody(token, "laptop"))
 	e.URL = e.Public(t, server.NewLimits())
 	status, header, answer := e.Call(t, "", "POST", "/join", string(body))

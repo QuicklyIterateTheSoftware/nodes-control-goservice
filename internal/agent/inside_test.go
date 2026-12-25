@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 )
 
 // platform is where the control service runs, with its real name, a certificate, and an address in the private network,
@@ -251,6 +252,9 @@ func TestAHostileIngress(t *testing.T) {
 	if err := join(b.dir, token); err != nil {
 		t.Fatal(err)
 	}
+	if key, ok := downloadkey.FromToken(token, "qits_node_"); !ok || p.key.Load() != key {
+		t.Errorf("the join sent the download key %q", p.key.Load())
+	}
 	for what, change := range map[string]func(*http.Response){
 		"another list": func(res *http.Response) {
 			res.Body = io.NopCloser(bytes.NewReader(bytes.Replace(before, []byte(`"allowedPorts":[]`), []byte(`"allowedPorts":[{"protocol":"tcp","port":22}]`), 1)))
@@ -282,8 +286,10 @@ func TestAHostileIngress(t *testing.T) {
 
 	// A token without the whole key does not leave the machine.
 	p.down.Store(true)
-	secret, key, _ := strings.Cut(p.Token(t, "nas"), ".")
-	for _, bad := range []string{secret, secret + ".", secret + "." + key[1:], secret + "." + key + "." + key} {
+	whole := p.Token(t, "nas")
+	key := testkit.ServiceKey(whole)
+	secret := strings.TrimSuffix(whole, "."+key)
+	for _, bad := range []string{secret, secret + ".", secret + "." + key[1:], secret + "." + key + "." + key, testkit.Secret(whole) + "." + key[1:]} {
 		if err := join(t.TempDir(), bad); err == nil || !strings.Contains(err.Error(), "not complete") {
 			t.Errorf("a token without the whole key: %v", err)
 		}

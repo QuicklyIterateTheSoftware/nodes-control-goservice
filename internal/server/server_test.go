@@ -257,7 +257,7 @@ func TestAJoinTokenWorksOnce(t *testing.T) {
 func TestATokenIsStoredAsAHash(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "laptop")
-	token, _, _ := strings.Cut(e.Token(t, "laptop"), ".")
+	token := testkit.Secret(e.Token(t, "laptop"))
 	var row string
 	if err := e.Pool.QueryRow(t.Context(), "SELECT join_token::text || encode(token_hash, 'escape') FROM join_token").Scan(&row); err != nil {
 		t.Fatal(err)

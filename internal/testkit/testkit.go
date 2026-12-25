@@ -41,6 +41,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 )
@@ -89,6 +90,8 @@ type Env struct {
 	Store *Store
 	// Outside is what a machine outside reaches.
 	Outside *Outside
+	// Ended are the download keys that the service said have ended.
+	Ended *Ended
 
 	tokens atomic.Int64
 	closed sync.Map // the addresses of the clients whose connections the service closed
@@ -109,11 +112,11 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
-		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log),
+		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), EndKey: e.Ended.end,
 	})
 	e.Reset(t)
 	e.Outside.service = e.Public(t, nil)
@@ -129,7 +132,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	client := &auth.ClientCredentials{TokenURL: e.Idp.URL + "/token", ClientID: "dev-nodes-control", ClientSecret: "secret"}
 	var probes health.Registry
 	probes.AddReadiness("database", network.Pool.Ping)
-	outside := server.NewOutside(Domain, "nodes.public."+Domain, "8443")
+	outside := server.NewOutside("nodes.public."+Domain, "8443")
 	outside.HTTP.Transport = e.Outside
 	if e.Outside.None {
 		outside.Join = ""
@@ -150,7 +153,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 func (e *Env) Public(t testing.TB, limits *server.Limits) string {
 	t.Helper()
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	srv := httptest.NewServer(server.Public(server.Deps{Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: limits, Log: log}))
+	srv := httptest.NewServer(server.Public(server.Deps{Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: limits, Programs: e.Store, Log: log}))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -162,10 +165,14 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "UPDATE network SET revision = 0")
 	e.Exec(t, "DELETE FROM service_key")
 	e.Exec(t, "INSERT INTO service_key (seed, created_at) VALUES ($1, now())", []byte(signer("the control service").Seed()))
+	e.Exec(t, "DELETE FROM download_key")
+	e.Exec(t, "INSERT INTO download_key (seed, created_at) VALUES ($1, now())", []byte(IssuerKey().Seed()))
+	e.Exec(t, "DELETE FROM ended_download_key")
 	e.System.Set()
 	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
 	e.Random.reset()
+	e.Ended.Take()
 	e.Quiet(t)
 	e.Store.Release("2026.1224.93000")
 }
@@ -253,11 +260,26 @@ func ReportBody(port int, addresses []string, paths ...map[string]any) map[strin
 	return map[string]any{"agentVersion": AgentVersion, "port": port, "wsl2Nat": false, "addresses": list, "paths": paths}
 }
 
-// JoinBody is the join request of the machine name. The service's key in the token stays on the machine.
+// JoinBody is the join request of the machine name, as the agent sends it: the download key before the secret and the
+// service's key after it stay on the machine.
 func JoinBody(token, name string) map[string]any {
-	token, _, _ = strings.Cut(token, ".")
-	return map[string]any{"token": token, "publicKey": Key(name), "signingKey": SigningKey(name)}
+	return map[string]any{"token": Secret(token), "publicKey": Key(name), "signingKey": SigningKey(name)}
 }
+
+// Secret is a join token without its download key and the service's key.
+func Secret(token string) string {
+	if key, ok := downloadkey.FromToken(token, nodes.TokenPrefix); ok {
+		token = nodes.TokenPrefix + strings.TrimPrefix(token, nodes.TokenPrefix+key+"~")
+	}
+	token, _, _ = strings.Cut(token, ".")
+	return token
+}
+
+// ServiceKey is the service's public key in a join token, as it stands there.
+func ServiceKey(token string) string { return token[strings.LastIndex(token, ".")+1:] }
+
+// IssuerKey is the key that signs the download keys here. It must be in no recording.
+func IssuerKey() ed25519.PrivateKey { return signer("the download keys") }
 
 func signer(name string) ed25519.PrivateKey {
 	seed := sha256.Sum256([]byte(name))
@@ -415,7 +437,7 @@ func (s *Store) Get(platform string) (programs.Program, bool) {
 	return programs.Program{Version: s.version, SHA256: hex.EncodeToString(sum[:]), Build: build, Content: content}, s.version != ""
 }
 
-// Outside stands for the public ingress and the public files of qits-artifacts.
+// Outside stands for the public ingress.
 type Outside struct {
 	// None is a deployment without a public host. It is read by Env.Serve.
 	None bool
@@ -456,10 +478,32 @@ func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		to.Header = r.Header
 		return http.DefaultTransport.RoundTrip(to)
-	case "HEAD https://public.qits." + Domain + "/artifacts/public/cli/nodes-join/latest":
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	}
 	return nil, fmt.Errorf("nobody is at %s %s", r.Method, r.URL)
+}
+
+// Ended keeps the download keys that the service said have ended, by id with their expiry.
+type Ended struct {
+	mu   sync.Mutex
+	keys map[string]time.Time
+}
+
+func (k *Ended) end(id string, until time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.keys == nil {
+		k.keys = map[string]time.Time{}
+	}
+	k.keys[id] = until
+}
+
+// Take is what was said since the last call.
+func (k *Ended) Take() map[string]time.Time {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := k.keys
+	k.keys = nil
+	return out
 }
 
 // Events keeps what is published.
