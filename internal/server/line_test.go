@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 )
 
 // The line names the private addresses, and for a machine outside the public ones, once a machine can join there.
@@ -27,9 +30,10 @@ func TestTheLine(t *testing.T) {
 		}
 	}
 	out := invite(e.URL, `,"outside":true`)
-	if out.Line != start+"public.qits.example.org/artifacts/public/cli/nodes-join/latest | sudo env QITS_NODES_TOKEN='"+out.Token+"'"+
-		" QITS_NODES_URL='https://nodes.public.example.org:8443' QITS_NODES_AUDIENCE='nodes-control.example.org'"+
-		" QITS_NODES_FILES='https://public.qits.example.org/artifacts/public/cli' sh" {
+	key, _ := downloadkey.FromToken(out.Token, nodes.TokenPrefix)
+	if len(key) != downloadkey.KeyLen || out.Line != "curl --proto '=https' -fsSL -H 'Qits-Key: "+key+"' https://nodes.public.example.org:8443/join/sh"+
+		" | sudo env QITS_NODES_TOKEN='"+out.Token+"' QITS_NODES_URL='https://nodes.public.example.org:8443'"+
+		" QITS_NODES_AUDIENCE='nodes-control.example.org' QITS_NODES_FILES='https://nodes.public.example.org:8443/join' sh" {
 		t.Error(out.Line)
 	}
 
@@ -43,7 +47,7 @@ func TestTheLine(t *testing.T) {
 			t.Errorf("%d %s, want %q", status, body, says)
 		}
 	}
-	const join, files = "nodes.public.example.org:8443", "public.qits.example.org"
+	const join = "nodes.public.example.org:8443"
 	for _, c := range []struct {
 		host   string
 		status int
@@ -52,8 +56,6 @@ func TestTheLine(t *testing.T) {
 		{join, 0, join + "/join does not lead to this service (connection refused)"},
 		{join, http.StatusNotFound, "(the answer is 404)"}, // of the ingress: it has no code
 		{join, http.StatusServiceUnavailable, "(the answer is 503)"},
-		{files, 0, "the script is not at https://" + files},
-		{files, http.StatusNotFound, "(the answer is 404)"},
 	} {
 		e.Outside.Fail(c.host, c.status)
 		refused(e.URL, c.says)
@@ -69,4 +71,14 @@ func TestTheLine(t *testing.T) {
 	token := invite(e.URL, "").Token
 	refused(closed, "")
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
+}
+
+// A token of before has no download key, and its line sends none.
+func TestTheLineOfATokenOfBefore(t *testing.T) {
+	e := testkit.Start(t)
+	d := server.Deps{Nodes: e.Nodes, Outside: server.NewOutside("nodes.public."+testkit.Domain, "8443")}
+	token := nodes.TokenPrefix + strings.Repeat("A", 43) + "." + strings.Repeat("B", 43)
+	if line := server.JoinLine(d, token, true); !strings.HasPrefix(line, "curl --proto '=https' -fsSL https://nodes.public.example.org:8443/join/sh | ") {
+		t.Error(line)
+	}
 }

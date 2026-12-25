@@ -106,6 +106,15 @@ func (q *Queries) DeleteDirectConnection(ctx context.Context, arg DeleteDirectCo
 	return result.RowsAffected(), nil
 }
 
+const deleteEndedDownloadKeys = `-- name: DeleteEndedDownloadKeys :exec
+DELETE FROM ended_download_key WHERE until <= $1
+`
+
+func (q *Queries) DeleteEndedDownloadKeys(ctx context.Context, until time.Time) error {
+	_, err := q.db.Exec(ctx, deleteEndedDownloadKeys, until)
+	return err
+}
+
 const deleteExpiredAgentTokens = `-- name: DeleteExpiredAgentTokens :exec
 DELETE FROM agent_token WHERE expires_at < $1
 `
@@ -199,8 +208,53 @@ func (q *Queries) DeleteTestsWith(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const endDownloadKey = `-- name: EndDownloadKey :many
+INSERT INTO ended_download_key (key_id, ends_at, until)
+SELECT key_id, $2::timestamptz, key_expires_at FROM join_token
+WHERE node_id = $1 AND key_id IS NOT NULL AND key_expires_at > $3::timestamptz
+ON CONFLICT (key_id) DO UPDATE SET ends_at = excluded.ends_at WHERE excluded.ends_at < ended_download_key.ends_at
+RETURNING key_id, ends_at, until
+`
+
+type EndDownloadKeyParams struct {
+	NodeID string
+	EndsAt time.Time
+	Now    time.Time
+}
+
+func (q *Queries) EndDownloadKey(ctx context.Context, arg EndDownloadKeyParams) ([]EndedDownloadKey, error) {
+	rows, err := q.db.Query(ctx, endDownloadKey, arg.NodeID, arg.EndsAt, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EndedDownloadKey
+	for rows.Next() {
+		var i EndedDownloadKey
+		if err := rows.Scan(&i.KeyID, &i.EndsAt, &i.Until); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getDownloadKey = `-- name: GetDownloadKey :one
+SELECT seed FROM download_key
+`
+
+func (q *Queries) GetDownloadKey(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getDownloadKey)
+	var seed []byte
+	err := row.Scan(&seed)
+	return seed, err
+}
+
 const getJoinToken = `-- name: GetJoinToken :one
-SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at FROM join_token WHERE token_hash = $1
+SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at, key_id, key_expires_at FROM join_token WHERE token_hash = $1
 `
 
 func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken, error) {
@@ -213,6 +267,8 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 		&i.MemoryLimitMb,
 		&i.ExpiresAt,
 		&i.UsedAt,
+		&i.KeyID,
+		&i.KeyExpiresAt,
 	)
 	return i, err
 }
@@ -651,6 +707,42 @@ func (q *Queries) ListDirectConnections(ctx context.Context) ([]DirectConnection
 	return items, nil
 }
 
+const listEndedDownloadKeys = `-- name: ListEndedDownloadKeys :many
+SELECT key_id, until FROM ended_download_key
+WHERE ends_at > $1::timestamptz AND ends_at <= $2::timestamptz AND until > $2::timestamptz
+ORDER BY ends_at, key_id
+`
+
+type ListEndedDownloadKeysParams struct {
+	After time.Time
+	Now   time.Time
+}
+
+type ListEndedDownloadKeysRow struct {
+	KeyID string
+	Until time.Time
+}
+
+func (q *Queries) ListEndedDownloadKeys(ctx context.Context, arg ListEndedDownloadKeysParams) ([]ListEndedDownloadKeysRow, error) {
+	rows, err := q.db.Query(ctx, listEndedDownloadKeys, arg.After, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEndedDownloadKeysRow
+	for rows.Next() {
+		var i ListEndedDownloadKeysRow
+		if err := rows.Scan(&i.KeyID, &i.Until); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJoinTokens = `-- name: ListJoinTokens :many
 SELECT node_id, expires_at, used_at FROM join_token
 `
@@ -959,11 +1051,28 @@ func (q *Queries) PutAgentUpdate(ctx context.Context, arg PutAgentUpdateParams) 
 	return err
 }
 
+const putDownloadKey = `-- name: PutDownloadKey :execrows
+INSERT INTO download_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type PutDownloadKeyParams struct {
+	Seed      []byte
+	CreatedAt time.Time
+}
+
+func (q *Queries) PutDownloadKey(ctx context.Context, arg PutDownloadKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, putDownloadKey, arg.Seed, arg.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const putJoinToken = `-- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
-  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at
 `
 
 type PutJoinTokenParams struct {
@@ -972,6 +1081,8 @@ type PutJoinTokenParams struct {
 	CreatedBy     string
 	ExpiresAt     time.Time
 	MemoryLimitMb *int32
+	KeyID         *string
+	KeyExpiresAt  *time.Time
 }
 
 func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) error {
@@ -981,6 +1092,8 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.CreatedBy,
 		arg.ExpiresAt,
 		arg.MemoryLimitMb,
+		arg.KeyID,
+		arg.KeyExpiresAt,
 	)
 	return err
 }

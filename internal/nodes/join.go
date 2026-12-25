@@ -15,6 +15,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 )
 
 // The lifetime of a join token.
@@ -24,15 +25,20 @@ const (
 	MaxTTL     = 24 * time.Hour
 )
 
-const tokenPrefix = "qits_node_"
+// TokenPrefix starts every join token.
+const TokenPrefix = "qits_node_"
+
+// keyEnd is after the download key, which stands between the prefix and the secret of a join token. The public ingress
+// asks for the key at /join/sh and /join/nodes-agent; it lets nobody join, which takes the secret.
+const keyEnd = "~"
 
 // keySeparator is between the secret of a join token and the service's public key. The key is for the agent, which
 // checks with it that the control service has answered, and nobody else. It keeps it to itself: only an agent of before
 // sends it along.
 const keySeparator = "."
 
-// tokenForm is the prefix and 32 random bytes in base64url.
-var tokenForm = regexp.MustCompile(`^` + tokenPrefix + `[A-Za-z0-9_-]{43}$`)
+// tokenForm is the prefix and 32 random bytes in base64url: what the hash is of.
+var tokenForm = regexp.MustCompile(`^` + TokenPrefix + `[A-Za-z0-9_-]{43}$`)
 
 func hash(token string) []byte {
 	sum := sha256.Sum256([]byte(token))
@@ -66,14 +72,25 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}
-	raw := make([]byte, 32)
+	issuer, err := n.downloadKey(ctx)
+	if err != nil {
+		return apigen.JoinToken{}, err
+	}
+	raw := make([]byte, 32+16) // the secret, and the download key's id
 	if _, err := io.ReadFull(n.Random, raw); err != nil {
 		return apigen.JoinToken{}, err
 	}
-	token, expires := tokenPrefix+base64.RawURLEncoding.EncodeToString(raw), n.now().Add(ttl)
+	token, expires := TokenPrefix+base64.RawURLEncoding.EncodeToString(raw[:32]), n.now().Add(ttl)
+	id := [16]byte(raw[32:])
+	keyID, download := downloadkey.IDText(id), downloadkey.Issue(issuer, id, expires)
 	node, err := n.changeNode(ctx, target, func(t *tx, node store.Node) error {
-		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "by", by)
-		if err := t.PutJoinToken(ctx, store.PutJoinTokenParams{NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory}); err != nil {
+		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "keyId", keyID, "by", by)
+		if err := n.endKey(ctx, t, node.ID, 0); err != nil { // of the token it replaces
+			return err
+		}
+		if err := t.PutJoinToken(ctx, store.PutJoinTokenParams{
+			NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory, KeyID: &keyID, KeyExpiresAt: &expires,
+		}); err != nil {
 			return err
 		}
 		return t.tell(ctx, changeInvitation, node.ID)
@@ -81,7 +98,8 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}
-	return apigen.JoinToken{Token: token + keySeparator + keyText(key), ExpiresAt: expires, Node: node,
+	full := TokenPrefix + download + keyEnd + strings.TrimPrefix(token, TokenPrefix) + keySeparator + keyText(key)
+	return apigen.JoinToken{Token: full, ExpiresAt: expires, Node: node,
 		Line: "", // the server knows where its script is
 	}, nil
 }
@@ -90,6 +108,9 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 func (n *Nodes) Uninvite(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		n.Log.InfoContext(ctx, "a join token is taken back", "node", node.ID, "target", node.TargetName, "by", by)
+		if err := n.endKey(ctx, t, node.ID, 0); err != nil {
+			return err
+		}
 		if err := t.DeleteJoinToken(ctx, node.ID); err != nil {
 			return err
 		}
@@ -129,7 +150,7 @@ func (n *Nodes) Join(ctx context.Context, token string, keys Keys) (list apigen.
 	if !validKey(keys.Tunnel) || !validKey(keys.Signing) {
 		return list, errKey
 	}
-	token, _, _ = strings.Cut(token, keySeparator)
+	token = secretOf(token)
 	if !tokenForm.MatchString(token) {
 		return list, ErrTokenRefused
 	}
@@ -157,11 +178,26 @@ func (n *Nodes) Join(ctx context.Context, token string, keys Keys) (list apigen.
 			if err := t.UseJoinToken(ctx, store.UseJoinTokenParams{NodeID: node.ID, UsedAt: &now}); err != nil {
 				return err
 			}
+			if err := n.endKey(ctx, t, node.ID, UsedKeyLife); err != nil {
+				return err
+			}
 		}
 		list, err = n.peerList(ctx, t.Queries, node.ID, keys)
 		return err
 	})
 	return list, err
+}
+
+// secretOf is what the hash of a token is of: without the download key and its "~" before the secret, and without the
+// service's key after it. The download key has dots, so it goes first. A token of before has no download key.
+func secretOf(token string) string {
+	if rest, ok := strings.CutPrefix(token, TokenPrefix); ok {
+		if _, secret, found := strings.Cut(rest, keyEnd); found {
+			token = TokenPrefix + secret
+		}
+	}
+	token, _, _ = strings.Cut(token, keySeparator)
+	return token
 }
 
 // admit gives a node its keys, and an address if it has none.

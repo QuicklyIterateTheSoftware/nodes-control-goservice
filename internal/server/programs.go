@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 )
 
 //go:embed join.sh
@@ -46,12 +48,16 @@ func problem(w http.ResponseWriter, status int, p apigen.Problem) {
 
 // joinLine is what a person pastes on the machine that is to join. The token stands between single quotes, and has no
 // character that ends them (nodes.Invite). Only this service says what the line is. For a machine
-// outside it names the public addresses.
+// outside it names the public addresses, and sends the token's download key, without which the public ingress does not
+// give out the script.
 func (d Deps) joinLine(token string, outside bool) string {
 	script := "https://nodes." + d.Nodes.Domain + "/join/sh"
 	env := "QITS_NODES_TOKEN='" + token + "'"
-	if outside { // the public script knows no address
+	if outside { // the script that the public host answers knows no address
 		script = d.Outside.scriptURL()
+		if key, ok := downloadkey.FromToken(token, nodes.TokenPrefix); ok {
+			script = "-H 'Qits-Key: " + key + "' " + script
+		}
 		env += " QITS_NODES_URL='" + d.Outside.Join + "' QITS_NODES_AUDIENCE='" + d.Nodes.AgentAudience() + "' QITS_NODES_FILES='" + d.Outside.Files + "'"
 	}
 	return "curl --proto '=https' -fsSL " + script + " | sudo env " + env + " sh"

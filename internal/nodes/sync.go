@@ -117,6 +117,9 @@ func (n *Nodes) gone(ctx context.Context, targets []system.Target) (out []string
 
 // drop deletes a node whose target is gone.
 func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
+	if err := n.endKey(ctx, t, id, 0); err != nil {
+		return err
+	}
 	deleted, err := t.DeleteNode(ctx, id)
 	if err != nil || deleted == 0 {
 		return err

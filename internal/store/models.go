@@ -53,6 +53,18 @@ type DirectConnection struct {
 	DefinedAt   time.Time
 }
 
+type DownloadKey struct {
+	One       bool
+	Seed      []byte
+	CreatedAt time.Time
+}
+
+type EndedDownloadKey struct {
+	KeyID  string
+	EndsAt time.Time
+	Until  time.Time
+}
+
 type JoinToken struct {
 	NodeID        string
 	TokenHash     []byte
@@ -60,6 +72,8 @@ type JoinToken struct {
 	MemoryLimitMb *int32
 	ExpiresAt     time.Time
 	UsedAt        *time.Time
+	KeyID         *string
+	KeyExpiresAt  *time.Time
 }
 
 type Network struct {

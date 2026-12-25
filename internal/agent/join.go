@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
 )
 
 // Joining is what Join needs.
@@ -40,12 +41,12 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 	if j.HTTP == nil {
 		j.HTTP = HTTPClient()
 	}
-	token, serviceKey, err := splitToken(j.Token)
+	token, download, serviceKey, err := splitToken(j.Token)
 	if err != nil {
 		return nil, err
 	}
 	url := home(j.URL)
-	c := &control.Client{Base: j.URL, HTTP: j.HTTP, Now: time.Now}
+	c := &control.Client{Base: j.URL, HTTP: j.HTTP, Now: time.Now, DownloadKey: download}
 	for try := 0; ; try++ {
 		if state == nil { // none yet, or a damaged one: this is how it is replaced
 			state, err = newState(url)
@@ -92,14 +93,26 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 	}
 }
 
-// splitToken takes a join token apart: the secret, and the control service's public key after a dot. The key stays here.
-func splitToken(token string) (secret string, key ed25519.PublicKey, err error) {
-	secret, text, _ := strings.Cut(token, ".")
-	key, err = base64.RawURLEncoding.Strict().DecodeString(text)
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		return "", nil, errors.New("the join token is not complete: copy all of it, or make a new one with `qits nodes invite`")
+// tokenPrefix starts every join token.
+const tokenPrefix = "qits_node_"
+
+// splitToken takes a join token apart: the download key before a "~", if it has one, the secret, and the control
+// service's public key after a dot. The secret goes to the service, with the download key for the public ingress; the
+// public key stays here. The download key has dots, so it is taken off first.
+func splitToken(token string) (secret, download string, key ed25519.PublicKey, err error) {
+	if download, ok := downloadkey.FromToken(token, tokenPrefix); ok {
+		return splitRest(tokenPrefix+strings.TrimPrefix(token, tokenPrefix+download+"~"), download)
 	}
-	return secret, key, nil
+	return splitRest(token, "")
+}
+
+func splitRest(token, download string) (string, string, ed25519.PublicKey, error) {
+	secret, text, _ := strings.Cut(token, ".")
+	key, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return "", "", nil, errors.New("the join token is not complete: copy all of it, or make a new one with `qits nodes invite`")
+	}
+	return secret, download, key, nil
 }
 
 func tokenHash(token string) string {

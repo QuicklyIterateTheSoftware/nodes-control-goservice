@@ -95,11 +95,16 @@ type Nodes struct {
 	Announce func(context.Context, apigen.Suggestion)
 	// Changed tells the platform which nodes are to be read again.
 	Changed func(context.Context, []Changes)
+	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
+	EndKey func(id string, until time.Time)
 
 	changes changes
 	syncing sync.Mutex
 	pokes   chan struct{}
 	stalls  sync.Map // the updates whose standstill was logged
+
+	ending     sync.Mutex
+	endedUntil time.Time // until when TellEnded has told the ended keys
 }
 
 // New makes n ready for use.
@@ -113,8 +118,9 @@ func New(n *Nodes) *Nodes {
 type tx struct {
 	*store.Queries
 	network  store.Network
-	revision int64 // 0 before change
-	reported bool  // an agent's report: what it changes can be told later
+	revision int64      // 0 before change
+	reported bool       // an agent's report: what it changes can be told later
+	ended    []EndedKey // the download keys that end at once, told after the commit
 }
 
 // change is the revision of this write.
@@ -158,6 +164,7 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	if t.revision != 0 {
 		n.changes.tell()
 	}
+	n.tellEnded(t.ended)
 	for _, suggestion := range fresh {
 		n.Announce(ctx, suggestion)
 	}
@@ -350,6 +357,9 @@ func (n *Nodes) changeNode(ctx context.Context, target string, do func(*tx, stor
 // direct connections, which work again when it is back.
 func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := n.endKey(ctx, t, node.ID, 0); err != nil {
+			return err
+		}
 		if err := t.DeleteJoinToken(ctx, node.ID); err != nil {
 			return err
 		}

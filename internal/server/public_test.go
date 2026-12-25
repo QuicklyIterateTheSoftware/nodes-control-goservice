@@ -21,7 +21,8 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// Every route of the service with every method, as an admin: one answers, all others are not there.
+// Every route of the service with every method, as an admin: the join, the script and the agent answer, all others are
+// not there. The public ingress asks for a download key before the script and the agent.
 func TestWhatIsPublic(t *testing.T) {
 	e := testkit.Start(t)
 	e.URL = e.Public(t, nil)
@@ -57,7 +58,7 @@ func TestWhatIsPublic(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	want := []string{"POST /join"}
+	want := []string{"GET /join/nodes-agent/linux-amd64", "GET /join/nodes-agent/linux-arm64", "GET /join/sh", "POST /join"}
 	if !slices.Equal(open, want) {
 		t.Errorf("public are\n%s\nwant\n%s", strings.Join(open, "\n"), strings.Join(want, "\n"))
 	}
@@ -104,7 +105,7 @@ func TestTheAnswerToAJoinIsSigned(t *testing.T) {
 		e.URL = private
 		token := e.Token(t, node)
 		e.URL = url
-		_, text, _ := strings.Cut(token, ".")
+		text := testkit.ServiceKey(token)
 		key, err := base64.RawURLEncoding.DecodeString(text)
 		if err != nil || len(key) != ed25519.PublicKeySize {
 			t.Fatalf("the token names the key %q", text)

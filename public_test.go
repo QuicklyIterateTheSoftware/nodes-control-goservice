@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -52,15 +53,16 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 			t.Fatal("the registration did not end")
 		}
 	}
+	issuer := &publicclaim.Issuer{PublicKeys: []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)}}
 	for host, port := range map[string]string{"": "", "nodes.public.example.test": ""} { // none, and half of one
 		t.Setenv(publicclaim.EnvEndpointHost, host)
 		t.Setenv(publicclaim.EnvEndpointPort, port)
-		ends(servePublic(t.Context(), server.Deps{}, noToken{}, quiet))
+		ends(servePublic(t.Context(), server.Deps{}, issuer, noToken{}, quiet))
 	}
 	t.Setenv(publicclaim.EnvEndpointHost, "nodes.public.example.test")
 	t.Setenv(publicclaim.EnvEndpointPort, "8443")
 	ctx, stop := context.WithCancel(t.Context())
-	done := servePublic(ctx, server.Deps{}, noToken{}, quiet)
+	done := servePublic(ctx, server.Deps{}, issuer, noToken{}, quiet)
 	select {
 	case hello := <-heard:
 		if hello != "nodes.public.example.test public-ingress/1" {
@@ -71,7 +73,7 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	stop()
 	ends(done)
-	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 {
+	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 || got.Issuer != issuer {
 		t.Errorf("%+v", got)
 	}
 }

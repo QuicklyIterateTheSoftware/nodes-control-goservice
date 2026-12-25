@@ -139,12 +139,18 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		return err
 	}
 	network.Announce, network.Changed = bus.Announce(stream, log), bus.Changed(stream, log)
+	issuer, err := newIssuer(ctx, network)
+	if err != nil {
+		return fmt.Errorf("the key of the download keys: %w", err)
+	}
+	network.EndKey = issuer.End
 	go stream.Run(ctx)
 	go network.Watch(ctx, time.Second)
 	go network.KeepTelling(ctx, time.Second)
 	agents := &programs.Programs{Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
 	go agents.Keep(ctx, 5*time.Minute)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
+	go network.KeepEnding(ctx, 30*time.Second)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
@@ -159,7 +165,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
-	outside := server.NewOutside(cfg.Domain, os.Getenv(publicclaim.EnvEndpointHost), os.Getenv(publicclaim.EnvEndpointPort))
+	outside := server.NewOutside(os.Getenv(publicclaim.EnvEndpointHost), os.Getenv(publicclaim.EnvEndpointPort))
 	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Outside: outside, Probes: &probes, Log: log}
 	handler := ingress.Wrap(server.New(deps), ingressOptions(cfg, holder, validator, tokens, log))
 
@@ -191,7 +197,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 	publicCtx, stopPublic := context.WithCancel(ctx)
 	defer stopPublic()
-	public := servePublic(publicCtx, deps, tokens, log)
+	public := servePublic(publicCtx, deps, issuer, tokens, log)
 	err = tlsserve.Serve(ctx, handler, opts)
 	stopPublic()
 	select {

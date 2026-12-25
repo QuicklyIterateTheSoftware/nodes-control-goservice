@@ -1,9 +1,9 @@
 # What is public of this application, on its project's public host https://nodes.public.<domain>:8443
 # (qits-5016). qits-deployments reads it at the release tag. The service registers it itself (public.go).
 #
-# POST /join: the join of a machine, whose proof is its token. An endpoint is a prefix, so everything below it
-# reaches the service too, and gets a 404 unless it is declared below (internal/server/public.go). No sign-in of the
-# platform, and no cookies.
+# POST /join: the join of a machine, whose proof is its token; GET /join/sh and GET /join/nodes-agent/<platform>: the
+# script and the agent for it. An endpoint is a prefix, so everything else below it reaches the service too, and gets a
+# 404 (internal/server/public.go). No sign-in of the platform, and no cookies.
 version: 1
 # nodes-control issues the download keys that /join/sh and /join/nodes-agent require: each join token carries one
 # (nodes-3, qits-5197).
@@ -13,7 +13,7 @@ endpoints:
     # Open on purpose: the join itself needs the one-time token (the owner on nodes-3, 2026-12-25; nodes-7).
     access: open
   # The join script and the agent of a machine that joins from outside, only with the download key of its join token
-  # (nodes-3). Declared before the service serves them, so that they are never open.
+  # (nodes-3). They were declared one release before the service served them, so that they were never open.
   - https: /join/sh
     access: key
   - https: /join/nodes-agent

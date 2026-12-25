@@ -43,15 +43,18 @@ repository too, see [The agent](#the-agent).
 
 ## What is public
 
-One call: `POST /join`, through the public ingress at `https://nodes.public.<domain>:8443` (qits-5016). So a machine without
-any tunnel joins; everything after that comes over the inside ([Without the old tunnel](#without-the-old-tunnel)).
+Three calls, through the public ingress at `https://nodes.public.<domain>:8443` (qits-5016): `POST /join`, and the script and
+the agent for it, `GET /join/sh` and `GET /join/nodes-agent/<platform>`. So a machine without any tunnel joins; everything
+after that comes over the inside ([Without the old tunnel](#without-the-old-tunnel)).
 
-- `internal/server/public.go` puts it on a mux of its own, without the operations that need a sign-in, and everything else
-  is a `404`. `.config/qits/endpoints.yml` declares the prefix `/join`.
-- **It is open on purpose** (`access: open` in `.config/qits/endpoints.yml`): the public ingress asks for no key, because
-  the join itself needs the one-time token, and the join script and the agent hold no secret (nodes-3).
-- **The script and the agent are not here.** They are public artifacts of qits-artifacts. In the private network the service
-  still has them, at `/join/sh`.
+- `internal/server/public.go` puts them on a mux of their own, without the operations that need a sign-in, and everything
+  else is a `404`. `.config/qits/endpoints.yml` declares them.
+- **The join is open on purpose** (`access: open`): the public ingress asks for no key, because the join itself needs the
+  one-time token (nodes-3).
+- **The script and the agent need a download key** (`access: key`): the public ingress refuses them with `401` without one,
+  checks it, and takes it off before the call arrives here; the service itself does not look. The key is in the join token
+  ([Join tokens](#join-tokens)), and the line sends it as the header `Qits-Key`. The released script and agent are public
+  artifacts of qits-artifacts too, so old lines go on working.
 - **Who may call it:** whoever has a token. A used, expired, replaced, malformed or unknown one gets the same answer.
   `Authorization` does not even arrive.
 - **Limits** (`internal/server/limits.go`): the ingress holds one client address to 50 calls a second and 8 at once, of which
@@ -67,6 +70,35 @@ any tunnel joins; everything after that comes over the inside ([Without the old 
 - **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
 - The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
   network has the service without it.
+
+## Join tokens
+
+A join token is `qits_node_<download key>~<secret>.<service key>`:
+
+- **The secret**, 32 random bytes in base64url. Only the sha256 of `qits_node_<secret>` is stored. The agent sends that much
+  to `POST /join`, and the download key in the header `Qits-Key`.
+- **The download key** (`qk1.<kid>.<payload>.<signature>`, qits-integrations-golib `downloadkey`) that the public ingress
+  asks for at `/join/sh` and `/join/nodes-agent`. It expires with the token. Alone it joins nothing: that takes the secret.
+  Its id and expiry are stored with the token.
+- **The service key**'s public half, for the agent ([The service's key](#the-services-key)).
+
+Tokens of before, `qits_node_<secret>.<service key>`, still join until they expire, but their line sends no key.
+
+**When a download key ends.** The service is the issuer of the download keys (`issuer: true`), and tells the public ingress
+over its registration which keys ended (table `ended_download_key`); the ingress refuses them until they expire.
+
+- The key of a used token ends 15 minutes after the join, so the downloads after it, and the same join again after a lost
+  answer, still work. `KeepEnding` tells the ingress when that time has come.
+- The key of a token that is replaced by a new one, taken back, or whose node is removed or deleted ends at once.
+- A row goes when its key has expired. Each new registration session gets the whole list first.
+
+## The issuer key
+
+The Ed25519 key that signs the download keys is one row in the database, table `download_key`, kept like the service's
+key: the first use makes it, all tasks share it, the backup has it, it is not logged and in no answer, recording or pact
+(`TestNoRecordingHasTheIssuerKey`). The public ingress learns its public half at each registration. A rollback to a release
+before it ignores the table. **To change it**, delete the row: `DELETE FROM download_key;`, and restart the service, which
+reads it at its start. The download keys of open tokens stop working: make new tokens.
 
 ## The service's key
 
@@ -125,10 +157,15 @@ A machine becomes a node, or gets the newest agent, with one line:
     curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
 `qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`). It names the
-private address. With `outside` in the request (`qits nodes invite --outside`) the line is for a machine that has no way there: it takes the script and
-the agent from the public artifacts of qits-artifacts, and names the public address of this service. Before such an invite the
-service asks both addresses, as the new machine will (`internal/server/outside.go`). When one does not answer, it refuses with a
-sentence that says which, and an earlier token still works.
+private address. With `outside` in the request (`qits nodes invite --outside`) the line is for a machine that has no way there:
+
+    curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>:8443/join/sh | sudo env QITS_NODES_TOKEN='<token>' \
+      QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
+
+It takes the script and the agent from the public address of this service, with the download key of the token, and joins
+there. The script sends the key to curl on its input, never in a command line. Before such an invite the service makes a join
+without a token there, as the new machine will (`internal/server/outside.go`). When it does not reach this service, it refuses
+with a sentence that says why, and an earlier token still works.
 
 The runner of qits-system keeps the agent up to date (**Releases** below). Only where no runner runs, or it does not reach the
 service, somebody runs the same line there without the token, and enters nothing when it asks for one.

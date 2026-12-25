@@ -57,6 +57,7 @@ type place struct {
 
 	public  string                               // what the public ingress reaches
 	between atomic.Pointer[func(*http.Response)] // what the public ingress makes of an answer
+	key     atomic.Value                         // the download key of the last call there, which the ingress takes off
 }
 
 // RoundTrip is the way to the service, whose name and certificate do not exist here.
@@ -77,6 +78,10 @@ func (p *place) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	r = r.Clone(r.Context())
+	if at == p.public {
+		p.key.Store(r.Header.Get("Qits-Key"))
+		r.Header.Del("Qits-Key")
+	}
 	r.URL.Scheme, r.URL.Host, r.Host = to.Scheme, to.Host, ""
 	res, err := http.DefaultTransport.RoundTrip(r)
 	if change := p.between.Load(); err == nil && change != nil && at == p.public {

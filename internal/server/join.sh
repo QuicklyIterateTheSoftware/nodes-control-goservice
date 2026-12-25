@@ -4,17 +4,25 @@
 #
 #   curl --proto '=https' -fsSL {{URL}}/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 #
+# or, for a machine outside, at the public host, which gives out the script and the agent only with the download key
+# that is in the token:
+#
+#   curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>:8443/join/sh | sudo env \
+#     QITS_NODES_TOKEN='<token>' QITS_NODES_URL='...' QITS_NODES_AUDIENCE='...' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
+#
 # It downloads the agent, checks it, and starts `nodes-agent join`, which installs the systemd service, says at the end
 # whether the node works and whether anything else on the machine changed. Without a token it asks for one here.
 # To undo it: sudo nodes-agent uninstall
 #
-# THE TOKEN goes on in the environment only: never in a command line, never printed.
+# THE TOKEN goes on in the environment only: never in a command line, never printed. Its download key, which lets nobody
+# join, goes to curl on its input.
 #
 # It works as a plain file from another place too: the release fills in the version and the checksums, and the line
 # sets, beside the token:
 #   QITS_NODES_URL       the control service
 #   QITS_NODES_AUDIENCE  whom the agent's tokens are for, when the URL does not say it
-#   QITS_NODES_FILES     where the agent is, as nodes-agent-<platform>/<version>
+#   QITS_NODES_FILES     where the agent is: as nodes-agent/<platform> when it ends with /join (the public host of the
+#                        control service), else as nodes-agent-<platform>/<version> (the public files of qits-artifacts)
 #
 # Everything is in main, called on the last line, so a download that is cut short runs nothing.
 set -eu
@@ -47,14 +55,24 @@ main() {
     aarch64 | arm64) platform=linux-arm64 sum='{{SHA256_ARM64}}' ;;
     *) die "there is no agent for $(uname -m)." ;;
   esac
-  from="$url/join/nodes-agent/$platform"
-  [ -z "${QITS_NODES_FILES:-}" ] || from="$QITS_NODES_FILES/nodes-agent-$platform/$version"
+  case "${QITS_NODES_FILES:-}" in
+    '') from="$url/join/nodes-agent/$platform" ;;
+    */join) from="$QITS_NODES_FILES/nodes-agent/$platform" ;;
+    *) from="$QITS_NODES_FILES/nodes-agent-$platform/$version" ;;
+  esac
   case "$url $from" in
     'https://'*' https://'*) ;;
     *) die 'the line is not complete. Get it again with `qits nodes invite --node <this machine>`.' ;;
   esac
   case "$token" in
-    *[!A-Za-z0-9_.=+/-]*) die 'the token has a character that no token has. Copy the whole line again. Nothing was changed.' ;;
+    *[!A-Za-z0-9_.=+/~-]*) die 'the token has a character that no token has. Copy the whole line again. Nothing was changed.' ;;
+  esac
+  key=
+  case "$token" in
+    qits_node_qk1.*'~'*)
+      key="${token#qits_node_}"
+      key="${key%%[~]*}"
+      ;;
   esac
   [ -n "$token" ] || ( : </dev/tty ) 2>/dev/null ||
     die 'there is no token, and no terminal to ask for it. Get the whole line with `qits nodes invite --node <this machine>`, and paste it on this machine.'
@@ -64,8 +82,11 @@ main() {
   trap 'rm -f "$file"' EXIT
   trap 'exit 1' HUP INT TERM
   echo "Downloading the agent $version ..."
-  fetch "$from" -o "$file" ||
-    die 'the download failed. Nothing was changed.'
+  if [ -n "$key" ]; then
+    printf 'Qits-Key: %s\n' "$key" | fetch -H @- "$from" -o "$file"
+  else
+    fetch "$from" -o "$file"
+  fi || die 'the download failed. Nothing was changed.'
   printf '%s  %s\n' "$sum" "$file" | sha256sum -c - >/dev/null 2>&1 ||
     die 'the download is not the file that was released. Nothing was changed. Run the line again: a new release may have come in between.'
   chmod 0755 "$file"
