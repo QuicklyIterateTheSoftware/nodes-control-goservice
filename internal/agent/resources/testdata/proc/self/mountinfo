@@ -1,0 +1,17 @@
+24 1 259:2 / / ro,relatime shared:1 - ext4 /dev/nvme0n1p2 rw,errors=remount-ro
+25 24 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+26 24 0:23 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+27 24 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=8118620k,nr_inodes=2029655,mode=755,inode64
+28 24 0:25 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=1630316k,mode=755,inode64
+29 24 259:1 / /boot/efi ro,relatime shared:29 - vfat /dev/nvme0n1p1 rw,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
+30 24 259:3 / /home ro,nosuid,nodev,relatime shared:30 - ext4 /dev/nvme0n1p3 rw
+31 24 7:0 / /snap/core22/1380 ro,nodev,relatime shared:31 - squashfs /dev/loop0 ro,errors=continue,threads=single
+32 24 0:40 / /var/lib/docker/overlay2/abc/merged rw,relatime - overlay overlay rw,lowerdir=/var/lib/docker/overlay2/l/X,upperdir=/var/lib/docker/overlay2/abc/diff,workdir=/var/lib/docker/overlay2/abc/work
+33 24 259:2 /var/lib/docker /var/lib/docker ro,relatime shared:1 - ext4 /dev/nvme0n1p2 rw,errors=remount-ro
+34 24 8:17 / /mnt/backup\040disk rw,relatime shared:40 - xfs /dev/sdb1 rw,attr2,inode64
+35 24 8:33 / /mnt/archive ro,relatime shared:41 - ext4 /dev/sdc1 ro
+36 24 0:45 / /srv/data rw,relatime shared:42 - btrfs /dev/sdd1 rw,space_cache=v2,subvolid=5,subvol=/
+37 28 0:50 / /run/user/1000 rw,nosuid,nodev,relatime shared:50 - tmpfs tmpfs rw,size=1630312k,mode=700,uid=1000,gid=1000,inode64
+38 24 259:2 /var/lib/nodes-agent /var/lib/nodes-agent rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw,errors=remount-ro
+39 24 0:60 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw,inode64
+40 30 0:61 / /home ro,nosuid,nodev,noexec,relatime - tmpfs tmpfs ro,size=4k,nr_inodes=1,mode=000,inode64
