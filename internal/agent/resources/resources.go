@@ -144,6 +144,9 @@ func parseStat(raw []byte) (int, cpuTimes, error) {
 	return cores, times, nil
 }
 
+// MaxFileSystems is the most file systems, and the most unmeasurable ones, that the control service takes in one call.
+const MaxFileSystems = 64
+
 // Storage are the file systems that are measured, and those that cannot be.
 type Storage struct {
 	FileSystems []control.FileSystem
@@ -161,7 +164,11 @@ func (s Storage) Unmeasurable() []string {
 		out = append(out, p)
 	}
 	slices.Sort(out)
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	if len(out) > MaxFileSystems {
+		out = out[:MaxFileSystems]
+	}
+	return out
 }
 
 // Storage measures the writable file systems on block devices, each device once, as df counts them.
@@ -183,6 +190,12 @@ func (r *Reader) Storage() (Storage, error) {
 			continue
 		}
 		out.FileSystems = append(out.FileSystems, sizes(m.mountPoint, &st))
+	}
+	if len(out.FileSystems) > MaxFileSystems { // the service takes no more; the first are those mounted first
+		out.FileSystems = out.FileSystems[:MaxFileSystems]
+	}
+	if len(out.Hidden) > MaxFileSystems {
+		out.Hidden = out.Hidden[:MaxFileSystems]
 	}
 	return out, nil
 }
@@ -254,9 +267,17 @@ func unescape(s string) string {
 // skipped are file systems that are never counted, also when a block device is behind them.
 var skipped = map[string]bool{"tmpfs": true, "overlay": true, "squashfs": true, "swap": true}
 
-// counted reports whether m is a file system of its own that can fill up: writable, on a block device.
+// counted reports whether m is a file system of its own that can fill up: writable, on a block device. A ZFS dataset
+// counts too, as df lists it, although its device is a number of the kernel's; but not the layers that Docker or
+// containerd keep as datasets of their own.
 func (m mount) counted() bool {
-	return !skipped[m.fsType] && m.writable && (m.major != 0 || strings.HasPrefix(m.source, "/dev/"))
+	if skipped[m.fsType] || !m.writable {
+		return false
+	}
+	if m.fsType == "zfs" {
+		return !strings.HasPrefix(m.mountPoint, "/var/lib/docker/") && !strings.HasPrefix(m.mountPoint, "/var/lib/containerd/")
+	}
+	return m.major != 0 || strings.HasPrefix(m.source, "/dev/")
 }
 
 // choose is the mount to measure of each counted device, by its shortest mount point that no later mount of another

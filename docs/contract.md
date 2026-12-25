@@ -329,6 +329,8 @@ the mount itself do not count: inside the agent's systemd unit `ProtectSystem=st
 `tmpfs`, `overlay`, `squashfs` or `swap`. Each device once (major:minor), at its shortest mount point that no later mount of
 another device covers. When a later line of mountinfo has the same mount point with another device, `statfs` would measure
 that cover: such a device counts as unmeasurable, the agent's status lists it as hidden, and the log says so once.
+A writable ZFS dataset counts too, as `df` lists it, except those under `/var/lib/docker/` and `/var/lib/containerd/`,
+which are layers of containers. When there are more than 64, the agent sends the first 64.
 
 **When:** memory and processors about every 5 s, the file systems about every 60 s, and this call every 15 s, by itself
 and not with the report. A failure is logged quietly and the next call sends what is current then. 15 s keep it far

@@ -2,10 +2,12 @@ package resources
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -139,8 +141,10 @@ func TestChoose(t *testing.T) {
 6 1 8:3 / /var rw - ext4 /dev/sda3 rw
 7 1 0:30 / /swapfile rw - swap /dev/sda4 rw
 8 1 0:31 / /data/a\134b rw - zfs tank/data rw
+9 1 0:32 / /var/lib/docker/zfs/graph/abc rw - zfs tank/docker/abc rw
+10 1 0:33 / /mnt/fuse rw - fuse.sshfs host:/x rw
 `))
-	if len(mounts) != 8 || mounts[7].mountPoint != `/data/a\b` {
+	if len(mounts) != 10 || mounts[7].mountPoint != `/data/a\b` {
 		t.Fatalf("%+v", mounts)
 	}
 	measure, hidden := choose(mounts)
@@ -149,8 +153,33 @@ func TestChoose(t *testing.T) {
 		points = append(points, m.mountPoint)
 	}
 	// sda2 at /srv lies under a later mount of sda1, so it is measured where else it is mounted. A later mount of the same
-	// device at the same place covers nothing. Neither swap nor a source outside /dev with major 0 counts.
-	if !slices.Equal(points, []string{"/", "/opt/x", "/var"}) || len(hidden) != 0 {
+	// device at the same place covers nothing. Neither swap nor a source outside /dev with major 0 counts, except a ZFS
+	// dataset that is not a layer of Docker.
+	if !slices.Equal(points, []string{"/", "/opt/x", "/var", `/data/a\b`}) || len(hidden) != 0 {
 		t.Errorf("measure %q, hidden %q", points, hidden)
+	}
+}
+
+func TestStorageTakesAtMostWhatTheServiceTakes(t *testing.T) {
+	dir := t.TempDir()
+	var lines strings.Builder
+	sizes := map[string][3]uint64{}
+	for i := range MaxFileSystems + 6 {
+		p := fmt.Sprintf("/srv/d%03d", i)
+		fmt.Fprintf(&lines, "%d 1 8:%d / %s rw - ext4 /dev/sdx%d rw\n", i+2, i, p, i)
+		sizes[p] = [3]uint64{10, 5, 5}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "self", "mountinfo"), []byte(lines.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&Reader{Proc: dir, Statfs: statfs(sizes)}).Storage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.FileSystems) != MaxFileSystems || got.FileSystems[0].MountPoint != "/srv/d000" {
+		t.Errorf("%d file systems, the first %q", len(got.FileSystems), got.FileSystems[0].MountPoint)
 	}
 }
