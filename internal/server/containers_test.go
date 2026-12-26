@@ -69,6 +69,7 @@ type wanted struct {
 		SecretNames       []string
 		Sealed, SealedFor *string
 	}
+	Services []wantedService
 	Removals []struct{ Kind, ID string }
 	Logs     []struct {
 		ID, Container string
@@ -97,6 +98,7 @@ type machine struct {
 	containers []any
 	volumes    []any
 	docker     any
+	swarm      *member // nil for an agent from before nodes-14
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -128,17 +130,24 @@ func (m *machine) free(t *testing.T, mb int) {
 func (m *machine) key() string { return base64.StdEncoding.EncodeToString(m.public[:]) }
 
 func (m *machine) body() map[string]any {
-	return map[string]any{"agentVersion": testkit.AgentVersion, "sealingKey": m.key(), "revision": m.revision, "docker": m.docker,
+	out := map[string]any{"agentVersion": testkit.AgentVersion, "sealingKey": m.key(), "revision": m.revision, "docker": m.docker,
 		"containers": m.containers, "volumes": m.volumes}
+	if m.swarm != nil {
+		m.swarm.add(out, m.revision)
+	}
+	return out
 }
 
 // report sends the report, and is what the service asks the inspect documents of.
 func (m *machine) report(t *testing.T) []string {
 	t.Helper()
-	var out struct{ Inspect []string }
+	var out struct{ Inspect, InspectServices []string }
 	m.Must(t, "", "PUT", wantedPath, m.body(), &out, m.headers(t)...)
-	if out.Inspect == nil {
-		t.Error("inspect is null")
+	if out.Inspect == nil || out.InspectServices == nil {
+		t.Error("inspect or inspectServices is null")
+	}
+	if m.swarm != nil {
+		m.swarm.asked = out.InspectServices
 	}
 	return out.Inspect
 }

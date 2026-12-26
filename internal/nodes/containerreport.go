@@ -109,28 +109,40 @@ func cleanReport(r *apigen.AgentContainerReport) error {
 }
 
 // ReportContainers takes over what the second process of a node's agent says of its Docker. The answer are the containers
-// whose inspect document is missing here. A report that repeats the last one notes the call and nothing else.
-func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.AgentContainerReport) ([]string, error) {
+// and services whose inspect document is missing here. A report that repeats the last one notes the call and nothing else,
+// unless another manager has to act now.
+func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.AgentContainerReport) (missing apigen.AgentContainerReportAnswer, _ error) {
+	missing = apigen.AgentContainerReportAnswer{Inspect: []string{}, InspectServices: []string{}}
 	if err := cleanReport(&r); err != nil {
-		return nil, err
+		return missing, err
+	}
+	if err := cleanSwarm(&r); err != nil {
+		return missing, err
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
-		return nil, err
+		return missing, err
 	}
 	sum := sha256.Sum256(raw)
-	missing := []string{}
-	same := false
+	same, due := false, false
 	inspects := func(q *store.Queries) error {
 		if r.Docker == nil {
 			return nil
 		}
 		ids, err := q.ListMissingInspects(ctx, agent.id)
-		missing = append(missing, ids...)
+		if err != nil {
+			return err
+		}
+		missing.Inspect = append(missing.Inspect, ids...)
+		if r.Swarm == nil {
+			return nil
+		}
+		ids, err = q.ListMissingServiceInspects(ctx, &agent.id)
+		missing.InspectServices = append(missing.InspectServices, ids...)
 		return err
 	}
 	if err := n.dockerCalled(ctx, agent); err != nil { // and its row is there from now on
-		return nil, err
+		return missing, err
 	}
 	err = n.signedBy(ctx, agent, func(q *store.Queries) error {
 		was, err := q.GetDockerAgent(ctx, agent.id)
@@ -140,8 +152,14 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 		if err := q.SetDockerSame(ctx, store.SetDockerSameParams{NodeID: agent.id, Now: n.now()}); err != nil {
 			return err
 		}
+		if due, err = n.switchDue(ctx, q, agent.id); err != nil {
+			return err
+		}
 		return inspects(q)
 	})
+	if err == nil && due {
+		err = n.work(ctx, func(w *work) error { return n.decideFor(ctx, w, agent.id) })
+	}
 	if err != nil || same {
 		return missing, err
 	}
@@ -177,7 +195,13 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		}
 	}
 	if r.Docker == nil { // what it says of the rest is what it last knew, so nothing can be gone
-		return w.SetDockerSilent(ctx, store.SetDockerSilentParams{NodeID: node, ReportHash: hash, Now: n.now()})
+		if err := w.SetDockerSilent(ctx, store.SetDockerSilentParams{NodeID: node, ReportHash: hash, Now: n.now()}); err != nil {
+			return err
+		}
+		if err := w.SetSwarmSilent(ctx, node); err != nil {
+			return err
+		}
+		return n.decideFor(ctx, w, node)
 	}
 	applied := r.Revision
 	if applied > was.WantedRevision {
@@ -193,7 +217,10 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if err := n.takeVolumes(ctx, w, node, r.Volumes); err != nil {
 		return err
 	}
-	return n.forgetGone(ctx, w, node, r, applied)
+	if err := n.forgetGone(ctx, w, node, r, applied); err != nil {
+		return err
+	}
+	return n.takeSwarm(ctx, w, was, r)
 }
 
 // takeContainers writes what is new only: most of a report repeats the last one.
@@ -319,6 +346,9 @@ func (n *Nodes) forgetGone(ctx context.Context, w *work, node string, r apigen.A
 		return err
 	}
 	for _, o := range removals {
+		if o.Kind == apigen.OrphanKindService.String() { // those have a revision of their own
+			continue
+		}
 		if o.Revision <= applied && !there[o.ID] {
 			if err := w.DeleteOrphanRemoval(ctx, store.DeleteOrphanRemovalParams{NodeID: node, Kind: o.Kind, ID: o.ID}); err != nil {
 				return err
@@ -338,16 +368,9 @@ func (n *Nodes) PutInspect(ctx context.Context, agent Agent, rawID, hash string,
 	if !ok {
 		return ErrUnknownContainer
 	}
-	document = bytes.TrimSpace(document)
-	if !bytes.HasPrefix(document, []byte("{")) {
-		return Invalid("the inspect document is no JSON object")
-	}
-	if hash == "" {
-		sum := sha256.Sum256(document)
-		hash = hex.EncodeToString(sum[:])
-	}
-	if !hashForm.MatchString(hash) {
-		return Invalid("Inspect-Hash is not 64 hexadecimal digits")
+	document, hash, err := inspected(document, hash)
+	if err != nil {
+		return err
 	}
 	return n.signedBy(ctx, agent, func(q *store.Queries) error {
 		if err := q.DockerCalled(ctx, store.DockerCalledParams{NodeID: agent.id, Now: n.now()}); err != nil {
@@ -359,6 +382,22 @@ func (n *Nodes) PutInspect(ctx context.Context, agent Agent, rawID, hash string,
 		}
 		return err
 	})
+}
+
+// inspected checks an inspect document, and gives it the hash that the call did not have.
+func inspected(document []byte, hash string) ([]byte, string, error) {
+	document = bytes.TrimSpace(document)
+	if !bytes.HasPrefix(document, []byte("{")) {
+		return nil, "", Invalid("the inspect document is no JSON object")
+	}
+	if hash == "" {
+		sum := sha256.Sum256(document)
+		hash = hex.EncodeToString(sum[:])
+	}
+	if !hashForm.MatchString(hash) {
+		return nil, "", Invalid("Inspect-Hash is not 64 hexadecimal digits")
+	}
+	return document, hash, nil
 }
 
 func ptrOr(s *string) string {

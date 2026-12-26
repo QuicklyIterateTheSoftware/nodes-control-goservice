@@ -236,6 +236,144 @@
         }
       ]
     },
+    "nodes services hand-back": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services list": {
+      "args": [
+        {
+          "names": [
+            "--consumer"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--swarm"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "nodes services remove": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services restart": {
+      "args": [
+        {
+          "names": [
+            "--deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services results": {
+      "args": [
+        {
+          "names": [
+            "--deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services scale": {
+      "args": [
+        {
+          "names": [
+            "--deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--replicas"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services show": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services take-over": {
+      "args": [
+        {
+          "names": [
+            "--application"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--consumer"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--swarm"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes show": {
       "args": [
         {
@@ -270,6 +408,25 @@
       ]
     },
     "nodes suggestions list": {},
+    "nodes swarms list": {},
+    "nodes swarms volumes": {
+      "args": [
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--swarm"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes update retry": {
       "args": [
         {

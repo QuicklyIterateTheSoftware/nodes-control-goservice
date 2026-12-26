@@ -28,7 +28,15 @@ x-qits-action-groups:
     - "Reading and the logs are open to qits:agent and qits:desk. Start, stop and give-up need qits:admin, qits:admin-agent or qits:desk-admin."
     - "A container is requested by its consumer, with an id that the consumer chooses, so there is no command to make one."
   nodes orphans:
-    summary: "Containers and volumes on the nodes that nobody has a place for."
+    summary: "Containers, volumes and swarm services on the nodes that nobody has a place for."
+  nodes services:
+    summary: "The Docker Swarm services that the agents run for consumers such as qits-deployments: list them, see what became of each version, restart, scale, remove, take over or hand back one."
+    notes:
+    - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
+    - "A service is requested by its consumer, with its whole definition and an id that the consumer chooses, so there is no command to make one."
+    - "`qits swarm services` shows the services of the platform's swarm whoever started them."
+  nodes swarms:
+    summary: "The Docker swarms that the nodes are in, with the services in them that nobody has taken over."
   nodes direct:
     summary: "Direct connections: two nodes that reach each other without a gateway."
   nodes update:
@@ -68,13 +76,32 @@ components:
           maxItems: 10000
           description: "Each id once. An entry whose id is no UUID is ignored: somebody else made its label."
           items: { $ref: "#/components/schemas/ReportedVolume" }
+        volumeNames:
+          type: array
+          maxItems: 10000
+          description: "The names of all volumes of a node in a swarm, without those that Docker named itself. [] outside of a swarm. Left out by an agent from before nodes-14, which gets no services."
+          items: { type: string, maxLength: 255 }
+        taskContainers:
+          type: array
+          maxItems: 10000
+          description: "The containers of Swarm's tasks on this node."
+          items: { $ref: "#/components/schemas/TaskContainer" }
+        swarm:
+          description: "Only of a manager. Null or left out: Swarm does not answer, or the node is no manager. Nothing of the services is taken over then."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedSwarm"
+          - type: "null"
     AgentContainerReportAnswer:
       type: object
-      required: [inspect]
+      required: [inspect, inspectServices]
       properties:
         inspect:
           type: array
           description: "The containers whose inspect document the service has not in the version of this report. The agent sends them with putAgentContainerInspect."
+          items: { type: string }
+        inspectServices:
+          type: array
+          description: "The same of services, for putAgentServiceInspect. Empty for every node but the acting manager of a swarm."
           items: { type: string }
     AgentPin:
       type: object
@@ -450,6 +477,106 @@ components:
       properties:
         cores: { type: integer, format: int32, minimum: 1, description: "The processors that Linux counts, as nproc shows them without limits." }
         busyPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "How busy they were between the last two samples, about 5 s apart, with one decimal. Null until there are two." }
+    DefinedBind:
+      type: object
+      required: [source, path, readOnly]
+      properties:
+        source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+    DefinedDns:
+      type: object
+      required: [servers, resolver]
+      properties:
+        servers:
+          type: array
+          description: "Empty with a resolver."
+          items: { type: string }
+        resolver:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceResolver"
+          - type: "null"
+    DefinedHealth:
+      type: object
+      required: [command, intervalSeconds, timeoutSeconds, retries, startPeriodSeconds]
+      properties:
+        command: { type: string, minLength: 1, maxLength: 4096, description: "A line for the shell of the container. It is healthy when the line ends with 0." }
+        intervalSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 30 }
+        timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 30, description: "How long one check may take." }
+        retries: { type: integer, format: int32, minimum: 1, maximum: 100, default: 3, description: "How many failures in a row make it unhealthy." }
+        startPeriodSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 0, description: "How long failures do not count after the start." }
+    DefinedNetwork:
+      type: object
+      required: [name, aliases, create]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker. host and none are refused." }
+        aliases:
+          type: array
+          maxItems: 64
+          description: "More names of the service in it."
+          items: { type: string }
+        create:
+          description: "Null: it has to be there."
+          oneOf:
+          - $ref: "#/components/schemas/DefinedNetworkCreate"
+          - type: "null"
+    DefinedNetworkCreate:
+      type: object
+      required: [encrypted, subnet, labels]
+      description: "How the agent makes the network when it is missing. Null is what the request left out."
+      properties:
+        encrypted: { type: boolean, description: "With IPsec between the machines." }
+        subnet: { type: [string, "null"] }
+        labels:
+          type: object
+          description: "Labels of the network."
+          additionalProperties: { type: string }
+    DefinedPort:
+      type: object
+      required: [target, published, protocol, mode]
+      properties:
+        target: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The port in the container." }
+        published: { type: [integer, "null"], format: int32, description: "Null: Swarm chooses." }
+        protocol: { $ref: "#/components/schemas/ServiceProtocol" }
+        mode: { $ref: "#/components/schemas/ServicePublishMode" }
+    DefinedSecretFile:
+      type: object
+      required: [secret, path, mode, uid, gid, labels]
+      description: "Its content is in sealed."
+      properties:
+        secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
+        path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
+        mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
+        uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
+        gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
+        labels: { type: object, additionalProperties: { type: string }, description: "Of the Docker secret, when the agent makes it. At most 1000." }
+    DefinedUpdate:
+      type: object
+      required: [order, monitorSeconds]
+      properties:
+        order: { $ref: "#/components/schemas/ServiceUpdateOrder" }
+        monitorSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 5, description: "How long Swarm watches a new task before the next one. A failure in this time rolls back." }
+    DefinedVolatile:
+      type: object
+      required: [environment, containerLabels]
+      properties:
+        environment:
+          type: array
+          maxItems: 1000
+          description: "Names of variables in environment."
+          items: { type: string }
+        containerLabels:
+          type: array
+          maxItems: 1000
+          description: "Names of labels in containerLabels."
+          items: { type: string }
+    DefinedVolume:
+      type: object
+      required: [name, path, readOnly]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker. One that is missing is made. Names that begin with nodes- are refused." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
     DirectConnection:
       type: object
       required: [caller, callee, address, port, dialledPort, addressState, adminOnly, definedBy, definedAt]
@@ -486,6 +613,7 @@ components:
         swarm: { $ref: "#/components/schemas/DockerSwarm" }
         kvm: { type: boolean, description: "The machine has /dev/kvm." }
         architecture: { type: string, maxLength: 64 }
+        swarmNodeId: { type: [string, "null"], maxLength: 64, description: "The id of this node in its swarm. Null outside of one." }
     DockerSwarm:
       type: string
       enum: [none, manager, worker]
@@ -698,12 +826,14 @@ components:
     Orphan:
       type: object
       required: [kind, id, node, name, sizeBytes, consumer, since, deleteAt, state]
-      description: "A container or volume with a label of this network that nobody has a placement for."
+      description: "A container, volume or swarm service with a label of this network that nobody has a placement for."
       properties:
         kind: { $ref: "#/components/schemas/OrphanKind" }
         id: { type: string, description: "The id of its label." }
-        node: { $ref: "#/components/schemas/NodeRef" }
-        name: { type: string, description: "A volume: its name in the request. A container: its name in Docker." }
+        node:
+          description: "Where it is. Of a service, the acting manager of its swarm."
+          $ref: "#/components/schemas/NodeRef"
+        name: { type: string, description: "A volume: its name in the request. A container or a service: its name in Docker." }
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of a volume, once it was measured." }
         consumer: { type: [string, "null"], description: "Who had it last." }
         since: { type: string, format: date-time, description: "When its placement was given up. When that is not known: when it was first seen." }
@@ -711,11 +841,11 @@ components:
         state: { $ref: "#/components/schemas/OrphanState" }
     OrphanKind:
       type: string
-      enum: [container, volume]
+      enum: [container, volume, service]
     OrphanState:
       type: string
       enum: [running, stopped, kept, removing]
-      description: "running and stopped: a container. kept: a volume. removing: the node was told to remove it, and does so as soon as it can."
+      description: "running and stopped: a container or a service. kept: a volume. removing: the node was told to remove it, and does so as soon as it can."
     PathWay:
       type: string
       enum: [direct, gateway, none]
@@ -837,6 +967,16 @@ components:
       type: string
       enum: [pulling, starting, running, restarting, stopping, stopped, exited, failed, gone]
       description: "As in ContainerState."
+    ReportedFailedTask:
+      type: object
+      required: [id, nodeId, state, error, exitCode, log]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        nodeId: { type: [string, "null"], maxLength: 64 }
+        state: { type: string, maxLength: 32 }
+        error: { type: [string, "null"] }
+        exitCode: { type: [integer, "null"], format: int32 }
+        log: { type: [string, "null"], description: "The end of its output. The service keeps the last 6 KiB. Null when there is none." }
     ReportedPath:
       type: object
       required: [peer, way, since]
@@ -847,6 +987,105 @@ components:
         since: { type: string, format: date-time, description: Since when it is this way. }
         problem: { type: string, description: "What is wrong with the way, for people, at most 200 characters: why a direct connection that is defined is not in use, or that large packets do not get through. Only then." }
         seenAt: { type: string, description: "From a gateway, the address that the peer's packets come from." }
+    ReportedService:
+      type: object
+      required: [id, name, consumer, generation, state, problem, image, replicas, running, update, inspectHash, tasks, result]
+      properties:
+        id: { type: string, description: "That of the label." }
+        name: { type: string, maxLength: 255 }
+        consumer: { type: [string, "null"], maxLength: 128 }
+        generation: { type: integer, format: int64, minimum: 0, description: "The generation that this is about: the wanted one once the agent has taken it over." }
+        state: { $ref: "#/components/schemas/ReportedServiceState" }
+        problem: { type: [string, "null"], description: "What is wrong, for people. The service keeps the first 1000 characters, in one line." }
+        image: { type: string, maxLength: 512 }
+        replicas: { type: integer, format: int32, minimum: 0, description: "How many are wanted in Docker." }
+        running: { type: integer, format: int32, minimum: 0, description: "How many run." }
+        update:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceUpdateStatus"
+          - type: "null"
+        inspectHash: { type: [string, "null"], pattern: "^[0-9a-f]{64}$", description: "The SHA-256 of the inspect document that the agent would send now." }
+        tasks:
+          type: array
+          maxItems: 1000
+          description: "Those that are wanted, and the last ones that failed."
+          items: { $ref: "#/components/schemas/ReportedTask" }
+        result:
+          description: "From the beginning of a generation, pending first, until the wanted list has it as settled."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedServiceResult"
+          - type: "null"
+    ReportedServiceResult:
+      type: object
+      required: [generation, outcome, kept, reason, problem, failedTasks, imageDigest, at]
+      properties:
+        generation: { type: integer, format: int64, minimum: 0 }
+        outcome: { $ref: "#/components/schemas/ServiceOutcome" }
+        kept: { type: boolean, description: "The tasks of the version before run on, as nothing but volatile values differs." }
+        reason: { type: [string, "null"], maxLength: 64, description: "As in ServiceResult." }
+        problem: { type: [string, "null"], description: "For people. The service keeps the first 1000 characters, in one line." }
+        failedTasks:
+          type: array
+          maxItems: 3
+          description: "The newest first."
+          items: { $ref: "#/components/schemas/ReportedFailedTask" }
+        imageDigest: { type: [string, "null"], maxLength: 512 }
+        at: { type: [string, "null"], format: date-time, description: "When it was decided." }
+    ReportedServiceState:
+      type: string
+      enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
+      description: "As in ServiceState."
+    ReportedSwarm:
+      type: object
+      required: [id, managers, nodes, upstreamDns, revision, unmanaged, services]
+      description: "What a manager says of its swarm. The services count only from the acting manager."
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, description: "The one that Docker gives the swarm." }
+        managers: { type: integer, format: int32, minimum: 0, description: "How many managers the swarm has." }
+        nodes:
+          type: array
+          maxItems: 1000
+          description: "All machines of the swarm."
+          items: { $ref: "#/components/schemas/ReportedSwarmNode" }
+        upstreamDns:
+          type: array
+          maxItems: 16
+          description: "The DNS servers of this machine, by address."
+          items: { type: string, maxLength: 64 }
+        revision: { type: integer, format: int64, minimum: 0, description: "As the revision of the report, for the services: ended, released and the removals of services are carried out." }
+        unmanaged:
+          type: array
+          maxItems: 10000
+          description: "Services with the label qits.platform.deployments.application and without qits.nodes.id."
+          items: { $ref: "#/components/schemas/UnmanagedService" }
+        services:
+          type: array
+          maxItems: 10000
+          description: "All with the label qits.nodes.id, orphans too, and those of the wanted list that are not there, as gone. Each id once. An entry whose id is no UUID is ignored."
+          items: { $ref: "#/components/schemas/ReportedService" }
+    ReportedSwarmNode:
+      type: object
+      required: [id, hostname, role, state, availability]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, description: "Its id in the swarm." }
+        hostname: { type: string, maxLength: 255 }
+        role: { type: string, maxLength: 32, description: "manager or worker." }
+        state: { type: string, maxLength: 32, description: "Docker's word, for example ready or down." }
+        availability: { type: string, maxLength: 32, description: "active, pause or drain." }
+    ReportedTask:
+      type: object
+      required: [id, slot, nodeId, wanted, state, since, error, exitCode, image, container]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        slot: { type: integer, format: int32, minimum: 0 }
+        nodeId: { type: [string, "null"], maxLength: 64, description: "The id of its machine in the swarm. Null: it has none yet." }
+        wanted: { type: string, maxLength: 32, description: "What Swarm wants of it, for example running or shutdown." }
+        state: { type: string, maxLength: 32, description: "Swarm's word, for example running, preparing or failed." }
+        since: { type: [string, "null"], format: date-time }
+        error: { type: [string, "null"] }
+        exitCode: { type: [integer, "null"], format: int32 }
+        image: { type: string, maxLength: 512 }
+        container: { type: [string, "null"], maxLength: 128, description: "The id of its container." }
     ReportedTest:
       type: object
       required: [peer, address, port, testedAt]
@@ -866,6 +1105,452 @@ components:
         consumer: { type: [string, "null"], maxLength: 128 }
         shared: { type: boolean, description: "It is one of sharedVolumes, so it is never an orphan." }
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+    Service:
+      type: object
+      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, reportedAt, tasks]
+      description: "A swarm service that a consumer requested or took over. What the acting manager reports counts only for the present generation: until then running, problem and update are null."
+      properties:
+        id: { type: string, description: "The UUID that the consumer chose." }
+        consumer: { type: string, description: "Who requested it." }
+        swarm: { type: string, description: "The id of its swarm." }
+        name: { type: [string, "null"], description: "Its name in Docker. Null until a takeover is done." }
+        application: { type: [string, "null"], description: "Of one that was taken over: the label that it was found by." }
+        generation: { type: integer, format: int64, minimum: 1, description: "Rises with each request that changes something, each restart and each change of replicas." }
+        image: { type: [string, "null"], description: "Of the last definition. Null after a takeover, until the first one." }
+        replicas: { type: [integer, "null"], format: int32, description: "How many tasks are wanted. Null until a takeover is done." }
+        running: { type: [integer, "null"], format: int32, description: "How many run." }
+        memoryMb: { type: [integer, "null"], format: int32, description: "The most memory of a task, in MiB. Null: no limit, or no definition." }
+        environment:
+          type: object
+          description: "The readable environment variables of the definition."
+          additionalProperties: { type: string }
+        secretNames:
+          type: array
+          description: "The names of the secret variables. Their values are in no answer."
+          items: { type: string }
+        requestedAt: { type: string, format: date-time, description: "When the request of this generation came." }
+        requestedBy: { type: string, description: "The subject of who sent it." }
+        wanted: { $ref: "#/components/schemas/ServiceWanted" }
+        state: { $ref: "#/components/schemas/ServiceState" }
+        lastState:
+          description: "With swarm-away: the state before. Null otherwise."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceState"
+          - type: "null"
+        stateSince: { type: string, format: date-time, description: "Since when it has this state, by the clock of the service. With swarm-away: the last call from a manager." }
+        problem: { type: [string, "null"], description: "What is wrong now, for people. Why a generation failed is in result." }
+        update:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceUpdateStatus"
+          - type: "null"
+        result:
+          description: "What became of this generation."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceResult"
+          - type: "null"
+        reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the acting manager." }
+        tasks:
+          type: [array, "null"]
+          description: "Those that are wanted, and the last ones that failed. Null in listServices."
+          items: { $ref: "#/components/schemas/ServiceTask" }
+        inspect:
+          x-qits-raw: true
+          description: "Only in getService: docker service inspect, an object, with *** for each secret value. Null until it came."
+    ServiceBind:
+      type: object
+      required: [source, path]
+      description: "A file or directory of the machine that the service runs on. It keeps the service there."
+      properties:
+        source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+    ServiceDefinition:
+      type: object
+      required: [consumer, swarm, name, deployment, replicas, image, node, memoryMb, init, entrypoint, command, workingDirectory, user, groups, environment, labels, containerLabels, capabilities, sysctls, networks, dns, ports, volumes, binds, secretFiles, health, update, stopGraceSeconds, timeoutSeconds, volatile]
+      description: "The request without its secrets. Null, [] or {} is what the request left out, and the defaults are filled in."
+      properties:
+        consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-deployments. Printable characters." }
+        swarm: { type: string, minLength: 1, description: "The id of the swarm." }
+        name: { type: string, minLength: 1, maxLength: 63, description: "Its name in Docker: letters, digits, - and _, with a letter or a digit at both ends. Docker takes no dot. It never changes." }
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this version. The result has it. Another one makes another request." }
+        replicas: { type: integer, format: int32, minimum: 0, maximum: 1000, description: "How many tasks, 0 for none. After a change of the replicas the new number." }
+        image: { type: string, minLength: 1, maxLength: 512 }
+        node: { type: [string, "null"], description: "The machine to run on, by its id in the swarm. Null: none was named." }
+        memoryMb: { type: [integer, "null"], format: int32, minimum: 4, maximum: 1048576, description: "Null: no limit." }
+        init: { type: boolean, description: "Docker's own init is process 1." }
+        entrypoint:
+          type: [array, "null"]
+          items: { type: string }
+        command:
+          type: [array, "null"]
+          items: { type: string }
+        workingDirectory: { type: [string, "null"] }
+        user: { type: [string, "null"] }
+        groups:
+          type: array
+          maxItems: 64
+          description: "More groups of the user, by name or number."
+          items: { type: string }
+        environment:
+          type: object
+          maxProperties: 1000
+          description: "Environment variables that everybody who may read services can read."
+          additionalProperties: { type: string }
+        labels:
+          type: object
+          maxProperties: 1000
+          description: "Labels of the service. Names that begin with qits.nodes. are refused."
+          additionalProperties: { type: string }
+        containerLabels:
+          type: object
+          maxProperties: 1000
+          description: "Labels of its containers. Names that begin with qits.nodes. are refused."
+          additionalProperties: { type: string }
+        capabilities:
+          type: array
+          maxItems: 64
+          description: "Linux capabilities that its containers get more, for example NET_ADMIN."
+          items: { type: string }
+        sysctls:
+          type: object
+          maxProperties: 64
+          description: "Kernel parameters of its containers."
+          additionalProperties: { type: string }
+        networks:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedNetwork" }
+        dns:
+          description: "Null: Docker's own."
+          oneOf:
+          - $ref: "#/components/schemas/DefinedDns"
+          - type: "null"
+        ports:
+          type: array
+          maxItems: 100
+          description: "What is published on the machines."
+          items: { $ref: "#/components/schemas/DefinedPort" }
+        volumes:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedVolume" }
+        binds:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedBind" }
+        secretFiles:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedSecretFile" }
+        health:
+          description: "Null: that of the image."
+          oneOf:
+          - $ref: "#/components/schemas/DefinedHealth"
+          - type: "null"
+        update: { $ref: "#/components/schemas/DefinedUpdate" }
+        stopGraceSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 10, description: "How long a task may take to end by itself." }
+        timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 180, description: "How long one task may take to get healthy. Each further replica adds the time of its health check." }
+        volatile: { $ref: "#/components/schemas/DefinedVolatile" }
+    ServiceDns:
+      type: object
+      description: "Either servers or a resolver."
+      properties:
+        servers:
+          type: array
+          maxItems: 8
+          description: "Addresses, in this order."
+          items: { type: string }
+        resolver: { $ref: "#/components/schemas/ServiceResolver" }
+    ServiceFailedTask:
+      type: object
+      required: [id, node, state, error, exitCode, log]
+      properties:
+        id: { type: string }
+        node:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceTaskNode"
+          - type: "null"
+        state: { type: string }
+        error: { type: [string, "null"] }
+        exitCode: { type: [integer, "null"], format: int32 }
+        log: { type: [string, "null"], description: "The end of its output, at most 6 KiB. Null when there is none, and in listServices. Nothing is blanked in it." }
+    ServiceHealth:
+      type: object
+      required: [command]
+      description: "In the place of the health check of the image."
+      properties:
+        command: { type: string, minLength: 1, maxLength: 4096, description: "A line for the shell of the container. It is healthy when the line ends with 0." }
+        intervalSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 30 }
+        timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 30, description: "How long one check may take." }
+        retries: { type: integer, format: int32, minimum: 1, maximum: 100, default: 3, description: "How many failures in a row make it unhealthy." }
+        startPeriodSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 0, description: "How long failures do not count after the start." }
+    ServiceInspect:
+      x-qits-raw: true
+      description: "Docker's inspect document, an object, with *** for each secret value."
+    ServiceNetwork:
+      type: object
+      required: [name]
+      description: "An overlay network. Without create it has to be there."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker. host and none are refused." }
+        aliases:
+          type: array
+          maxItems: 64
+          description: "More names of the service in it."
+          items: { type: string }
+        create: { $ref: "#/components/schemas/ServiceNetworkCreate" }
+    ServiceNetworkCreate:
+      type: object
+      description: "How the agent makes the network when it is missing: an attachable overlay."
+      properties:
+        encrypted: { type: boolean, description: "With IPsec between the machines." }
+        subnet: { type: string, maxLength: 18, description: "An IPv4 network such as 10.231.0.0/20. Left out, Docker chooses." }
+        labels:
+          type: object
+          description: "Labels of the network."
+          additionalProperties: { type: string }
+    ServiceOperation:
+      type: string
+      enum: [deploy, restart, scale, takeover]
+      description: "deploy: a request with a definition."
+    ServiceOutcome:
+      type: string
+      enum: [pending, healthy, rolled-back, failed, superseded]
+      description: "pending: not begun, or not decided yet. healthy: all tasks run this version. rolled-back: Swarm has put the version before back. failed: it was not applied, or did not get healthy in time. superseded: the next request came before this one was begun. One that is not pending never changes."
+    ServicePort:
+      type: object
+      required: [target]
+      properties:
+        target: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The port in the container." }
+        published: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The port of the machine. Left out, Swarm chooses." }
+        protocol: { $ref: "#/components/schemas/ServiceProtocol" }
+        mode: { $ref: "#/components/schemas/ServicePublishMode" }
+    ServiceProtocol:
+      type: string
+      enum: [tcp, udp, sctp]
+      description: "tcp when left out."
+    ServicePublishMode:
+      type: string
+      enum: [ingress, host]
+      description: "ingress: every machine of the swarm has the port. host: only that of the task. ingress when left out."
+    ServiceReplicas:
+      type: object
+      properties:
+        replicas: { type: integer, format: int32, minimum: 0, maximum: 1000, description: "0 stops it. It has to be there: a call without it is refused." }
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, a call with the present number changes nothing." }
+    ServiceRequest:
+      type: object
+      required: [consumer, swarm, name, deployment, image]
+      description: "The complete definition of a service: what it does not state, the service has no longer after the update. A request is at most 512 KiB of JSON."
+      properties:
+        consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-deployments. Printable characters." }
+        swarm: { type: string, minLength: 1, description: "The id of the swarm, or the target of a node that is a manager in it. It never changes." }
+        name: { type: string, minLength: 1, maxLength: 63, description: "Its name in Docker: letters, digits, - and _, with a letter or a digit at both ends. Docker takes no dot. It never changes." }
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this version. The result has it. Another one makes another request." }
+        replicas: { type: integer, format: int32, minimum: 0, maximum: 1000, description: "How many tasks, 0 for none. It has to be there: a request without it is refused." }
+        image: { type: string, minLength: 1, maxLength: 512 }
+        node: { type: string, description: "The node to run on, by its target's name in qits-system or its id. Only for a service with a volume or a bind whose data is nowhere yet or on several nodes." }
+        registryLogin: { $ref: "#/components/schemas/ContainerRegistryLogin" }
+        memoryMb: { type: integer, format: int32, minimum: 4, maximum: 1048576, description: "The most memory of each task, in MiB. Left out: no limit." }
+        init: { type: boolean, description: "Docker's own init is process 1." }
+        entrypoint:
+          type: array
+          maxItems: 1000
+          description: "Left out, it is the image's."
+          items: { type: string }
+        command:
+          type: array
+          maxItems: 1000
+          description: "Left out, it is the image's."
+          items: { type: string }
+        workingDirectory: { type: string, maxLength: 4096, description: "Absolute. Left out, it is the image's." }
+        user: { type: string, maxLength: 128, description: "A name or number, or two with a colon for user and group. Left out, it is the image's." }
+        groups:
+          type: array
+          maxItems: 64
+          description: "More groups of the user, by name or number."
+          items: { type: string }
+        environment:
+          type: object
+          maxProperties: 1000
+          description: "Environment variables that everybody who may read services can read."
+          additionalProperties: { type: string }
+        secrets:
+          type: object
+          maxProperties: 1000
+          description: "Environment variables whose values are in no answer. They are sealed for each manager of the swarm at once, and the service cannot read them again. A name has no comma, and is not in environment."
+          additionalProperties: { type: string }
+        labels:
+          type: object
+          maxProperties: 1000
+          description: "Labels of the service. Names that begin with qits.nodes. are refused."
+          additionalProperties: { type: string }
+        containerLabels:
+          type: object
+          maxProperties: 1000
+          description: "Labels of its containers. Names that begin with qits.nodes. are refused."
+          additionalProperties: { type: string }
+        capabilities:
+          type: array
+          maxItems: 64
+          description: "Linux capabilities that its containers get more, for example NET_ADMIN."
+          items: { type: string }
+        sysctls:
+          type: object
+          maxProperties: 64
+          description: "Kernel parameters of its containers."
+          additionalProperties: { type: string }
+        networks:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceNetwork" }
+        dns: { $ref: "#/components/schemas/ServiceDns" }
+        ports:
+          type: array
+          maxItems: 100
+          description: "What is published on the machines."
+          items: { $ref: "#/components/schemas/ServicePort" }
+        volumes:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceVolume" }
+        binds:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceBind" }
+        secretFiles:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceSecretFile" }
+        health: { $ref: "#/components/schemas/ServiceHealth" }
+        update: { $ref: "#/components/schemas/ServiceUpdate" }
+        stopGraceSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 10, description: "How long a task may take to end by itself." }
+        timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 180, description: "How long one task may take to get healthy. Each further replica adds the time of its health check." }
+        volatile: { $ref: "#/components/schemas/ServiceVolatile" }
+    ServiceResolver:
+      type: object
+      required: [service, network]
+      description: "The address of this service in this network, followed by the DNS servers of the acting manager's machine."
+      properties:
+        service: { type: string, minLength: 1, maxLength: 255, description: "The name of the DNS service in Docker." }
+        network: { type: string, minLength: 1, maxLength: 255, description: "The network that its address is of." }
+    ServiceRestart:
+      type: object
+      properties:
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, each call is a restart." }
+    ServiceResult:
+      type: object
+      required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at]
+      properties:
+        generation: { type: integer, format: int64, minimum: 1 }
+        operation: { $ref: "#/components/schemas/ServiceOperation" }
+        deployment: { type: [string, "null"], description: "The word of the caller for this generation. Null when it gave none." }
+        outcome: { $ref: "#/components/schemas/ServiceOutcome" }
+        kept: { type: boolean, description: "The tasks of the version before run on, as nothing but volatile values differs." }
+        reason: { type: [string, "null"], description: "For programs: image-missing, registry-refused, pull-failed, secrets-lost, not-found, refused, unhealthy, timeout. Null when none of them fits." }
+        problem: { type: [string, "null"], description: "Why, for people." }
+        failedTasks:
+          type: array
+          description: "The last ones that failed, up to 3, the newest first."
+          items: { $ref: "#/components/schemas/ServiceFailedTask" }
+        imageDigest: { type: [string, "null"], description: "What the image was." }
+        requestedAt: { type: string, format: date-time }
+        requestedBy: { type: string, description: "The subject of who sent it." }
+        at: { type: [string, "null"], format: date-time, description: "When it was decided. Null while pending." }
+    ServiceSecretFile:
+      type: object
+      required: [secret, path, content]
+      description: "A Docker secret as a file in the container."
+      properties:
+        secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
+        path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
+        content: { type: string, minLength: 1, description: "What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in no answer." }
+        mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
+        uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
+        gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
+        labels: { type: object, additionalProperties: { type: string }, description: "Of the Docker secret, when the agent makes it. At most 1000." }
+    ServiceState:
+      type: string
+      enum: [waiting, pulling, updating, rolling-back, running, degraded, stopped, gone, ending, swarm-away]
+      description: "waiting: the acting manager has not taken this generation over yet. pulling: it gets the image. updating, rolling-back: Swarm replaces the tasks, or puts the old version back. running: as many tasks run as are wanted, after a rollback too. degraded: fewer do. stopped: 0 are wanted. gone: there is none in Swarm. ending: it is removed or handed back, and the manager has not confirmed it. swarm-away: no manager has called for 60 s, see lastState."
+    ServiceTakeover:
+      type: object
+      required: [consumer, swarm, application]
+      properties:
+        consumer: { type: string, minLength: 1, maxLength: 128, description: "Who takes it over. Printable characters." }
+        swarm: { type: string, minLength: 1, description: "The id of the swarm, or the target of a node that is a manager in it." }
+        application: { type: string, minLength: 1, maxLength: 255, description: "The value of its label qits.platform.deployments.application, as listSwarms has it." }
+    ServiceTask:
+      type: object
+      required: [id, slot, node, wanted, state, since, error, image, container, health, exitCode, outOfMemory]
+      description: "A task of Swarm. Health and outOfMemory come from the agent of its node: none and false when that does not say."
+      properties:
+        id: { type: string }
+        slot: { type: integer, format: int32 }
+        node:
+          description: "Where it is. Null: nowhere yet."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceTaskNode"
+          - type: "null"
+        wanted: { type: string, description: "What Swarm wants of it, for example running or shutdown." }
+        state: { type: string, description: "Swarm's word, for example running, preparing or failed." }
+        since: { type: [string, "null"], format: date-time }
+        error: { type: [string, "null"] }
+        image: { type: string }
+        container: { type: [string, "null"], description: "The id of its container." }
+        health: { $ref: "#/components/schemas/ContainerHealth" }
+        exitCode: { type: [integer, "null"], format: int32 }
+        outOfMemory: { type: boolean, description: "Its container ended because it needed more than memoryMb." }
+    ServiceTaskNode:
+      type: object
+      required: [id, hostname, target]
+      properties:
+        id: { type: string, description: "Its id in the swarm." }
+        hostname: { type: [string, "null"], description: "Null when the swarm does not have it any more." }
+        target: { type: [string, "null"], description: "The name of the target that it is, if it is a node here." }
+    ServiceUpdate:
+      type: object
+      properties:
+        order: { $ref: "#/components/schemas/ServiceUpdateOrder" }
+        monitorSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 5, description: "How long Swarm watches a new task before the next one. A failure in this time rolls back." }
+    ServiceUpdateOrder:
+      type: string
+      enum: [start-first, stop-first]
+      description: "start-first: the new task runs before the old one ends. stop-first when left out."
+    ServiceUpdateStatus:
+      type: object
+      required: [state, startedAt, message]
+      description: "Docker's own UpdateStatus."
+      properties:
+        state: { type: string, maxLength: 64, description: "Docker's word, for example updating, completed or rollback_completed." }
+        startedAt: { type: [string, "null"], format: date-time }
+        message: { type: [string, "null"] }
+    ServiceVolatile:
+      type: object
+      description: "What differs in every version and means nothing to the program. When nothing else differs, the tasks run on."
+      properties:
+        environment:
+          type: array
+          maxItems: 1000
+          description: "Names of variables in environment."
+          items: { type: string }
+        containerLabels:
+          type: array
+          maxItems: 1000
+          description: "Names of labels in containerLabels."
+          items: { type: string }
+    ServiceVolume:
+      type: object
+      required: [name, path]
+      description: "A volume of the machine that the service runs on. It keeps the service there."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker. One that is missing is made. Names that begin with nodes- are refused." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+    ServiceWanted:
+      type: string
+      enum: [running, ended, released]
+      description: "ended: it is removed. released: it is handed back."
     Suggestion:
       type: object
       required: [id, caller, callee, address, port, roundTripMicros, testedAt, state, createdAt, decidedBy, decidedAt]
@@ -885,6 +1570,62 @@ components:
     SuggestionState:
       type: string
       enum: [open, accepted, dismissed]
+    Swarm:
+      type: object
+      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged]
+      properties:
+        id: { type: string, description: "The one that Docker gives it." }
+        actingManager:
+          description: "The one manager whose agent carries out what is wanted. Another one takes over once it has not called for 60 s. Null: there never was one that could."
+          oneOf:
+          - $ref: "#/components/schemas/NodeRef"
+          - type: "null"
+        away: { type: boolean, description: "No manager has called for 60 s." }
+        managers: { type: integer, format: int32, description: "How many managers it has." }
+        nodes:
+          type: array
+          description: "By host name."
+          items: { $ref: "#/components/schemas/SwarmNode" }
+        upstreamDns:
+          type: array
+          description: "The DNS servers of the acting manager's machine."
+          items: { type: string }
+        unmanaged:
+          type: array
+          description: "What can be taken over, by name."
+          items: { $ref: "#/components/schemas/UnmanagedService" }
+    SwarmNode:
+      type: object
+      required: [id, hostname, role, state, availability, node]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64, description: "Its id in the swarm." }
+        hostname: { type: string, maxLength: 255 }
+        role: { type: string, maxLength: 32, description: "manager or worker." }
+        state: { type: string, maxLength: 32, description: "Docker's word, for example ready or down." }
+        availability: { type: string, maxLength: 32, description: "active, pause or drain." }
+        node:
+          description: "The node of this network that it is. Null: it has none, or its agent has not reported."
+          oneOf:
+          - $ref: "#/components/schemas/NodeRef"
+          - type: "null"
+    TaskContainer:
+      type: object
+      required: [id, task, state, health, exitCode, outOfMemory]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128 }
+        task: { type: string, minLength: 1, maxLength: 64, description: "The id of the task." }
+        state: { type: string, maxLength: 32, description: "Docker's word for it, for example running or exited." }
+        health: { $ref: "#/components/schemas/ContainerHealth" }
+        exitCode: { type: [integer, "null"], format: int32 }
+        outOfMemory: { type: boolean }
+    UnmanagedService:
+      type: object
+      required: [name, application, image]
+      description: "A service that somebody else started and nobody has taken over."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker." }
+        application: { type: string, minLength: 1, maxLength: 255, description: "The value of its label qits.platform.deployments.application. takeOverService takes it." }
+        image: { type: string, maxLength: 512 }
     WantedContainer:
       type: object
       required: [id, generation, wanted, consumer, memoryMb, spec, secretNames, sealed, sealedFor]
@@ -902,7 +1643,7 @@ components:
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
     WantedList:
       type: object
-      required: [version, revision, network, containers, removals, logs]
+      required: [version, revision, network, containers, services, removals, logs]
       description: "What the node's Docker is to run. Whatever is not in it is left alone: only wanted ended and removals remove something."
       properties:
         version: { type: integer, format: int32 }
@@ -911,6 +1652,10 @@ components:
         containers:
           type: array
           items: { $ref: "#/components/schemas/WantedContainer" }
+        services:
+          type: array
+          description: "The services of the node's swarm. Empty for every node but its acting manager."
+          items: { $ref: "#/components/schemas/WantedService" }
         removals:
           type: array
           items: { $ref: "#/components/schemas/WantedRemoval" }
@@ -946,6 +1691,35 @@ components:
       properties:
         policy: { $ref: "#/components/schemas/ContainerRestartPolicy" }
         maximumRetries: { type: integer, format: int32, minimum: 0 }
+    WantedService:
+      type: object
+      required: [id, generation, operation, wanted, consumer, name, application, replicas, settled, begun, recreate, dataNodes, definition, secretNames, sealed, sealedFor]
+      properties:
+        id: { type: string }
+        generation: { type: integer, format: int64, minimum: 1 }
+        operation: { $ref: "#/components/schemas/ServiceOperation" }
+        wanted: { $ref: "#/components/schemas/ServiceWanted" }
+        consumer: { type: string }
+        name: { type: [string, "null"], description: "Null until a takeover is done." }
+        application: { type: [string, "null"], description: "Only of one that was taken over." }
+        replicas: { type: [integer, "null"], format: int32, description: "Null until a takeover is done." }
+        settled: { type: boolean, description: "The service has the result of this generation. It is not applied any more, but for recreate." }
+        begun: { type: boolean, description: "Some manager reported that it has begun this generation." }
+        recreate: { type: boolean, description: "The definition got healthy, so the service is made again when it is gone." }
+        dataNodes:
+          type: array
+          description: "The machines of the swarm that have all volumes of the definition, by their ids in it. Empty without volumes."
+          items: { type: string }
+        definition:
+          description: "Null after a takeover, until the first one."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceDefinition"
+          - type: "null"
+        secretNames:
+          type: array
+          items: { type: string }
+        sealed: { type: [string, "null"], description: "{\"secrets\": {name: value}, \"registryLogin\": {\"username\", \"password\"} or null, \"files\": {secret: content}} as JSON, in an anonymous NaCl box for sealedFor, base64. Null when the request has none of them, or was not sealed for this node: secretNames and secretFiles say what is missing." }
+        sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
     WantedSpec:
       type: object
       required: [image, entrypoint, command, workingDirectory, user, groups, environment, network, devices, restart, init, sharedMemoryMb, stopTimeoutSeconds, dropCapabilities, noNewPrivileges, imageBuilds, volumes, sharedVolumes]
@@ -2332,7 +3106,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/orphans:
     get:
-      summary: "Containers and volumes that nobody has a place for"
+      summary: "Containers, volumes and services that nobody has a place for"
       description: >-
         Only what has a label of this network. Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself.
       operationId: listOrphans
@@ -2340,7 +3114,7 @@ paths:
       x-qits-action:
         version: 1
         command: nodes orphans list
-        summary: "List the containers and volumes with a label of this network that nobody has a place for, by node."
+        summary: "List the containers, volumes and swarm services with a label of this network that nobody has a place for, by node."
         notes:
         - "Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself."
         examples:
@@ -2371,7 +3145,7 @@ paths:
         command: nodes orphans remove
         summary: "Remove an orphan for ever, with everything in it: the node does it as soon as it can."
         notes:
-        - "`--kind` is container or volume. `--id` is the id that `qits nodes orphans list` shows."
+        - "`--kind` is container, volume or service. `--id` is the id that `qits nodes orphans list` shows."
         examples:
         - qits nodes orphans remove --node buildbox --kind volume --id 3f2a9c1e-0000-4000-8000-000000000001
         args:
@@ -2391,7 +3165,7 @@ paths:
       - name: kind
         in: path
         required: true
-        description: "container or volume"
+        description: "container, volume or service"
         schema: { $ref: "#/components/schemas/OrphanKind" }
       - name: id
         in: path
@@ -2412,7 +3186,546 @@ paths:
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":
-          description: "unknown-node, or unknown-orphan: there is none, or it belongs to a container"
+          description: "unknown-node, or unknown-orphan: there is none, or it belongs to a container, or it is a service that somebody requested"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services:
+    get:
+      summary: "The services of all swarms"
+      description: >-
+        Without tasks, inspect documents and logs.
+      operationId: listServices
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services list
+        summary: "List the swarm services of all swarms, the oldest request first: who asked for each, its state, and what became of its last version."
+        notes:
+        - "Tasks, logs and the inspect document are left out: `qits nodes services show` has them."
+        - "`--swarm` takes the id of a swarm, or the name of a node that is a manager in it."
+        examples:
+        - qits nodes services list
+        - qits nodes services list --swarm buildbox --consumer qits-deployments
+        args:
+          swarm: { option: --swarm, completes: nodes swarms list }
+          consumer: { option: --consumer }
+        output:
+          columns: &service [id, name, consumer, state, running, replicas, generation, result.operation, result.deployment, result.outcome, result.reason, result.problem, problem, image]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: swarm
+        in: query
+        description: "Only those of this swarm, by its id or the target of a node that is a manager in it."
+        schema: { type: string }
+      - name: consumer
+        in: query
+        description: "Only those of this consumer."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The oldest request first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Service" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm: no swarm has this id, and no manager of one this name"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}:
+    get:
+      summary: "One service, with its tasks and its inspect document"
+      operationId: getService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services show
+        summary: "Show one swarm service: its state, its tasks, what became of its last version, and docker service inspect."
+        notes:
+        - "The table has the same columns as the list. -o json has the rest: tasks, failed tasks with the end of their logs, and the inspect document."
+        - "The names of secret variables are shown, their values never."
+        examples:
+        - qits nodes services show 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes services show 3f2a9c1e-0000-4000-8000-000000000001 -o json
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The service"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: "Request a service"
+      description: >-
+        The caller chooses the id, so the same call can be made again after a lost answer: it changes nothing, also when the version has failed. Another registryLogin alone makes no other request, another deployment does. The definition is complete: what it does not state, the service has no longer after the update. Swarm replaces one task after the other, and puts the version before back when the new one does not get healthy. The result says what came of it.
+      operationId: putService
+      tags: [Services]
+      x-qits-no-action: "For consumers such as qits-deployments, not people: they request their services with the whole definition."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRequest" }
+      responses:
+        "200":
+          description: "It was known. It is as requested now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "201":
+          description: "It is new. The acting manager takes it over"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong. It never repeats a value of the request that is secret"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm, or unknown-node: the request names one that is not known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: "Remove a service"
+      description: >-
+        It works while the swarm is away too: it is removed when a manager is back. Its volumes and networks stay.
+      operationId: removeService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services remove
+        summary: "Remove a swarm service. Its volumes and networks stay."
+        notes:
+        - "It works while the swarm is away too: the service is removed when a manager is back."
+        - "Nothing is printed when it is gone at once, as no manager had heard of it yet."
+        - "`qits nodes services hand-back` leaves it running and only ends that the agents change it."
+        examples:
+        - qits nodes services remove 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "202":
+          description: "It is ending. It disappears once the acting manager has confirmed it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "204": { description: "It is gone: no manager had heard of it yet" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: it is being handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/results:
+    get:
+      summary: "What became of the last generations of a service"
+      description: >-
+        The last 20, with the failed tasks and the end of their logs.
+      operationId: listServiceResults
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services results
+        summary: "Show what became of the last 20 versions, restarts and scalings of a swarm service, the newest first."
+        notes:
+        - "-o json has the failed tasks with the end of their logs."
+        examples:
+        - qits nodes services results 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes services results 3f2a9c1e-0000-4000-8000-000000000001 --deployment 7c1c0000-0000-4000-8000-000000000001 -o json
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          deployment: { option: --deployment }
+        output:
+          columns: [generation, operation, deployment, outcome, kept, reason, problem, requestedAt, at]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: deployment
+        in: query
+        description: "Only those with this word of the caller."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServiceResult" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/restart:
+    post:
+      summary: "Restart a service"
+      description: >-
+        Swarm replaces its tasks one after the other. Nothing of its definition changes.
+      operationId: restartService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services restart
+        summary: "Restart a swarm service: Swarm replaces its tasks one after the other."
+        notes:
+        - "`qits nodes services results` says what came of it."
+        - "With --deployment the same call again changes nothing. Without it, each call is a restart."
+        examples:
+        - qits nodes services restart 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          body.deployment: { option: --deployment }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRestart" }
+      responses:
+        "200":
+          description: "The service"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to restart; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/replicas:
+    put:
+      summary: "Scale a service"
+      description: >-
+        Also to 0. Nothing else of its definition changes.
+      operationId: putServiceReplicas
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services scale
+        summary: "Say how many tasks of a swarm service run, 0 for none."
+        notes:
+        - "The next version that its consumer requests brings a number of its own."
+        - "`qits nodes services results` says what came of it."
+        examples:
+        - qits nodes services scale 3f2a9c1e-0000-4000-8000-000000000001 --replicas 2
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          body.replicas: { option: --replicas }
+          body.deployment: { option: --deployment }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceReplicas" }
+      responses:
+        "200":
+          description: "The service"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to scale; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/takeover:
+    post:
+      summary: "Take over a service that somebody else started"
+      description: >-
+        With a new id. The acting manager adds the labels of this network to it, which changes nothing else and restarts nothing. From then on only this service changes it. The same call again changes nothing.
+      operationId: takeOverService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services take-over
+        summary: "Take over a swarm service that qits-deployments started: from then on only the agents change it. Nothing restarts."
+        notes:
+        - "The id is a new random UUID of your choice. `qits nodes swarms list -o json` has the services that can be taken over, in unmanaged."
+        - "`qits nodes services hand-back` undoes it."
+        examples:
+        - qits nodes services take-over 3f2a9c1e-0000-4000-8000-000000000001 --consumer qits-deployments --swarm buildbox --application 0198c0de-0000-7000-8000-000000000001:example
+        args:
+          service: { position: 1, label: new id }
+          body.consumer: { option: --consumer }
+          body.swarm: { option: --swarm, completes: nodes swarms list }
+          body.application: { option: --application }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceTakeover" }
+      responses:
+        "200":
+          description: "It was known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "201":
+          description: "The acting manager takes it over"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm: no swarm has this id, and no manager of one this name"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "name-taken: another service here has taken it over already, or this id is one that was requested; name-fixed: this id has taken over another one; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/handback:
+    post:
+      summary: "Hand a service back"
+      description: >-
+        It runs on, and nobody here changes it any more: the acting manager takes the labels of this network off again, which restarts nothing. Then its id is unknown here.
+      operationId: handBackService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services hand-back
+        summary: "Hand a swarm service back: it runs on, and the agents change it no more. Nothing restarts."
+        notes:
+        - "Nothing is printed when that is done at once, as no manager had heard of it yet."
+        examples:
+        - qits nodes services hand-back 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "202":
+          description: "It is ending here. It disappears once the acting manager has confirmed it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "204": { description: "It is unknown here: no manager had heard of it yet" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: it is being removed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/swarms:
+    get:
+      summary: "The swarms"
+      description: >-
+        With their machines, and the services in them that nobody has taken over.
+      operationId: listSwarms
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes swarms list
+        summary: "List the Docker swarms that the nodes are in, with the manager that carries out what is wanted."
+        notes:
+        - "-o json has the machines, the DNS servers and, in unmanaged, the services that can be taken over."
+        examples:
+        - qits nodes swarms list
+        - qits nodes swarms list -o json
+        output:
+          columns: [id, actingManager.target, away, managers, nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: "By id"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Swarm" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/swarms/{swarm}/volumes:
+    get:
+      summary: "The machines of a swarm that have a volume"
+      description: >-
+        By the last report of the agent of each node.
+      operationId: listSwarmVolumeNodes
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes swarms volumes
+        summary: "List the machines of a swarm that have a volume of this name."
+        notes:
+        - "`--swarm` takes the id of a swarm, or the name of a node that is a manager in it."
+        examples:
+        - qits nodes swarms volumes --swarm buildbox --name example-data
+        args:
+          swarm: { option: --swarm, completes: nodes swarms list }
+          name: { option: --name }
+        output:
+          columns: [id, hostname, node.target, role, state, availability]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: swarm
+        in: path
+        required: true
+        description: "Its id in Docker, or the target of a node that is a manager in it, by its name in qits-system or its id."
+        schema: { type: string }
+      - name: name
+        in: query
+        required: true
+        description: "The name of the volume in Docker."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "By host name"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SwarmNode" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm: no swarm has this id, and no manager of one this name"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2577,7 +3890,7 @@ paths:
     put:
       summary: "What the Docker of a node runs"
       description: >-
-        At the start, on each change, and every 30 s. At most 8 MiB. What was given up is forgotten here once a report no longer has it, with Docker answering and a revision that has the change.
+        At the start, on each change, and every 30 s. At most 16 MiB. What was given up is forgotten here once a report no longer has it, with Docker answering and a revision that has the change.
       operationId: putAgentContainers
       tags: [Agents]
       x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
@@ -2655,6 +3968,56 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-container: the last report of the node does not have it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/services/{service}/inspect:
+    put:
+      summary: "Docker's inspect document of a swarm service"
+      description: >-
+        At most 512 KiB. Only from the acting manager of the swarm. The agent has put *** in the place of each secret value before.
+      operationId: putAgentServiceInspect
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: Inspect-Hash
+        in: header
+        description: "Its hash, as inspectHash in the report has it. Left out, it is the SHA-256 of the body."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceInspect" }
+      responses:
+        "204": { description: It replaces the last one }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-service: the last report of the node does not have it, or the node is not the acting manager"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

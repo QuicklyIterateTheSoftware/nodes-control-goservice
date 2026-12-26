@@ -28,23 +28,41 @@ func seal(random io.Reader, key string, r apigen.ContainerRequest) (sealed, erro
 	if len(r.Secrets) == 0 && r.RegistryLogin == nil {
 		return sealed{}, nil
 	}
+	return closeFor(random, key, struct {
+		Secrets       map[string]string              `json:"secrets"`
+		RegistryLogin *apigen.ContainerRegistryLogin `json:"registryLogin"`
+	}{all(r.Secrets), r.RegistryLogin})
+}
+
+func closeFor(random io.Reader, key string, content any) (sealed, error) {
 	raw, err := base64.StdEncoding.Strict().DecodeString(key)
 	if err != nil || len(raw) != 32 {
 		return sealed{}, fmt.Errorf("the node has no key to seal secrets with")
 	}
-	secrets := r.Secrets
-	if secrets == nil {
-		secrets = map[string]string{}
-	}
-	open, err := json.Marshal(struct {
-		Secrets       map[string]string              `json:"secrets"`
-		RegistryLogin *apigen.ContainerRegistryLogin `json:"registryLogin"`
-	}{secrets, r.RegistryLogin})
+	open, err := json.Marshal(content)
 	if err != nil {
 		return sealed{}, err
 	}
 	closed, err := box.SealAnonymous(nil, open, (*[32]byte)(raw), random)
 	return sealed{closed, &key}, err
+}
+
+// hasSecrets reports whether a request for a service has something that only agents may read.
+func hasSecrets(r apigen.ServiceRequest) bool {
+	return len(r.Secrets) > 0 || len(r.SecretFiles) > 0 || r.RegistryLogin != nil
+}
+
+// sealService closes the secrets of a request for a service for one of the managers of its swarm.
+func sealService(random io.Reader, key string, r apigen.ServiceRequest) (sealed, error) {
+	files := map[string]string{}
+	for _, f := range r.SecretFiles {
+		files[f.Secret] = f.Content
+	}
+	return closeFor(random, key, struct {
+		Secrets       map[string]string              `json:"secrets"`
+		RegistryLogin *apigen.ContainerRegistryLogin `json:"registryLogin"`
+		Files         map[string]string              `json:"files"`
+	}{all(r.Secrets), r.RegistryLogin, files})
 }
 
 // secretNames are the names of the secret variables, sorted.
@@ -57,7 +75,11 @@ func secretNames(r apigen.ContainerRequest) []string {
 // registry, which is often a token that lasts minutes: it only matters for a pull, and after one that failed any request counts.
 func mark(salt []byte, r apigen.ContainerRequest) ([]byte, error) {
 	r.Node, r.MemoryMb, r.RegistryLogin = "", 0, nil
-	raw, err := json.Marshal(r) // the fields have one order, and the keys of maps are sorted
+	return macOf(salt, r)
+}
+
+func macOf(salt []byte, request any) ([]byte, error) {
+	raw, err := json.Marshal(request) // the fields have one order, and the keys of maps are sorted
 	if err != nil {
 		return nil, err
 	}
@@ -66,13 +88,25 @@ func mark(salt []byte, r apigen.ContainerRequest) ([]byte, error) {
 	return mac.Sum(nil), nil
 }
 
+// markService is the same for a service, with the contents of its secret files. The swarm and the node are compared by
+// themselves, as both have several names, and so are the replicas, which can be changed alone.
+func markService(salt []byte, r apigen.ServiceRequest) ([]byte, error) {
+	r.Swarm, r.Node, r.Replicas, r.RegistryLogin = "", "", nil, nil
+	return macOf(salt, r)
+}
+
 func newMark(random io.Reader, r apigen.ContainerRequest) (salt, sum []byte, err error) {
-	salt = make([]byte, 32)
-	if _, err := io.ReadFull(random, salt); err != nil {
+	if salt, err = newSalt(random); err != nil {
 		return nil, nil, err
 	}
 	sum, err = mark(salt, r)
 	return salt, sum, err
+}
+
+func newSalt(random io.Reader) ([]byte, error) {
+	salt := make([]byte, 32)
+	_, err := io.ReadFull(random, salt)
+	return salt, err
 }
 
 func sameMark(salt, sum []byte, r apigen.ContainerRequest) (bool, error) {

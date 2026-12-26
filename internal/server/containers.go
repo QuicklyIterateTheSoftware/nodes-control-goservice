@@ -13,7 +13,7 @@ import (
 
 const (
 	maxContainer       = 128 << 10
-	maxContainerReport = 8 << 20
+	maxContainerReport = 16 << 20 // the ends of three logs are up to 18 KiB for each service, until its result is taken over
 	maxInspect         = 256 << 10
 	maxLogs            = 1 << 20
 )
@@ -141,7 +141,7 @@ func (d Deps) RemoveOrphan(ctx context.Context, call apigen.RemoveOrphanCall) (a
 	kind, err := call.Kind()
 	var orphan apigen.Orphan
 	if err != nil {
-		err = nodes.Invalid("the kind of an orphan is container or volume")
+		err = nodes.Invalid("the kind of an orphan is container, volume or service")
 	} else {
 		orphan, err = d.Nodes.RemoveOrphan(ctx, call.Node(), kind, call.ID(), by(ctx))
 	}
@@ -173,20 +173,20 @@ func (d Deps) GetAgentContainers(ctx context.Context, call apigen.GetAgentContai
 
 func (d Deps) PutAgentContainers(ctx context.Context, call apigen.PutAgentContainersCall) (apigen.PutAgentContainersAnswer, error) {
 	agent, err := d.dockerAgent(ctx, call.NodesAgentToken())
-	var inspect []string
+	var missing apigen.AgentContainerReportAnswer
 	if err == nil {
 		var body apigen.AgentContainerReport
 		if body, err = call.Body(maxContainerReport); err != nil {
 			err = unreadable(err)
 		} else {
-			inspect, err = d.Nodes.ReportContainers(ctx, agent, body)
+			missing, err = d.Nodes.ReportContainers(ctx, agent, body)
 		}
 	}
 	if err != nil {
 		return refused(err, problems[apigen.PutAgentContainersAnswer]{400: apigen.PutAgentContainers400,
 			401: withTime(d, apigen.PutAgentContainers401), 429: later(apigen.PutAgentContainers429)})
 	}
-	return apigen.PutAgentContainers200(apigen.AgentContainerReportAnswer{Inspect: inspect}), nil
+	return apigen.PutAgentContainers200(missing), nil
 }
 
 func (d Deps) PutAgentContainerInspect(ctx context.Context, call apigen.PutAgentContainerInspectCall) (apigen.PutAgentContainerInspectAnswer, error) {

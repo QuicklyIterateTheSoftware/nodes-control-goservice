@@ -30,11 +30,12 @@ var OpenPaths = []string{
 	"/nodes/api/agent/resources",
 }
 
-// OpenPrefixes are the calls of the agents about containers, most of which have an id in their path. They and all below them
+// OpenPrefixes are the calls of the agents about containers and services, most of which have an id in their path. They and all below them
 // are open in the same way: each checks the agent's token itself.
 var OpenPrefixes = []string{
 	"/nodes/api/agent/containers",
 	"/nodes/api/agent/container-logs",
+	"/nodes/api/agent/services",
 }
 
 // SessionPaths are what a browser may read with a qits-session cookie.

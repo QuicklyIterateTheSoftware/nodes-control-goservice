@@ -118,3 +118,76 @@ func TestARefusalShowsNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// The same of a request for a service, whose secret files have contents too.
+func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
+	const secret = "s3cr3t"
+	one, five := int32(1), int32(5)
+	good := apigen.ServiceRequest{Consumer: "tests", Swarm: "alpha", Name: "example", Deployment: "d1", Replicas: &one, Image: "alpine",
+		Networks: []apigen.ServiceNetwork{{Name: "net", Aliases: []string{"a"}, Create: &apigen.ServiceNetworkCreate{Subnet: "10.231.0.0/20"}}},
+		Dns:      &apigen.ServiceDns{Resolver: &apigen.ServiceResolver{Service: "dns", Network: "net"}}, Ports: []apigen.ServicePort{{Target: 80, Published: &five}},
+		Volumes: []apigen.ServiceVolume{{Name: "data", Path: "/data"}}, Binds: []apigen.ServiceBind{{Source: "/", Path: "/host"}},
+		SecretFiles: []apigen.ServiceSecretFile{{Secret: "key-1", Path: "tls.key", Content: secret, Labels: map[string]string{"app": "x"}}}, Health: &apigen.ServiceHealth{Command: "true"},
+		Capabilities: []string{"NET_ADMIN"}, Sysctls: map[string]string{"net.ipv4.ip_forward": "1"}}
+	if err := nodes.ValidService(good); err != nil {
+		t.Fatal(err)
+	}
+	file := func(change func(*apigen.ServiceSecretFile)) func(*apigen.ServiceRequest) {
+		return func(r *apigen.ServiceRequest) {
+			f := r.SecretFiles[0]
+			change(&f)
+			r.SecretFiles = []apigen.ServiceSecretFile{f}
+		}
+	}
+	for name, change := range map[string]func(*apigen.ServiceRequest){
+		"no replicas":   func(r *apigen.ServiceRequest) { r.Replicas = nil },
+		"no deployment": func(r *apigen.ServiceRequest) { r.Deployment = "" },
+		"name":          func(r *apigen.ServiceRequest) { r.Name = secret + "/" },
+		"value":         func(r *apigen.ServiceRequest) { r.Secrets = map[string]string{"A": secret + "\x00"} },
+		"twice": func(r *apigen.ServiceRequest) {
+			r.Secrets, r.Environment = map[string]string{"A": secret}, map[string]string{"A": secret}
+		},
+		"label":        func(r *apigen.ServiceRequest) { r.Labels = map[string]string{"A=" + secret: "x"} },
+		"own label":    func(r *apigen.ServiceRequest) { r.ContainerLabels = map[string]string{"qits.nodes.id": secret} },
+		"capability":   func(r *apigen.ServiceRequest) { r.Capabilities = []string{secret} },
+		"sysctl":       func(r *apigen.ServiceRequest) { r.Sysctls = map[string]string{"a": secret + "\x00"} },
+		"host network": func(r *apigen.ServiceRequest) { r.Networks = []apigen.ServiceNetwork{{Name: "host"}} },
+		"alias": func(r *apigen.ServiceRequest) {
+			r.Networks = []apigen.ServiceNetwork{{Name: "n", Aliases: []string{secret + "/"}}}
+		},
+		"subnet": func(r *apigen.ServiceRequest) {
+			r.Networks = []apigen.ServiceNetwork{{Name: "n", Create: &apigen.ServiceNetworkCreate{Subnet: secret}}}
+		},
+		"subnet's host": func(r *apigen.ServiceRequest) {
+			r.Networks = []apigen.ServiceNetwork{{Name: "n", Create: &apigen.ServiceNetworkCreate{Subnet: "10.0.0.1/8"}}}
+		},
+		"empty dns":       func(r *apigen.ServiceRequest) { r.Dns = &apigen.ServiceDns{} },
+		"server":          func(r *apigen.ServiceRequest) { r.Dns = &apigen.ServiceDns{Servers: []string{secret}} },
+		"port twice":      func(r *apigen.ServiceRequest) { r.Ports = append(r.Ports, r.Ports[0]) },
+		"volume":          func(r *apigen.ServiceRequest) { r.Volumes = []apigen.ServiceVolume{{Name: "nodes-x", Path: "/x"}} },
+		"path twice":      func(r *apigen.ServiceRequest) { r.Binds = []apigen.ServiceBind{{Source: "/x", Path: "/data"}} },
+		"bind":            func(r *apigen.ServiceRequest) { r.Binds = []apigen.ServiceBind{{Source: secret, Path: "/x"}} },
+		"secret's name":   file(func(f *apigen.ServiceSecretFile) { f.Secret = secret + "\n" }),
+		"path out":        file(func(f *apigen.ServiceSecretFile) { f.Path = "../" + secret }),
+		"no content":      file(func(f *apigen.ServiceSecretFile) { f.Content = "" }),
+		"secret's label":  file(func(f *apigen.ServiceSecretFile) { f.Labels = map[string]string{"a=" + secret: "x"} }),
+		"dot":             func(r *apigen.ServiceRequest) { r.Name = "a.b" },
+		"dash at the end": func(r *apigen.ServiceRequest) { r.Name = "a-" },
+		"64 characters":   func(r *apigen.ServiceRequest) { r.Name = strings.Repeat("a", 64) },
+		"owner":           file(func(f *apigen.ServiceSecretFile) { f.Uid = secret }),
+		"two contents": func(r *apigen.ServiceRequest) {
+			r.SecretFiles = append(r.SecretFiles, apigen.ServiceSecretFile{Secret: "key-1", Path: "b", Content: secret + "2"})
+		},
+		"health": func(r *apigen.ServiceRequest) { r.Health = &apigen.ServiceHealth{Command: secret + "\x00"} },
+		"volatile": func(r *apigen.ServiceRequest) {
+			r.Volatile = &apigen.ServiceVolatile{Environment: []string{"A=" + secret}}
+		},
+		"registry login": func(r *apigen.ServiceRequest) { r.RegistryLogin = &apigen.ContainerRegistryLogin{Password: secret} },
+	} {
+		r := good
+		change(&r)
+		if err := nodes.ValidService(r); err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
