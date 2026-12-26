@@ -16,9 +16,8 @@ const PublicPrefix = "/join"
 
 // PublicPrefixes are what the service registers at the public ingress, as in .config/qits/endpoints.yml: the join, and
 // the join script and the agent below it, which the ingress lets through only with a download key (nodes-3). Each has a
-// route of its own, so the ingress shows it live. /join/probe is registered only for the live check of qits-5263 and
-// answers 404 (nodes-21); nodes-22 takes it out again.
-var PublicPrefixes = []string{PublicPrefix, "/join/sh", "/join/nodes-agent", "/join/probe"}
+// route of its own, so the ingress shows it live.
+var PublicPrefixes = []string{PublicPrefix, "/join/sh", "/join/nodes-agent"}
 
 // MaxPublicBody is that of a join.
 const MaxPublicBody = maxBody

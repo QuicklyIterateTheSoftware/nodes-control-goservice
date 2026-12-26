@@ -87,7 +87,7 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 		}
 		declared[e["https"]] = e["access"]
 	}
-	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key", "/join/probe": "open"}
+	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key"}
 	if !maps.Equal(declared, want) {
 		t.Errorf("declared %v, want %v", declared, want)
 	}
