@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +35,13 @@ func TestTheUnits(t *testing.T) {
 		if code, out := call(args...); code != 2 || !strings.Contains(out, "nodes-agent unit docker") {
 			t.Errorf("%q: %d %s", args, code, out)
 		}
+	}
+}
+
+// Without a loop of its own the process would say for ever that there is no Docker.
+func TestTheSecondProcessHasItsLoop(t *testing.T) {
+	if dockerOptions(slog.New(slog.DiscardHandler), service.Service{Root: t.TempDir()}).Loop == nil {
+		t.Error("it has none")
 	}
 }
 

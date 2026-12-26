@@ -12,18 +12,23 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 )
 
 // startDocker is the second process. It finds the first one's files where systemd has them.
 func startDocker(ctx context.Context, log *slog.Logger, s service.Service) error {
 	log.Info("the agent for containers starts", "version", version, "build", build)
-	return containers.Run(ctx, containers.Options{
+	return containers.Run(ctx, dockerOptions(log, s))
+}
+
+func dockerOptions(log *slog.Logger, s service.Service) containers.Options {
+	return containers.Options{
 		StateDir:      cmp.Or(os.Getenv("STATE_DIRECTORY"), s.DockerStateDir()),
 		RuntimeDir:    cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), s.DockerRuntimeDir()),
 		AgentStateDir: s.StateDir(), AgentRuntimeDir: s.RuntimeDir(),
-		Version: version, Log: log, HTTP: client,
-	})
+		Version: version, Log: log, HTTP: client, Loop: runner.New(runner.Options{}),
+	}
 }
 
 // showContainers shows how the second process does. Nothing of it is a fault of the node.

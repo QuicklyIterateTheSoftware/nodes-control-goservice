@@ -32,6 +32,9 @@ type LogOptions struct {
 	Tail int
 	// Timestamps asks for LogLine.At.
 	Timestamps bool
+	// Skip leaves out so many lines, the first of which is at Since exactly: how one goes on after a page although other lines have the time of its
+	// last one. When the first line is a later one, because the log was cut since, none is left out. It needs Since and Timestamps.
+	Skip int
 	// Limit is how many lines are read, from the oldest on: 0 is 1000, and more than 10000 is not possible.
 	Limit int
 	// MaxBytes ends the reading before the next line once the text has as many; 0 is 4 MiB. It bounds the memory to that and two lines.
@@ -122,16 +125,22 @@ const (
 
 // pending is a line whose end did not come yet.
 type pending struct {
-	at   int // its place in the lines; -1 when there is none
-	text []byte
-	cut  bool
+	at    int // its place in the lines; -1 when there is none, and skipped for one that is left out
+	stamp time.Time
+	text  []byte
+	cut   bool
 }
+
+const skipped = -2
 
 type logReader struct {
 	in         *bufio.Reader
 	stamps     bool
 	limit      int
 	room       int
+	skip       int
+	since      time.Time
+	begun      bool
 	out        Logs
 	open       [2]pending
 	problem    []byte
@@ -139,7 +148,7 @@ type logReader struct {
 }
 
 func newLogReader(r io.Reader, o LogOptions) *logReader {
-	l := &logReader{in: bufio.NewReaderSize(r, 32<<10), stamps: o.Timestamps, limit: o.Limit, room: o.MaxBytes}
+	l := &logReader{in: bufio.NewReaderSize(r, 32<<10), stamps: o.Timestamps, limit: o.Limit, room: o.MaxBytes, skip: o.Skip, since: o.Since}
 	if l.limit <= 0 {
 		l.limit = defaultLogLines
 	}
@@ -263,12 +272,23 @@ func ended(err error, whole bool) error {
 // before each.
 func (l *logReader) begin(stream int, at time.Time, stamped bool) error {
 	p := &l.open[stream]
-	if p.at >= 0 {
-		if !stamped || at.Equal(l.out.Lines[p.at].At) {
+	if p.at != -1 {
+		if !stamped || at.Equal(p.stamp) {
 			return nil
 		}
 		// The run before ended without a line's end.
 		l.close(stream, false)
+	}
+	if !l.begun {
+		if l.begun = true; !stamped || !at.Equal(l.since) {
+			l.skip = 0
+		}
+	}
+	p.stamp = at
+	if l.skip > 0 {
+		l.skip--
+		p.at = skipped
+		return nil
 	}
 	if len(l.out.Lines) >= l.limit || l.room <= 0 {
 		l.out.More = true
@@ -281,6 +301,9 @@ func (l *logReader) begin(stream int, at time.Time, stamped bool) error {
 
 func (l *logReader) append(stream int, b []byte) {
 	p := &l.open[stream]
+	if p.at == skipped {
+		return
+	}
 	// Three more, so that a character is not taken apart before it is known where to cut.
 	keep := min(len(b), MaxLine+3-len(p.text))
 	p.text = append(p.text, b[:keep]...)
@@ -290,6 +313,7 @@ func (l *logReader) append(stream int, b []byte) {
 func (l *logReader) close(stream int, tty bool) {
 	p := &l.open[stream]
 	if p.at < 0 {
+		p.at = -1
 		return
 	}
 	text := p.text

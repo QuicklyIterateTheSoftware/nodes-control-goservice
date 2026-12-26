@@ -756,3 +756,36 @@ func TestConcurrentUse(t *testing.T) {
 		t.Errorf("%d things are left", n)
 	}
 }
+
+// Skip goes on in the middle of lines with the same time, also when more of them are left out than one reading may have.
+func TestLogsSkip(t *testing.T) {
+	d, c := setup(t)
+	id := create(t, c, engine.Spec{Name: "one"})
+	at := time.Unix(1_700_000_000, 5)
+	d.Write(id, at.Add(-1), "stdout", "before\n")
+	d.Write(id, at, "stderr", strings.Repeat("x", 40<<10)+"\n") // in three pieces
+	for i := range 10_500 {
+		d.Write(id, at, "stdout", fmt.Sprintf("%d\n", i))
+	}
+	read := func(since time.Time, skip int) engine.Logs {
+		t.Helper()
+		l, err := c.Logs(t.Context(), id, engine.LogOptions{Since: since, Skip: skip, Timestamps: true, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if l := read(at, 1); len(l.Lines) != 2 || l.Lines[0].Text != "0" || l.Lines[1].Text != "1" || !l.More {
+		t.Errorf("%+v", l)
+	}
+	if l := read(at, 10_500); len(l.Lines) != 1 || l.Lines[0].Text != "10499" || l.More {
+		t.Errorf("%+v", l)
+	}
+	if l := read(at, 10_501); len(l.Lines) != 0 {
+		t.Errorf("%+v", l)
+	}
+	// The line at Since is not there any more: nothing of what is there was read before.
+	if l := read(at.Add(-2), 1); len(l.Lines) != 2 || l.Lines[0].Text != "before" {
+		t.Errorf("%d lines", len(l.Lines))
+	}
+}
