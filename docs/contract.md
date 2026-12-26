@@ -1,7 +1,7 @@
 # Contract of the `nodes` project: control service and agent
 
-Version 2, 2026-12-26 (qits-5011, nodes-13). It replaces the version with a gateway and a door. New since 2026-12-24:
-sections 14 and 15, the containers, and gateways that nobody has to record (section 6).
+Version 2, 2026-12-26 (qits-5011, nodes-13, nodes-14). It replaces the version with a gateway and a door. New since 2026-12-24:
+sections 14 and 15, the containers, sections 16 and 17, the swarm services, and gateways that nobody has to record (section 6).
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
@@ -21,15 +21,16 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
-| second process of the agent, which has the containers | control service | `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...` (section 15) | the same |
+| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15) and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
+| consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
 | runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The agent has two processes. The first one makes the network and is what sections 3 to 13 mean by "the agent". The second
-  one, `nodes-agent docker`, runs containers with the machine's Docker. The first does not need the second.
+  one, `nodes-agent docker`, runs containers with the machine's Docker, and on the acting manager of a swarm its services. The first does not need the second.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
   has to keep its address. The control service moves no packet.
 - The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the

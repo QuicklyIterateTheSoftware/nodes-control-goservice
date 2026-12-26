@@ -6379,7 +6379,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -6409,7 +6410,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 200,
           "file": "containers-asked-by-the-agent-of-their-node/putAgentContainers.json",
@@ -6563,7 +6567,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -6593,7 +6598,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 400,
           "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainers.json",
@@ -6714,7 +6722,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -6744,7 +6753,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 401,
           "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentContainers.json",
@@ -6869,7 +6881,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -6899,7 +6912,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 401,
           "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentContainers.json",
@@ -7018,7 +7034,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -7048,7 +7065,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 401,
           "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainers.json",
@@ -7170,7 +7190,8 @@
               "version": "29.1",
               "swarm": "worker",
               "kvm": false,
-              "architecture": "amd64"
+              "architecture": "amd64",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g"
             },
             "containers": [
               {
@@ -7200,7 +7221,10 @@
                 "shared": false,
                 "sizeBytes": 73400320
               }
-            ]
+            ],
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null
           },
           "status": 429,
           "responseHeaders": {
@@ -13304,6 +13328,9 @@
             }
           },
           "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
           "file": "services-asked-too-often-by-the-agent-of-their-manager/putAgentServiceInspect.json",
           "frozen": {
             "ids": [],
