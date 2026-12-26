@@ -310,7 +310,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
 		MemoryLimitMb: node.MemoryLimitMb, Report: nil,
-		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil},
+		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
 	}
 	if node.NameProblem != nil {
 		problem, err := apigen.ParseNameProblem(*node.NameProblem)

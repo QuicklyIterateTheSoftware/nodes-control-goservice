@@ -166,7 +166,11 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if r.Docker != nil {
 		swarm = r.Docker.Swarm
 	}
-	if was.ReportedAt == nil || (was.DockerVersion != nil) != (r.Docker != nil) || was.Swarm != swarm.String() {
+	changed := was.ReportedAt == nil || (was.DockerVersion != nil) != (r.Docker != nil) || was.Swarm != swarm.String()
+	if r.Docker != nil && !changed { // kvm and architecture are what it last knew while Docker is away
+		changed = was.Kvm != r.Docker.Kvm || ptrOr(was.Architecture) != r.Docker.Architecture
+	}
+	if changed {
 		// The node shows other capabilities. Only an agent said so, so it is told with the next event.
 		if err := w.PutUntold(ctx, store.PutUntoldParams{NodeID: node, Change: string(changeReport), Hurry: false}); err != nil {
 			return err
@@ -355,4 +359,11 @@ func (n *Nodes) PutInspect(ctx context.Context, agent Agent, rawID, hash string,
 		}
 		return err
 	})
+}
+
+func ptrOr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

@@ -13,6 +13,89 @@
       ],
       "stdin": "json"
     },
+    "nodes containers give-up": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes containers list": {
+      "args": [
+        {
+          "names": [
+            "--consumer"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "nodes containers logs": {
+      "args": [
+        {
+          "names": [
+            "--cursor"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes containers show": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes containers start": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes containers stop": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes direct delete": {
       "args": [
         {
@@ -71,6 +154,32 @@
             "--memory"
           ],
           "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes orphans list": {},
+    "nodes orphans remove": {
+      "args": [
+        {
+          "names": [
+            "--id"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string",
           "required": true
         },
         {

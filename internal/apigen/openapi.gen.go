@@ -1335,6 +1335,12 @@ type NodeCapabilities struct {
 	// When the second process of the agent, which looks after Docker, last reported. Null when it
 	// never did.
 	DockerReportedAt *time.Time `json:"dockerReportedAt"`
+	// The machine has /dev/kvm, as the second process of the agent last reported. false until it
+	// reported.
+	Kvm bool `json:"kvm"`
+	// The architecture of its Docker, as the second process of the agent last reported, for
+	// example amd64. Empty until it reported.
+	Architecture string `json:"architecture"`
 }
 
 // NodePath: How a node's packets reach a peer, as its agent reported it.

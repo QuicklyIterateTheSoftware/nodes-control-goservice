@@ -68,7 +68,7 @@ func dialable(node store.Node, reported []store.ReportedAddress) (out []store.Re
 }
 
 func capabilities(node store.Node, d details) (apigen.NodeCapabilities, error) {
-	out := apigen.NodeCapabilities{Gateway: len(dialable(node, d.reported[node.ID])) > 0, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil}
+	out := apigen.NodeCapabilities{Gateway: len(dialable(node, d.reported[node.ID])) > 0, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""}
 	docker, ok := d.docker[node.ID]
 	if !ok {
 		return out, nil
@@ -78,6 +78,10 @@ func capabilities(node store.Node, d details) (apigen.NodeCapabilities, error) {
 		return out, err
 	}
 	out.Docker, out.DockerSwarm, out.DockerReportedAt = docker.DockerVersion != nil, swarm, docker.ReportedAt
+	out.Kvm = docker.Kvm
+	if docker.Architecture != nil {
+		out.Architecture = *docker.Architecture
+	}
 	return out, nil
 }
 

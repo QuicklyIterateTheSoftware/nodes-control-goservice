@@ -485,6 +485,8 @@ Every node of `GET /nodes/api/nodes` has them. They come from its reports only; 
 | `docker` | boolean | Its Docker answered at the last report of the second process. `false` also before the first one |
 | `dockerSwarm` | string | `none`, `manager` or `worker` |
 | `dockerReportedAt` | string or null | When the second process reported last. An old time means that `docker` is old too |
+| `kvm` | boolean | The machine has `/dev/kvm`, as the second process last reported it. `false` before the first report; while Docker does not answer it is what was last known |
+| `architecture` | string | The architecture of its Docker, such as `amd64`, as the second process last reported it. Empty before the first report |
 
 `docker: true` is not enough to get a container: section 14.3 has the rest.
 

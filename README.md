@@ -226,10 +226,9 @@ from the control service, makes the machine's Docker look like it, and reports w
   and what `nodes-agent status` says about containers never makes that command fail. It only reads the first one's
   state, for the node's key, and waits until the machine has joined.
 - **Without Docker** it runs all the same and reports that there is none. Such a node gets no containers.
-- **A node gets it** by `sudo nodes-agent install`, and by a join, which both install the two units. **The runner of qits-system does not
-  install the second unit yet (qits-5341):** a node that only the runner has updated has the new program, but not this
-  service. Run `sudo nodes-agent install` there once. `nodes-agent unit docker` prints the unit, for the runner. After that it takes
-  a new program by itself: it sees within a minute that the file is another one, ends, and systemd starts it again.
+- **A node gets it** by `sudo nodes-agent install`, and by a join, which both install the two units. **Since qits-5373 the runner of qits-system
+  installs and updates the second unit too**, within an update offer (contract, section 12). `nodes-agent unit docker` prints the
+  unit, for the runner. It takes a new program by itself: it sees within a minute that the file is another one, ends, and systemd starts it again.
 - **To look at it:** `sudo nodes-agent status` has a part about containers: Docker, how many run of those that should, and when the control
   service answered last. Its log is `sudo journalctl -u nodes-agent-docker`, and what it has made is
   `docker ps -a --filter label=qits.nodes.id`.

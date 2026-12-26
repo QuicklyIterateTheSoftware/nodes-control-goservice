@@ -302,6 +302,8 @@ func TestCapabilities(t *testing.T) {
 			Gateway, Docker  bool
 			DockerSwarm      string
 			DockerReportedAt *time.Time
+			Kvm              bool
+			Architecture     string
 		}
 	}
 	read := func(name string) capabilities {
@@ -310,14 +312,14 @@ func TestCapabilities(t *testing.T) {
 		e.Must(t, "qits:agent", "GET", "/nodes/api/nodes/"+name, nil, &out)
 		return out
 	}
-	if c := read("beta").Capabilities; c.Docker || c.Gateway || c.DockerSwarm != "none" || c.DockerReportedAt != nil {
+	if c := read("beta").Capabilities; c.Docker || c.Gateway || c.DockerSwarm != "none" || c.DockerReportedAt != nil || c.Kvm || c.Architecture != "" {
 		t.Errorf("never reported: %+v", c)
 	}
 	alpha := withDocker(t, e, 1, "alpha", 100)
 	e.Quiet(t)
-	alpha.docker = map[string]any{"version": "29.1", "swarm": "manager", "kvm": false, "architecture": "amd64"}
+	alpha.docker = map[string]any{"version": "29.1", "swarm": "manager", "kvm": true, "architecture": "amd64"}
 	alpha.report(t)
-	if c := read("alpha").Capabilities; !c.Docker || c.DockerSwarm != "manager" || c.DockerReportedAt == nil {
+	if c := read("alpha").Capabilities; !c.Docker || c.DockerSwarm != "manager" || c.DockerReportedAt == nil || !c.Kvm || c.Architecture != "amd64" {
 		t.Errorf("%+v", c)
 	}
 	if got := rest(t, e, 2*time.Minute); strings.Join(got, "|") != "1 report" {

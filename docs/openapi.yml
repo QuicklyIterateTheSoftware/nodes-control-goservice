@@ -22,6 +22,13 @@ x-qits-action-groups:
     - "Reading, the direct connections and the suggestions are open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
     - "invite prints a join token: alone on stdout, shown once, and not served by the qits MCP server."
     - "`qits network-access nodes` and `qits swarm nodes` are about other networks."
+  nodes containers:
+    summary: "The containers that the agents run for consumers such as qits-workspaces: list them, read their logs, start, stop or give one up."
+    notes:
+    - "Reading and the logs are open to qits:agent and qits:desk. Start, stop and give-up need qits:admin, qits:admin-agent or qits:desk-admin."
+    - "A container is requested by its consumer, with an id that the consumer chooses, so there is no command to make one."
+  nodes orphans:
+    summary: "Containers and volumes on the nodes that nobody has a place for."
   nodes direct:
     summary: "Direct connections: two nodes that reach each other without a gateway."
   nodes update:
@@ -617,13 +624,15 @@ components:
       description: "not-a-dns-label: the target's name cannot be a DNS name. in-use: another node still has it."
     NodeCapabilities:
       type: object
-      required: [gateway, docker, dockerSwarm, dockerReportedAt]
+      required: [gateway, docker, dockerSwarm, dockerReportedAt, kvm, architecture]
       description: "What the agent found out about its machine. Nobody sets it by hand."
       properties:
         gateway: { type: boolean, description: "It reports a public IPv4 address, so other nodes can dial it. A public IPv6 address does not count, nor does anything in a WSL2 in its default mode." }
         docker: { type: boolean, description: "Its Docker answered at the last report." }
         dockerSwarm: { $ref: "#/components/schemas/DockerSwarm" }
         dockerReportedAt: { type: [string, "null"], format: date-time, description: "When the second process of the agent, which looks after Docker, last reported. Null when it never did." }
+        kvm: { type: boolean, description: "The machine has /dev/kvm, as the second process of the agent last reported. false until it reported." }
+        architecture: { type: string, maxLength: 64, description: "The architecture of its Docker, as the second process of the agent last reported, for example amd64. Empty until it reported." }
     NodePath:
       type: object
       required: [peer, way, gateway, since, problem, seenAt]
@@ -1904,7 +1913,21 @@ paths:
         Without their inspect documents.
       operationId: listContainers
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers list
+        summary: "List the containers of all nodes, the oldest request first: who asked for each, where it is, its state and health."
+        notes:
+        - "The inspect document is left out: `qits nodes containers show` has it."
+        - "`--node` takes the name of the node's target or its id."
+        examples:
+        - qits nodes containers list
+        - qits nodes containers list --node buildbox --consumer qits-workspaces
+        args:
+          node: { option: --node, completes: nodes list }
+          consumer: { option: --consumer }
+        output:
+          columns: &container [id, consumer, reference, node.target, memoryMb, state, health, wanted, generation, startedAt, finishedAt, exitCode, problem]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -1936,7 +1959,20 @@ paths:
       summary: "One container, with its inspect document"
       operationId: getContainer
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers show
+        summary: "Show one container with its inspect document: what was requested, where it is, its state, health and memory."
+        notes:
+        - "The table has the same columns as the list. -o json has the rest: image, environment, volumes, pull and the inspect document."
+        - "The names of secret variables are shown, their values never."
+        examples:
+        - qits nodes containers show 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes containers show 3f2a9c1e-0000-4000-8000-000000000001 -o json
+        args:
+          container: { position: 1, label: container id, completes: nodes containers list }
+        output:
+          columns: *container
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -1964,7 +2000,7 @@ paths:
         The caller chooses the id, so the same call can be made again after a lost answer. A new id gets a node: the one with the most free memory, and it never moves. A known id stays on its node. The same request changes nothing while the container is wanted and has not ended. Another registryLogin alone makes no other request. Another request is a new generation: a new container in the place of the old one, with the same volumes. A container that was stopped or has ended is started. There is no queue: after no-space nothing is kept.
       operationId: putContainer
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-no-action: "For consumers such as qits-workspaces, not people: they request their containers with the full request."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2012,7 +2048,20 @@ paths:
         The container ends, and its volumes are orphans from now on. It works while the node is away too: the container ends when the node is back.
       operationId: giveUpContainer
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers give-up
+        summary: "Give a container up: it ends, and its volumes are orphans from now on."
+        notes:
+        - "It works while the node is away too: the container ends when the node is back."
+        - "Nothing is printed when the container is gone at once, as its node had not heard of it yet."
+        - "`qits nodes orphans remove` removes the volumes."
+        examples:
+        - qits nodes containers give-up 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          container: { position: 1, label: container id, completes: nodes containers list }
+        output:
+          columns: *container
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2042,7 +2091,18 @@ paths:
         A container that was stopped, has exited or failed, or is gone gets a new generation of the same request, with the same volumes. One that runs or is on its way stays as it is.
       operationId: startContainer
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers start
+        summary: "Start a container again: a new generation of the same request, with the same volumes."
+        notes:
+        - "A container that runs or is on its way stays as it is."
+        examples:
+        - qits nodes containers start 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          container: { position: 1, label: container id, completes: nodes containers list }
+        output:
+          columns: *container
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2076,7 +2136,18 @@ paths:
         Its place and its volumes stay, and so does the stopped container, for its logs. Once it has ended it takes no memory.
       operationId: stopContainer
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers stop
+        summary: "Stop a container. Its place and its volumes stay, and so does the stopped container, for its logs."
+        notes:
+        - "`qits nodes containers start` starts it again."
+        examples:
+        - qits nodes containers stop 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          container: { position: 1, label: container id, completes: nodes containers list }
+        output:
+          columns: *container
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2110,7 +2181,7 @@ paths:
         Without a restart, also while it runs. More than its node has free changes nothing.
       operationId: putContainerMemory
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-no-action: "For consumers such as qits-workspaces, not people: they change the memory of their containers."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2154,7 +2225,7 @@ paths:
         With everything in it. The next generation that mounts a volume of this name gets a new one.
       operationId: removeContainerVolume
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-no-action: "For consumers such as qits-workspaces, not people: they manage the volumes of their containers."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -2193,7 +2264,23 @@ paths:
         The node is asked for it, which takes up to 20 seconds. Without a cursor it begins with the first line that there is. To follow, ask again with nextCursor.
       operationId: getContainerLogs
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes containers logs
+        summary: "Show a page of the logs of a container, the oldest line first."
+        notes:
+        - "The node is asked for it, which takes up to 20 seconds."
+        - "Without `--cursor` it begins with the first line that there is. To follow, ask again with the nextCursor of -o json."
+        examples:
+        - qits nodes containers logs 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes containers logs 3f2a9c1e-0000-4000-8000-000000000001 --limit 1000 -o json
+        args:
+          container: { position: 1, label: container id, completes: nodes containers list }
+          cursor: { option: --cursor }
+          limit: { option: --limit }
+        output:
+          rows: lines
+          columns: [at, stream, text]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -2250,7 +2337,16 @@ paths:
         Only what has a label of this network. Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself.
       operationId: listOrphans
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes orphans list
+        summary: "List the containers and volumes with a label of this network that nobody has a place for, by node."
+        notes:
+        - "Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself."
+        examples:
+        - qits nodes orphans list
+        output:
+          columns: &orphan [node.target, kind, id, name, sizeBytes, consumer, since, deleteAt, state]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -2270,7 +2366,20 @@ paths:
         For ever, with everything in it. The node does it as soon as it can.
       operationId: removeOrphan
       tags: [Containers]
-      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      x-qits-action:
+        version: 1
+        command: nodes orphans remove
+        summary: "Remove an orphan for ever, with everything in it: the node does it as soon as it can."
+        notes:
+        - "`--kind` is container or volume. `--id` is the id that `qits nodes orphans list` shows."
+        examples:
+        - qits nodes orphans remove --node buildbox --kind volume --id 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          node: { option: --node, completes: nodes list }
+          kind: { option: --kind }
+          id: { option: --id }
+        output:
+          columns: *orphan
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
