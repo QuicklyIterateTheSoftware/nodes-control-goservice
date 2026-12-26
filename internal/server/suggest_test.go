@@ -402,11 +402,11 @@ func TestHowFarANodeIsBelieved(t *testing.T) {
 	h := atHome(t)
 	var public, private []string
 	for i := range 6 {
-		public = append(public, fmt.Sprint("public 198.51.100.", 10+i))
+		public = append(public, fmt.Sprint("public 2001:db8::", 10+i)) // with a public IPv4 one it would be a gateway
 		private = append(private, fmt.Sprint("lan 192.168.1.", 10+i))
 	}
 	h.reports(4, "far", strings.Join(public, ", "))
-	if got := h.asked(2, "laptop"); got != "nas 192.168.1.5; far 198.51.100.10,198.51.100.11,198.51.100.12,198.51.100.13" {
+	if got := h.asked(2, "laptop"); got != "nas 192.168.1.5; far 2001:db8::10,2001:db8::11,2001:db8::12,2001:db8::13" {
 		t.Errorf("public: %s", got)
 	}
 	h.reports(3, "nas", strings.Join(private, ", "))

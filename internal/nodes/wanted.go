@@ -1,0 +1,211 @@
+package nodes
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+const wantedVersion = 1
+
+// containerNetwork is the Docker network that each node has for its containers.
+const containerNetwork = "nodes-containers"
+
+// TaggedWanted is a wanted list and the tag of its content.
+type TaggedWanted struct {
+	List apigen.WantedList
+	Tag  string
+}
+
+// wantedList is what the Docker of the agent's node is to run.
+func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedWanted, err error) {
+	list := apigen.WantedList{Version: wantedVersion, Revision: 0, Network: apigen.WantedNetwork{ID: node, Name: containerNetwork},
+		Containers: []apigen.WantedContainer{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}}
+	agent, err := q.GetDockerAgent(ctx, node) // there is one: it has called
+	if err != nil {
+		return out, err
+	}
+	list.Revision = agent.WantedRevision
+	volumes, err := q.ListContainerVolumesOf(ctx, node)
+	if err != nil {
+		return out, err
+	}
+	shared, err := q.ListSharedVolumes(ctx, node)
+	if err != nil {
+		return out, err
+	}
+	containers, err := q.ListContainersOf(ctx, node)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range containers {
+		v, err := wantedContainer(c, volumes, shared)
+		if err != nil {
+			return out, err
+		}
+		list.Containers = append(list.Containers, v)
+	}
+	for _, v := range volumes {
+		if v.Remove {
+			list.Removals = append(list.Removals, apigen.WantedRemoval{Kind: apigen.OrphanKindVolume, ID: v.ID})
+		}
+	}
+	removals, err := q.ListOrphanRemovalsOf(ctx, node)
+	if err != nil {
+		return out, err
+	}
+	for _, r := range removals {
+		kind, err := apigen.ParseOrphanKind(r.Kind)
+		if err != nil {
+			return out, err
+		}
+		list.Removals = append(list.Removals, apigen.WantedRemoval{Kind: kind, ID: r.ID})
+	}
+	questions, err := q.ListLogQuestionsOf(ctx, node)
+	if err != nil {
+		return out, err
+	}
+	for _, l := range questions {
+		list.Logs = append(list.Logs, apigen.LogQuestion{ID: l.ID, Container: l.ContainerID, Cursor: l.Cursor, Limit: l.Lines})
+	}
+	raw, err := json.Marshal(list)
+	sum := sha256.Sum256(raw)
+	return TaggedWanted{list, `"` + hex.EncodeToString(sum[:16]) + `"`}, err
+}
+
+func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared []store.SharedVolume) (out apigen.WantedContainer, err error) {
+	r, err := requestOf(c)
+	if err != nil {
+		return out, err
+	}
+	wanted, err := apigen.ParseContainerWanted(c.Wanted)
+	if err != nil {
+		return out, err
+	}
+	restart := apigen.WantedRestart{Policy: apigen.ContainerRestartPolicyNo, MaximumRetries: 0}
+	if r.Restart != nil {
+		restart.Policy = r.Restart.Policy
+		if r.Restart.MaximumRetries != nil {
+			restart.MaximumRetries = *r.Restart.MaximumRetries
+		}
+	}
+	timeout := int32(defaultStopTimeout)
+	if r.StopTimeoutSeconds != nil {
+		timeout = *r.StopTimeoutSeconds
+	}
+	out = apigen.WantedContainer{ID: c.ID, Generation: c.Generation, Wanted: wanted, Consumer: c.Consumer, MemoryMb: c.MemoryMb,
+		SecretNames: c.SecretNames, Sealed: nil, SealedFor: c.SealedFor,
+		Spec: apigen.WantedSpec{Image: r.Image, Entrypoint: r.Entrypoint, Command: r.Command, WorkingDirectory: orNil(r.WorkingDirectory), User: orNil(r.User),
+			Groups: append([]string{}, r.Groups...), Environment: r.Environment, Network: orNil(r.Network), Devices: append([]apigen.ContainerDevice{}, r.Devices...),
+			Restart: restart, Init: is(r.Init), SharedMemoryMb: r.SharedMemoryMb, StopTimeoutSeconds: timeout, DropCapabilities: is(r.DropCapabilities),
+			NoNewPrivileges: is(r.NoNewPrivileges), ImageBuilds: is(r.ImageBuilds), Volumes: []apigen.WantedMount{}, SharedVolumes: []apigen.WantedMount{}},
+	}
+	if out.Spec.Environment == nil {
+		out.Spec.Environment = map[string]string{}
+	}
+	if c.Sealed != nil {
+		text := base64.StdEncoding.EncodeToString(c.Sealed)
+		out.Sealed = &text
+	}
+	for _, m := range r.Volumes {
+		for _, v := range volumes { // of a container that does not run, one may be removed already
+			if v.ContainerID == c.ID && v.Name == m.Name && !v.Remove {
+				out.Spec.Volumes = append(out.Spec.Volumes, wantedMount(v.ID, v.DockerName, m))
+			}
+		}
+	}
+	for _, m := range r.SharedVolumes {
+		for _, v := range shared {
+			if v.Name == m.Name {
+				out.Spec.SharedVolumes = append(out.Spec.SharedVolumes, wantedMount(v.ID, v.Name, m))
+			}
+		}
+	}
+	return out, nil
+}
+
+func wantedMount(id, dockerName string, m apigen.ContainerMount) apigen.WantedMount {
+	return apigen.WantedMount{ID: id, Name: m.Name, DockerName: dockerName, Path: m.Path, ReadOnly: is(m.ReadOnly), Subpath: orNil(m.Subpath)}
+}
+
+// Wanted is the wanted list for the second process of an agent. Like Peers it waits up to wait for one with another tag than
+// known, and is nil when there is none.
+func (n *Nodes) Wanted(ctx context.Context, agent Agent, known string, wait time.Duration) (*TaggedWanted, error) {
+	if err := n.dockerCalled(ctx, agent); err != nil {
+		return nil, err
+	}
+	timer := time.NewTimer(min(wait, MaxWait))
+	defer timer.Stop()
+	for {
+		changed, stopping := n.workload.wait()
+		var found TaggedWanted
+		err := n.read(ctx, func(q *store.Queries) error {
+			node, err := q.GetNode(ctx, agent.id)
+			if errors.Is(err, pgx.ErrNoRows) || err == nil && keysOf(node) != agent.keys {
+				return ErrAgentRefused // removed, or replaced by another machine
+			}
+			if err == nil {
+				found, err = wantedList(ctx, q, agent.id)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if found.Tag != known {
+			return n.serve(ctx, agent)
+		}
+		if stopping {
+			return nil, nil
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// serve reads the list that goes out, and notes that the node knows it, in one step: whoever gives a container up at the same
+// time either comes first, and the list does not have it, or sees that the node has heard of it.
+func (n *Nodes) serve(ctx context.Context, agent Agent) (*TaggedWanted, error) {
+	dbtx, err := n.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer dbtx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // after a commit there is nothing to roll back
+	q := store.New(dbtx)
+	if _, err := q.ShareWorkload(ctx); err != nil {
+		return nil, err
+	}
+	if err := hold(ctx, q, agent); err != nil {
+		return nil, err
+	}
+	out, err := wantedList(ctx, q, agent.id)
+	if err != nil {
+		return nil, err
+	}
+	if err := q.SetServedRevision(ctx, agent.id); err != nil {
+		return nil, err
+	}
+	return &out, dbtx.Commit(ctx)
+}
+
+// dockerCalled notes that the second process of a node was here. It is not the node's last contact, which is that of the
+// process that has the tunnels.
+func (n *Nodes) dockerCalled(ctx context.Context, agent Agent) error {
+	return n.signedBy(ctx, agent, func(q *store.Queries) error {
+		return q.DockerCalled(ctx, store.DockerCalledParams{NodeID: agent.id, Now: n.now()})
+	})
+}

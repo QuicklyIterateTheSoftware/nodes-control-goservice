@@ -21,6 +21,8 @@ type Config struct {
 	SystemURL   string        // QITS_NODES_SYSTEM_URL
 	StoreURL    string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
 	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
+	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
+	OrphanVolumesFor time.Duration
 }
 
 // Load reads the environment. QITS_DOMAIN and QITS_ENVIRONMENT have no default.
@@ -51,6 +53,9 @@ func Load() (Config, error) {
 	var err error
 	if c.SyncEvery, err = time.ParseDuration(text("QITS_NODES_SYNC_EVERY", "3m")); err != nil || c.SyncEvery <= 0 {
 		return Config{}, fmt.Errorf("QITS_NODES_SYNC_EVERY: want a positive duration such as 3m")
+	}
+	if c.OrphanVolumesFor, err = time.ParseDuration(text("QITS_NODES_ORPHAN_VOLUMES_FOR", "168h")); err != nil || c.OrphanVolumesFor <= 0 {
+		return Config{}, fmt.Errorf("QITS_NODES_ORPHAN_VOLUMES_FOR: want a positive duration such as 168h")
 	}
 	return c, nil
 }

@@ -1,0 +1,220 @@
+package nodes
+
+import (
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+)
+
+// The limits of a request, as docs/openapi.yml has them.
+const (
+	minContainerMemory = 16
+	maxContainerMemory = 1 << 20
+	maxEntries         = 1000 // of a list of words, or of variables
+	maxGroups          = 64
+	maxMounts          = 64
+	maxPath            = 4096
+	maxStopTimeout     = 300
+	defaultStopTimeout = 10
+	maxRetries         = 1000
+)
+
+// ownVolumes is what the Docker names of the volumes and containers that are made here begin with.
+const ownVolumes = "nodes-"
+
+var (
+	volumeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+	dockerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
+	userName   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+)
+
+// validRequest checks a request. What it says never has the value of a secret in it, nor what could be one that is in the
+// wrong place: it names the field, or the variable.
+func validRequest(r apigen.ContainerRequest) error {
+	switch {
+	case !printable(r.Consumer, 128):
+		return Invalid("consumer is not 1 to 128 printable characters")
+	case r.Reference != "" && !printable(r.Reference, 200):
+		return Invalid("reference is not at most 200 printable characters")
+	case !printable(r.Image, 512) || strings.Contains(r.Image, " ") || strings.HasPrefix(r.Image, "-"):
+		return Invalid("image is not 1 to 512 printable characters without spaces")
+	case r.WorkingDirectory != "" && !absolute(r.WorkingDirectory):
+		return Invalid("workingDirectory is no absolute path of at most %d bytes", maxPath)
+	case len(r.Entrypoint) > maxEntries || len(r.Command) > maxEntries:
+		return Invalid("entrypoint or command has more than %d words", maxEntries)
+	case hasNUL(r.Entrypoint) || hasNUL(r.Command):
+		return Invalid("entrypoint or command has a NUL character")
+	case r.SharedMemoryMb != nil && (*r.SharedMemoryMb < 1 || *r.SharedMemoryMb > maxContainerMemory):
+		return Invalid("sharedMemoryMb is %d, not 1 to %d", *r.SharedMemoryMb, maxContainerMemory)
+	case r.StopTimeoutSeconds != nil && (*r.StopTimeoutSeconds < 0 || *r.StopTimeoutSeconds > maxStopTimeout):
+		return Invalid("stopTimeoutSeconds is %d, not 0 to %d", *r.StopTimeoutSeconds, maxStopTimeout)
+	case r.Network != "" && (len(r.Network) > 128 || !dockerName.MatchString(r.Network)):
+		return Invalid("network is not the name of a Docker network")
+	case r.Network == "host" || r.Network == "none" || r.Network == "container":
+		return Invalid("the network %s is not possible: it is no network of the node", r.Network)
+	}
+	for _, check := range []func(apigen.ContainerRequest) error{validMemoryMb, validUser, validVariables, validDevices, validRestart, validBuilds, validMounts} {
+		if err := check(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validMemoryMb(r apigen.ContainerRequest) error {
+	if r.MemoryMb < minContainerMemory || r.MemoryMb > maxContainerMemory {
+		return Invalid("memoryMb is %d, not %d to %d", r.MemoryMb, minContainerMemory, maxContainerMemory)
+	}
+	return nil
+}
+
+func validUser(r apigen.ContainerRequest) error {
+	if r.User != "" {
+		user, group, both := strings.Cut(r.User, ":")
+		if len(r.User) > 128 || !userName.MatchString(user) || both && !userName.MatchString(group) {
+			return Invalid("user is no name or number, nor two with a colon")
+		}
+	}
+	if len(r.Groups) > maxGroups {
+		return Invalid("%d groups, more than %d", len(r.Groups), maxGroups)
+	}
+	for _, g := range r.Groups {
+		if len(g) > 128 || !userName.MatchString(g) {
+			return Invalid("one of groups is no name or number")
+		}
+	}
+	return nil
+}
+
+func validVariables(r apigen.ContainerRequest) error {
+	if len(r.Environment) > maxEntries || len(r.Secrets) > maxEntries {
+		return Invalid("environment or secrets has more than %d variables", maxEntries)
+	}
+	for name, value := range r.Environment {
+		if !variable(name) {
+			return Invalid("a name in environment is not 1 to 256 printable characters without a space, = or comma")
+		}
+		if strings.ContainsRune(value, 0) {
+			return Invalid("the variable %s has a NUL character", name)
+		}
+	}
+	for name, value := range r.Secrets {
+		if !variable(name) { // not shown: somebody may have mixed up name and value
+			return Invalid("a name in secrets is not 1 to 256 printable characters without a space, = or comma")
+		}
+		if strings.ContainsRune(value, 0) {
+			return Invalid("the secret variable %s has a NUL character", name)
+		}
+		if _, twice := r.Environment[name]; twice {
+			return Invalid("the variable %s is in environment and in secrets", name)
+		}
+	}
+	if l := r.RegistryLogin; l != nil && (l.Username == "" || l.Password == "" || len(l.Username) > 1024 || strings.ContainsRune(l.Username+l.Password, 0)) {
+		return Invalid("registryLogin needs a username of at most 1024 characters and a password")
+	}
+	return nil
+}
+
+func variable(name string) bool { return printable(name, 256) && !strings.ContainsAny(name, " =,") }
+
+func validDevices(r apigen.ContainerRequest) error {
+	seen := map[apigen.ContainerDevice]bool{}
+	for _, d := range r.Devices {
+		if d.IsZero() || seen[d] {
+			return Invalid("devices has %s twice, or one without a name", d)
+		}
+		seen[d] = true
+	}
+	return nil
+}
+
+func validRestart(r apigen.ContainerRequest) error {
+	if r.Restart == nil {
+		return nil
+	}
+	retries := r.Restart.MaximumRetries
+	switch {
+	case r.Restart.Policy.IsZero():
+		return Invalid("restart has no policy")
+	case retries != nil && (*retries < 0 || *retries > maxRetries):
+		return Invalid("restart.maximumRetries is %d, not 0 to %d", *retries, maxRetries)
+	case retries != nil && *retries > 0 && r.Restart.Policy != apigen.ContainerRestartPolicyOnFailure:
+		return Invalid("restart.maximumRetries is only for on-failure")
+	}
+	return nil
+}
+
+// validBuilds refuses what would give a container for image builds more than a rootless BuildKit needs.
+func validBuilds(r apigen.ContainerRequest) error {
+	if !is(r.ImageBuilds) {
+		return nil
+	}
+	user, group, both := strings.Cut(r.User, ":")
+	uid, err := strconv.ParseUint(user, 10, 31)
+	switch {
+	case err != nil || uid == 0:
+		return Invalid("imageBuilds needs a numeric user that is not 0")
+	case both && group != user:
+		return Invalid("imageBuilds makes the group the same number as the user: leave it out")
+	case !is(r.DropCapabilities):
+		return Invalid("imageBuilds needs dropCapabilities")
+	case is(r.NoNewPrivileges):
+		return Invalid("imageBuilds does not work with noNewPrivileges")
+	}
+	return nil
+}
+
+func validMounts(r apigen.ContainerRequest) error {
+	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts {
+		return Invalid("volumes or sharedVolumes has more than %d entries", maxMounts)
+	}
+	seen := map[string]bool{}
+	mount := func(m apigen.ContainerMount) error {
+		switch {
+		case !absolute(m.Path) || path.Clean(m.Path) != m.Path || m.Path == "/":
+			return Invalid("the path of the volume %s is not absolute and in its shortest form, or it is /", m.Name)
+		case seen[m.Path]:
+			return Invalid("two volumes are mounted at the path of the volume %s", m.Name)
+		case m.Subpath != "" && !within(m.Subpath):
+			return Invalid("the subpath of the volume %s is not relative and in its shortest form", m.Name)
+		}
+		seen[m.Path] = true
+		return nil
+	}
+	for _, m := range r.Volumes {
+		if !volumeName.MatchString(m.Name) {
+			return Invalid("the name of a volume is not of the form %s", volumeName)
+		}
+		if err := mount(m); err != nil {
+			return err
+		}
+	}
+	for _, m := range r.SharedVolumes {
+		if !dockerName.MatchString(m.Name) {
+			return Invalid("the name of a shared volume is not of the form %s", dockerName)
+		}
+		if strings.HasPrefix(m.Name, ownVolumes) {
+			return Invalid("the shared volume %s has a name that begins with %s: that is another container's own", m.Name, ownVolumes)
+		}
+		if err := mount(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func absolute(p string) bool {
+	return strings.HasPrefix(p, "/") && len(p) <= maxPath && !strings.ContainsRune(p, 0)
+}
+
+// within reports whether p stays inside the directory that it begins in.
+func within(p string) bool {
+	return len(p) <= maxPath && !strings.ContainsRune(p, 0) && path.Clean(p) == p && !path.IsAbs(p) && p != "." && p != ".." && !strings.HasPrefix(p, "../")
+}
+
+func hasNUL(words []string) bool { return strings.ContainsRune(strings.Join(words, ""), 0) }
+
+func is(b *bool) bool { return b != nil && *b }

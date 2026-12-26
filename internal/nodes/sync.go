@@ -117,15 +117,21 @@ func (n *Nodes) gone(ctx context.Context, targets []system.Target) (out []string
 
 // drop deletes a node whose target is gone.
 func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
+	if err := t.lockWorkload(ctx); err != nil {
+		return err
+	}
 	if err := n.endKey(ctx, t, id, 0); err != nil {
 		return err
 	}
-	deleted, err := t.DeleteNode(ctx, id)
+	deleted, err := t.DeleteNode(ctx, id) // its containers here too
 	if err != nil || deleted == 0 {
 		return err
 	}
 	n.Log.InfoContext(ctx, "a node is deleted with its target", "node", id)
 	if err := t.tell(ctx, changeDeleted, id); err != nil {
+		return err
+	}
+	if err := t.dockerAway(ctx, id); err != nil {
 		return err
 	}
 	_, err = t.change(ctx)

@@ -98,10 +98,16 @@ type Nodes struct {
 	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
 	EndKey func(id string, until time.Time)
 
-	changes changes
-	syncing sync.Mutex
-	pokes   chan struct{}
-	stalls  sync.Map // the updates whose standstill was logged
+	// OrphanVolumesFor is how long the volumes of a container that was given up are kept. 0 is DefaultOrphanVolumesFor.
+	OrphanVolumesFor time.Duration
+	// LogWait is how long a question about logs waits for its answer. 0 is 20 s.
+	LogWait time.Duration
+
+	changes  changes
+	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
+	syncing  sync.Mutex
+	pokes    chan struct{}
+	stalls   sync.Map // the updates whose standstill was logged
 
 	ending     sync.Mutex
 	endedUntil time.Time // until when TellEnded has told the ended keys
@@ -109,7 +115,7 @@ type Nodes struct {
 
 // New makes n ready for use.
 func New(n *Nodes) *Nodes {
-	n.changes.next = make(chan struct{})
+	n.changes.next, n.workload.next = make(chan struct{}), make(chan struct{})
 	n.pokes = make(chan struct{}, 1)
 	return n
 }
@@ -120,6 +126,7 @@ type tx struct {
 	network  store.Network
 	revision int64      // 0 before change
 	reported bool       // an agent's report: what it changes can be told later
+	workload bool       // it changed the workload too
 	ended    []EndedKey // the download keys that end at once, told after the commit
 }
 
@@ -150,7 +157,7 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	if err := do(t); err != nil {
 		return err
 	}
-	fresh, err := n.resuggest(ctx, t, was.asks())
+	fresh, err := n.resuggest(ctx, t, was)
 	if err != nil {
 		return err
 	}
@@ -163,6 +170,9 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	}
 	if t.revision != 0 {
 		n.changes.tell()
+	}
+	if t.workload {
+		n.workload.tell()
 	}
 	n.tellEnded(t.ended)
 	for _, suggestion := range fresh {
@@ -205,11 +215,12 @@ type details struct {
 	ports     map[string][]store.AllowedPort
 	tokens    map[string]store.ListJoinTokensRow
 	reported  map[string][]store.ReportedAddress
+	docker    map[string]store.DockerAgent
 }
 
 func readDetails(ctx context.Context, q *store.Queries) (details, error) {
-	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}}
-	addresses, err := q.ListPublicAddresses(ctx)
+	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}, map[string]store.DockerAgent{}}
+	addresses, err := publicAddresses(ctx, q)
 	if err != nil {
 		return d, err
 	}
@@ -231,8 +242,15 @@ func readDetails(ctx context.Context, q *store.Queries) (details, error) {
 		d.reported[a.NodeID] = append(d.reported[a.NodeID], a)
 	}
 	tokens, err := q.ListJoinTokens(ctx)
+	if err != nil {
+		return d, err
+	}
 	for _, t := range tokens {
 		d.tokens[t.NodeID] = t
+	}
+	agents, err := q.ListDockerAgents(ctx)
+	for _, a := range agents {
+		d.docker[a.NodeID] = a
 	}
 	return d, err
 }
@@ -292,6 +310,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
 		MemoryLimitMb: node.MemoryLimitMb, Report: nil,
+		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil},
 	}
 	if node.NameProblem != nil {
 		problem, err := apigen.ParseNameProblem(*node.NameProblem)
@@ -321,6 +340,9 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		}
 	}
 	var err error
+	if out.Capabilities, err = capabilities(node, d); err != nil {
+		return out, err
+	}
 	out.AllowedPorts, err = portsOf(d.ports[node.ID])
 	return out, err
 }
@@ -357,6 +379,9 @@ func (n *Nodes) changeNode(ctx context.Context, target string, do func(*tx, stor
 // direct connections, which work again when it is back.
 func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := t.lockWorkload(ctx); err != nil {
+			return err
+		}
 		if err := n.endKey(ctx, t, node.ID, 0); err != nil {
 			return err
 		}
@@ -382,7 +407,10 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 			return err
 		}
 		// After the node's row is written: a call of its agent that stored its values meanwhile has ended by then.
-		return t.DeleteNodeResources(ctx, node.ID)
+		if err := t.DeleteNodeResources(ctx, node.ID); err != nil {
+			return err
+		}
+		return t.dockerAway(ctx, node.ID)
 	})
 }
 
@@ -551,12 +579,12 @@ func (n *Nodes) Names(ctx context.Context) ([]apigen.Name, error) {
 		if err != nil {
 			return err
 		}
-		recorded, err := q.ListPublicAddresses(ctx)
+		dialled, err := publicAddresses(ctx, q)
 		if err != nil {
 			return err
 		}
 		public := map[string][]string{}
-		for _, a := range recorded {
+		for _, a := range dialled {
 			public[a.NodeID] = append(public[a.NodeID], a.Address.String())
 		}
 		for _, node := range nodes {

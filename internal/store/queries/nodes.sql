@@ -129,7 +129,7 @@ INSERT INTO direct_connection (caller_id, callee_id, address, port, was_reported
 
 -- name: ListSeen :many
 SELECT node_id, peer_id, seen_at::inet AS seen_at FROM path
-WHERE seen_at IS NOT NULL AND node_id IN (SELECT node_id FROM public_address)
+WHERE seen_at IS NOT NULL
 ORDER BY node_id, peer_id;
 
 -- name: DeleteTests :exec

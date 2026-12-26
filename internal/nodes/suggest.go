@@ -41,9 +41,10 @@ func (a ask) wants(r store.Test) bool {
 
 // situation is what decides which nodes test each other.
 type situation struct {
-	nodes       []store.Node // that have joined and reported
+	nodes       []store.Node          // that have joined and reported
+	public      []store.PublicAddress // where gateways can be dialled
 	gateways    map[string]bool
-	recorded    map[string][]netip.Prefix // where gateways are
+	places      map[string][]netip.Prefix // where gateways are
 	seen        map[string][]sighting     // where nodes are, as gateways say, in the order of the gateways
 	reported    map[string][]store.ReportedAddress
 	connected   map[call]bool // by pair
@@ -52,7 +53,7 @@ type situation struct {
 }
 
 func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
-	s := situation{gateways: map[string]bool{}, recorded: map[string][]netip.Prefix{}, seen: map[string][]sighting{}, reported: map[string][]store.ReportedAddress{},
+	s := situation{gateways: map[string]bool{}, places: map[string][]netip.Prefix{}, seen: map[string][]sighting{}, reported: map[string][]store.ReportedAddress{},
 		connected: map[call]bool{}, settled: map[call][]netip.Addr{}}
 	nodes, err := q.ListNodes(ctx)
 	if err != nil {
@@ -67,14 +68,20 @@ func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
 	if err != nil {
 		return s, err
 	}
-	for _, a := range recorded {
+	reported, err := q.ListReportedAddresses(ctx)
+	if err != nil {
+		return s, err
+	}
+	s.public = withDetected(recorded, nodes, reported)
+	for _, a := range s.public {
 		s.gateways[a.NodeID] = true
-		s.recorded[a.NodeID] = append(s.recorded[a.NodeID], site(a.Address))
+		s.places[a.NodeID] = append(s.places[a.NodeID], site(a.Address))
 	}
 	seen, err := q.ListSeen(ctx)
 	if err != nil {
 		return s, err
 	}
+	seen = slices.DeleteFunc(seen, func(a store.ListSeenRow) bool { return !s.gateways[a.NodeID] }) // only gateways are believed
 	crowd := map[sighting]int{}
 	for _, a := range seen {
 		crowd[sighting{a.NodeID, site(a.SeenAt)}]++
@@ -85,10 +92,6 @@ func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
 		if isPublic(a.SeenAt) && crowd[at] <= maxAtOnePlace {
 			s.seen[a.PeerID] = append(s.seen[a.PeerID], at)
 		}
-	}
-	reported, err := q.ListReportedAddresses(ctx)
-	if err != nil {
-		return s, err
 	}
 	for _, a := range reported {
 		s.reported[a.NodeID] = append(s.reported[a.NodeID], a)
@@ -136,10 +139,10 @@ func (s situation) together(a, b string) bool {
 		}
 	}
 	beside := func(gateway, node string) bool {
-		return slices.ContainsFunc(s.seen[node], func(x sighting) bool { return slices.Contains(s.recorded[gateway], x.place) })
+		return slices.ContainsFunc(s.seen[node], func(x sighting) bool { return slices.Contains(s.places[gateway], x.place) })
 	}
 	return yes || beside(a, b) || beside(b, a) ||
-		slices.ContainsFunc(s.recorded[a], func(p netip.Prefix) bool { return slices.Contains(s.recorded[b], p) })
+		slices.ContainsFunc(s.places[a], func(p netip.Prefix) bool { return slices.Contains(s.places[b], p) })
 }
 
 // site is what the machines behind one router share: its IPv4 address, or the IPv6 network it hands out.
@@ -221,13 +224,17 @@ func (s situation) peerTests(node string) map[string]*apigen.PeerTest {
 	return out
 }
 
-// resuggest ends a write: it brings the tests in the peer lists and the open suggestions up to date with
-// what was written. before are the tests from before it. The answer is what is suggested now and is to be announced.
-func (n *Nodes) resuggest(ctx context.Context, t *tx, before map[call]ask) ([]apigen.Suggestion, error) {
+// resuggest ends a write: it brings the gateways, the tests in the peer lists and the open suggestions up to date with
+// what was written. was is the situation from before it. The answer is what is suggested now and is to be announced.
+func (n *Nodes) resuggest(ctx context.Context, t *tx, was situation) ([]apigen.Suggestion, error) {
 	s, err := readSituation(ctx, t.Queries)
 	if err != nil {
 		return nil, err
 	}
+	if err := t.touchGateways(ctx, was.public, s.public); err != nil {
+		return nil, err
+	}
+	before := was.asks()
 	asks := s.asks()
 	for c, a := range asks {
 		if !a.equal(before[c]) {

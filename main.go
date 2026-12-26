@@ -119,6 +119,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		Now:     time.Now,
 		Random:  rand.Reader,
 		Log:     log,
+
+		OrphanVolumesFor: cfg.OrphanVolumesFor,
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
 	if holder != nil {
@@ -151,6 +153,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go agents.Keep(ctx, 5*time.Minute)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)
+	go network.KeepCleaningUp(ctx, time.Minute)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

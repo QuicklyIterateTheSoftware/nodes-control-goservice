@@ -4,6 +4,7 @@ package apigen
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
@@ -95,6 +96,31 @@ func (e AddressState) MarshalText() ([]byte, error) {
 func (e *AddressState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseAddressState(string(text))
 	return err
+}
+
+// AgentContainerReport: What the second process of a node's agent says of its Docker and of
+// everything there that has a label of this network, whole each time.
+type AgentContainerReport struct {
+	// The version of the agent, as in AgentReport.
+	AgentVersion string `json:"agentVersion"`
+	// The X25519 public key that secrets for this node are sealed with, base64.
+	SealingKey string `json:"sealingKey"`
+	// The last wanted list whose removals were all carried out, 0 for none.
+	Revision int64 `json:"revision"`
+	// Null while Docker does not answer. Then containers and volumes are what was last known, and
+	// nothing of them is taken over.
+	Docker *DockerEngine `json:"docker"`
+	// Each id once. An entry whose id is no UUID is ignored: somebody else made its label.
+	Containers []ReportedContainer `json:"containers"`
+	// Each id once. An entry whose id is no UUID is ignored: somebody else made its label.
+	Volumes []ReportedVolume `json:"volumes"`
+}
+
+// AgentContainerReportAnswer is the document's schema.
+type AgentContainerReportAnswer struct {
+	// The containers whose inspect document the service has not in the version of this report.
+	// The agent sends them with putAgentContainerInspect.
+	Inspect []string `json:"inspect"`
 }
 
 // AgentPin is the document's schema.
@@ -471,6 +497,482 @@ type AllowedPorts struct {
 	Ports []AllowedPort `json:"ports"`
 }
 
+// Container: A placement with one container in it. What the agent reports counts only for the
+// present generation: until then those fields are null.
+type Container struct {
+	// The UUID that the consumer chose.
+	ID string `json:"id"`
+	// Who requested it.
+	Consumer string `json:"consumer"`
+	// What it is for the consumer, for people.
+	Reference *string `json:"reference"`
+	Node      NodeRef `json:"node"`
+	// The most memory it may use, in MiB. There is no other limit.
+	MemoryMb int32 `json:"memoryMb"`
+	// Rises with each request that makes a new container in the place of the old one, and with
+	// each start.
+	Generation int64  `json:"generation"`
+	Image      string `json:"image"`
+	// The readable environment variables.
+	Environment map[string]string `json:"environment"`
+	// The names of the secret variables. Their values are in no answer.
+	SecretNames []string `json:"secretNames"`
+	// Its own volumes, by name, those that it does not mount any more too.
+	Volumes []ContainerVolume `json:"volumes"`
+	// When the request came that holds now.
+	RequestedAt time.Time `json:"requestedAt"`
+	// The subject of who sent it.
+	RequestedBy string          `json:"requestedBy"`
+	Wanted      ContainerWanted `json:"wanted"`
+	State       ContainerState  `json:"state"`
+	// With node-away: the state before. Null otherwise.
+	LastState *ContainerState `json:"lastState"`
+	// Since when it has this state, by the clock of the service. With node-away: the last call
+	// from the node.
+	StateSince time.Time  `json:"stateSince"`
+	StartedAt  *time.Time `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt"`
+	ExitCode   *int32     `json:"exitCode"`
+	// It ended because it needed more than memoryMb.
+	OutOfMemory bool            `json:"outOfMemory"`
+	Health      ContainerHealth `json:"health"`
+	// Why it failed, for people.
+	Problem *string `json:"problem"`
+	// How far the pull of the image is, while pulling.
+	Pull *ContainerPull `json:"pull"`
+	// What the image was when the container was made.
+	ImageDigest *string `json:"imageDigest"`
+	// What it used when the agent last measured.
+	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
+	// The last report of the node that these values are from.
+	ReportedAt *time.Time `json:"reportedAt"`
+	// Only in getContainer: Docker's inspect document of the present generation, an object, with
+	// *** for each secret value. Null until it came.
+	Inspect json.RawMessage `json:"inspect,omitempty"`
+}
+
+// ContainerDevice: With /dev/kvm only a node that has it is chosen.
+type ContainerDevice struct{ isContainerDevice string }
+
+// The values of ContainerDevice. There are no others: the zero ContainerDevice is no value, and is not written.
+var (
+	ContainerDeviceDevKvm    = ContainerDevice{"/dev/kvm"}
+	ContainerDeviceDevFuse   = ContainerDevice{"/dev/fuse"}
+	ContainerDeviceDevNetTun = ContainerDevice{"/dev/net/tun"}
+)
+
+// ParseContainerDevice is the ContainerDevice that s names, or an *apicall.EnumError.
+func ParseContainerDevice(s string) (ContainerDevice, error) {
+	switch s {
+	case "/dev/kvm":
+		return ContainerDeviceDevKvm, nil
+	case "/dev/fuse":
+		return ContainerDeviceDevFuse, nil
+	case "/dev/net/tun":
+		return ContainerDeviceDevNetTun, nil
+	}
+	return ContainerDevice{}, &apicall.EnumError{Enum: "ContainerDevice", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerDevice.
+func (e ContainerDevice) String() string { return e.isContainerDevice }
+
+// IsZero reports whether e is no value.
+func (e ContainerDevice) IsZero() bool { return e == ContainerDevice{} }
+
+// MarshalText refuses the zero ContainerDevice.
+func (e ContainerDevice) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerDevice"}
+	}
+	return []byte(e.isContainerDevice), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerDevice) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerDevice(string(text))
+	return err
+}
+
+// ContainerHealth: What the health check of the image says. none: it has none, or nothing is
+// known.
+type ContainerHealth struct{ isContainerHealth string }
+
+// The values of ContainerHealth. There are no others: the zero ContainerHealth is no value, and is not written.
+var (
+	ContainerHealthNone      = ContainerHealth{"none"}
+	ContainerHealthStarting  = ContainerHealth{"starting"}
+	ContainerHealthHealthy   = ContainerHealth{"healthy"}
+	ContainerHealthUnhealthy = ContainerHealth{"unhealthy"}
+)
+
+// ParseContainerHealth is the ContainerHealth that s names, or an *apicall.EnumError.
+func ParseContainerHealth(s string) (ContainerHealth, error) {
+	switch s {
+	case "none":
+		return ContainerHealthNone, nil
+	case "starting":
+		return ContainerHealthStarting, nil
+	case "healthy":
+		return ContainerHealthHealthy, nil
+	case "unhealthy":
+		return ContainerHealthUnhealthy, nil
+	}
+	return ContainerHealth{}, &apicall.EnumError{Enum: "ContainerHealth", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerHealth.
+func (e ContainerHealth) String() string { return e.isContainerHealth }
+
+// IsZero reports whether e is no value.
+func (e ContainerHealth) IsZero() bool { return e == ContainerHealth{} }
+
+// MarshalText refuses the zero ContainerHealth.
+func (e ContainerHealth) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerHealth"}
+	}
+	return []byte(e.isContainerHealth), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerHealth) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerHealth(string(text))
+	return err
+}
+
+// ContainerInspect: Docker's inspect document, an object, with *** for each secret value.
+type ContainerInspect = json.RawMessage
+
+// ContainerLogLine is the document's schema.
+type ContainerLogLine struct {
+	At     time.Time          `json:"at"`
+	Stream ContainerLogStream `json:"stream"`
+	// One line. A longer one is cut after 16 KiB.
+	Text string `json:"text"`
+}
+
+// ContainerLogStream: Everything of a container with a terminal is stdout.
+type ContainerLogStream struct{ isContainerLogStream string }
+
+// The values of ContainerLogStream. There are no others: the zero ContainerLogStream is no value, and is not written.
+var (
+	ContainerLogStreamStdout = ContainerLogStream{"stdout"}
+	ContainerLogStreamStderr = ContainerLogStream{"stderr"}
+)
+
+// ParseContainerLogStream is the ContainerLogStream that s names, or an *apicall.EnumError.
+func ParseContainerLogStream(s string) (ContainerLogStream, error) {
+	switch s {
+	case "stdout":
+		return ContainerLogStreamStdout, nil
+	case "stderr":
+		return ContainerLogStreamStderr, nil
+	}
+	return ContainerLogStream{}, &apicall.EnumError{Enum: "ContainerLogStream", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerLogStream.
+func (e ContainerLogStream) String() string { return e.isContainerLogStream }
+
+// IsZero reports whether e is no value.
+func (e ContainerLogStream) IsZero() bool { return e == ContainerLogStream{} }
+
+// MarshalText refuses the zero ContainerLogStream.
+func (e ContainerLogStream) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerLogStream"}
+	}
+	return []byte(e.isContainerLogStream), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerLogStream) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerLogStream(string(text))
+	return err
+}
+
+// ContainerLogs is the document's schema.
+type ContainerLogs struct {
+	// The oldest first. Empty when there is nothing new.
+	Lines []ContainerLogLine `json:"lines"`
+	// What to ask with for the next page, also later for new lines. Null: ask with the same as
+	// now.
+	NextCursor *string `json:"nextCursor"`
+	// Why there are none, for people: for example no container was made yet.
+	Problem *string `json:"problem"`
+}
+
+// ContainerMemory is the document's schema.
+type ContainerMemory struct {
+	// In MiB.
+	MemoryMb int32 `json:"memoryMb"`
+}
+
+// ContainerMount is the document's schema.
+type ContainerMount struct {
+	// An own volume: [a-z0-9][a-z0-9_.-]{0,62}. A shared one: its name in Docker.
+	Name string `json:"name"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly *bool  `json:"readOnly,omitempty"`
+	// Only this directory of the volume, relative. It has to exist there.
+	Subpath string `json:"subpath,omitempty"`
+}
+
+// ContainerPull is the document's schema.
+type ContainerPull struct {
+	Layers     int32 `json:"layers"`
+	LayersDone int32 `json:"layersDone"`
+	// Of the layers whose size is known already.
+	Bytes     int64 `json:"bytes"`
+	BytesDone int64 `json:"bytesDone"`
+}
+
+// ContainerRegistryLogin: What the node pulls the image with. It is as secret as secrets.
+type ContainerRegistryLogin struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// ContainerRequest: A request is at most 128 KiB of JSON.
+type ContainerRequest struct {
+	// Who requests it, for example qits-workspaces. Printable characters.
+	Consumer string `json:"consumer"`
+	// What it is for the consumer, for people. Printable characters.
+	Reference string `json:"reference,omitempty"`
+	// The most memory it may use, in MiB, swap included. The only limit there is.
+	MemoryMb int32 `json:"memoryMb"`
+	// The node's target, by its name in qits-system or its id. Left out, the node with the most
+	// free memory is chosen. Only for what prepares a node.
+	Node          string                  `json:"node,omitempty"`
+	Image         string                  `json:"image"`
+	RegistryLogin *ContainerRegistryLogin `json:"registryLogin,omitempty"`
+	// Left out, it is the image's.
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	// Left out, it is the image's.
+	Command []string `json:"command,omitempty"`
+	// Absolute. Left out, it is the image's.
+	WorkingDirectory string `json:"workingDirectory,omitempty"`
+	// A name or number, or two with a colon for user and group. Left out, it is the image's.
+	User string `json:"user,omitempty"`
+	// More groups of the user, by name or number.
+	Groups []string `json:"groups,omitempty"`
+	// Environment variables that everybody who may read containers can read.
+	Environment map[string]string `json:"environment,omitempty"`
+	// Environment variables whose values are in no answer. They are sealed for the chosen node at
+	// once, and the service cannot read them again. A name has no comma, and is not in
+	// environment.
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// The name of a Docker network on the node. Left out, it is the node's own for containers,
+	// where they do not reach each other. host, none and container:... are refused.
+	Network string            `json:"network,omitempty"`
+	Devices []ContainerDevice `json:"devices,omitempty"`
+	Restart *ContainerRestart `json:"restart,omitempty"`
+	// Docker's own init is process 1 and collects what others leave behind.
+	Init *bool `json:"init,omitempty"`
+	// The size of /dev/shm in MiB. Left out, it is Docker's 64.
+	SharedMemoryMb *int32 `json:"sharedMemoryMb,omitempty"`
+	// How long it may take to end by itself when it is stopped.
+	StopTimeoutSeconds *int32 `json:"stopTimeoutSeconds,omitempty"`
+	// Takes every Linux capability from it.
+	DropCapabilities *bool `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges  *bool `json:"noNewPrivileges,omitempty"`
+	// What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with
+	// dropCapabilities, and without noNewPrivileges.
+	ImageBuilds *bool `json:"imageBuilds,omitempty"`
+	// Its own volumes. They stay for every later generation, and are orphans once the container
+	// is given up. The same name may be mounted several times.
+	Volumes []ContainerMount `json:"volumes,omitempty"`
+	// Volumes of the node by their Docker name, which others may use too. One that is there is
+	// used as it is, another one is made. They are never orphans and never deleted. Names that
+	// begin with nodes- are refused.
+	SharedVolumes []ContainerMount `json:"sharedVolumes,omitempty"`
+}
+
+// ContainerRestart: Docker itself carries it out.
+type ContainerRestart struct {
+	Policy ContainerRestartPolicy `json:"policy"`
+	// Only with on-failure. 0 or left out is no limit.
+	MaximumRetries *int32 `json:"maximumRetries,omitempty"`
+}
+
+// ContainerRestartPolicy: Those of Docker. no when the request has none. Whatever it is, a
+// container that went down with its machine is started again.
+type ContainerRestartPolicy struct{ isContainerRestartPolicy string }
+
+// The values of ContainerRestartPolicy. There are no others: the zero ContainerRestartPolicy is no value, and is not written.
+var (
+	ContainerRestartPolicyNo            = ContainerRestartPolicy{"no"}
+	ContainerRestartPolicyOnFailure     = ContainerRestartPolicy{"on-failure"}
+	ContainerRestartPolicyUnlessStopped = ContainerRestartPolicy{"unless-stopped"}
+	ContainerRestartPolicyAlways        = ContainerRestartPolicy{"always"}
+)
+
+// ParseContainerRestartPolicy is the ContainerRestartPolicy that s names, or an *apicall.EnumError.
+func ParseContainerRestartPolicy(s string) (ContainerRestartPolicy, error) {
+	switch s {
+	case "no":
+		return ContainerRestartPolicyNo, nil
+	case "on-failure":
+		return ContainerRestartPolicyOnFailure, nil
+	case "unless-stopped":
+		return ContainerRestartPolicyUnlessStopped, nil
+	case "always":
+		return ContainerRestartPolicyAlways, nil
+	}
+	return ContainerRestartPolicy{}, &apicall.EnumError{Enum: "ContainerRestartPolicy", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerRestartPolicy.
+func (e ContainerRestartPolicy) String() string { return e.isContainerRestartPolicy }
+
+// IsZero reports whether e is no value.
+func (e ContainerRestartPolicy) IsZero() bool { return e == ContainerRestartPolicy{} }
+
+// MarshalText refuses the zero ContainerRestartPolicy.
+func (e ContainerRestartPolicy) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerRestartPolicy"}
+	}
+	return []byte(e.isContainerRestartPolicy), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerRestartPolicy) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerRestartPolicy(string(text))
+	return err
+}
+
+// ContainerState: waiting: the node has not taken it over yet. pulling: its image. exited: it
+// ended by itself. failed: it could not be pulled, made or started; that is tried once, see
+// problem. gone: it was there and is not any more; startContainer makes it again. ending: it
+// was given up. node-away: the node's agent has not called for 60 s, see lastState.
+type ContainerState struct{ isContainerState string }
+
+// The values of ContainerState. There are no others: the zero ContainerState is no value, and is not written.
+var (
+	ContainerStateWaiting    = ContainerState{"waiting"}
+	ContainerStatePulling    = ContainerState{"pulling"}
+	ContainerStateStarting   = ContainerState{"starting"}
+	ContainerStateRunning    = ContainerState{"running"}
+	ContainerStateRestarting = ContainerState{"restarting"}
+	ContainerStateStopping   = ContainerState{"stopping"}
+	ContainerStateStopped    = ContainerState{"stopped"}
+	ContainerStateExited     = ContainerState{"exited"}
+	ContainerStateFailed     = ContainerState{"failed"}
+	ContainerStateGone       = ContainerState{"gone"}
+	ContainerStateEnding     = ContainerState{"ending"}
+	ContainerStateNodeAway   = ContainerState{"node-away"}
+)
+
+// ParseContainerState is the ContainerState that s names, or an *apicall.EnumError.
+func ParseContainerState(s string) (ContainerState, error) {
+	switch s {
+	case "waiting":
+		return ContainerStateWaiting, nil
+	case "pulling":
+		return ContainerStatePulling, nil
+	case "starting":
+		return ContainerStateStarting, nil
+	case "running":
+		return ContainerStateRunning, nil
+	case "restarting":
+		return ContainerStateRestarting, nil
+	case "stopping":
+		return ContainerStateStopping, nil
+	case "stopped":
+		return ContainerStateStopped, nil
+	case "exited":
+		return ContainerStateExited, nil
+	case "failed":
+		return ContainerStateFailed, nil
+	case "gone":
+		return ContainerStateGone, nil
+	case "ending":
+		return ContainerStateEnding, nil
+	case "node-away":
+		return ContainerStateNodeAway, nil
+	}
+	return ContainerState{}, &apicall.EnumError{Enum: "ContainerState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerState.
+func (e ContainerState) String() string { return e.isContainerState }
+
+// IsZero reports whether e is no value.
+func (e ContainerState) IsZero() bool { return e == ContainerState{} }
+
+// MarshalText refuses the zero ContainerState.
+func (e ContainerState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerState"}
+	}
+	return []byte(e.isContainerState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerState(string(text))
+	return err
+}
+
+// ContainerVolume is the document's schema.
+type ContainerVolume struct {
+	ID string `json:"id"`
+	// Its name in the request.
+	Name string `json:"name"`
+	// Its name in the node's Docker.
+	DockerName string `json:"dockerName"`
+	// The present request mounts it.
+	Mounted bool `json:"mounted"`
+	// Null until the agent has measured it, which it does every 15 minutes.
+	SizeBytes *int64 `json:"sizeBytes"`
+}
+
+// ContainerWanted: running: also after it has ended by itself. ended: it was given up.
+type ContainerWanted struct{ isContainerWanted string }
+
+// The values of ContainerWanted. There are no others: the zero ContainerWanted is no value, and is not written.
+var (
+	ContainerWantedRunning = ContainerWanted{"running"}
+	ContainerWantedStopped = ContainerWanted{"stopped"}
+	ContainerWantedEnded   = ContainerWanted{"ended"}
+)
+
+// ParseContainerWanted is the ContainerWanted that s names, or an *apicall.EnumError.
+func ParseContainerWanted(s string) (ContainerWanted, error) {
+	switch s {
+	case "running":
+		return ContainerWantedRunning, nil
+	case "stopped":
+		return ContainerWantedStopped, nil
+	case "ended":
+		return ContainerWantedEnded, nil
+	}
+	return ContainerWanted{}, &apicall.EnumError{Enum: "ContainerWanted", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ContainerWanted.
+func (e ContainerWanted) String() string { return e.isContainerWanted }
+
+// IsZero reports whether e is no value.
+func (e ContainerWanted) IsZero() bool { return e == ContainerWanted{} }
+
+// MarshalText refuses the zero ContainerWanted.
+func (e ContainerWanted) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ContainerWanted"}
+	}
+	return []byte(e.isContainerWanted), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ContainerWanted) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseContainerWanted(string(text))
+	return err
+}
+
 // CpuUsage is the document's schema.
 type CpuUsage struct {
 	// The processors that Linux counts, as nproc shows them without limits.
@@ -515,6 +1017,58 @@ type DirectPeer struct {
 	Address string `json:"address"`
 	// UDP.
 	Port int32 `json:"port"`
+}
+
+// DockerEngine is the document's schema.
+type DockerEngine struct {
+	Version string      `json:"version"`
+	Swarm   DockerSwarm `json:"swarm"`
+	// The machine has /dev/kvm.
+	Kvm          bool   `json:"kvm"`
+	Architecture string `json:"architecture"`
+}
+
+// DockerSwarm: What the node's Docker is in a swarm.
+type DockerSwarm struct{ isDockerSwarm string }
+
+// The values of DockerSwarm. There are no others: the zero DockerSwarm is no value, and is not written.
+var (
+	DockerSwarmNone    = DockerSwarm{"none"}
+	DockerSwarmManager = DockerSwarm{"manager"}
+	DockerSwarmWorker  = DockerSwarm{"worker"}
+)
+
+// ParseDockerSwarm is the DockerSwarm that s names, or an *apicall.EnumError.
+func ParseDockerSwarm(s string) (DockerSwarm, error) {
+	switch s {
+	case "none":
+		return DockerSwarmNone, nil
+	case "manager":
+		return DockerSwarmManager, nil
+	case "worker":
+		return DockerSwarmWorker, nil
+	}
+	return DockerSwarm{}, &apicall.EnumError{Enum: "DockerSwarm", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero DockerSwarm.
+func (e DockerSwarm) String() string { return e.isDockerSwarm }
+
+// IsZero reports whether e is no value.
+func (e DockerSwarm) IsZero() bool { return e == DockerSwarm{} }
+
+// MarshalText refuses the zero DockerSwarm.
+func (e DockerSwarm) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "DockerSwarm"}
+	}
+	return []byte(e.isDockerSwarm), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *DockerSwarm) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseDockerSwarm(string(text))
+	return err
 }
 
 // Endpoint: Where a peer can be dialled with UDP.
@@ -610,6 +1164,16 @@ type JoinTokenRequest struct {
 	MemoryLimitMb *int32 `json:"memoryLimitMb,omitempty"`
 	// How long the token works. 60 when left out.
 	TTLMinutes *int32 `json:"ttlMinutes,omitempty"`
+}
+
+// LogQuestion: Somebody waits for a page of logs. The agent answers with
+// putAgentContainerLogs.
+type LogQuestion struct {
+	ID        string `json:"id"`
+	Container string `json:"container"`
+	// nextCursor of the page before. Null: from the first line that there is.
+	Cursor *string `json:"cursor"`
+	Limit  int32   `json:"limit"`
 }
 
 // MemoryLimit is the document's schema.
@@ -714,7 +1278,8 @@ type Node struct {
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
 	// Null until its agent has reported.
-	Report *NodeReport `json:"report"`
+	Report       *NodeReport      `json:"report"`
+	Capabilities NodeCapabilities `json:"capabilities"`
 }
 
 // NameProblem: not-a-dns-label: the target's name cannot be a DNS name. in-use: another node
@@ -756,6 +1321,19 @@ func (e NameProblem) MarshalText() ([]byte, error) {
 func (e *NameProblem) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseNameProblem(string(text))
 	return err
+}
+
+// NodeCapabilities: What the agent found out about its machine. Nobody sets it by hand.
+type NodeCapabilities struct {
+	// It reports a public IPv4 address, so other nodes can dial it. A public IPv6 address does
+	// not count, nor does anything in a WSL2 in its default mode.
+	Gateway bool `json:"gateway"`
+	// Its Docker answered at the last report.
+	Docker      bool        `json:"docker"`
+	DockerSwarm DockerSwarm `json:"dockerSwarm"`
+	// When the second process of the agent, which looks after Docker, last reported. Null when it
+	// never did.
+	DockerReportedAt *time.Time `json:"dockerReportedAt"`
 }
 
 // NodePath: How a node's packets reach a peer, as its agent reported it.
@@ -852,6 +1430,112 @@ func (e NodeResourcesState) MarshalText() ([]byte, error) {
 // UnmarshalText refuses a value the document lacks.
 func (e *NodeResourcesState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseNodeResourcesState(string(text))
+	return err
+}
+
+// Orphan: A container or volume with a label of this network that nobody has a placement for.
+type Orphan struct {
+	Kind OrphanKind `json:"kind"`
+	// The id of its label.
+	ID   string  `json:"id"`
+	Node NodeRef `json:"node"`
+	// A volume: its name in the request. A container: its name in Docker.
+	Name string `json:"name"`
+	// Of a volume, once it was measured.
+	SizeBytes *int64 `json:"sizeBytes"`
+	// Who had it last.
+	Consumer *string `json:"consumer"`
+	// When its placement was given up. When that is not known: when it was first seen.
+	Since time.Time `json:"since"`
+	// When it is removed by itself. Null: never, because nobody is known to have given it up.
+	DeleteAt *time.Time  `json:"deleteAt"`
+	State    OrphanState `json:"state"`
+}
+
+// OrphanKind is the document's schema.
+type OrphanKind struct{ isOrphanKind string }
+
+// The values of OrphanKind. There are no others: the zero OrphanKind is no value, and is not written.
+var (
+	OrphanKindContainer = OrphanKind{"container"}
+	OrphanKindVolume    = OrphanKind{"volume"}
+)
+
+// ParseOrphanKind is the OrphanKind that s names, or an *apicall.EnumError.
+func ParseOrphanKind(s string) (OrphanKind, error) {
+	switch s {
+	case "container":
+		return OrphanKindContainer, nil
+	case "volume":
+		return OrphanKindVolume, nil
+	}
+	return OrphanKind{}, &apicall.EnumError{Enum: "OrphanKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero OrphanKind.
+func (e OrphanKind) String() string { return e.isOrphanKind }
+
+// IsZero reports whether e is no value.
+func (e OrphanKind) IsZero() bool { return e == OrphanKind{} }
+
+// MarshalText refuses the zero OrphanKind.
+func (e OrphanKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "OrphanKind"}
+	}
+	return []byte(e.isOrphanKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *OrphanKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseOrphanKind(string(text))
+	return err
+}
+
+// OrphanState: running and stopped: a container. kept: a volume. removing: the node was told
+// to remove it, and does so as soon as it can.
+type OrphanState struct{ isOrphanState string }
+
+// The values of OrphanState. There are no others: the zero OrphanState is no value, and is not written.
+var (
+	OrphanStateRunning  = OrphanState{"running"}
+	OrphanStateStopped  = OrphanState{"stopped"}
+	OrphanStateKept     = OrphanState{"kept"}
+	OrphanStateRemoving = OrphanState{"removing"}
+)
+
+// ParseOrphanState is the OrphanState that s names, or an *apicall.EnumError.
+func ParseOrphanState(s string) (OrphanState, error) {
+	switch s {
+	case "running":
+		return OrphanStateRunning, nil
+	case "stopped":
+		return OrphanStateStopped, nil
+	case "kept":
+		return OrphanStateKept, nil
+	case "removing":
+		return OrphanStateRemoving, nil
+	}
+	return OrphanState{}, &apicall.EnumError{Enum: "OrphanState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero OrphanState.
+func (e OrphanState) String() string { return e.isOrphanState }
+
+// IsZero reports whether e is no value.
+func (e OrphanState) IsZero() bool { return e == OrphanState{} }
+
+// MarshalText refuses the zero OrphanState.
+func (e OrphanState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "OrphanState"}
+	}
+	return []byte(e.isOrphanState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *OrphanState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseOrphanState(string(text))
 	return err
 }
 
@@ -1059,6 +1743,90 @@ type ReportedAddress struct {
 	Kind      AddressKind `json:"kind"`
 }
 
+// ReportedContainer is the document's schema.
+type ReportedContainer struct {
+	ID string `json:"id"`
+	// The generation that it was made of.
+	Generation  int64                  `json:"generation"`
+	Consumer    *string                `json:"consumer"`
+	State       ReportedContainerState `json:"state"`
+	Health      ContainerHealth        `json:"health"`
+	StartedAt   *time.Time             `json:"startedAt"`
+	FinishedAt  *time.Time             `json:"finishedAt"`
+	ExitCode    *int32                 `json:"exitCode"`
+	OutOfMemory bool                   `json:"outOfMemory"`
+	Image       string                 `json:"image"`
+	ImageDigest *string                `json:"imageDigest"`
+	// Without the files that Linux only keeps in memory. Null until it was measured.
+	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
+	// Why it failed. The service keeps the first 1000 characters, in one line.
+	Problem *string        `json:"problem"`
+	Pull    *ContainerPull `json:"pull"`
+	// The SHA-256 of the inspect document that the agent would send now.
+	InspectHash *string `json:"inspectHash"`
+}
+
+// ReportedContainerState: As in ContainerState.
+type ReportedContainerState struct{ isReportedContainerState string }
+
+// The values of ReportedContainerState. There are no others: the zero ReportedContainerState is no value, and is not written.
+var (
+	ReportedContainerStatePulling    = ReportedContainerState{"pulling"}
+	ReportedContainerStateStarting   = ReportedContainerState{"starting"}
+	ReportedContainerStateRunning    = ReportedContainerState{"running"}
+	ReportedContainerStateRestarting = ReportedContainerState{"restarting"}
+	ReportedContainerStateStopping   = ReportedContainerState{"stopping"}
+	ReportedContainerStateStopped    = ReportedContainerState{"stopped"}
+	ReportedContainerStateExited     = ReportedContainerState{"exited"}
+	ReportedContainerStateFailed     = ReportedContainerState{"failed"}
+	ReportedContainerStateGone       = ReportedContainerState{"gone"}
+)
+
+// ParseReportedContainerState is the ReportedContainerState that s names, or an *apicall.EnumError.
+func ParseReportedContainerState(s string) (ReportedContainerState, error) {
+	switch s {
+	case "pulling":
+		return ReportedContainerStatePulling, nil
+	case "starting":
+		return ReportedContainerStateStarting, nil
+	case "running":
+		return ReportedContainerStateRunning, nil
+	case "restarting":
+		return ReportedContainerStateRestarting, nil
+	case "stopping":
+		return ReportedContainerStateStopping, nil
+	case "stopped":
+		return ReportedContainerStateStopped, nil
+	case "exited":
+		return ReportedContainerStateExited, nil
+	case "failed":
+		return ReportedContainerStateFailed, nil
+	case "gone":
+		return ReportedContainerStateGone, nil
+	}
+	return ReportedContainerState{}, &apicall.EnumError{Enum: "ReportedContainerState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ReportedContainerState.
+func (e ReportedContainerState) String() string { return e.isReportedContainerState }
+
+// IsZero reports whether e is no value.
+func (e ReportedContainerState) IsZero() bool { return e == ReportedContainerState{} }
+
+// MarshalText refuses the zero ReportedContainerState.
+func (e ReportedContainerState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ReportedContainerState"}
+	}
+	return []byte(e.isReportedContainerState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ReportedContainerState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseReportedContainerState(string(text))
+	return err
+}
+
 // ReportedPath is the document's schema.
 type ReportedPath struct {
 	// The peer's id.
@@ -1085,6 +1853,17 @@ type ReportedTest struct {
 	// How long the answer took, in microseconds. Left out when none came, which is no error.
 	RoundTripMicros *int32    `json:"roundTripMicros,omitempty"`
 	TestedAt        time.Time `json:"testedAt"`
+}
+
+// ReportedVolume is the document's schema.
+type ReportedVolume struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	DockerName string  `json:"dockerName"`
+	Consumer   *string `json:"consumer"`
+	// It is one of sharedVolumes, so it is never an orphan.
+	Shared    bool   `json:"shared"`
+	SizeBytes *int64 `json:"sizeBytes"`
 }
 
 // Suggestion: A direct connection that a test showed to work, in the one direction that it
@@ -1147,6 +1926,89 @@ func (e SuggestionState) MarshalText() ([]byte, error) {
 func (e *SuggestionState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseSuggestionState(string(text))
 	return err
+}
+
+// WantedContainer is the document's schema.
+type WantedContainer struct {
+	ID          string          `json:"id"`
+	Generation  int64           `json:"generation"`
+	Wanted      ContainerWanted `json:"wanted"`
+	Consumer    string          `json:"consumer"`
+	MemoryMb    int32           `json:"memoryMb"`
+	Spec        WantedSpec      `json:"spec"`
+	SecretNames []string        `json:"secretNames"`
+	// {"secrets": {name: value}, "registryLogin": {"username", "password"} or null} as JSON, in
+	// an anonymous NaCl box for sealedFor, base64. Null when the request has neither.
+	Sealed *string `json:"sealed"`
+	// The sealingKey that it is sealed with.
+	SealedFor *string `json:"sealedFor"`
+}
+
+// WantedList: What the node's Docker is to run. Whatever is not in it is left alone: only
+// wanted ended and removals remove something.
+type WantedList struct {
+	Version int32 `json:"version"`
+	// Rises with each change of this node's list. It is not that of the peer list.
+	Revision   int64             `json:"revision"`
+	Network    WantedNetwork     `json:"network"`
+	Containers []WantedContainer `json:"containers"`
+	Removals   []WantedRemoval   `json:"removals"`
+	Logs       []LogQuestion     `json:"logs"`
+}
+
+// WantedMount is the document's schema.
+type WantedMount struct {
+	// The id for the volume's label.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// A shared volume has its name here too.
+	DockerName string  `json:"dockerName"`
+	Path       string  `json:"path"`
+	ReadOnly   bool    `json:"readOnly"`
+	Subpath    *string `json:"subpath"`
+}
+
+// WantedNetwork: The node's own Docker network for containers.
+type WantedNetwork struct {
+	// The node's id.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// WantedRemoval is the document's schema.
+type WantedRemoval struct {
+	Kind OrphanKind `json:"kind"`
+	// The id of its label.
+	ID string `json:"id"`
+}
+
+// WantedRestart is the document's schema.
+type WantedRestart struct {
+	Policy         ContainerRestartPolicy `json:"policy"`
+	MaximumRetries int32                  `json:"maximumRetries"`
+}
+
+// WantedSpec: The request without its secrets. Null is what the request left out.
+type WantedSpec struct {
+	Image            string            `json:"image"`
+	Entrypoint       []string          `json:"entrypoint"`
+	Command          []string          `json:"command"`
+	WorkingDirectory *string           `json:"workingDirectory"`
+	User             *string           `json:"user"`
+	Groups           []string          `json:"groups"`
+	Environment      map[string]string `json:"environment"`
+	// Null: the network of the list.
+	Network            *string           `json:"network"`
+	Devices            []ContainerDevice `json:"devices"`
+	Restart            WantedRestart     `json:"restart"`
+	Init               bool              `json:"init"`
+	SharedMemoryMb     *int32            `json:"sharedMemoryMb"`
+	StopTimeoutSeconds int32             `json:"stopTimeoutSeconds"`
+	DropCapabilities   bool              `json:"dropCapabilities"`
+	NoNewPrivileges    bool              `json:"noNewPrivileges"`
+	ImageBuilds        bool              `json:"imageBuilds"`
+	Volumes            []WantedMount     `json:"volumes"`
+	SharedVolumes      []WantedMount     `json:"sharedVolumes"`
 }
 
 // OpJoin is the operation join.
@@ -2004,6 +2866,523 @@ func DismissSuggestion409(body Problem) DismissSuggestionAnswer {
 	return DismissSuggestionAnswer{apicall.JSON(409, body)}
 }
 
+// OpListContainers is the operation listContainers.
+var OpListContainers = apicall.Operation{ID: "listContainers", Pattern: "GET /nodes/api/containers"}
+
+// ListContainersCall is a call of listContainers.
+type ListContainersCall struct{ isListContainersCall apicall.Call }
+
+// Node is the query parameter node. Only those of this node, by its target's name in
+// qits-system or its id.
+func (c ListContainersCall) Node() string { return c.isListContainersCall.Text("query", "node") }
+
+// HasNode reports whether the call has the parameter node, be it empty.
+func (c ListContainersCall) HasNode() bool { return c.isListContainersCall.Given("query", "node") }
+
+// Consumer is the query parameter consumer. Only those of this consumer.
+func (c ListContainersCall) Consumer() string {
+	return c.isListContainersCall.Text("query", "consumer")
+}
+
+// HasConsumer reports whether the call has the parameter consumer, be it empty.
+func (c ListContainersCall) HasConsumer() bool {
+	return c.isListContainersCall.Given("query", "consumer")
+}
+
+// ListContainersAnswer is an answer of listContainers. Only the functions below make one.
+type ListContainersAnswer struct{ isListContainersAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListContainersAnswer) With(name, value string) ListContainersAnswer {
+	return ListContainersAnswer{a.isListContainersAnswer.With(name, value)}
+}
+
+// ListContainers200 answers 200. The oldest request first
+func ListContainers200(body []Container) ListContainersAnswer {
+	return ListContainersAnswer{apicall.JSON(200, body)}
+}
+
+// ListContainers401 answers 401. Not signed in
+func ListContainers401() ListContainersAnswer { return ListContainersAnswer{apicall.Empty(401)} }
+
+// ListContainers403 answers 403. The caller has none of the roles
+func ListContainers403() ListContainersAnswer { return ListContainersAnswer{apicall.Empty(403)} }
+
+// ListContainers404 answers 404. unknown-node: no target of that name or id is known
+func ListContainers404(body Problem) ListContainersAnswer {
+	return ListContainersAnswer{apicall.JSON(404, body)}
+}
+
+// OpGetContainer is the operation getContainer.
+var OpGetContainer = apicall.Operation{ID: "getContainer", Pattern: "GET /nodes/api/containers/{container}"}
+
+// GetContainerCall is a call of getContainer.
+type GetContainerCall struct{ isGetContainerCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c GetContainerCall) Container() string { return c.isGetContainerCall.Text("path", "container") }
+
+// GetContainerAnswer is an answer of getContainer. Only the functions below make one.
+type GetContainerAnswer struct{ isGetContainerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetContainerAnswer) With(name, value string) GetContainerAnswer {
+	return GetContainerAnswer{a.isGetContainerAnswer.With(name, value)}
+}
+
+// GetContainer200 answers 200. The container
+func GetContainer200(body Container) GetContainerAnswer {
+	return GetContainerAnswer{apicall.JSON(200, body)}
+}
+
+// GetContainer401 answers 401. Not signed in
+func GetContainer401() GetContainerAnswer { return GetContainerAnswer{apicall.Empty(401)} }
+
+// GetContainer403 answers 403. The caller has none of the roles
+func GetContainer403() GetContainerAnswer { return GetContainerAnswer{apicall.Empty(403)} }
+
+// GetContainer404 answers 404. unknown-container: none has this id, or it was given up and is
+// gone
+func GetContainer404(body Problem) GetContainerAnswer {
+	return GetContainerAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutContainer is the operation putContainer.
+var OpPutContainer = apicall.Operation{ID: "putContainer", Pattern: "PUT /nodes/api/containers/{container}"}
+
+// PutContainerCall is a call of putContainer.
+type PutContainerCall struct{ isPutContainerCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c PutContainerCall) Container() string { return c.isPutContainerCall.Text("path", "container") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutContainerCall) Body(limit int64) (ContainerRequest, error) {
+	return apicall.Body[ContainerRequest](c.isPutContainerCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutContainerCall) ContentType() string { return c.isPutContainerCall.ContentType() }
+
+// PutContainerAnswer is an answer of putContainer. Only the functions below make one.
+type PutContainerAnswer struct{ isPutContainerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutContainerAnswer) With(name, value string) PutContainerAnswer {
+	return PutContainerAnswer{a.isPutContainerAnswer.With(name, value)}
+}
+
+// PutContainer200 answers 200. It was known. It is as requested now
+func PutContainer200(body Container) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(200, body)}
+}
+
+// PutContainer201 answers 201. It has a node now
+func PutContainer201(body Container) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(201, body)}
+}
+
+// PutContainer400 answers 400. invalid-request: the message says what is wrong. It never
+// repeats a value of the request that is secret
+func PutContainer400(body Problem) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(400, body)}
+}
+
+// PutContainer401 answers 401. Not signed in
+func PutContainer401() PutContainerAnswer { return PutContainerAnswer{apicall.Empty(401)} }
+
+// PutContainer403 answers 403. The caller has none of the roles
+func PutContainer403() PutContainerAnswer { return PutContainerAnswer{apicall.Empty(403)} }
+
+// PutContainer404 answers 404. unknown-node: the request names a node that is not known
+func PutContainer404(body Problem) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(404, body)}
+}
+
+// PutContainer409 answers 409. no-space: no node has so much free memory, and the message
+// says how much there is; node-unfit: the named node, or the one that it is on, is away or
+// has no Docker or no /dev/kvm; ended: a container with this id was given up, take another id
+func PutContainer409(body Problem) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(409, body)}
+}
+
+// OpGiveUpContainer is the operation giveUpContainer.
+var OpGiveUpContainer = apicall.Operation{ID: "giveUpContainer", Pattern: "DELETE /nodes/api/containers/{container}"}
+
+// GiveUpContainerCall is a call of giveUpContainer.
+type GiveUpContainerCall struct{ isGiveUpContainerCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c GiveUpContainerCall) Container() string {
+	return c.isGiveUpContainerCall.Text("path", "container")
+}
+
+// GiveUpContainerAnswer is an answer of giveUpContainer. Only the functions below make one.
+type GiveUpContainerAnswer struct{ isGiveUpContainerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GiveUpContainerAnswer) With(name, value string) GiveUpContainerAnswer {
+	return GiveUpContainerAnswer{a.isGiveUpContainerAnswer.With(name, value)}
+}
+
+// GiveUpContainer202 answers 202. It is ending. It disappears once its node has confirmed it
+func GiveUpContainer202(body Container) GiveUpContainerAnswer {
+	return GiveUpContainerAnswer{apicall.JSON(202, body)}
+}
+
+// GiveUpContainer204 answers 204. It is gone: its node had not heard of it yet
+func GiveUpContainer204() GiveUpContainerAnswer { return GiveUpContainerAnswer{apicall.Empty(204)} }
+
+// GiveUpContainer401 answers 401. Not signed in
+func GiveUpContainer401() GiveUpContainerAnswer { return GiveUpContainerAnswer{apicall.Empty(401)} }
+
+// GiveUpContainer403 answers 403. The caller has none of the roles
+func GiveUpContainer403() GiveUpContainerAnswer { return GiveUpContainerAnswer{apicall.Empty(403)} }
+
+// GiveUpContainer404 answers 404. unknown-container: none has this id, or it was given up and
+// is gone
+func GiveUpContainer404(body Problem) GiveUpContainerAnswer {
+	return GiveUpContainerAnswer{apicall.JSON(404, body)}
+}
+
+// OpStartContainer is the operation startContainer.
+var OpStartContainer = apicall.Operation{ID: "startContainer", Pattern: "POST /nodes/api/containers/{container}/start"}
+
+// StartContainerCall is a call of startContainer.
+type StartContainerCall struct{ isStartContainerCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c StartContainerCall) Container() string {
+	return c.isStartContainerCall.Text("path", "container")
+}
+
+// StartContainerAnswer is an answer of startContainer. Only the functions below make one.
+type StartContainerAnswer struct{ isStartContainerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a StartContainerAnswer) With(name, value string) StartContainerAnswer {
+	return StartContainerAnswer{a.isStartContainerAnswer.With(name, value)}
+}
+
+// StartContainer200 answers 200. The container
+func StartContainer200(body Container) StartContainerAnswer {
+	return StartContainerAnswer{apicall.JSON(200, body)}
+}
+
+// StartContainer401 answers 401. Not signed in
+func StartContainer401() StartContainerAnswer { return StartContainerAnswer{apicall.Empty(401)} }
+
+// StartContainer403 answers 403. The caller has none of the roles
+func StartContainer403() StartContainerAnswer { return StartContainerAnswer{apicall.Empty(403)} }
+
+// StartContainer404 answers 404. unknown-container: none has this id, or it was given up and
+// is gone
+func StartContainer404(body Problem) StartContainerAnswer {
+	return StartContainerAnswer{apicall.JSON(404, body)}
+}
+
+// StartContainer409 answers 409. no-space: its node has not so much free memory; node-unfit:
+// its node is away, or has no Docker; secrets-lost: the node has another key than the one
+// that the secrets were sealed with, so request it again with putContainer; ended: it was
+// given up
+func StartContainer409(body Problem) StartContainerAnswer {
+	return StartContainerAnswer{apicall.JSON(409, body)}
+}
+
+// OpStopContainer is the operation stopContainer.
+var OpStopContainer = apicall.Operation{ID: "stopContainer", Pattern: "POST /nodes/api/containers/{container}/stop"}
+
+// StopContainerCall is a call of stopContainer.
+type StopContainerCall struct{ isStopContainerCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c StopContainerCall) Container() string { return c.isStopContainerCall.Text("path", "container") }
+
+// StopContainerAnswer is an answer of stopContainer. Only the functions below make one.
+type StopContainerAnswer struct{ isStopContainerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a StopContainerAnswer) With(name, value string) StopContainerAnswer {
+	return StopContainerAnswer{a.isStopContainerAnswer.With(name, value)}
+}
+
+// StopContainer200 answers 200. The container
+func StopContainer200(body Container) StopContainerAnswer {
+	return StopContainerAnswer{apicall.JSON(200, body)}
+}
+
+// StopContainer401 answers 401. Not signed in
+func StopContainer401() StopContainerAnswer { return StopContainerAnswer{apicall.Empty(401)} }
+
+// StopContainer403 answers 403. The caller has none of the roles
+func StopContainer403() StopContainerAnswer { return StopContainerAnswer{apicall.Empty(403)} }
+
+// StopContainer404 answers 404. unknown-container: none has this id, or it was given up and
+// is gone
+func StopContainer404(body Problem) StopContainerAnswer {
+	return StopContainerAnswer{apicall.JSON(404, body)}
+}
+
+// StopContainer409 answers 409. ended: it was given up
+func StopContainer409(body Problem) StopContainerAnswer {
+	return StopContainerAnswer{apicall.JSON(409, body)}
+}
+
+// OpPutContainerMemory is the operation putContainerMemory.
+var OpPutContainerMemory = apicall.Operation{ID: "putContainerMemory", Pattern: "PUT /nodes/api/containers/{container}/memory"}
+
+// PutContainerMemoryCall is a call of putContainerMemory.
+type PutContainerMemoryCall struct{ isPutContainerMemoryCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c PutContainerMemoryCall) Container() string {
+	return c.isPutContainerMemoryCall.Text("path", "container")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutContainerMemoryCall) Body(limit int64) (ContainerMemory, error) {
+	return apicall.Body[ContainerMemory](c.isPutContainerMemoryCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutContainerMemoryCall) ContentType() string { return c.isPutContainerMemoryCall.ContentType() }
+
+// PutContainerMemoryAnswer is an answer of putContainerMemory. Only the functions below make one.
+type PutContainerMemoryAnswer struct{ isPutContainerMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutContainerMemoryAnswer) With(name, value string) PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{a.isPutContainerMemoryAnswer.With(name, value)}
+}
+
+// PutContainerMemory200 answers 200. The container
+func PutContainerMemory200(body Container) PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// PutContainerMemory400 answers 400. invalid-request: the message says what is wrong
+func PutContainerMemory400(body Problem) PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.JSON(400, body)}
+}
+
+// PutContainerMemory401 answers 401. Not signed in
+func PutContainerMemory401() PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.Empty(401)}
+}
+
+// PutContainerMemory403 answers 403. The caller has none of the roles
+func PutContainerMemory403() PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.Empty(403)}
+}
+
+// PutContainerMemory404 answers 404. unknown-container: none has this id, or it was given up
+// and is gone
+func PutContainerMemory404(body Problem) PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.JSON(404, body)}
+}
+
+// PutContainerMemory409 answers 409. no-space: its node has not so much free memory;
+// node-unfit: its node is away, or has no Docker; ended: it was given up
+func PutContainerMemory409(body Problem) PutContainerMemoryAnswer {
+	return PutContainerMemoryAnswer{apicall.JSON(409, body)}
+}
+
+// OpRemoveContainerVolume is the operation removeContainerVolume.
+var OpRemoveContainerVolume = apicall.Operation{ID: "removeContainerVolume", Pattern: "DELETE /nodes/api/containers/{container}/volumes/{volume}"}
+
+// RemoveContainerVolumeCall is a call of removeContainerVolume.
+type RemoveContainerVolumeCall struct{ isRemoveContainerVolumeCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c RemoveContainerVolumeCall) Container() string {
+	return c.isRemoveContainerVolumeCall.Text("path", "container")
+}
+
+// Volume is the path parameter volume. Its name in the request.
+func (c RemoveContainerVolumeCall) Volume() string {
+	return c.isRemoveContainerVolumeCall.Text("path", "volume")
+}
+
+// RemoveContainerVolumeAnswer is an answer of removeContainerVolume. Only the functions below make one.
+type RemoveContainerVolumeAnswer struct{ isRemoveContainerVolumeAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RemoveContainerVolumeAnswer) With(name, value string) RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{a.isRemoveContainerVolumeAnswer.With(name, value)}
+}
+
+// RemoveContainerVolume202 answers 202. The container without it. The node removes it as soon
+// as nothing uses it
+func RemoveContainerVolume202(body Container) RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{apicall.JSON(202, body)}
+}
+
+// RemoveContainerVolume401 answers 401. Not signed in
+func RemoveContainerVolume401() RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{apicall.Empty(401)}
+}
+
+// RemoveContainerVolume403 answers 403. The caller has none of the roles
+func RemoveContainerVolume403() RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{apicall.Empty(403)}
+}
+
+// RemoveContainerVolume404 answers 404. unknown-container, or unknown-volume: the container
+// has none of this name
+func RemoveContainerVolume404(body Problem) RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{apicall.JSON(404, body)}
+}
+
+// RemoveContainerVolume409 answers 409. volume-in-use: the container mounts it and is not
+// stopped; ended: it was given up
+func RemoveContainerVolume409(body Problem) RemoveContainerVolumeAnswer {
+	return RemoveContainerVolumeAnswer{apicall.JSON(409, body)}
+}
+
+// OpGetContainerLogs is the operation getContainerLogs.
+var OpGetContainerLogs = apicall.Operation{ID: "getContainerLogs", Pattern: "GET /nodes/api/containers/{container}/logs"}
+
+// GetContainerLogsCall is a call of getContainerLogs.
+type GetContainerLogsCall struct{ isGetContainerLogsCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c GetContainerLogsCall) Container() string {
+	return c.isGetContainerLogsCall.Text("path", "container")
+}
+
+// Cursor is the query parameter cursor. nextCursor of the page before.
+func (c GetContainerLogsCall) Cursor() string {
+	return c.isGetContainerLogsCall.Text("query", "cursor")
+}
+
+// HasCursor reports whether the call has the parameter cursor, be it empty.
+func (c GetContainerLogsCall) HasCursor() bool {
+	return c.isGetContainerLogsCall.Given("query", "cursor")
+}
+
+// Limit is the query parameter limit. How many lines at most, 1 to 1000. 200 when left out.
+func (c GetContainerLogsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isGetContainerLogsCall, "query", "limit", apicall.Int32)
+}
+
+// GetContainerLogsAnswer is an answer of getContainerLogs. Only the functions below make one.
+type GetContainerLogsAnswer struct{ isGetContainerLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetContainerLogsAnswer) With(name, value string) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{a.isGetContainerLogsAnswer.With(name, value)}
+}
+
+// GetContainerLogs200 answers 200. The page, the oldest line first
+func GetContainerLogs200(body ContainerLogs) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(200, body)}
+}
+
+// GetContainerLogs400 answers 400. invalid-request: the message says what is wrong
+func GetContainerLogs400(body Problem) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(400, body)}
+}
+
+// GetContainerLogs401 answers 401. Not signed in
+func GetContainerLogs401() GetContainerLogsAnswer { return GetContainerLogsAnswer{apicall.Empty(401)} }
+
+// GetContainerLogs403 answers 403. The caller has none of the roles
+func GetContainerLogs403() GetContainerLogsAnswer { return GetContainerLogsAnswer{apicall.Empty(403)} }
+
+// GetContainerLogs404 answers 404. unknown-container: none has this id, or it was given up
+// and is gone
+func GetContainerLogs404(body Problem) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(404, body)}
+}
+
+// GetContainerLogs409 answers 409. ended: it was given up
+func GetContainerLogs409(body Problem) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(409, body)}
+}
+
+// GetContainerLogs503 answers 503. node-away: its node has not called for 60 s, or its Docker
+// does not answer
+func GetContainerLogs503(body Problem) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(503, body)}
+}
+
+// GetContainerLogs504 answers 504. no-answer: the node has not answered in time
+func GetContainerLogs504(body Problem) GetContainerLogsAnswer {
+	return GetContainerLogsAnswer{apicall.JSON(504, body)}
+}
+
+// OpListOrphans is the operation listOrphans.
+var OpListOrphans = apicall.Operation{ID: "listOrphans", Pattern: "GET /nodes/api/orphans"}
+
+// ListOrphansCall is a call of listOrphans.
+type ListOrphansCall struct{ isListOrphansCall apicall.Call }
+
+// ListOrphansAnswer is an answer of listOrphans. Only the functions below make one.
+type ListOrphansAnswer struct{ isListOrphansAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListOrphansAnswer) With(name, value string) ListOrphansAnswer {
+	return ListOrphansAnswer{a.isListOrphansAnswer.With(name, value)}
+}
+
+// ListOrphans200 answers 200. Those of all nodes, by node
+func ListOrphans200(body []Orphan) ListOrphansAnswer {
+	return ListOrphansAnswer{apicall.JSON(200, body)}
+}
+
+// ListOrphans401 answers 401. Not signed in
+func ListOrphans401() ListOrphansAnswer { return ListOrphansAnswer{apicall.Empty(401)} }
+
+// ListOrphans403 answers 403. The caller has none of the roles
+func ListOrphans403() ListOrphansAnswer { return ListOrphansAnswer{apicall.Empty(403)} }
+
+// OpRemoveOrphan is the operation removeOrphan.
+var OpRemoveOrphan = apicall.Operation{ID: "removeOrphan", Pattern: "DELETE /nodes/api/orphans/{node}/{kind}/{id}"}
+
+// RemoveOrphanCall is a call of removeOrphan.
+type RemoveOrphanCall struct{ isRemoveOrphanCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c RemoveOrphanCall) Node() string { return c.isRemoveOrphanCall.Text("path", "node") }
+
+// Kind is the path parameter kind. container or volume
+func (c RemoveOrphanCall) Kind() (OrphanKind, error) {
+	return apicall.Required(c.isRemoveOrphanCall, "path", "kind", ParseOrphanKind)
+}
+
+// ID is the path parameter id. Its id in listOrphans.
+func (c RemoveOrphanCall) ID() string { return c.isRemoveOrphanCall.Text("path", "id") }
+
+// RemoveOrphanAnswer is an answer of removeOrphan. Only the functions below make one.
+type RemoveOrphanAnswer struct{ isRemoveOrphanAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RemoveOrphanAnswer) With(name, value string) RemoveOrphanAnswer {
+	return RemoveOrphanAnswer{a.isRemoveOrphanAnswer.With(name, value)}
+}
+
+// RemoveOrphan202 answers 202. The node was told to remove it
+func RemoveOrphan202(body Orphan) RemoveOrphanAnswer {
+	return RemoveOrphanAnswer{apicall.JSON(202, body)}
+}
+
+// RemoveOrphan400 answers 400. invalid-request: the message says what is wrong
+func RemoveOrphan400(body Problem) RemoveOrphanAnswer {
+	return RemoveOrphanAnswer{apicall.JSON(400, body)}
+}
+
+// RemoveOrphan401 answers 401. Not signed in
+func RemoveOrphan401() RemoveOrphanAnswer { return RemoveOrphanAnswer{apicall.Empty(401)} }
+
+// RemoveOrphan403 answers 403. The caller has none of the roles
+func RemoveOrphan403() RemoveOrphanAnswer { return RemoveOrphanAnswer{apicall.Empty(403)} }
+
+// RemoveOrphan404 answers 404. unknown-node, or unknown-orphan: there is none, or it belongs
+// to a container
+func RemoveOrphan404(body Problem) RemoveOrphanAnswer {
+	return RemoveOrphanAnswer{apicall.JSON(404, body)}
+}
+
 // OpGetAgentPeers is the operation getAgentPeers.
 var OpGetAgentPeers = apicall.Operation{ID: "getAgentPeers", Pattern: "GET /nodes/api/agent/peers"}
 
@@ -2160,6 +3539,261 @@ func PutAgentResources401(body Problem) PutAgentResourcesAnswer {
 // PutAgentResources429 answers 429. rate-limited: too many calls, try again after Retry-After
 func PutAgentResources429(body Problem) PutAgentResourcesAnswer {
 	return PutAgentResourcesAnswer{apicall.JSON(429, body)}
+}
+
+// OpGetAgentContainers is the operation getAgentContainers.
+var OpGetAgentContainers = apicall.Operation{ID: "getAgentContainers", Pattern: "GET /nodes/api/agent/containers"}
+
+// GetAgentContainersCall is a call of getAgentContainers.
+type GetAgentContainersCall struct{ isGetAgentContainersCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c GetAgentContainersCall) NodesAgentToken() string {
+	return c.isGetAgentContainersCall.Text("header", "Nodes-Agent-Token")
+}
+
+// IfNoneMatch is the header parameter If-None-Match. The ETag of the last answer. Without a
+// change the answer is 304.
+func (c GetAgentContainersCall) IfNoneMatch() string {
+	return c.isGetAgentContainersCall.Text("header", "If-None-Match")
+}
+
+// HasIfNoneMatch reports whether the call has the parameter If-None-Match, be it empty.
+func (c GetAgentContainersCall) HasIfNoneMatch() bool {
+	return c.isGetAgentContainersCall.Given("header", "If-None-Match")
+}
+
+// Prefer is the header parameter Prefer. wait=<seconds>, 0 to 50: how long to wait for a
+// change. Needs If-None-Match.
+func (c GetAgentContainersCall) Prefer() string {
+	return c.isGetAgentContainersCall.Text("header", "Prefer")
+}
+
+// HasPrefer reports whether the call has the parameter Prefer, be it empty.
+func (c GetAgentContainersCall) HasPrefer() bool {
+	return c.isGetAgentContainersCall.Given("header", "Prefer")
+}
+
+// GetAgentContainersAnswer is an answer of getAgentContainers. Only the functions below make one.
+type GetAgentContainersAnswer struct{ isGetAgentContainersAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetAgentContainersAnswer) With(name, value string) GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{a.isGetAgentContainersAnswer.With(name, value)}
+}
+
+// GetAgentContainers200 answers 200. The wanted list
+func GetAgentContainers200(body WantedList) GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{apicall.JSON(200, body)}
+}
+
+// GetAgentContainers304 answers 304. Nothing changed
+func GetAgentContainers304() GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{apicall.Empty(304)}
+}
+
+// GetAgentContainers400 answers 400. invalid-request: the message says what is wrong
+func GetAgentContainers400(body Problem) GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{apicall.JSON(400, body)}
+}
+
+// GetAgentContainers401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func GetAgentContainers401(body Problem) GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{apicall.JSON(401, body)}
+}
+
+// GetAgentContainers429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func GetAgentContainers429(body Problem) GetAgentContainersAnswer {
+	return GetAgentContainersAnswer{apicall.JSON(429, body)}
+}
+
+// OpPutAgentContainers is the operation putAgentContainers.
+var OpPutAgentContainers = apicall.Operation{ID: "putAgentContainers", Pattern: "PUT /nodes/api/agent/containers"}
+
+// PutAgentContainersCall is a call of putAgentContainers.
+type PutAgentContainersCall struct{ isPutAgentContainersCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentContainersCall) NodesAgentToken() string {
+	return c.isPutAgentContainersCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentContainersCall) Body(limit int64) (AgentContainerReport, error) {
+	return apicall.Body[AgentContainerReport](c.isPutAgentContainersCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentContainersCall) ContentType() string { return c.isPutAgentContainersCall.ContentType() }
+
+// PutAgentContainersAnswer is an answer of putAgentContainers. Only the functions below make one.
+type PutAgentContainersAnswer struct{ isPutAgentContainersAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentContainersAnswer) With(name, value string) PutAgentContainersAnswer {
+	return PutAgentContainersAnswer{a.isPutAgentContainersAnswer.With(name, value)}
+}
+
+// PutAgentContainers200 answers 200. It replaces the last report
+func PutAgentContainers200(body AgentContainerReportAnswer) PutAgentContainersAnswer {
+	return PutAgentContainersAnswer{apicall.JSON(200, body)}
+}
+
+// PutAgentContainers400 answers 400. invalid-request: the message says what is wrong
+func PutAgentContainers400(body Problem) PutAgentContainersAnswer {
+	return PutAgentContainersAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentContainers401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentContainers401(body Problem) PutAgentContainersAnswer {
+	return PutAgentContainersAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentContainers429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentContainers429(body Problem) PutAgentContainersAnswer {
+	return PutAgentContainersAnswer{apicall.JSON(429, body)}
+}
+
+// OpPutAgentContainerInspect is the operation putAgentContainerInspect.
+var OpPutAgentContainerInspect = apicall.Operation{ID: "putAgentContainerInspect", Pattern: "PUT /nodes/api/agent/containers/{container}/inspect"}
+
+// PutAgentContainerInspectCall is a call of putAgentContainerInspect.
+type PutAgentContainerInspectCall struct{ isPutAgentContainerInspectCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentContainerInspectCall) NodesAgentToken() string {
+	return c.isPutAgentContainerInspectCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Container is the path parameter container. Its id, a UUID.
+func (c PutAgentContainerInspectCall) Container() string {
+	return c.isPutAgentContainerInspectCall.Text("path", "container")
+}
+
+// InspectHash is the header parameter Inspect-Hash. Its hash, as inspectHash in the report
+// has it. Left out, it is the SHA-256 of the body.
+func (c PutAgentContainerInspectCall) InspectHash() string {
+	return c.isPutAgentContainerInspectCall.Text("header", "Inspect-Hash")
+}
+
+// HasInspectHash reports whether the call has the parameter Inspect-Hash, be it empty.
+func (c PutAgentContainerInspectCall) HasInspectHash() bool {
+	return c.isPutAgentContainerInspectCall.Given("header", "Inspect-Hash")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentContainerInspectCall) Body(limit int64) (ContainerInspect, error) {
+	return apicall.Body[ContainerInspect](c.isPutAgentContainerInspectCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentContainerInspectCall) ContentType() string {
+	return c.isPutAgentContainerInspectCall.ContentType()
+}
+
+// PutAgentContainerInspectAnswer is an answer of putAgentContainerInspect. Only the functions below make one.
+type PutAgentContainerInspectAnswer struct{ isPutAgentContainerInspectAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentContainerInspectAnswer) With(name, value string) PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{a.isPutAgentContainerInspectAnswer.With(name, value)}
+}
+
+// PutAgentContainerInspect204 answers 204. It replaces the last one
+func PutAgentContainerInspect204() PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{apicall.Empty(204)}
+}
+
+// PutAgentContainerInspect400 answers 400. invalid-request: the message says what is wrong
+func PutAgentContainerInspect400(body Problem) PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentContainerInspect401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentContainerInspect401(body Problem) PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentContainerInspect404 answers 404. unknown-container: the last report of the node
+// does not have it
+func PutAgentContainerInspect404(body Problem) PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentContainerInspect429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentContainerInspect429(body Problem) PutAgentContainerInspectAnswer {
+	return PutAgentContainerInspectAnswer{apicall.JSON(429, body)}
+}
+
+// OpPutAgentContainerLogs is the operation putAgentContainerLogs.
+var OpPutAgentContainerLogs = apicall.Operation{ID: "putAgentContainerLogs", Pattern: "PUT /nodes/api/agent/container-logs/{question}"}
+
+// PutAgentContainerLogsCall is a call of putAgentContainerLogs.
+type PutAgentContainerLogsCall struct{ isPutAgentContainerLogsCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentContainerLogsCall) NodesAgentToken() string {
+	return c.isPutAgentContainerLogsCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Question is the path parameter question. The id of the question in the wanted list.
+func (c PutAgentContainerLogsCall) Question() string {
+	return c.isPutAgentContainerLogsCall.Text("path", "question")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentContainerLogsCall) Body(limit int64) (ContainerLogs, error) {
+	return apicall.Body[ContainerLogs](c.isPutAgentContainerLogsCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentContainerLogsCall) ContentType() string {
+	return c.isPutAgentContainerLogsCall.ContentType()
+}
+
+// PutAgentContainerLogsAnswer is an answer of putAgentContainerLogs. Only the functions below make one.
+type PutAgentContainerLogsAnswer struct{ isPutAgentContainerLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentContainerLogsAnswer) With(name, value string) PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{a.isPutAgentContainerLogsAnswer.With(name, value)}
+}
+
+// PutAgentContainerLogs204 answers 204. Whoever asked gets it
+func PutAgentContainerLogs204() PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{apicall.Empty(204)}
+}
+
+// PutAgentContainerLogs400 answers 400. invalid-request: the message says what is wrong
+func PutAgentContainerLogs400(body Problem) PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentContainerLogs401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentContainerLogs401(body Problem) PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentContainerLogs404 answers 404. unknown-question: nobody waits for it any more
+func PutAgentContainerLogs404(body Problem) PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentContainerLogs429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentContainerLogs429(body Problem) PutAgentContainerLogsAnswer {
+	return PutAgentContainerLogsAnswer{apicall.JSON(429, body)}
 }
 
 // JoiningEndpoints are the operations of the tag Joining.
@@ -2361,6 +3995,92 @@ func RegisterSuggestions(mux apicall.Mux, h SuggestionsEndpoints, gate apicall.G
 	}, options...)))
 }
 
+// ContainersEndpoints are the operations of the tag Containers.
+type ContainersEndpoints interface {
+	// ListContainers answers GET /nodes/api/containers.
+	// The containers of all nodes
+	ListContainers(ctx context.Context, call ListContainersCall) (ListContainersAnswer, error)
+	// GetContainer answers GET /nodes/api/containers/{container}.
+	// One container, with its inspect document
+	GetContainer(ctx context.Context, call GetContainerCall) (GetContainerAnswer, error)
+	// PutContainer answers PUT /nodes/api/containers/{container}.
+	// Request a container
+	PutContainer(ctx context.Context, call PutContainerCall) (PutContainerAnswer, error)
+	// GiveUpContainer answers DELETE /nodes/api/containers/{container}.
+	// Give a container up
+	GiveUpContainer(ctx context.Context, call GiveUpContainerCall) (GiveUpContainerAnswer, error)
+	// StartContainer answers POST /nodes/api/containers/{container}/start.
+	// Start a container again
+	StartContainer(ctx context.Context, call StartContainerCall) (StartContainerAnswer, error)
+	// StopContainer answers POST /nodes/api/containers/{container}/stop.
+	// Stop a container
+	StopContainer(ctx context.Context, call StopContainerCall) (StopContainerAnswer, error)
+	// PutContainerMemory answers PUT /nodes/api/containers/{container}/memory.
+	// Change the memory of a container
+	PutContainerMemory(ctx context.Context, call PutContainerMemoryCall) (PutContainerMemoryAnswer, error)
+	// RemoveContainerVolume answers DELETE /nodes/api/containers/{container}/volumes/{volume}.
+	// Remove one volume of a container
+	RemoveContainerVolume(ctx context.Context, call RemoveContainerVolumeCall) (RemoveContainerVolumeAnswer, error)
+	// GetContainerLogs answers GET /nodes/api/containers/{container}/logs.
+	// A page of the logs of a container
+	GetContainerLogs(ctx context.Context, call GetContainerLogsCall) (GetContainerLogsAnswer, error)
+	// ListOrphans answers GET /nodes/api/orphans.
+	// Containers and volumes that nobody has a place for
+	ListOrphans(ctx context.Context, call ListOrphansCall) (ListOrphansAnswer, error)
+	// RemoveOrphan answers DELETE /nodes/api/orphans/{node}/{kind}/{id}.
+	// Remove an orphan
+	RemoveOrphan(ctx context.Context, call RemoveOrphanCall) (RemoveOrphanAnswer, error)
+}
+
+// RegisterContainers registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListContainers.Pattern, gate(OpListContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListContainers(ctx, ListContainersCall{c})
+		return a.isListContainersAnswer, err
+	}, options...)))
+	mux.Handle(OpGetContainer.Pattern, gate(OpGetContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetContainer(ctx, GetContainerCall{c})
+		return a.isGetContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpPutContainer.Pattern, gate(OpPutContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutContainer(ctx, PutContainerCall{c})
+		return a.isPutContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpGiveUpContainer.Pattern, gate(OpGiveUpContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GiveUpContainer(ctx, GiveUpContainerCall{c})
+		return a.isGiveUpContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpStartContainer.Pattern, gate(OpStartContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.StartContainer(ctx, StartContainerCall{c})
+		return a.isStartContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpStopContainer.Pattern, gate(OpStopContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.StopContainer(ctx, StopContainerCall{c})
+		return a.isStopContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpPutContainerMemory.Pattern, gate(OpPutContainerMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutContainerMemory(ctx, PutContainerMemoryCall{c})
+		return a.isPutContainerMemoryAnswer, err
+	}, options...)))
+	mux.Handle(OpRemoveContainerVolume.Pattern, gate(OpRemoveContainerVolume, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RemoveContainerVolume(ctx, RemoveContainerVolumeCall{c})
+		return a.isRemoveContainerVolumeAnswer, err
+	}, options...)))
+	mux.Handle(OpGetContainerLogs.Pattern, gate(OpGetContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetContainerLogs(ctx, GetContainerLogsCall{c})
+		return a.isGetContainerLogsAnswer, err
+	}, options...)))
+	mux.Handle(OpListOrphans.Pattern, gate(OpListOrphans, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListOrphans(ctx, ListOrphansCall{c})
+		return a.isListOrphansAnswer, err
+	}, options...)))
+	mux.Handle(OpRemoveOrphan.Pattern, gate(OpRemoveOrphan, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RemoveOrphan(ctx, RemoveOrphanCall{c})
+		return a.isRemoveOrphanAnswer, err
+	}, options...)))
+}
+
 // AgentsEndpoints are the operations of the tag Agents.
 type AgentsEndpoints interface {
 	// GetAgentPeers answers GET /nodes/api/agent/peers.
@@ -2372,6 +4092,18 @@ type AgentsEndpoints interface {
 	// PutAgentResources answers PUT /nodes/api/agent/resources.
 	// What an agent measured of its machine
 	PutAgentResources(ctx context.Context, call PutAgentResourcesCall) (PutAgentResourcesAnswer, error)
+	// GetAgentContainers answers GET /nodes/api/agent/containers.
+	// What the Docker of a node is to run
+	GetAgentContainers(ctx context.Context, call GetAgentContainersCall) (GetAgentContainersAnswer, error)
+	// PutAgentContainers answers PUT /nodes/api/agent/containers.
+	// What the Docker of a node runs
+	PutAgentContainers(ctx context.Context, call PutAgentContainersCall) (PutAgentContainersAnswer, error)
+	// PutAgentContainerInspect answers PUT /nodes/api/agent/containers/{container}/inspect.
+	// Docker's inspect document of a container
+	PutAgentContainerInspect(ctx context.Context, call PutAgentContainerInspectCall) (PutAgentContainerInspectAnswer, error)
+	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
+	// The answer to a question about logs
+	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
 }
 
 // RegisterAgents registers them on mux, each behind gate. fail is the body of a 500.
@@ -2388,5 +4120,21 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentResources.Pattern, gate(OpPutAgentResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentResources(ctx, PutAgentResourcesCall{c})
 		return a.isPutAgentResourcesAnswer, err
+	}, options...)))
+	mux.Handle(OpGetAgentContainers.Pattern, gate(OpGetAgentContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetAgentContainers(ctx, GetAgentContainersCall{c})
+		return a.isGetAgentContainersAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentContainers.Pattern, gate(OpPutAgentContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentContainers(ctx, PutAgentContainersCall{c})
+		return a.isPutAgentContainersAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentContainerInspect.Pattern, gate(OpPutAgentContainerInspect, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentContainerInspect(ctx, PutAgentContainerInspectCall{c})
+		return a.isPutAgentContainerInspectAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentContainerLogs.Pattern, gate(OpPutAgentContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})
+		return a.isPutAgentContainerLogsAnswer, err
 	}, options...)))
 }

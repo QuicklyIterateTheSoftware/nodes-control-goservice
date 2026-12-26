@@ -56,7 +56,7 @@ func readRollout(ctx context.Context, q *store.Queries, newest Release, now time
 	if err != nil {
 		return nil, err
 	}
-	public, err := q.ListPublicAddresses(ctx)
+	public, err := publicAddresses(ctx, q)
 	if err != nil {
 		return nil, err
 	}

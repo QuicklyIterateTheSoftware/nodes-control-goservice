@@ -89,9 +89,22 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListSuggestions:        readers,
 		apigen.OpAcceptSuggestion:       readers,
 		apigen.OpDismissSuggestion:      readers,
+
+		apigen.OpListContainers:        readers,
+		apigen.OpGetContainer:          readers,
+		apigen.OpGetContainerLogs:      readers,
+		apigen.OpListOrphans:           readers,
+		apigen.OpPutContainer:          writers,
+		apigen.OpGiveUpContainer:       writers,
+		apigen.OpStartContainer:        writers,
+		apigen.OpStopContainer:         writers,
+		apigen.OpPutContainerMemory:    writers,
+		apigen.OpRemoveContainerVolume: writers,
+		apigen.OpRemoveOrphan:          writers,
 	})
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
@@ -109,6 +122,8 @@ var (
 var status = map[string]int{
 	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404,
 	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409, "outside-unavailable": 409,
+	"unknown-container": 404, "unknown-volume": 404, "unknown-orphan": 404, "unknown-question": 404,
+	"no-space": 409, "ended": 409, "node-unfit": 409, "secrets-lost": 409, "volume-in-use": 409, "node-away": 503, "no-answer": 504,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 
@@ -323,7 +338,16 @@ func (d Deps) ListNames(ctx context.Context, call apigen.ListNamesCall) (apigen.
 
 // agent is the node whose agent signed token.
 func (d Deps) agent(ctx context.Context, token string) (nodes.Agent, error) {
-	agent, err := d.Nodes.Authenticate(ctx, token, d.Limits.callOf)
+	return d.signer(ctx, token, d.Limits.callOf)
+}
+
+// dockerAgent is the same for a call of the agent's second process, the one that has the containers.
+func (d Deps) dockerAgent(ctx context.Context, token string) (nodes.Agent, error) {
+	return d.signer(ctx, token, d.Limits.dockerCallOf)
+}
+
+func (d Deps) signer(ctx context.Context, token string, allow func(node string) bool) (nodes.Agent, error) {
+	agent, err := d.Nodes.Authenticate(ctx, token, allow)
 	if errors.Is(err, nodes.ErrAgentRefused) && !d.Limits.refusedCall() {
 		err = nodes.ErrRateLimited
 	}

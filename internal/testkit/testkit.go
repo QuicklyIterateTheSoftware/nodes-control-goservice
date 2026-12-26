@@ -163,6 +163,7 @@ func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	e.Exec(t, "DELETE FROM node")
 	e.Exec(t, "UPDATE network SET revision = 0")
+	e.Exec(t, "UPDATE workload SET revision = 0")
 	e.Exec(t, "DELETE FROM service_key")
 	e.Exec(t, "INSERT INTO service_key (seed, created_at) VALUES ($1, now())", []byte(signer("the control service").Seed()))
 	e.Exec(t, "DELETE FROM download_key")

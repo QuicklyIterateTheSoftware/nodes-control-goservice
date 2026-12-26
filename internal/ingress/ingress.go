@@ -30,6 +30,13 @@ var OpenPaths = []string{
 	"/nodes/api/agent/resources",
 }
 
+// OpenPrefixes are the calls of the agents about containers, most of which have an id in their path. They and all below them
+// are open in the same way: each checks the agent's token itself.
+var OpenPrefixes = []string{
+	"/nodes/api/agent/containers",
+	"/nodes/api/agent/container-logs",
+}
+
 // SessionPaths are what a browser may read with a qits-session cookie.
 var SessionPaths = []string{"/nodes/q/openapi"}
 
@@ -51,7 +58,7 @@ func (o Options) Gated(validator *auth.Validator, client *auth.ClientCredentials
 // Wrap puts them in front of h.
 func Wrap(h http.Handler, o Options) http.Handler {
 	if o.Gate != nil {
-		o.Gate.HealthPaths = OpenPaths
+		o.Gate.HealthPaths, o.Gate.AnonymousPaths = OpenPaths, OpenPrefixes
 		h = o.Gate.Middleware(h)
 	}
 	if o.Session != nil {

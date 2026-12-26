@@ -216,6 +216,9 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	if inUse {
 		return ErrKeyInUse
 	}
+	if err := t.lockWorkload(ctx); err != nil {
+		return err
+	}
 	address := node.Address
 	if address == nil {
 		free, ok := n.Network.free(taken)
@@ -242,5 +245,8 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 		return err
 	}
 	// What the old machine measured is not the new one's; after the node's row, as in Remove.
-	return t.DeleteNodeResources(ctx, node.ID)
+	if err := t.DeleteNodeResources(ctx, node.ID); err != nil {
+		return err
+	}
+	return t.dockerAway(ctx, node.ID)
 }

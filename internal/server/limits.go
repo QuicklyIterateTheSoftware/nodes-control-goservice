@@ -17,19 +17,22 @@ type Limits struct {
 	// Joins are the refused ones.
 	Joins, Refused, Downloads *rate.Limiter
 	PerNode                   func() *rate.Limiter // a new one for each node
+	PerDocker                 func() *rate.Limiter // the same for its second process, so that neither takes the other's share
 
 	mu    sync.Mutex
-	nodes map[string]*rate.Limiter // of joined nodes only
+	nodes map[string]*rate.Limiter // of joined nodes only, those of the second process behind a prefix
 }
 
 // NewLimits are the limits of the service. An agent makes about seven calls a minute: its list, its report
-// and its resources every 15 s. A network has at most 254 of them.
+// and its resources every 15 s. Its second process makes more in bursts: a call for each change of a container, and one for
+// each new inspect document. A network has at most 254 of them.
 func NewLimits() *Limits {
 	return &Limits{
 		Joins:     rate.NewLimiter(5, 20),
 		Refused:   rate.NewLimiter(50, 300),
 		Downloads: rate.NewLimiter(1, 10), // of 8 MB each
 		PerNode:   func() *rate.Limiter { return rate.NewLimiter(1, 10) },
+		PerDocker: func() *rate.Limiter { return rate.NewLimiter(2, 20) },
 	}
 }
 
@@ -38,17 +41,22 @@ func (l *Limits) download() bool    { return l == nil || l.Downloads.Allow() }
 func (l *Limits) refusedCall() bool { return l == nil || l.Refused.Allow() }
 
 func (l *Limits) callOf(node string) bool {
-	if l == nil {
-		return true
-	}
+	return l == nil || l.PerNode == nil || l.share(node, l.PerNode)
+}
+
+func (l *Limits) dockerCallOf(node string) bool {
+	return l == nil || l.PerDocker == nil || l.share("docker "+node, l.PerDocker)
+}
+
+func (l *Limits) share(of string, fresh func() *rate.Limiter) bool {
 	l.mu.Lock()
-	limiter, ok := l.nodes[node]
+	limiter, ok := l.nodes[of]
 	if !ok {
-		limiter = l.PerNode()
+		limiter = fresh()
 		if l.nodes == nil {
 			l.nodes = map[string]*rate.Limiter{}
 		}
-		l.nodes[node] = limiter
+		l.nodes[of] = limiter
 	}
 	l.mu.Unlock()
 	return limiter.Allow()

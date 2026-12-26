@@ -40,6 +40,35 @@ components:
       type: string
       enum: [reported, no-longer-reported, free]
       description: "reported: the callee reports this address. no-longer-reported: it did when the connection was defined. free: it did not even then."
+    AgentContainerReport:
+      type: object
+      required: [agentVersion, sealingKey, revision, docker, containers, volumes]
+      description: "What the second process of a node's agent says of its Docker and of everything there that has a label of this network, whole each time."
+      properties:
+        agentVersion: { type: string, minLength: 3, maxLength: 16, description: "The version of the agent, as in AgentReport." }
+        sealingKey: { type: string, minLength: 44, maxLength: 44, description: "The X25519 public key that secrets for this node are sealed with, base64." }
+        revision: { type: integer, format: int64, minimum: 0, description: "The last wanted list whose removals were all carried out, 0 for none." }
+        docker:
+          description: "Null while Docker does not answer. Then containers and volumes are what was last known, and nothing of them is taken over."
+          anyOf: [{ $ref: "#/components/schemas/DockerEngine" }, { type: "null" }]
+        containers:
+          type: array
+          maxItems: 10000
+          description: "Each id once. An entry whose id is no UUID is ignored: somebody else made its label."
+          items: { $ref: "#/components/schemas/ReportedContainer" }
+        volumes:
+          type: array
+          maxItems: 10000
+          description: "Each id once. An entry whose id is no UUID is ignored: somebody else made its label."
+          items: { $ref: "#/components/schemas/ReportedVolume" }
+    AgentContainerReportAnswer:
+      type: object
+      required: [inspect]
+      properties:
+        inspect:
+          type: array
+          description: "The containers whose inspect document the service has not in the version of this report. The agent sends them with putAgentContainerInspect."
+          items: { type: string }
     AgentPin:
       type: object
       required: [image, version, targets]
@@ -205,6 +234,209 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    Container:
+      type: object
+      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt]
+      description: "A placement with one container in it. What the agent reports counts only for the present generation: until then those fields are null."
+      properties:
+        id: { type: string, description: "The UUID that the consumer chose." }
+        consumer: { type: string, description: "Who requested it." }
+        reference: { type: [string, "null"], description: "What it is for the consumer, for people." }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB. There is no other limit." }
+        generation: { type: integer, format: int64, minimum: 1, description: "Rises with each request that makes a new container in the place of the old one, and with each start." }
+        image: { type: string }
+        environment:
+          type: object
+          description: "The readable environment variables."
+          additionalProperties: { type: string }
+        secretNames:
+          type: array
+          description: "The names of the secret variables. Their values are in no answer."
+          items: { type: string }
+        volumes:
+          type: array
+          description: "Its own volumes, by name, those that it does not mount any more too."
+          items: { $ref: "#/components/schemas/ContainerVolume" }
+        requestedAt: { type: string, format: date-time, description: "When the request came that holds now." }
+        requestedBy: { type: string, description: "The subject of who sent it." }
+        wanted: { $ref: "#/components/schemas/ContainerWanted" }
+        state: { $ref: "#/components/schemas/ContainerState" }
+        lastState:
+          description: "With node-away: the state before. Null otherwise."
+          oneOf:
+          - $ref: "#/components/schemas/ContainerState"
+          - type: "null"
+        stateSince: { type: string, format: date-time, description: "Since when it has this state, by the clock of the service. With node-away: the last call from the node." }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+        exitCode: { type: [integer, "null"], format: int32 }
+        outOfMemory: { type: boolean, description: "It ended because it needed more than memoryMb." }
+        health: { $ref: "#/components/schemas/ContainerHealth" }
+        problem: { type: [string, "null"], description: "Why it failed, for people." }
+        pull:
+          description: "How far the pull of the image is, while pulling."
+          oneOf:
+          - $ref: "#/components/schemas/ContainerPull"
+          - type: "null"
+        imageDigest: { type: [string, "null"], description: "What the image was when the container was made." }
+        memoryUsedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What it used when the agent last measured." }
+        reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the node that these values are from." }
+        inspect:
+          x-qits-raw: true
+          description: "Only in getContainer: Docker's inspect document of the present generation, an object, with *** for each secret value. Null until it came."
+    ContainerDevice:
+      type: string
+      enum: [/dev/kvm, /dev/fuse, /dev/net/tun]
+      description: "With /dev/kvm only a node that has it is chosen."
+    ContainerHealth:
+      type: string
+      enum: [none, starting, healthy, unhealthy]
+      description: "What the health check of the image says. none: it has none, or nothing is known."
+    ContainerInspect:
+      x-qits-raw: true
+      description: "Docker's inspect document, an object, with *** for each secret value."
+    ContainerLogLine:
+      type: object
+      required: [at, stream, text]
+      properties:
+        at: { type: string, format: date-time }
+        stream: { $ref: "#/components/schemas/ContainerLogStream" }
+        text: { type: string, description: "One line. A longer one is cut after 16 KiB." }
+    ContainerLogStream:
+      type: string
+      enum: [stdout, stderr]
+      description: "Everything of a container with a terminal is stdout."
+    ContainerLogs:
+      type: object
+      required: [lines, nextCursor, problem]
+      properties:
+        lines:
+          type: array
+          maxItems: 1000
+          description: "The oldest first. Empty when there is nothing new."
+          items: { $ref: "#/components/schemas/ContainerLogLine" }
+        nextCursor: { type: [string, "null"], maxLength: 1024, description: "What to ask with for the next page, also later for new lines. Null: ask with the same as now." }
+        problem: { type: [string, "null"], description: "Why there are none, for people: for example no container was made yet." }
+    ContainerMemory:
+      type: object
+      required: [memoryMb]
+      properties:
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "In MiB." }
+    ContainerMount:
+      type: object
+      required: [name, path]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "An own volume: [a-z0-9][a-z0-9_.-]{0,62}. A shared one: its name in Docker." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+        subpath: { type: string, maxLength: 4096, description: "Only this directory of the volume, relative. It has to exist there." }
+    ContainerPull:
+      type: object
+      required: [layers, layersDone, bytes, bytesDone]
+      properties:
+        layers: { type: integer, format: int32, minimum: 0 }
+        layersDone: { type: integer, format: int32, minimum: 0 }
+        bytes: { type: integer, format: int64, minimum: 0, description: "Of the layers whose size is known already." }
+        bytesDone: { type: integer, format: int64, minimum: 0 }
+    ContainerRegistryLogin:
+      type: object
+      required: [username, password]
+      description: "What the node pulls the image with. It is as secret as secrets."
+      properties:
+        username: { type: string, minLength: 1, maxLength: 1024 }
+        password: { type: string, minLength: 1 }
+    ContainerRequest:
+      type: object
+      required: [consumer, memoryMb, image]
+      description: "A request is at most 128 KiB of JSON."
+      properties:
+        consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-workspaces. Printable characters." }
+        reference: { type: string, maxLength: 200, description: "What it is for the consumer, for people. Printable characters." }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB, swap included. The only limit there is." }
+        node: { type: string, description: "The node's target, by its name in qits-system or its id. Left out, the node with the most free memory is chosen. Only for what prepares a node." }
+        image: { type: string, minLength: 1, maxLength: 512 }
+        registryLogin: { $ref: "#/components/schemas/ContainerRegistryLogin" }
+        entrypoint:
+          type: array
+          maxItems: 1000
+          description: "Left out, it is the image's."
+          items: { type: string }
+        command:
+          type: array
+          maxItems: 1000
+          description: "Left out, it is the image's."
+          items: { type: string }
+        workingDirectory: { type: string, maxLength: 4096, description: "Absolute. Left out, it is the image's." }
+        user: { type: string, maxLength: 128, description: "A name or number, or two with a colon for user and group. Left out, it is the image's." }
+        groups:
+          type: array
+          maxItems: 64
+          description: "More groups of the user, by name or number."
+          items: { type: string }
+        environment:
+          type: object
+          maxProperties: 1000
+          description: "Environment variables that everybody who may read containers can read."
+          additionalProperties: { type: string }
+        secrets:
+          type: object
+          maxProperties: 1000
+          description: "Environment variables whose values are in no answer. They are sealed for the chosen node at once, and the service cannot read them again. A name has no comma, and is not in environment."
+          additionalProperties: { type: string }
+        network: { type: string, maxLength: 128, description: "The name of a Docker network on the node. Left out, it is the node's own for containers, where they do not reach each other. host, none and container:... are refused." }
+        devices:
+          type: array
+          maxItems: 3
+          items: { $ref: "#/components/schemas/ContainerDevice" }
+        restart: { $ref: "#/components/schemas/ContainerRestart" }
+        init: { type: boolean, description: "Docker's own init is process 1 and collects what others leave behind." }
+        sharedMemoryMb: { type: integer, format: int32, minimum: 1, maximum: 1048576, description: "The size of /dev/shm in MiB. Left out, it is Docker's 64." }
+        stopTimeoutSeconds: { type: integer, format: int32, minimum: 0, maximum: 300, default: 10, description: "How long it may take to end by itself when it is stopped." }
+        dropCapabilities: { type: boolean, description: "Takes every Linux capability from it." }
+        noNewPrivileges: { type: boolean }
+        imageBuilds: { type: boolean, description: "What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with dropCapabilities, and without noNewPrivileges." }
+        volumes:
+          type: array
+          maxItems: 64
+          description: "Its own volumes. They stay for every later generation, and are orphans once the container is given up. The same name may be mounted several times."
+          items: { $ref: "#/components/schemas/ContainerMount" }
+        sharedVolumes:
+          type: array
+          maxItems: 64
+          description: "Volumes of the node by their Docker name, which others may use too. One that is there is used as it is, another one is made. They are never orphans and never deleted. Names that begin with nodes- are refused."
+          items: { $ref: "#/components/schemas/ContainerMount" }
+    ContainerRestart:
+      type: object
+      required: [policy]
+      description: "Docker itself carries it out."
+      properties:
+        policy: { $ref: "#/components/schemas/ContainerRestartPolicy" }
+        maximumRetries: { type: integer, format: int32, minimum: 0, maximum: 1000, description: "Only with on-failure. 0 or left out is no limit." }
+    ContainerRestartPolicy:
+      type: string
+      enum: ["no", on-failure, unless-stopped, always]
+      description: "Those of Docker. no when the request has none. Whatever it is, a container that went down with its machine is started again."
+    ContainerState:
+      type: string
+      enum: [waiting, pulling, starting, running, restarting, stopping, stopped, exited, failed, gone, ending, node-away]
+      description: >-
+        waiting: the node has not taken it over yet. pulling: its image. exited: it ended by itself. failed: it could not be pulled,
+        made or started; that is tried once, see problem. gone: it was there and is not any more; startContainer makes it again. ending: it was given up.
+        node-away: the node's agent has not called for 60 s, see lastState.
+    ContainerVolume:
+      type: object
+      required: [id, name, dockerName, mounted, sizeBytes]
+      properties:
+        id: { type: string }
+        name: { type: string, description: "Its name in the request." }
+        dockerName: { type: string, description: "Its name in the node's Docker." }
+        mounted: { type: boolean, description: "The present request mounts it." }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Null until the agent has measured it, which it does every 15 minutes." }
+    ContainerWanted:
+      type: string
+      enum: [running, stopped, ended]
+      description: "running: also after it has ended by itself. ended: it was given up."
     CpuUsage:
       type: object
       required: [cores, busyPercent]
@@ -239,6 +471,18 @@ components:
         caller: { type: string, description: "The id of the node that dials: this one, or the peer." }
         address: { type: string, description: Where the caller dials the other one. }
         port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: UDP. }
+    DockerEngine:
+      type: object
+      required: [version, swarm, kvm, architecture]
+      properties:
+        version: { type: string, minLength: 1, maxLength: 64 }
+        swarm: { $ref: "#/components/schemas/DockerSwarm" }
+        kvm: { type: boolean, description: "The machine has /dev/kvm." }
+        architecture: { type: string, maxLength: 64 }
+    DockerSwarm:
+      type: string
+      enum: [none, manager, worker]
+      description: "What the node's Docker is in a swarm."
     Endpoint:
       type: object
       required: [kind, address, port]
@@ -283,6 +527,15 @@ components:
         outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. Machines that matter join at the private one." }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
+    LogQuestion:
+      type: object
+      required: [id, container, cursor, limit]
+      description: "Somebody waits for a page of logs. The agent answers with putAgentContainerLogs."
+      properties:
+        id: { type: string }
+        container: { type: string }
+        cursor: { type: [string, "null"], description: "nextCursor of the page before. Null: from the first line that there is." }
+        limit: { type: integer, format: int32, minimum: 1, maximum: 1000 }
     MemoryLimit:
       type: object
       required: [memoryLimitMb]
@@ -330,7 +583,7 @@ components:
         mtu: { type: integer, format: int32 }
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -357,10 +610,20 @@ components:
           oneOf:
           - $ref: "#/components/schemas/NodeReport"
           - type: "null"
+        capabilities: { $ref: "#/components/schemas/NodeCapabilities" }
     NameProblem:
       type: string
       enum: [not-a-dns-label, in-use]
       description: "not-a-dns-label: the target's name cannot be a DNS name. in-use: another node still has it."
+    NodeCapabilities:
+      type: object
+      required: [gateway, docker, dockerSwarm, dockerReportedAt]
+      description: "What the agent found out about its machine. Nobody sets it by hand."
+      properties:
+        gateway: { type: boolean, description: "It reports a public IPv4 address, so other nodes can dial it. A public IPv6 address does not count, nor does anything in a WSL2 in its default mode." }
+        docker: { type: boolean, description: "Its Docker answered at the last report." }
+        dockerSwarm: { $ref: "#/components/schemas/DockerSwarm" }
+        dockerReportedAt: { type: [string, "null"], format: date-time, description: "When the second process of the agent, which looks after Docker, last reported. Null when it never did." }
     NodePath:
       type: object
       required: [peer, way, gateway, since, problem, seenAt]
@@ -423,6 +686,27 @@ components:
       type: string
       enum: [current, out-of-date, missing]
       description: "current: at most 60 s old. out-of-date: older; the agent may be down, or not reach the service. missing: none arrived since its last join, or it has not joined."
+    Orphan:
+      type: object
+      required: [kind, id, node, name, sizeBytes, consumer, since, deleteAt, state]
+      description: "A container or volume with a label of this network that nobody has a placement for."
+      properties:
+        kind: { $ref: "#/components/schemas/OrphanKind" }
+        id: { type: string, description: "The id of its label." }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        name: { type: string, description: "A volume: its name in the request. A container: its name in Docker." }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of a volume, once it was measured." }
+        consumer: { type: [string, "null"], description: "Who had it last." }
+        since: { type: string, format: date-time, description: "When its placement was given up. When that is not known: when it was first seen." }
+        deleteAt: { type: [string, "null"], format: date-time, description: "When it is removed by itself. Null: never, because nobody is known to have given it up." }
+        state: { $ref: "#/components/schemas/OrphanState" }
+    OrphanKind:
+      type: string
+      enum: [container, volume]
+    OrphanState:
+      type: string
+      enum: [running, stopped, kept, removing]
+      description: "running and stopped: a container. kept: a volume. removing: the node was told to remove it, and does so as soon as it can."
     PathWay:
       type: string
       enum: [direct, gateway, none]
@@ -518,6 +802,32 @@ components:
         address: { type: string, description: An IPv4 or IPv6 literal. }
         interface: { type: string, description: "The name of its network interface, 1 to 64 characters." }
         kind: { $ref: "#/components/schemas/AddressKind" }
+    ReportedContainer:
+      type: object
+      required: [id, generation, consumer, state, health, startedAt, finishedAt, exitCode, outOfMemory, image, imageDigest, memoryUsedBytes, problem, pull, inspectHash]
+      properties:
+        id: { type: string }
+        generation: { type: integer, format: int64, minimum: 0, description: "The generation that it was made of." }
+        consumer: { type: [string, "null"], maxLength: 128 }
+        state: { $ref: "#/components/schemas/ReportedContainerState" }
+        health: { $ref: "#/components/schemas/ContainerHealth" }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+        exitCode: { type: [integer, "null"], format: int32 }
+        outOfMemory: { type: boolean }
+        image: { type: string }
+        imageDigest: { type: [string, "null"], maxLength: 512 }
+        memoryUsedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Without the files that Linux only keeps in memory. Null until it was measured." }
+        problem: { type: [string, "null"], description: "Why it failed. The service keeps the first 1000 characters, in one line." }
+        pull:
+          oneOf:
+          - $ref: "#/components/schemas/ContainerPull"
+          - type: "null"
+        inspectHash: { type: [string, "null"], pattern: "^[0-9a-f]{64}$", description: "The SHA-256 of the inspect document that the agent would send now." }
+    ReportedContainerState:
+      type: string
+      enum: [pulling, starting, running, restarting, stopping, stopped, exited, failed, gone]
+      description: "As in ContainerState."
     ReportedPath:
       type: object
       required: [peer, way, since]
@@ -537,6 +847,16 @@ components:
         port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
         roundTripMicros: { type: integer, format: int32, minimum: 1, description: "How long the answer took, in microseconds. Left out when none came, which is no error." }
         testedAt: { type: string, format: date-time }
+    ReportedVolume:
+      type: object
+      required: [id, name, dockerName, consumer, shared, sizeBytes]
+      properties:
+        id: { type: string }
+        name: { type: string, maxLength: 255 }
+        dockerName: { type: string, maxLength: 255 }
+        consumer: { type: [string, "null"], maxLength: 128 }
+        shared: { type: boolean, description: "It is one of sharedVolumes, so it is never an orphan." }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
     Suggestion:
       type: object
       required: [id, caller, callee, address, port, roundTripMicros, testedAt, state, createdAt, decidedBy, decidedAt]
@@ -556,6 +876,104 @@ components:
     SuggestionState:
       type: string
       enum: [open, accepted, dismissed]
+    WantedContainer:
+      type: object
+      required: [id, generation, wanted, consumer, memoryMb, spec, secretNames, sealed, sealedFor]
+      properties:
+        id: { type: string }
+        generation: { type: integer, format: int64, minimum: 1 }
+        wanted: { $ref: "#/components/schemas/ContainerWanted" }
+        consumer: { type: string }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576 }
+        spec: { $ref: "#/components/schemas/WantedSpec" }
+        secretNames:
+          type: array
+          items: { type: string }
+        sealed: { type: [string, "null"], description: "{\"secrets\": {name: value}, \"registryLogin\": {\"username\", \"password\"} or null} as JSON, in an anonymous NaCl box for sealedFor, base64. Null when the request has neither." }
+        sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
+    WantedList:
+      type: object
+      required: [version, revision, network, containers, removals, logs]
+      description: "What the node's Docker is to run. Whatever is not in it is left alone: only wanted ended and removals remove something."
+      properties:
+        version: { type: integer, format: int32 }
+        revision: { type: integer, format: int64, minimum: 0, description: "Rises with each change of this node's list. It is not that of the peer list." }
+        network: { $ref: "#/components/schemas/WantedNetwork" }
+        containers:
+          type: array
+          items: { $ref: "#/components/schemas/WantedContainer" }
+        removals:
+          type: array
+          items: { $ref: "#/components/schemas/WantedRemoval" }
+        logs:
+          type: array
+          items: { $ref: "#/components/schemas/LogQuestion" }
+    WantedMount:
+      type: object
+      required: [id, name, dockerName, path, readOnly, subpath]
+      properties:
+        id: { type: string, description: "The id for the volume's label." }
+        name: { type: string }
+        dockerName: { type: string, description: "A shared volume has its name here too." }
+        path: { type: string }
+        readOnly: { type: boolean }
+        subpath: { type: [string, "null"] }
+    WantedNetwork:
+      type: object
+      required: [id, name]
+      description: "The node's own Docker network for containers."
+      properties:
+        id: { type: string, description: "The node's id." }
+        name: { type: string }
+    WantedRemoval:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: { $ref: "#/components/schemas/OrphanKind" }
+        id: { type: string, description: "The id of its label." }
+    WantedRestart:
+      type: object
+      required: [policy, maximumRetries]
+      properties:
+        policy: { $ref: "#/components/schemas/ContainerRestartPolicy" }
+        maximumRetries: { type: integer, format: int32, minimum: 0 }
+    WantedSpec:
+      type: object
+      required: [image, entrypoint, command, workingDirectory, user, groups, environment, network, devices, restart, init, sharedMemoryMb, stopTimeoutSeconds, dropCapabilities, noNewPrivileges, imageBuilds, volumes, sharedVolumes]
+      description: "The request without its secrets. Null is what the request left out."
+      properties:
+        image: { type: string }
+        entrypoint:
+          type: [array, "null"]
+          items: { type: string }
+        command:
+          type: [array, "null"]
+          items: { type: string }
+        workingDirectory: { type: [string, "null"] }
+        user: { type: [string, "null"] }
+        groups:
+          type: array
+          items: { type: string }
+        environment:
+          type: object
+          additionalProperties: { type: string }
+        network: { type: [string, "null"], description: "Null: the network of the list." }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerDevice" }
+        restart: { $ref: "#/components/schemas/WantedRestart" }
+        init: { type: boolean }
+        sharedMemoryMb: { type: [integer, "null"], format: int32 }
+        stopTimeoutSeconds: { type: integer, format: int32, minimum: 0, maximum: 300 }
+        dropCapabilities: { type: boolean }
+        noNewPrivileges: { type: boolean }
+        imageBuilds: { type: boolean }
+        volumes:
+          type: array
+          items: { $ref: "#/components/schemas/WantedMount" }
+        sharedVolumes:
+          type: array
+          items: { $ref: "#/components/schemas/WantedMount" }
 paths:
   /join/nodes-agent/{platform}:
     get:
@@ -1479,6 +1897,416 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers:
+    get:
+      summary: "The containers of all nodes"
+      description: >-
+        Without their inspect documents.
+      operationId: listContainers
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: query
+        description: "Only those of this node, by its target's name in qits-system or its id."
+        schema: { type: string }
+      - name: consumer
+        in: query
+        description: "Only those of this consumer."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The oldest request first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Container" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}:
+    get:
+      summary: "One container, with its inspect document"
+      operationId: getContainer
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: "Request a container"
+      description: >-
+        The caller chooses the id, so the same call can be made again after a lost answer. A new id gets a node: the one with the most free memory, and it never moves. A known id stays on its node. The same request changes nothing while the container is wanted and has not ended. Another registryLogin alone makes no other request. Another request is a new generation: a new container in the place of the old one, with the same volumes. A container that was stopped or has ended is started. There is no queue: after no-space nothing is kept.
+      operationId: putContainer
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContainerRequest" }
+      responses:
+        "200":
+          description: "It was known. It is as requested now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "201":
+          description: "It has a node now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "400":
+          description: "invalid-request: the message says what is wrong. It never repeats a value of the request that is secret"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: the request names a node that is not known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-space: no node has so much free memory, and the message says how much there is; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm; ended: a container with this id was given up, take another id"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: "Give a container up"
+      description: >-
+        The container ends, and its volumes are orphans from now on. It works while the node is away too: the container ends when the node is back.
+      operationId: giveUpContainer
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "202":
+          description: "It is ending. It disappears once its node has confirmed it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "204": { description: "It is gone: its node had not heard of it yet" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/start:
+    post:
+      summary: "Start a container again"
+      description: >-
+        A container that was stopped, has exited or failed, or is gone gets a new generation of the same request, with the same volumes. One that runs or is on its way stays as it is.
+      operationId: startContainer
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/stop:
+    post:
+      summary: "Stop a container"
+      description: >-
+        Its place and its volumes stay, and so does the stopped container, for its logs. Once it has ended it takes no memory.
+      operationId: stopContainer
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: it was given up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/memory:
+    put:
+      summary: "Change the memory of a container"
+      description: >-
+        Without a restart, also while it runs. More than its node has free changes nothing.
+      operationId: putContainerMemory
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContainerMemory" }
+      responses:
+        "200":
+          description: "The container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker; ended: it was given up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/volumes/{volume}:
+    delete:
+      summary: "Remove one volume of a container"
+      description: >-
+        With everything in it. The next generation that mounts a volume of this name gets a new one.
+      operationId: removeContainerVolume
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: volume
+        in: path
+        required: true
+        description: "Its name in the request."
+        schema: { type: string }
+      responses:
+        "202":
+          description: "The container without it. The node removes it as soon as nothing uses it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Container" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container, or unknown-volume: the container has none of this name"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "volume-in-use: the container mounts it and is not stopped; ended: it was given up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/logs:
+    get:
+      summary: "A page of the logs of a container"
+      description: >-
+        The node is asked for it, which takes up to 20 seconds. Without a cursor it begins with the first line that there is. To follow, ask again with nextCursor.
+      operationId: getContainerLogs
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: cursor
+        in: query
+        description: "nextCursor of the page before."
+        schema: { type: string }
+      - name: limit
+        in: query
+        description: "How many lines at most, 1 to 1000. 200 when left out."
+        schema: { type: integer, format: int32, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: "The page, the oldest line first"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContainerLogs" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-container: none has this id, or it was given up and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: it was given up"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: its node has not called for 60 s, or its Docker does not answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: "no-answer: the node has not answered in time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/orphans:
+    get:
+      summary: "Containers and volumes that nobody has a place for"
+      description: >-
+        Only what has a label of this network. Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself.
+      operationId: listOrphans
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: "Those of all nodes, by node"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Orphan" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/orphans/{node}/{kind}/{id}:
+    delete:
+      summary: "Remove an orphan"
+      description: >-
+        For ever, with everything in it. The node does it as soon as it can.
+      operationId: removeOrphan
+      tags: [Containers]
+      x-qits-no-action: "Not a command yet: the commands for containers come with qits-5341."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      - name: kind
+        in: path
+        required: true
+        description: "container or volume"
+        schema: { $ref: "#/components/schemas/OrphanKind" }
+      - name: id
+        in: path
+        required: true
+        description: "Its id in listOrphans."
+        schema: { type: string }
+      responses:
+        "202":
+          description: "The node was told to remove it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Orphan" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node, or unknown-orphan: there is none, or it belongs to a container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/agent/peers:
     get:
       summary: The peer list of the node whose agent asks
@@ -1583,6 +2411,187 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "401":
           description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/containers:
+    get:
+      summary: "What the Docker of a node is to run"
+      description: >-
+        For the second process of the agent. It waits for a change as getAgentPeers does.
+      operationId: getAgentContainers
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: If-None-Match
+        in: header
+        description: "The ETag of the last answer. Without a change the answer is 304."
+        schema: { type: string }
+      - name: Prefer
+        in: header
+        description: "wait=<seconds>, 0 to 50: how long to wait for a change. Needs If-None-Match."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The wanted list"
+          headers:
+            ETag: { description: A hash of the document., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WantedList" }
+        "304": { description: Nothing changed }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: "What the Docker of a node runs"
+      description: >-
+        At the start, on each change, and every 30 s. At most 8 MiB. What was given up is forgotten here once a report no longer has it, with Docker answering and a revision that has the change.
+      operationId: putAgentContainers
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentContainerReport" }
+      responses:
+        "200":
+          description: "It replaces the last report"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentContainerReportAnswer" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/containers/{container}/inspect:
+    put:
+      summary: "Docker's inspect document of a container"
+      description: >-
+        At most 256 KiB. The agent has put *** in the place of each secret value before.
+      operationId: putAgentContainerInspect
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: Inspect-Hash
+        in: header
+        description: "Its hash, as inspectHash in the report has it. Left out, it is the SHA-256 of the body."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContainerInspect" }
+      responses:
+        "204": { description: It replaces the last one }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-container: the last report of the node does not have it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/container-logs/{question}:
+    put:
+      summary: "The answer to a question about logs"
+      description: >-
+        At most 1 MiB.
+      operationId: putAgentContainerLogs
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: question
+        in: path
+        required: true
+        description: "The id of the question in the wanted list."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContainerLogs" }
+      responses:
+        "204": { description: Whoever asked gets it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-question: nobody waits for it any more"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

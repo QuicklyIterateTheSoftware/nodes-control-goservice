@@ -46,6 +46,8 @@ func gated(t *testing.T) (http.Handler, *testkit.Idp) {
 	mux.HandleFunc("/nodes/api/names", open)
 	mux.HandleFunc("/join", open)
 	mux.HandleFunc("/nodes/api/agent/peers", open)
+	mux.HandleFunc("/nodes/api/agent/containers/", open)
+	mux.HandleFunc("/nodes/api/agent/container-logs/", open)
 	mux.HandleFunc("/nodes/q/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	session := &auth.SessionGate{Client: tokens} // no paths: Wrap names the session paths
 	h := ingress.Wrap(mux, ingress.Options{
@@ -103,6 +105,11 @@ func TestWhatIsAnonymous(t *testing.T) {
 		{nodesPath, http.StatusUnauthorized},
 		{"/nodes/api/names/", http.StatusUnauthorized},
 		{"/nodes/api/agent/peers", http.StatusOK},
+		{"/nodes/api/agent/containers/x/inspect", http.StatusOK},
+		{"/nodes/api/agent/container-logs/x", http.StatusOK},
+		{"/nodes/api/agent/containersx", http.StatusUnauthorized},
+		{"/nodes/api/containers", http.StatusUnauthorized},
+		{"/nodes/api/orphans", http.StatusUnauthorized},
 		{"/nodes/api/agent", http.StatusUnauthorized},
 		{"/nodes/api/agent/", http.StatusUnauthorized},
 		{"/nodes/q/openapi", http.StatusUnauthorized},
@@ -124,6 +131,7 @@ func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want, got []string
+	below := map[string]bool{} // the prefixes that have an operation
 	for path, operations := range spec.Paths {
 		paths := []string{path}
 		if before, ok := strings.CutSuffix(path, "{platform}"); ok {
@@ -131,6 +139,15 @@ func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
 			for _, platform := range programs.Platforms {
 				paths = append(paths, before+platform)
 			}
+		}
+		if i := slices.IndexFunc(ingress.OpenPrefixes, func(p string) bool { return path == p || strings.HasPrefix(path, p+"/") }); i >= 0 {
+			below[ingress.OpenPrefixes[i]] = true
+			for method, operation := range operations {
+				if operation.Open == "" {
+					t.Errorf("%s %s is below an open prefix, and not marked", method, path)
+				}
+			}
+			continue
 		}
 		for _, operation := range operations {
 			if operation.Open != "" && !slices.Contains(want, paths[0]) {
@@ -142,6 +159,9 @@ func TestTheOpenPathsAreThoseOfTheDocument(t *testing.T) {
 		if !strings.HasPrefix(path, "/nodes/q/health") { // the probes are no operations
 			got = append(got, path)
 		}
+	}
+	if len(below) != len(ingress.OpenPrefixes) {
+		t.Errorf("not every prefix of %q has an operation: %v", ingress.OpenPrefixes, below)
 	}
 	slices.Sort(want)
 	slices.Sort(got)

@@ -38,7 +38,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 	if err != nil {
 		return none, err
 	}
-	addresses, err := q.ListPublicAddresses(ctx)
+	addresses, err := publicAddresses(ctx, q)
 	if err != nil {
 		return none, err
 	}
@@ -172,18 +172,25 @@ func (c *changes) stop() {
 	c.tell()
 }
 
-// Watch wakes the waiting reads after a write of another task, which runs beside this one during a
-// deployment. When ctx ends it answers them all, so that they do not hold up the shutdown.
+// Watch wakes the waiting reads, those of the peer lists and those of the wanted lists by themselves, after a write of
+// another task, which runs beside this one during a deployment. When ctx ends it answers them all, so that they do not hold
+// up the shutdown.
 func (n *Nodes) Watch(ctx context.Context, every time.Duration) {
 	defer n.changes.stop()
-	last := int64(-1)
+	defer n.workload.stop()
+	last, lastWorkload := int64(-1), int64(-1)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
 		}
-		network, err := store.New(n.Pool).GetNetwork(ctx)
+		q := store.New(n.Pool)
+		network, err := q.GetNetwork(ctx)
+		var workload int64
+		if err == nil {
+			workload, err = q.GetWorkload(ctx)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				n.Log.WarnContext(ctx, "the revision cannot be read", "error", err)
@@ -193,6 +200,10 @@ func (n *Nodes) Watch(ctx context.Context, every time.Duration) {
 		if network.Revision != last {
 			last = network.Revision
 			n.changes.tell()
+		}
+		if workload != lastWorkload {
+			lastWorkload = workload
+			n.workload.tell()
 		}
 	}
 }

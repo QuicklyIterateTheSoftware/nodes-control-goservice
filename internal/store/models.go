@@ -43,6 +43,49 @@ type Announcement struct {
 	AnnouncedAt time.Time
 }
 
+type Container struct {
+	ID                string
+	NodeID            string
+	Consumer          string
+	Reference         *string
+	MemoryMb          int32
+	RequestedMemoryMb int32
+	Generation        int64
+	Wanted            string
+	Spec              []byte
+	SecretNames       []string
+	Sealed            []byte
+	SealedFor         *string
+	Salt              []byte
+	RequestMac        []byte
+	RequestedAt       time.Time
+	RequestedBy       string
+	ChangedAt         time.Time
+	CreatedRevision   int64
+	ChangedRevision   int64
+}
+
+type ContainerInspect struct {
+	NodeID     string
+	ID         string
+	Generation int64
+	Hash       string
+	Document   []byte
+}
+
+type ContainerVolume struct {
+	ID              string
+	NodeID          string
+	ContainerID     string
+	Name            string
+	DockerName      string
+	Consumer        string
+	OrphanedAt      *time.Time
+	DeleteAt        *time.Time
+	ChangedRevision int64
+	Remove          bool
+}
+
 type DirectConnection struct {
 	CallerID    string
 	CalleeID    string
@@ -51,6 +94,22 @@ type DirectConnection struct {
 	WasReported bool
 	DefinedBy   string
 	DefinedAt   time.Time
+}
+
+type DockerAgent struct {
+	NodeID          string
+	LastCallAt      *time.Time
+	ReportedAt      *time.Time
+	ReportHash      []byte
+	AgentVersion    *string
+	SealingKey      *string
+	DockerVersion   *string
+	Swarm           string
+	Kvm             bool
+	Architecture    *string
+	AppliedRevision int64
+	WantedRevision  int64
+	ServedRevision  int64
 }
 
 type DownloadKey struct {
@@ -74,6 +133,16 @@ type JoinToken struct {
 	UsedAt        *time.Time
 	KeyID         *string
 	KeyExpiresAt  *time.Time
+}
+
+type LogQuestion struct {
+	ID          string
+	ContainerID string
+	NodeID      string
+	Cursor      *string
+	Lines       int32
+	AskedAt     time.Time
+	Answer      []byte
 }
 
 type Network struct {
@@ -112,6 +181,14 @@ type NodeResource struct {
 	UnmeasurableMountPoints []string
 }
 
+type OrphanRemoval struct {
+	NodeID      string
+	Kind        string
+	ID          string
+	RequestedBy string
+	Revision    int64
+}
+
 type Path struct {
 	NodeID    string
 	PeerID    string
@@ -135,10 +212,47 @@ type ReportedAddress struct {
 	Kind      string
 }
 
+type ReportedContainer struct {
+	NodeID          string
+	ID              string
+	Generation      int64
+	Consumer        *string
+	State           string
+	StateSince      time.Time
+	Health          string
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
+	ExitCode        *int32
+	OutOfMemory     bool
+	ImageDigest     *string
+	MemoryUsedBytes *int64
+	Problem         *string
+	Pull            []byte
+	InspectHash     *string
+	FirstSeenAt     time.Time
+}
+
+type ReportedVolume struct {
+	NodeID      string
+	ID          string
+	Name        string
+	DockerName  string
+	Consumer    *string
+	Shared      bool
+	SizeBytes   *int64
+	FirstSeenAt time.Time
+}
+
 type ServiceKey struct {
 	One       bool
 	Seed      []byte
 	CreatedAt time.Time
+}
+
+type SharedVolume struct {
+	ID     string
+	NodeID string
+	Name   string
 }
 
 type Suggestion struct {
@@ -169,4 +283,9 @@ type Untold struct {
 	NodeID string
 	Change string
 	Hurry  bool
+}
+
+type Workload struct {
+	One      bool
+	Revision int64
 }

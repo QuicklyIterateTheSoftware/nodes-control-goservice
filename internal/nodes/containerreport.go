@@ -1,0 +1,358 @@
+package nodes
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+const (
+	maxReportedThings   = 10000 // containers, and volumes
+	maxContainerProblem = 1000
+)
+
+var hashForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// oneLine makes a text of a machine fit for an answer: Docker's errors have several lines. It is nil for an empty one.
+func oneLine(s *string, most int) *string {
+	if s == nil {
+		return nil
+	}
+	clean := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return ' '
+	}, strings.TrimSpace(strings.ToValidUTF8(*s, ""))))
+	return orNil(string(clean[:min(len(clean), most)]))
+}
+
+// moment is a time of a machine as it is stored, nil when it cannot be real: Docker has the year 1 for never.
+func moment(t *time.Time) *time.Time {
+	if t == nil || !sane(*t) {
+		return nil
+	}
+	at := t.UTC().Truncate(time.Microsecond)
+	return &at
+}
+
+func isUUID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
+}
+
+// cleanReport checks a report, and leaves out what has a label that nobody here made.
+func cleanReport(r *apigen.AgentContainerReport) error {
+	switch {
+	case !agentVersion.MatchString(r.AgentVersion):
+		return Invalid("agentVersion is %.20q, and neither a release such as 2026.1224.93000 nor dev", r.AgentVersion)
+	case !validKey(r.SealingKey):
+		return Invalid("sealingKey is not 44 characters of base64")
+	case r.Revision < 0:
+		return Invalid("revision is %d", r.Revision)
+	case r.Docker != nil && (r.Docker.Swarm.IsZero() || !printable(r.Docker.Version, 64) || !printable(r.Docker.Architecture, 64)):
+		return Invalid("docker lacks its version, swarm or architecture")
+	case r.Containers == nil || r.Volumes == nil:
+		return Invalid("containers or volumes is missing; [] is none")
+	case len(r.Containers) > maxReportedThings || len(r.Volumes) > maxReportedThings:
+		return Invalid("more than %d containers or volumes", maxReportedThings)
+	}
+	r.Containers = slices.DeleteFunc(r.Containers, func(c apigen.ReportedContainer) bool { return !isUUID(c.ID) })
+	r.Volumes = slices.DeleteFunc(r.Volumes, func(v apigen.ReportedVolume) bool { return !isUUID(v.ID) })
+	seen := map[string]bool{}
+	for i := range r.Containers {
+		c := &r.Containers[i]
+		switch {
+		case seen[c.ID]:
+			return Invalid("the container %s is listed twice", c.ID)
+		case c.State.IsZero():
+			return Invalid("the container %s has no state", c.ID)
+		case c.Generation < 0 || c.MemoryUsedBytes != nil && *c.MemoryUsedBytes < 0:
+			return Invalid("the container %s has a negative number", c.ID)
+		case c.Pull != nil && (c.Pull.Layers < 0 || c.Pull.LayersDone < 0 || c.Pull.Bytes < 0 || c.Pull.BytesDone < 0):
+			return Invalid("the pull of the container %s has a negative number", c.ID)
+		case c.InspectHash != nil && !hashForm.MatchString(*c.InspectHash):
+			return Invalid("the inspectHash of the container %s is not 64 hexadecimal digits", c.ID)
+		}
+		seen[c.ID] = true
+		if c.Health.IsZero() {
+			c.Health = apigen.ContainerHealthNone
+		}
+		c.Consumer, c.Problem, c.ImageDigest = oneLine(c.Consumer, 128), oneLine(c.Problem, maxContainerProblem), oneLine(c.ImageDigest, 512)
+		c.StartedAt, c.FinishedAt = moment(c.StartedAt), moment(c.FinishedAt)
+	}
+	seen = map[string]bool{}
+	for i := range r.Volumes {
+		v := &r.Volumes[i]
+		if seen[v.ID] {
+			return Invalid("the volume %s is listed twice", v.ID)
+		}
+		if v.SizeBytes != nil && *v.SizeBytes < 0 {
+			return Invalid("the volume %s has a negative size", v.ID)
+		}
+		seen[v.ID] = true
+		v.Name, v.DockerName, v.Consumer = deref(oneLine(&v.Name, 255)), deref(oneLine(&v.DockerName, 255)), oneLine(v.Consumer, 128)
+	}
+	return nil
+}
+
+// ReportContainers takes over what the second process of a node's agent says of its Docker. The answer are the containers
+// whose inspect document is missing here. A report that repeats the last one notes the call and nothing else.
+func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.AgentContainerReport) ([]string, error) {
+	if err := cleanReport(&r); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	missing := []string{}
+	same := false
+	inspects := func(q *store.Queries) error {
+		if r.Docker == nil {
+			return nil
+		}
+		ids, err := q.ListMissingInspects(ctx, agent.id)
+		missing = append(missing, ids...)
+		return err
+	}
+	if err := n.dockerCalled(ctx, agent); err != nil { // and its row is there from now on
+		return nil, err
+	}
+	err = n.signedBy(ctx, agent, func(q *store.Queries) error {
+		was, err := q.GetDockerAgent(ctx, agent.id)
+		if same = err == nil && bytes.Equal(was.ReportHash, sum[:]); !same {
+			return err
+		}
+		if err := q.SetDockerSame(ctx, store.SetDockerSameParams{NodeID: agent.id, Now: n.now()}); err != nil {
+			return err
+		}
+		return inspects(q)
+	})
+	if err != nil || same {
+		return missing, err
+	}
+	err = n.work(ctx, func(w *work) error {
+		if err := hold(ctx, w.Queries, agent); err != nil {
+			return err
+		}
+		if err := n.takeReport(ctx, w, agent.id, r, sum[:]); err != nil {
+			return err
+		}
+		return inspects(w.Queries)
+	})
+	return missing, err
+}
+
+func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.AgentContainerReport, hash []byte) error {
+	was, err := w.GetDockerAgent(ctx, node)
+	if err != nil {
+		return err
+	}
+	swarm := apigen.DockerSwarmNone
+	if r.Docker != nil {
+		swarm = r.Docker.Swarm
+	}
+	if was.ReportedAt == nil || (was.DockerVersion != nil) != (r.Docker != nil) || was.Swarm != swarm.String() {
+		// The node shows other capabilities. Only an agent said so, so it is told with the next event.
+		if err := w.PutUntold(ctx, store.PutUntoldParams{NodeID: node, Change: string(changeReport), Hurry: false}); err != nil {
+			return err
+		}
+	}
+	if r.Docker == nil { // what it says of the rest is what it last knew, so nothing can be gone
+		return w.SetDockerSilent(ctx, store.SetDockerSilentParams{NodeID: node, ReportHash: hash, Now: n.now()})
+	}
+	applied := r.Revision
+	if applied > was.WantedRevision {
+		applied = 0 // of a list that this database never made: it is an older one that was restored
+	}
+	if err := w.SetDockerReport(ctx, store.SetDockerReportParams{NodeID: node, ReportHash: hash, AgentVersion: &r.AgentVersion, SealingKey: &r.SealingKey,
+		DockerVersion: &r.Docker.Version, Swarm: swarm.String(), Kvm: r.Docker.Kvm, Architecture: &r.Docker.Architecture, AppliedRevision: applied, Now: n.now()}); err != nil {
+		return err
+	}
+	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {
+		return err
+	}
+	if err := n.takeVolumes(ctx, w, node, r.Volumes); err != nil {
+		return err
+	}
+	return n.forgetGone(ctx, w, node, r, applied)
+}
+
+// takeContainers writes what is new only: most of a report repeats the last one.
+func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, reported []apigen.ReportedContainer) error {
+	rows, err := w.ListReportedContainersOf(ctx, node)
+	if err != nil {
+		return err
+	}
+	before := map[string]store.ReportedContainer{}
+	for _, row := range rows {
+		before[row.ID] = row
+	}
+	keep := []string{}
+	for _, c := range reported {
+		keep = append(keep, c.ID)
+		row := store.ReportedContainer{NodeID: node, ID: c.ID, Generation: c.Generation, Consumer: c.Consumer, State: c.State.String(), StateSince: n.now(),
+			Health: c.Health.String(), StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory,
+			ImageDigest: c.ImageDigest, MemoryUsedBytes: c.MemoryUsedBytes, Problem: c.Problem, InspectHash: c.InspectHash, FirstSeenAt: n.now()}
+		if c.Pull != nil {
+			if row.Pull, err = json.Marshal(c.Pull); err != nil {
+				return err
+			}
+		}
+		if was, ok := before[c.ID]; ok {
+			row.FirstSeenAt = was.FirstSeenAt
+			if was.State == row.State && was.Generation == row.Generation {
+				row.StateSince = was.StateSince
+			}
+			if same, err := sameContainer(was, row, c.Pull); err != nil {
+				return err
+			} else if same {
+				continue
+			}
+		}
+		if err := w.PutReportedContainer(ctx, store.PutReportedContainerParams(row)); err != nil {
+			return err
+		}
+	}
+	return w.DeleteReportedContainers(ctx, store.DeleteReportedContainersParams{NodeID: node, Keep: keep})
+}
+
+func sameContainer(a, b store.ReportedContainer, pull *apigen.ContainerPull) (bool, error) {
+	var was *apigen.ContainerPull // Postgres writes the JSON in its own way
+	if a.Pull != nil {
+		if err := json.Unmarshal(a.Pull, &was); err != nil {
+			return false, err
+		}
+	}
+	return a.Generation == b.Generation && a.State == b.State && a.Health == b.Health && a.OutOfMemory == b.OutOfMemory && same(a.Consumer, b.Consumer) &&
+		sameTime(a.StartedAt, b.StartedAt) && sameTime(a.FinishedAt, b.FinishedAt) && same(a.ExitCode, b.ExitCode) && same(a.ImageDigest, b.ImageDigest) &&
+		same(a.MemoryUsedBytes, b.MemoryUsedBytes) && same(a.Problem, b.Problem) && same(a.InspectHash, b.InspectHash) && same(was, pull), nil
+}
+
+func same[T comparable](a, b *T) bool { return a == b || a != nil && b != nil && *a == *b }
+
+func sameTime(a, b *time.Time) bool { return a == b || a != nil && b != nil && a.Equal(*b) }
+
+func (n *Nodes) takeVolumes(ctx context.Context, w *work, node string, reported []apigen.ReportedVolume) error {
+	rows, err := w.ListReportedVolumes(ctx, &node)
+	if err != nil {
+		return err
+	}
+	before := map[string]store.ReportedVolume{}
+	for _, row := range rows {
+		before[row.ID] = row
+	}
+	keep := []string{}
+	for _, v := range reported {
+		keep = append(keep, v.ID)
+		if b, ok := before[v.ID]; ok && b.Name == v.Name && b.DockerName == v.DockerName && b.Shared == v.Shared && same(b.Consumer, v.Consumer) && same(b.SizeBytes, v.SizeBytes) {
+			continue
+		}
+		if err := w.PutReportedVolume(ctx, store.PutReportedVolumeParams{NodeID: node, ID: v.ID, Name: v.Name, DockerName: v.DockerName,
+			Consumer: v.Consumer, Shared: v.Shared, SizeBytes: v.SizeBytes, FirstSeenAt: n.now()}); err != nil {
+			return err
+		}
+	}
+	return w.DeleteReportedVolumes(ctx, store.DeleteReportedVolumesParams{NodeID: node, Keep: keep})
+}
+
+// forgetGone deletes what was to go and is gone: the node has carried out a list with that change, and does not report the
+// thing any more. A report of an older list says nothing, as the thing may still come from that one.
+func (n *Nodes) forgetGone(ctx context.Context, w *work, node string, r apigen.AgentContainerReport, applied int64) error {
+	there := map[string]bool{}
+	for _, c := range r.Containers {
+		there[c.ID] = c.State != apigen.ReportedContainerStateGone
+	}
+	for _, v := range r.Volumes {
+		there[v.ID] = true
+	}
+	shorter := false // the wanted list
+	containers, err := w.ListContainersOf(ctx, node)
+	if err != nil {
+		return err
+	}
+	for _, c := range containers {
+		if c.Wanted == apigen.ContainerWantedEnded.String() && c.ChangedRevision <= applied && !there[c.ID] {
+			n.Log.InfoContext(ctx, "a container is gone", "container", c.ID, "node", node)
+			if err := w.DeleteContainer(ctx, c.ID); err != nil {
+				return err
+			}
+			shorter = true
+		}
+	}
+	volumes, err := w.ListContainerVolumesOf(ctx, node)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for _, v := range volumes {
+		if (v.Remove || v.OrphanedAt != nil) && v.ChangedRevision <= applied && !there[v.ID] {
+			gone = append(gone, v.ID)
+			shorter = shorter || v.Remove
+		}
+	}
+	if gone != nil {
+		if err := w.DeleteVolumes(ctx, gone); err != nil {
+			return err
+		}
+	}
+	removals, err := w.ListOrphanRemovalsOf(ctx, node)
+	if err != nil {
+		return err
+	}
+	for _, o := range removals {
+		if o.Revision <= applied && !there[o.ID] {
+			if err := w.DeleteOrphanRemoval(ctx, store.DeleteOrphanRemovalParams{NodeID: node, Kind: o.Kind, ID: o.ID}); err != nil {
+				return err
+			}
+			shorter = true
+		}
+	}
+	if shorter {
+		_, err = w.change(ctx, node)
+	}
+	return err
+}
+
+// PutInspect keeps the inspect document of a container that its node reports. hash is the one of the report, or "".
+func (n *Nodes) PutInspect(ctx context.Context, agent Agent, rawID, hash string, document []byte) error {
+	id, ok := containerID(rawID)
+	if !ok {
+		return ErrUnknownContainer
+	}
+	document = bytes.TrimSpace(document)
+	if !bytes.HasPrefix(document, []byte("{")) {
+		return Invalid("the inspect document is no JSON object")
+	}
+	if hash == "" {
+		sum := sha256.Sum256(document)
+		hash = hex.EncodeToString(sum[:])
+	}
+	if !hashForm.MatchString(hash) {
+		return Invalid("Inspect-Hash is not 64 hexadecimal digits")
+	}
+	return n.signedBy(ctx, agent, func(q *store.Queries) error {
+		if err := q.DockerCalled(ctx, store.DockerCalledParams{NodeID: agent.id, Now: n.now()}); err != nil {
+			return err
+		}
+		stored, err := q.PutInspect(ctx, store.PutInspectParams{NodeID: agent.id, ID: id, Hash: hash, Document: document})
+		if err == nil && stored == 0 {
+			return ErrUnknownContainer
+		}
+		return err
+	})
+}

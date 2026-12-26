@@ -1,0 +1,99 @@
+package nodes
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+// work is one write of the containers. The workload's row is locked, so there is no other: two requests cannot take the same
+// memory. It never locks the network's row. A write of the network that needs both locks that one first.
+type work struct {
+	*store.Queries
+	revision int64 // 0 before change
+}
+
+// change is the revision of this write, for the wanted list of a node.
+func (w *work) change(ctx context.Context, node string) (int64, error) {
+	if w.revision == 0 {
+		var err error
+		if w.revision, err = w.BumpWorkload(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return w.revision, w.SetWantedRevision(ctx, store.SetWantedRevisionParams{NodeID: node, WantedRevision: w.revision})
+}
+
+func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
+	dbtx, err := n.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer dbtx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // after a commit there is nothing to roll back
+	w := &work{Queries: store.New(dbtx)}
+	if _, err := w.LockWorkload(ctx); err != nil {
+		return err
+	}
+	if err := do(w); err != nil {
+		return err
+	}
+	if err := dbtx.Commit(ctx); err != nil {
+		return err
+	}
+	if w.revision != 0 {
+		n.workload.tell()
+	}
+	return nil
+}
+
+// signedBy runs do in a transaction in which the node keeps the signer's key: a call of a signer from before a removal or a
+// new join stores nothing.
+func (n *Nodes) signedBy(ctx context.Context, agent Agent, do func(*store.Queries) error) error {
+	dbtx, err := n.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer dbtx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // after a commit there is nothing to roll back
+	q := store.New(dbtx)
+	if err := hold(ctx, q, agent); err != nil {
+		return err
+	}
+	if err := do(q); err != nil {
+		return err
+	}
+	return dbtx.Commit(ctx)
+}
+
+// hold keeps the signer's key at its node until the transaction ends, or refuses.
+func hold(ctx context.Context, q *store.Queries, agent Agent) error {
+	held, err := q.HoldAgent(ctx, store.HoldAgentParams{ID: agent.id, SigningKey: agent.keys.Signing})
+	if err == nil && held == 0 {
+		return ErrAgentRefused
+	}
+	return err
+}
+
+// lockWorkload is for a write of the network that changes what the containers depend on. It comes before the write touches
+// the node: whoever has the workload's lock may wait for a node.
+func (t *tx) lockWorkload(ctx context.Context) error {
+	_, err := t.LockWorkload(ctx)
+	return err
+}
+
+// dockerAway notes that another machine has the node's keys now, or none. Its containers stay: they are the target's, and the
+// Docker that runs them mostly is still there. The node is away until its second process calls with the new keys.
+func (t *tx) dockerAway(ctx context.Context, node string) error {
+	if err := t.DockerAway(ctx, node); err != nil {
+		return err
+	}
+	t.workload = true // a call of the old keys that waits ends
+	_, err := t.BumpWorkload(ctx)
+	return err
+}
+
+func (n *Nodes) newID() (string, error) {
+	id, err := uuid.NewRandomFromReader(n.Random)
+	return id.String(), err
+}
