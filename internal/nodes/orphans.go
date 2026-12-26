@@ -11,9 +11,9 @@ import (
 )
 
 // ErrUnknownOrphan is of a removal of what is no orphan.
-var ErrUnknownOrphan = refusal("unknown-orphan", "the node has no such orphan: nothing is there, or it belongs to a container")
+var ErrUnknownOrphan = refusal("unknown-orphan", "the node has no such orphan: nothing is there, or it belongs to a container, or somebody requested the service")
 
-// Orphans are the containers and volumes with a label of this network that nobody has a place for.
+// Orphans are the containers, volumes and services with a label of this network that nobody has a place for.
 func (n *Nodes) Orphans(ctx context.Context) (out []apigen.Orphan, err error) {
 	err = n.read(ctx, func(q *store.Queries) error {
 		out, err = orphans(ctx, q)
@@ -22,7 +22,7 @@ func (n *Nodes) Orphans(ctx context.Context) (out []apigen.Orphan, err error) {
 	return out, err
 }
 
-// thing is a container or volume on a node.
+// thing is a container, a volume or a service. The node of a service is the one that acts for its swarm.
 type thing struct{ node, kind, id string }
 
 func orphans(ctx context.Context, q *store.Queries) ([]apigen.Orphan, error) {
@@ -102,6 +102,20 @@ func orphans(ctx context.Context, q *store.Queries) ([]apigen.Orphan, error) {
 		out = append(out, apigen.Orphan{Kind: apigen.OrphanKindContainer, ID: c.ID, Node: refs[c.NodeID], Name: ownVolumes + c.ID, SizeBytes: nil,
 			Consumer: c.Consumer, Since: c.FirstSeenAt, DeleteAt: nil, State: state})
 	}
+	lost, err := lostServices(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range lost {
+		state := apigen.OrphanStateRunning
+		if leaves[thing{s.node, apigen.OrphanKindService.String(), s.ID}] {
+			state = apigen.OrphanStateRemoving
+		} else if s.State == apigen.ReportedServiceStateStopped.String() {
+			state = apigen.OrphanStateStopped
+		}
+		out = append(out, apigen.Orphan{Kind: apigen.OrphanKindService, ID: s.ID, Node: refs[s.node], Name: s.Name, SizeBytes: nil,
+			Consumer: s.Consumer, Since: s.FirstSeenAt, DeleteAt: nil, State: state})
+	}
 	slices.SortStableFunc(out, func(a, b apigen.Orphan) int {
 		return cmp.Or(cmp.Compare(a.Node.Target, b.Node.Target), cmp.Compare(a.Node.ID, b.Node.ID), cmp.Compare(a.Kind.String(), b.Kind.String()),
 			a.Since.Compare(b.Since), cmp.Compare(a.ID, b.ID))
@@ -152,7 +166,8 @@ func (n *Nodes) RemoveOrphan(ctx context.Context, target string, kind apigen.Orp
 	return out, err
 }
 
-// CleanUp removes the volumes whose time has come, and what is left of questions about logs. Only a volume whose place was
+// CleanUp removes the volumes whose time has come, has another manager act for a swarm whose own is away, and drops what is
+// left of questions about logs. Only a volume whose place was
 // given up here has a time: one that is unknown here, as after a lost database, stays until somebody removes it.
 func (n *Nodes) CleanUp(ctx context.Context) error {
 	return n.work(ctx, func(w *work) error {
@@ -169,6 +184,9 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 			if err := w.RemoveVolume(ctx, store.RemoveVolumeParams{ID: v.ID, ChangedRevision: revision}); err != nil {
 				return err
 			}
+		}
+		if err := n.tendSwarms(ctx, w); err != nil {
+			return err
 		}
 		return n.dropOldQuestions(ctx, w)
 	})

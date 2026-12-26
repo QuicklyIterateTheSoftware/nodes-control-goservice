@@ -1,6 +1,11 @@
 // Package enginetest is a Docker for tests: the calls of the Engine API that package engine makes, over a unix socket, with containers,
 // volumes, networks and images in memory. It refuses what the real one refuses, with its statuses and words, as moby's source at v29.1.0 has them.
 //
+// It can be a manager of a swarm (SetSwarm), with services, tasks, nodes and secrets, as swarmkit in that source has them. The swarm works by itself, a step each few
+// milliseconds, and replaces, starts again and rolls back tasks. What it does not do: it only knows replicated services; it waits neither for the delay of a restart nor for
+// the time of monitoring, nor counts MaxAttempts; an old container ends at once; volumes and images are the same on all nodes, and no path of a machine is missing; and a network whose
+// subnet overlaps another one's works.
+//
 // It is stricter in one thing: a field in a request that it does not know is a 400, where Docker ignores it without a word.
 package enginetest
 
@@ -38,6 +43,7 @@ type Engine struct {
 	api        apiVersion
 	least      apiVersion
 	swarm      string
+	cluster    *swarm
 	security   []string
 	devices    map[string]bool
 	containers map[string]*container
@@ -76,7 +82,7 @@ func New(t testing.TB, options ...Option) *Engine {
 		t.Fatal(err)
 	}
 	e := &Engine{Socket: filepath.Join(dir, "docker.sock"), t: t, now: time.Now, restarts: 10 * time.Millisecond, gate: make(chan struct{}),
-		swarm: "none", security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
+		swarm: "none", cluster: newSwarm(), security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
 		devices:    map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true},
 		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
 		registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
@@ -90,7 +96,7 @@ func New(t testing.TB, options ...Option) *Engine {
 		if name == "none" {
 			driver = "null"
 		}
-		n := &network{ID: newID(), Name: name, Driver: driver, Options: map[string]string{}, Labels: map[string]string{}}
+		n := &network{ID: newID(), Name: name, Driver: driver, Options: map[string]string{}, Labels: map[string]string{}, Scope: "local"}
 		e.networks[n.ID] = n
 	}
 	e.Up()
@@ -126,11 +132,15 @@ func (e *Engine) SetVersion(version, api string) {
 	e.setVersion(version, api)
 }
 
-// SetSwarm makes the node none, manager or worker.
+// SetSwarm makes the node none, manager or worker. The first manager makes the swarm; it stays as it is while the role is another one.
 func (e *Engine) SetSwarm(role string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.swarm = role
+	if role == "manager" {
+		e.makeIngress()
+		e.kick()
+	}
 }
 
 // SetAppArmor says whether the machine has it, as it does at first.
@@ -222,6 +232,7 @@ func (e *Engine) down(orderly bool) {
 	}
 	e.server = nil
 	e.epoch++
+	e.cluster.pending = false
 	if orderly {
 		for _, c := range e.containers {
 			if c.state.Running {
@@ -274,6 +285,7 @@ func (e *Engine) Up() {
 	}
 	server, served := &http.Server{Handler: http.HandlerFunc(e.serve)}, make(chan struct{})
 	e.server, e.served = server, served
+	e.kick()
 	go func() {
 		defer close(served)
 		_ = server.Serve(l)

@@ -146,11 +146,8 @@ func (c *Client) Create(ctx context.Context, spec Spec) (id string, warnings []s
 	if err := checkName(op, spec.Name); err != nil {
 		return "", nil, err
 	}
-	for i, e := range spec.Env {
-		// Docker would quote the whole variable in its refusal.
-		if name, _, _ := strings.Cut(e, "="); name == "" || strings.ContainsRune(e, 0) {
-			return "", nil, &Error{Op: op, Message: fmt.Sprintf("variable %d of the environment has no name, or a zero byte", i+1)}
-		}
+	if err := checkEnvironment(spec.Env); err != nil {
+		return "", nil, &Error{Op: op, Message: err.Error()}
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, c.within(workTimeout), errTimeout)
 	defer cancel()

@@ -101,10 +101,23 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutContainerMemory:    writers,
 		apigen.OpRemoveContainerVolume: writers,
 		apigen.OpRemoveOrphan:          writers,
+
+		apigen.OpListServices:         readers,
+		apigen.OpGetService:           readers,
+		apigen.OpListServiceResults:   readers,
+		apigen.OpListSwarms:           readers,
+		apigen.OpListSwarmVolumeNodes: readers,
+		apigen.OpPutService:           writers,
+		apigen.OpRemoveService:        writers,
+		apigen.OpRestartService:       writers,
+		apigen.OpPutServiceReplicas:   writers,
+		apigen.OpTakeOverService:      writers,
+		apigen.OpHandBackService:      writers,
 	})
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterServices(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
@@ -124,6 +137,7 @@ var status = map[string]int{
 	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409, "outside-unavailable": 409,
 	"unknown-container": 404, "unknown-volume": 404, "unknown-orphan": 404, "unknown-question": 404,
 	"no-space": 409, "ended": 409, "node-unfit": 409, "secrets-lost": 409, "volume-in-use": 409, "node-away": 503, "no-answer": 504,
+	"unknown-service": 404, "unknown-swarm": 404, "update-running": 409, "name-taken": 409, "name-fixed": 409, "swarm-away": 409, "too-large": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 

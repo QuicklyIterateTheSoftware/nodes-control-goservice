@@ -122,6 +122,9 @@ func sorted(list []string) []string {
 	return slices.Compact(list)
 }
 
+// plain is a name that a path has without quotes.
+var plain = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // leaves gives each text in v with its path, as the index spells it.
 func leaves(path string, v any, each func(path, text string)) {
 	switch v := v.(type) {
@@ -133,7 +136,11 @@ func leaves(path string, v any, each func(path, text string)) {
 		}
 	case map[string]any:
 		for k, e := range v {
-			leaves(path+"."+k, e, each)
+			step := "." + k
+			if !plain.MatchString(k) { // a label, say
+				step = "['" + k + "']"
+			}
+			leaves(path+step, e, each)
 		}
 	}
 }

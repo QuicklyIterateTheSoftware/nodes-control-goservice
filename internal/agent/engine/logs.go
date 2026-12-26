@@ -82,9 +82,13 @@ func (c *Client) Logs(ctx context.Context, id string, o LogOptions) (Logs, error
 	if o.Tail > 0 {
 		query.Set("tail", strconv.Itoa(o.Tail))
 	}
+	return c.logs(ctx, op, "/containers/"+id+"/logs", query, o)
+}
+
+func (c *Client) logs(ctx context.Context, op, path string, query url.Values, o LogOptions) (Logs, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, c.within(callTimeout), errTimeout)
 	defer cancel()
-	res, err := c.send(ctx, request{op: op, method: http.MethodGet, path: "/containers/" + id + "/logs", query: query})
+	res, err := c.send(ctx, request{op: op, method: http.MethodGet, path: path, query: query})
 	if err != nil {
 		return Logs{}, err
 	}

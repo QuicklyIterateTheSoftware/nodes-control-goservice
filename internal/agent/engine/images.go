@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -67,7 +68,36 @@ type Image struct {
 	RepoTags, RepoDigests []string
 	// Architecture is like "amd64".
 	Architecture, Os string
-	Size             int64
+	// Variant is that of the processor, "v7"; mostly "".
+	Variant string
+	Size    int64
+	// ContentKey is a hash of what a container of it runs: the layers, the configuration and the platform. Two builds of the same content have the same key,
+	// though not the same digest: the image's own document also has the history and the cache of the build. It is "" when Docker names no layers.
+	ContentKey string `json:"-"`
+}
+
+type imageBody struct {
+	Image
+	RootFS struct{ Layers []string }
+	Config json.RawMessage
+}
+
+func (b imageBody) image() Image {
+	i := b.Image
+	if len(b.RootFS.Layers) == 0 {
+		return i
+	}
+	// Written again, so that neither the order of the fields nor null instead of nothing counts.
+	config, ok := decodeAny(b.Config)
+	if !ok && len(b.Config) > 0 {
+		return i
+	}
+	raw, err := json.Marshal([]any{b.RootFS.Layers, compact(config), i.Os, i.Architecture, i.Variant})
+	if err != nil {
+		return i
+	}
+	i.ContentKey = fmt.Sprintf("%x", sha256.Sum256(raw))
+	return i
 }
 
 // Digest is that of the image in the repository of a reference, else the first that there is, else "".
@@ -104,9 +134,9 @@ func (c *Client) Image(ctx context.Context, image string) (Image, error) {
 		// With the tag Docker does not take a short name for the beginning of an ID.
 		name = ref.String()
 	}
-	var i Image
-	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodGet, path: "/images/" + name + "/json"}, maxInspect, &i)
-	return i, err
+	var doc imageBody
+	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodGet, path: "/images/" + name + "/json"}, maxInspect, &doc)
+	return doc.image(), err
 }
 
 // Login is one for a registry. It prints as ***.

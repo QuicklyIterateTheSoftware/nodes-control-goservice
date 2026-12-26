@@ -114,6 +114,14 @@ type AgentContainerReport struct {
 	Containers []ReportedContainer `json:"containers"`
 	// Each id once. An entry whose id is no UUID is ignored: somebody else made its label.
 	Volumes []ReportedVolume `json:"volumes"`
+	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
+	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
+	VolumeNames []string `json:"volumeNames,omitempty"`
+	// The containers of Swarm's tasks on this node.
+	TaskContainers []TaskContainer `json:"taskContainers,omitempty"`
+	// Only of a manager. Null or left out: Swarm does not answer, or the node is no manager.
+	// Nothing of the services is taken over then.
+	Swarm *ReportedSwarm `json:"swarm"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -121,6 +129,9 @@ type AgentContainerReportAnswer struct {
 	// The containers whose inspect document the service has not in the version of this report.
 	// The agent sends them with putAgentContainerInspect.
 	Inspect []string `json:"inspect"`
+	// The same of services, for putAgentServiceInspect. Empty for every node but the acting
+	// manager of a swarm.
+	InspectServices []string `json:"inspectServices"`
 }
 
 // AgentPin is the document's schema.
@@ -983,6 +994,106 @@ type CpuUsage struct {
 	BusyPercent *float64 `json:"busyPercent"`
 }
 
+// DefinedBind is the document's schema.
+type DefinedBind struct {
+	// The file or directory of the machine, absolute. It has to be there.
+	Source string `json:"source"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+}
+
+// DefinedDns is the document's schema.
+type DefinedDns struct {
+	// Empty with a resolver.
+	Servers  []string         `json:"servers"`
+	Resolver *ServiceResolver `json:"resolver"`
+}
+
+// DefinedHealth is the document's schema.
+type DefinedHealth struct {
+	// A line for the shell of the container. It is healthy when the line ends with 0.
+	Command         string `json:"command"`
+	IntervalSeconds int32  `json:"intervalSeconds"`
+	// How long one check may take.
+	TimeoutSeconds int32 `json:"timeoutSeconds"`
+	// How many failures in a row make it unhealthy.
+	Retries int32 `json:"retries"`
+	// How long failures do not count after the start.
+	StartPeriodSeconds int32 `json:"startPeriodSeconds"`
+}
+
+// DefinedNetwork is the document's schema.
+type DefinedNetwork struct {
+	// Its name in Docker. host and none are refused.
+	Name string `json:"name"`
+	// More names of the service in it.
+	Aliases []string `json:"aliases"`
+	// Null: it has to be there.
+	Create *DefinedNetworkCreate `json:"create"`
+}
+
+// DefinedNetworkCreate: How the agent makes the network when it is missing. Null is what the
+// request left out.
+type DefinedNetworkCreate struct {
+	// With IPsec between the machines.
+	Encrypted bool    `json:"encrypted"`
+	Subnet    *string `json:"subnet"`
+	// Labels of the network.
+	Labels map[string]string `json:"labels"`
+}
+
+// DefinedPort is the document's schema.
+type DefinedPort struct {
+	// The port in the container.
+	Target int32 `json:"target"`
+	// Null: Swarm chooses.
+	Published *int32             `json:"published"`
+	Protocol  ServiceProtocol    `json:"protocol"`
+	Mode      ServicePublishMode `json:"mode"`
+}
+
+// DefinedSecretFile: Its content is in sealed.
+type DefinedSecretFile struct {
+	// The name of the Docker secret. One that is there is used as it is, so new content needs a
+	// new name.
+	Secret string `json:"secret"`
+	// Below /run/secrets/, relative.
+	Path string `json:"path"`
+	// The permissions as a number: 288 is 0440.
+	Mode int32 `json:"mode"`
+	// The number of the owner, 0 when left out.
+	Uid string `json:"uid"`
+	// The number of the group, 0 when left out.
+	Gid string `json:"gid"`
+	// Of the Docker secret, when the agent makes it. At most 1000.
+	Labels map[string]string `json:"labels"`
+}
+
+// DefinedUpdate is the document's schema.
+type DefinedUpdate struct {
+	Order ServiceUpdateOrder `json:"order"`
+	// How long Swarm watches a new task before the next one. A failure in this time rolls back.
+	MonitorSeconds int32 `json:"monitorSeconds"`
+}
+
+// DefinedVolatile is the document's schema.
+type DefinedVolatile struct {
+	// Names of variables in environment.
+	Environment []string `json:"environment"`
+	// Names of labels in containerLabels.
+	ContainerLabels []string `json:"containerLabels"`
+}
+
+// DefinedVolume is the document's schema.
+type DefinedVolume struct {
+	// Its name in Docker. One that is missing is made. Names that begin with nodes- are refused.
+	Name string `json:"name"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+}
+
 // DirectConnection: The caller dials the callee there. Once it is up, traffic flows both
 // ways. It opens no port.
 type DirectConnection struct {
@@ -1027,6 +1138,8 @@ type DockerEngine struct {
 	// The machine has /dev/kvm.
 	Kvm          bool   `json:"kvm"`
 	Architecture string `json:"architecture"`
+	// The id of this node in its swarm. Null outside of one.
+	SwarmNodeID *string `json:"swarmNodeId"`
 }
 
 // DockerSwarm: What the node's Docker is in a swarm.
@@ -1440,13 +1553,15 @@ func (e *NodeResourcesState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// Orphan: A container or volume with a label of this network that nobody has a placement for.
+// Orphan: A container, volume or swarm service with a label of this network that nobody has a
+// placement for.
 type Orphan struct {
 	Kind OrphanKind `json:"kind"`
 	// The id of its label.
-	ID   string  `json:"id"`
+	ID string `json:"id"`
+	// Where it is. Of a service, the acting manager of its swarm.
 	Node NodeRef `json:"node"`
-	// A volume: its name in the request. A container: its name in Docker.
+	// A volume: its name in the request. A container or a service: its name in Docker.
 	Name string `json:"name"`
 	// Of a volume, once it was measured.
 	SizeBytes *int64 `json:"sizeBytes"`
@@ -1466,6 +1581,7 @@ type OrphanKind struct{ isOrphanKind string }
 var (
 	OrphanKindContainer = OrphanKind{"container"}
 	OrphanKindVolume    = OrphanKind{"volume"}
+	OrphanKindService   = OrphanKind{"service"}
 )
 
 // ParseOrphanKind is the OrphanKind that s names, or an *apicall.EnumError.
@@ -1475,6 +1591,8 @@ func ParseOrphanKind(s string) (OrphanKind, error) {
 		return OrphanKindContainer, nil
 	case "volume":
 		return OrphanKindVolume, nil
+	case "service":
+		return OrphanKindService, nil
 	}
 	return OrphanKind{}, &apicall.EnumError{Enum: "OrphanKind", Value: s}
 }
@@ -1499,8 +1617,8 @@ func (e *OrphanKind) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// OrphanState: running and stopped: a container. kept: a volume. removing: the node was told
-// to remove it, and does so as soon as it can.
+// OrphanState: running and stopped: a container or a service. kept: a volume. removing: the
+// node was told to remove it, and does so as soon as it can.
 type OrphanState struct{ isOrphanState string }
 
 // The values of OrphanState. There are no others: the zero OrphanState is no value, and is not written.
@@ -1834,6 +1952,17 @@ func (e *ReportedContainerState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// ReportedFailedTask is the document's schema.
+type ReportedFailedTask struct {
+	ID       string  `json:"id"`
+	NodeID   *string `json:"nodeId"`
+	State    string  `json:"state"`
+	Error    *string `json:"error"`
+	ExitCode *int32  `json:"exitCode"`
+	// The end of its output. The service keeps the last 6 KiB. Null when there is none.
+	Log *string `json:"log"`
+}
+
 // ReportedPath is the document's schema.
 type ReportedPath struct {
 	// The peer's id.
@@ -1848,6 +1977,155 @@ type ReportedPath struct {
 	Problem string `json:"problem,omitempty"`
 	// From a gateway, the address that the peer's packets come from.
 	SeenAt string `json:"seenAt,omitempty"`
+}
+
+// ReportedService is the document's schema.
+type ReportedService struct {
+	// That of the label.
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Consumer *string `json:"consumer"`
+	// The generation that this is about: the wanted one once the agent has taken it over.
+	Generation int64                `json:"generation"`
+	State      ReportedServiceState `json:"state"`
+	// What is wrong, for people. The service keeps the first 1000 characters, in one line.
+	Problem *string `json:"problem"`
+	Image   string  `json:"image"`
+	// How many are wanted in Docker.
+	Replicas int32 `json:"replicas"`
+	// How many run.
+	Running int32                `json:"running"`
+	Update  *ServiceUpdateStatus `json:"update"`
+	// The SHA-256 of the inspect document that the agent would send now.
+	InspectHash *string `json:"inspectHash"`
+	// Those that are wanted, and the last ones that failed.
+	Tasks []ReportedTask `json:"tasks"`
+	// From the beginning of a generation, pending first, until the wanted list has it as settled.
+	Result *ReportedServiceResult `json:"result"`
+}
+
+// ReportedServiceResult is the document's schema.
+type ReportedServiceResult struct {
+	Generation int64          `json:"generation"`
+	Outcome    ServiceOutcome `json:"outcome"`
+	// The tasks of the version before run on, as nothing but volatile values differs.
+	Kept bool `json:"kept"`
+	// As in ServiceResult.
+	Reason *string `json:"reason"`
+	// For people. The service keeps the first 1000 characters, in one line.
+	Problem *string `json:"problem"`
+	// The newest first.
+	FailedTasks []ReportedFailedTask `json:"failedTasks"`
+	ImageDigest *string              `json:"imageDigest"`
+	// When it was decided.
+	At *time.Time `json:"at"`
+}
+
+// ReportedServiceState: As in ServiceState.
+type ReportedServiceState struct{ isReportedServiceState string }
+
+// The values of ReportedServiceState. There are no others: the zero ReportedServiceState is no value, and is not written.
+var (
+	ReportedServiceStatePulling     = ReportedServiceState{"pulling"}
+	ReportedServiceStateUpdating    = ReportedServiceState{"updating"}
+	ReportedServiceStateRollingBack = ReportedServiceState{"rolling-back"}
+	ReportedServiceStateRunning     = ReportedServiceState{"running"}
+	ReportedServiceStateDegraded    = ReportedServiceState{"degraded"}
+	ReportedServiceStateStopped     = ReportedServiceState{"stopped"}
+	ReportedServiceStateGone        = ReportedServiceState{"gone"}
+)
+
+// ParseReportedServiceState is the ReportedServiceState that s names, or an *apicall.EnumError.
+func ParseReportedServiceState(s string) (ReportedServiceState, error) {
+	switch s {
+	case "pulling":
+		return ReportedServiceStatePulling, nil
+	case "updating":
+		return ReportedServiceStateUpdating, nil
+	case "rolling-back":
+		return ReportedServiceStateRollingBack, nil
+	case "running":
+		return ReportedServiceStateRunning, nil
+	case "degraded":
+		return ReportedServiceStateDegraded, nil
+	case "stopped":
+		return ReportedServiceStateStopped, nil
+	case "gone":
+		return ReportedServiceStateGone, nil
+	}
+	return ReportedServiceState{}, &apicall.EnumError{Enum: "ReportedServiceState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ReportedServiceState.
+func (e ReportedServiceState) String() string { return e.isReportedServiceState }
+
+// IsZero reports whether e is no value.
+func (e ReportedServiceState) IsZero() bool { return e == ReportedServiceState{} }
+
+// MarshalText refuses the zero ReportedServiceState.
+func (e ReportedServiceState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ReportedServiceState"}
+	}
+	return []byte(e.isReportedServiceState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ReportedServiceState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseReportedServiceState(string(text))
+	return err
+}
+
+// ReportedSwarm: What a manager says of its swarm. The services count only from the acting
+// manager.
+type ReportedSwarm struct {
+	// The one that Docker gives the swarm.
+	ID string `json:"id"`
+	// How many managers the swarm has.
+	Managers int32 `json:"managers"`
+	// All machines of the swarm.
+	Nodes []ReportedSwarmNode `json:"nodes"`
+	// The DNS servers of this machine, by address.
+	UpstreamDns []string `json:"upstreamDns"`
+	// As the revision of the report, for the services: ended, released and the removals of
+	// services are carried out.
+	Revision int64 `json:"revision"`
+	// Services with the label qits.platform.deployments.application and without qits.nodes.id.
+	Unmanaged []UnmanagedService `json:"unmanaged"`
+	// All with the label qits.nodes.id, orphans too, and those of the wanted list that are not
+	// there, as gone. Each id once. An entry whose id is no UUID is ignored.
+	Services []ReportedService `json:"services"`
+}
+
+// ReportedSwarmNode is the document's schema.
+type ReportedSwarmNode struct {
+	// Its id in the swarm.
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	// manager or worker.
+	Role string `json:"role"`
+	// Docker's word, for example ready or down.
+	State string `json:"state"`
+	// active, pause or drain.
+	Availability string `json:"availability"`
+}
+
+// ReportedTask is the document's schema.
+type ReportedTask struct {
+	ID   string `json:"id"`
+	Slot int32  `json:"slot"`
+	// The id of its machine in the swarm. Null: it has none yet.
+	NodeID *string `json:"nodeId"`
+	// What Swarm wants of it, for example running or shutdown.
+	Wanted string `json:"wanted"`
+	// Swarm's word, for example running, preparing or failed.
+	State    string     `json:"state"`
+	Since    *time.Time `json:"since"`
+	Error    *string    `json:"error"`
+	ExitCode *int32     `json:"exitCode"`
+	Image    string     `json:"image"`
+	// The id of its container.
+	Container *string `json:"container"`
 }
 
 // ReportedTest is the document's schema.
@@ -1871,6 +2149,735 @@ type ReportedVolume struct {
 	// It is one of sharedVolumes, so it is never an orphan.
 	Shared    bool   `json:"shared"`
 	SizeBytes *int64 `json:"sizeBytes"`
+}
+
+// Service: A swarm service that a consumer requested or took over. What the acting manager
+// reports counts only for the present generation: until then running, problem and update are
+// null.
+type Service struct {
+	// The UUID that the consumer chose.
+	ID string `json:"id"`
+	// Who requested it.
+	Consumer string `json:"consumer"`
+	// The id of its swarm.
+	Swarm string `json:"swarm"`
+	// Its name in Docker. Null until a takeover is done.
+	Name *string `json:"name"`
+	// Of one that was taken over: the label that it was found by.
+	Application *string `json:"application"`
+	// Rises with each request that changes something, each restart and each change of replicas.
+	Generation int64 `json:"generation"`
+	// Of the last definition. Null after a takeover, until the first one.
+	Image *string `json:"image"`
+	// How many tasks are wanted. Null until a takeover is done.
+	Replicas *int32 `json:"replicas"`
+	// How many run.
+	Running *int32 `json:"running"`
+	// The most memory of a task, in MiB. Null: no limit, or no definition.
+	MemoryMb *int32 `json:"memoryMb"`
+	// The readable environment variables of the definition.
+	Environment map[string]string `json:"environment"`
+	// The names of the secret variables. Their values are in no answer.
+	SecretNames []string `json:"secretNames"`
+	// When the request of this generation came.
+	RequestedAt time.Time `json:"requestedAt"`
+	// The subject of who sent it.
+	RequestedBy string        `json:"requestedBy"`
+	Wanted      ServiceWanted `json:"wanted"`
+	State       ServiceState  `json:"state"`
+	// With swarm-away: the state before. Null otherwise.
+	LastState *ServiceState `json:"lastState"`
+	// Since when it has this state, by the clock of the service. With swarm-away: the last call
+	// from a manager.
+	StateSince time.Time `json:"stateSince"`
+	// What is wrong now, for people. Why a generation failed is in result.
+	Problem *string              `json:"problem"`
+	Update  *ServiceUpdateStatus `json:"update"`
+	// What became of this generation.
+	Result *ServiceResult `json:"result"`
+	// The last report of the acting manager.
+	ReportedAt *time.Time `json:"reportedAt"`
+	// Those that are wanted, and the last ones that failed. Null in listServices.
+	Tasks []ServiceTask `json:"tasks"`
+	// Only in getService: docker service inspect, an object, with *** for each secret value. Null
+	// until it came.
+	Inspect json.RawMessage `json:"inspect,omitempty"`
+}
+
+// ServiceBind: A file or directory of the machine that the service runs on. It keeps the
+// service there.
+type ServiceBind struct {
+	// The file or directory of the machine, absolute. It has to be there.
+	Source string `json:"source"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly *bool  `json:"readOnly,omitempty"`
+}
+
+// ServiceDefinition: The request without its secrets. Null, [] or {} is what the request left
+// out, and the defaults are filled in.
+type ServiceDefinition struct {
+	// Who requests it, for example qits-deployments. Printable characters.
+	Consumer string `json:"consumer"`
+	// The id of the swarm.
+	Swarm string `json:"swarm"`
+	// Its name in Docker: letters, digits, - and _, with a letter or a digit at both ends. Docker
+	// takes no dot. It never changes.
+	Name string `json:"name"`
+	// Your word for this version. The result has it. Another one makes another request.
+	Deployment string `json:"deployment"`
+	// How many tasks, 0 for none. After a change of the replicas the new number.
+	Replicas int32  `json:"replicas"`
+	Image    string `json:"image"`
+	// The machine to run on, by its id in the swarm. Null: none was named.
+	Node *string `json:"node"`
+	// Null: no limit.
+	MemoryMb *int32 `json:"memoryMb"`
+	// Docker's own init is process 1.
+	Init             bool     `json:"init"`
+	Entrypoint       []string `json:"entrypoint"`
+	Command          []string `json:"command"`
+	WorkingDirectory *string  `json:"workingDirectory"`
+	User             *string  `json:"user"`
+	// More groups of the user, by name or number.
+	Groups []string `json:"groups"`
+	// Environment variables that everybody who may read services can read.
+	Environment map[string]string `json:"environment"`
+	// Labels of the service. Names that begin with qits.nodes. are refused.
+	Labels map[string]string `json:"labels"`
+	// Labels of its containers. Names that begin with qits.nodes. are refused.
+	ContainerLabels map[string]string `json:"containerLabels"`
+	// Linux capabilities that its containers get more, for example NET_ADMIN.
+	Capabilities []string `json:"capabilities"`
+	// Kernel parameters of its containers.
+	Sysctls  map[string]string `json:"sysctls"`
+	Networks []DefinedNetwork  `json:"networks"`
+	// Null: Docker's own.
+	Dns *DefinedDns `json:"dns"`
+	// What is published on the machines.
+	Ports       []DefinedPort       `json:"ports"`
+	Volumes     []DefinedVolume     `json:"volumes"`
+	Binds       []DefinedBind       `json:"binds"`
+	SecretFiles []DefinedSecretFile `json:"secretFiles"`
+	// Null: that of the image.
+	Health *DefinedHealth `json:"health"`
+	Update DefinedUpdate  `json:"update"`
+	// How long a task may take to end by itself.
+	StopGraceSeconds int32 `json:"stopGraceSeconds"`
+	// How long one task may take to get healthy. Each further replica adds the time of its health
+	// check.
+	TimeoutSeconds int32           `json:"timeoutSeconds"`
+	Volatile       DefinedVolatile `json:"volatile"`
+}
+
+// ServiceDns: Either servers or a resolver.
+type ServiceDns struct {
+	// Addresses, in this order.
+	Servers  []string         `json:"servers,omitempty"`
+	Resolver *ServiceResolver `json:"resolver,omitempty"`
+}
+
+// ServiceFailedTask is the document's schema.
+type ServiceFailedTask struct {
+	ID       string           `json:"id"`
+	Node     *ServiceTaskNode `json:"node"`
+	State    string           `json:"state"`
+	Error    *string          `json:"error"`
+	ExitCode *int32           `json:"exitCode"`
+	// The end of its output, at most 6 KiB. Null when there is none, and in listServices. Nothing
+	// is blanked in it.
+	Log *string `json:"log"`
+}
+
+// ServiceHealth: In the place of the health check of the image.
+type ServiceHealth struct {
+	// A line for the shell of the container. It is healthy when the line ends with 0.
+	Command         string `json:"command"`
+	IntervalSeconds *int32 `json:"intervalSeconds,omitempty"`
+	// How long one check may take.
+	TimeoutSeconds *int32 `json:"timeoutSeconds,omitempty"`
+	// How many failures in a row make it unhealthy.
+	Retries *int32 `json:"retries,omitempty"`
+	// How long failures do not count after the start.
+	StartPeriodSeconds *int32 `json:"startPeriodSeconds,omitempty"`
+}
+
+// ServiceInspect: Docker's inspect document, an object, with *** for each secret value.
+type ServiceInspect = json.RawMessage
+
+// ServiceNetwork: An overlay network. Without create it has to be there.
+type ServiceNetwork struct {
+	// Its name in Docker. host and none are refused.
+	Name string `json:"name"`
+	// More names of the service in it.
+	Aliases []string              `json:"aliases,omitempty"`
+	Create  *ServiceNetworkCreate `json:"create,omitempty"`
+}
+
+// ServiceNetworkCreate: How the agent makes the network when it is missing: an attachable
+// overlay.
+type ServiceNetworkCreate struct {
+	// With IPsec between the machines.
+	Encrypted *bool `json:"encrypted,omitempty"`
+	// An IPv4 network such as 10.231.0.0/20. Left out, Docker chooses.
+	Subnet string `json:"subnet,omitempty"`
+	// Labels of the network.
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// ServiceOperation: deploy: a request with a definition.
+type ServiceOperation struct{ isServiceOperation string }
+
+// The values of ServiceOperation. There are no others: the zero ServiceOperation is no value, and is not written.
+var (
+	ServiceOperationDeploy   = ServiceOperation{"deploy"}
+	ServiceOperationRestart  = ServiceOperation{"restart"}
+	ServiceOperationScale    = ServiceOperation{"scale"}
+	ServiceOperationTakeover = ServiceOperation{"takeover"}
+)
+
+// ParseServiceOperation is the ServiceOperation that s names, or an *apicall.EnumError.
+func ParseServiceOperation(s string) (ServiceOperation, error) {
+	switch s {
+	case "deploy":
+		return ServiceOperationDeploy, nil
+	case "restart":
+		return ServiceOperationRestart, nil
+	case "scale":
+		return ServiceOperationScale, nil
+	case "takeover":
+		return ServiceOperationTakeover, nil
+	}
+	return ServiceOperation{}, &apicall.EnumError{Enum: "ServiceOperation", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceOperation.
+func (e ServiceOperation) String() string { return e.isServiceOperation }
+
+// IsZero reports whether e is no value.
+func (e ServiceOperation) IsZero() bool { return e == ServiceOperation{} }
+
+// MarshalText refuses the zero ServiceOperation.
+func (e ServiceOperation) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceOperation"}
+	}
+	return []byte(e.isServiceOperation), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceOperation) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceOperation(string(text))
+	return err
+}
+
+// ServiceOutcome: pending: not begun, or not decided yet. healthy: all tasks run this
+// version. rolled-back: Swarm has put the version before back. failed: it was not applied, or
+// did not get healthy in time. superseded: the next request came before this one was begun.
+// One that is not pending never changes.
+type ServiceOutcome struct{ isServiceOutcome string }
+
+// The values of ServiceOutcome. There are no others: the zero ServiceOutcome is no value, and is not written.
+var (
+	ServiceOutcomePending    = ServiceOutcome{"pending"}
+	ServiceOutcomeHealthy    = ServiceOutcome{"healthy"}
+	ServiceOutcomeRolledBack = ServiceOutcome{"rolled-back"}
+	ServiceOutcomeFailed     = ServiceOutcome{"failed"}
+	ServiceOutcomeSuperseded = ServiceOutcome{"superseded"}
+)
+
+// ParseServiceOutcome is the ServiceOutcome that s names, or an *apicall.EnumError.
+func ParseServiceOutcome(s string) (ServiceOutcome, error) {
+	switch s {
+	case "pending":
+		return ServiceOutcomePending, nil
+	case "healthy":
+		return ServiceOutcomeHealthy, nil
+	case "rolled-back":
+		return ServiceOutcomeRolledBack, nil
+	case "failed":
+		return ServiceOutcomeFailed, nil
+	case "superseded":
+		return ServiceOutcomeSuperseded, nil
+	}
+	return ServiceOutcome{}, &apicall.EnumError{Enum: "ServiceOutcome", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceOutcome.
+func (e ServiceOutcome) String() string { return e.isServiceOutcome }
+
+// IsZero reports whether e is no value.
+func (e ServiceOutcome) IsZero() bool { return e == ServiceOutcome{} }
+
+// MarshalText refuses the zero ServiceOutcome.
+func (e ServiceOutcome) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceOutcome"}
+	}
+	return []byte(e.isServiceOutcome), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceOutcome) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceOutcome(string(text))
+	return err
+}
+
+// ServicePort is the document's schema.
+type ServicePort struct {
+	// The port in the container.
+	Target int32 `json:"target"`
+	// The port of the machine. Left out, Swarm chooses.
+	Published *int32             `json:"published,omitempty"`
+	Protocol  ServiceProtocol    `json:"protocol,omitzero"`
+	Mode      ServicePublishMode `json:"mode,omitzero"`
+}
+
+// ServiceProtocol: tcp when left out.
+type ServiceProtocol struct{ isServiceProtocol string }
+
+// The values of ServiceProtocol. There are no others: the zero ServiceProtocol is no value, and is not written.
+var (
+	ServiceProtocolTcp  = ServiceProtocol{"tcp"}
+	ServiceProtocolUdp  = ServiceProtocol{"udp"}
+	ServiceProtocolSctp = ServiceProtocol{"sctp"}
+)
+
+// ParseServiceProtocol is the ServiceProtocol that s names, or an *apicall.EnumError.
+func ParseServiceProtocol(s string) (ServiceProtocol, error) {
+	switch s {
+	case "tcp":
+		return ServiceProtocolTcp, nil
+	case "udp":
+		return ServiceProtocolUdp, nil
+	case "sctp":
+		return ServiceProtocolSctp, nil
+	}
+	return ServiceProtocol{}, &apicall.EnumError{Enum: "ServiceProtocol", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceProtocol.
+func (e ServiceProtocol) String() string { return e.isServiceProtocol }
+
+// IsZero reports whether e is no value.
+func (e ServiceProtocol) IsZero() bool { return e == ServiceProtocol{} }
+
+// MarshalText refuses the zero ServiceProtocol.
+func (e ServiceProtocol) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceProtocol"}
+	}
+	return []byte(e.isServiceProtocol), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceProtocol) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceProtocol(string(text))
+	return err
+}
+
+// ServicePublishMode: ingress: every machine of the swarm has the port. host: only that of
+// the task. ingress when left out.
+type ServicePublishMode struct{ isServicePublishMode string }
+
+// The values of ServicePublishMode. There are no others: the zero ServicePublishMode is no value, and is not written.
+var (
+	ServicePublishModeIngress = ServicePublishMode{"ingress"}
+	ServicePublishModeHost    = ServicePublishMode{"host"}
+)
+
+// ParseServicePublishMode is the ServicePublishMode that s names, or an *apicall.EnumError.
+func ParseServicePublishMode(s string) (ServicePublishMode, error) {
+	switch s {
+	case "ingress":
+		return ServicePublishModeIngress, nil
+	case "host":
+		return ServicePublishModeHost, nil
+	}
+	return ServicePublishMode{}, &apicall.EnumError{Enum: "ServicePublishMode", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServicePublishMode.
+func (e ServicePublishMode) String() string { return e.isServicePublishMode }
+
+// IsZero reports whether e is no value.
+func (e ServicePublishMode) IsZero() bool { return e == ServicePublishMode{} }
+
+// MarshalText refuses the zero ServicePublishMode.
+func (e ServicePublishMode) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServicePublishMode"}
+	}
+	return []byte(e.isServicePublishMode), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServicePublishMode) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServicePublishMode(string(text))
+	return err
+}
+
+// ServiceReplicas is the document's schema.
+type ServiceReplicas struct {
+	// 0 stops it. It has to be there: a call without it is refused.
+	Replicas *int32 `json:"replicas,omitempty"`
+	// Your word for this generation: its result has it, and the same call again with it changes
+	// nothing. Left out, a call with the present number changes nothing.
+	Deployment string `json:"deployment,omitempty"`
+}
+
+// ServiceRequest: The complete definition of a service: what it does not state, the service
+// has no longer after the update. A request is at most 512 KiB of JSON.
+type ServiceRequest struct {
+	// Who requests it, for example qits-deployments. Printable characters.
+	Consumer string `json:"consumer"`
+	// The id of the swarm, or the target of a node that is a manager in it. It never changes.
+	Swarm string `json:"swarm"`
+	// Its name in Docker: letters, digits, - and _, with a letter or a digit at both ends. Docker
+	// takes no dot. It never changes.
+	Name string `json:"name"`
+	// Your word for this version. The result has it. Another one makes another request.
+	Deployment string `json:"deployment"`
+	// How many tasks, 0 for none. It has to be there: a request without it is refused.
+	Replicas *int32 `json:"replicas,omitempty"`
+	Image    string `json:"image"`
+	// The node to run on, by its target's name in qits-system or its id. Only for a service with
+	// a volume or a bind whose data is nowhere yet or on several nodes.
+	Node          string                  `json:"node,omitempty"`
+	RegistryLogin *ContainerRegistryLogin `json:"registryLogin,omitempty"`
+	// The most memory of each task, in MiB. Left out: no limit.
+	MemoryMb *int32 `json:"memoryMb,omitempty"`
+	// Docker's own init is process 1.
+	Init *bool `json:"init,omitempty"`
+	// Left out, it is the image's.
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	// Left out, it is the image's.
+	Command []string `json:"command,omitempty"`
+	// Absolute. Left out, it is the image's.
+	WorkingDirectory string `json:"workingDirectory,omitempty"`
+	// A name or number, or two with a colon for user and group. Left out, it is the image's.
+	User string `json:"user,omitempty"`
+	// More groups of the user, by name or number.
+	Groups []string `json:"groups,omitempty"`
+	// Environment variables that everybody who may read services can read.
+	Environment map[string]string `json:"environment,omitempty"`
+	// Environment variables whose values are in no answer. They are sealed for each manager of
+	// the swarm at once, and the service cannot read them again. A name has no comma, and is not
+	// in environment.
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// Labels of the service. Names that begin with qits.nodes. are refused.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Labels of its containers. Names that begin with qits.nodes. are refused.
+	ContainerLabels map[string]string `json:"containerLabels,omitempty"`
+	// Linux capabilities that its containers get more, for example NET_ADMIN.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Kernel parameters of its containers.
+	Sysctls  map[string]string `json:"sysctls,omitempty"`
+	Networks []ServiceNetwork  `json:"networks,omitempty"`
+	Dns      *ServiceDns       `json:"dns,omitempty"`
+	// What is published on the machines.
+	Ports       []ServicePort       `json:"ports,omitempty"`
+	Volumes     []ServiceVolume     `json:"volumes,omitempty"`
+	Binds       []ServiceBind       `json:"binds,omitempty"`
+	SecretFiles []ServiceSecretFile `json:"secretFiles,omitempty"`
+	Health      *ServiceHealth      `json:"health,omitempty"`
+	Update      *ServiceUpdate      `json:"update,omitempty"`
+	// How long a task may take to end by itself.
+	StopGraceSeconds *int32 `json:"stopGraceSeconds,omitempty"`
+	// How long one task may take to get healthy. Each further replica adds the time of its health
+	// check.
+	TimeoutSeconds *int32           `json:"timeoutSeconds,omitempty"`
+	Volatile       *ServiceVolatile `json:"volatile,omitempty"`
+}
+
+// ServiceResolver: The address of this service in this network, followed by the DNS servers
+// of the acting manager's machine.
+type ServiceResolver struct {
+	// The name of the DNS service in Docker.
+	Service string `json:"service"`
+	// The network that its address is of.
+	Network string `json:"network"`
+}
+
+// ServiceRestart is the document's schema.
+type ServiceRestart struct {
+	// Your word for this generation: its result has it, and the same call again with it changes
+	// nothing. Left out, each call is a restart.
+	Deployment string `json:"deployment,omitempty"`
+}
+
+// ServiceResult is the document's schema.
+type ServiceResult struct {
+	Generation int64            `json:"generation"`
+	Operation  ServiceOperation `json:"operation"`
+	// The word of the caller for this generation. Null when it gave none.
+	Deployment *string        `json:"deployment"`
+	Outcome    ServiceOutcome `json:"outcome"`
+	// The tasks of the version before run on, as nothing but volatile values differs.
+	Kept bool `json:"kept"`
+	// For programs: image-missing, registry-refused, pull-failed, secrets-lost, not-found,
+	// refused, unhealthy, timeout. Null when none of them fits.
+	Reason *string `json:"reason"`
+	// Why, for people.
+	Problem *string `json:"problem"`
+	// The last ones that failed, up to 3, the newest first.
+	FailedTasks []ServiceFailedTask `json:"failedTasks"`
+	// What the image was.
+	ImageDigest *string   `json:"imageDigest"`
+	RequestedAt time.Time `json:"requestedAt"`
+	// The subject of who sent it.
+	RequestedBy string `json:"requestedBy"`
+	// When it was decided. Null while pending.
+	At *time.Time `json:"at"`
+}
+
+// ServiceSecretFile: A Docker secret as a file in the container.
+type ServiceSecretFile struct {
+	// The name of the Docker secret. One that is there is used as it is, so new content needs a
+	// new name.
+	Secret string `json:"secret"`
+	// Below /run/secrets/, relative.
+	Path string `json:"path"`
+	// What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in
+	// no answer.
+	Content string `json:"content"`
+	// The permissions as a number: 288 is 0440.
+	Mode *int32 `json:"mode,omitempty"`
+	// The number of the owner, 0 when left out.
+	Uid string `json:"uid,omitempty"`
+	// The number of the group, 0 when left out.
+	Gid string `json:"gid,omitempty"`
+	// Of the Docker secret, when the agent makes it. At most 1000.
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// ServiceState: waiting: the acting manager has not taken this generation over yet. pulling:
+// it gets the image. updating, rolling-back: Swarm replaces the tasks, or puts the old
+// version back. running: as many tasks run as are wanted, after a rollback too. degraded:
+// fewer do. stopped: 0 are wanted. gone: there is none in Swarm. ending: it is removed or
+// handed back, and the manager has not confirmed it. swarm-away: no manager has called for 60
+// s, see lastState.
+type ServiceState struct{ isServiceState string }
+
+// The values of ServiceState. There are no others: the zero ServiceState is no value, and is not written.
+var (
+	ServiceStateWaiting     = ServiceState{"waiting"}
+	ServiceStatePulling     = ServiceState{"pulling"}
+	ServiceStateUpdating    = ServiceState{"updating"}
+	ServiceStateRollingBack = ServiceState{"rolling-back"}
+	ServiceStateRunning     = ServiceState{"running"}
+	ServiceStateDegraded    = ServiceState{"degraded"}
+	ServiceStateStopped     = ServiceState{"stopped"}
+	ServiceStateGone        = ServiceState{"gone"}
+	ServiceStateEnding      = ServiceState{"ending"}
+	ServiceStateSwarmAway   = ServiceState{"swarm-away"}
+)
+
+// ParseServiceState is the ServiceState that s names, or an *apicall.EnumError.
+func ParseServiceState(s string) (ServiceState, error) {
+	switch s {
+	case "waiting":
+		return ServiceStateWaiting, nil
+	case "pulling":
+		return ServiceStatePulling, nil
+	case "updating":
+		return ServiceStateUpdating, nil
+	case "rolling-back":
+		return ServiceStateRollingBack, nil
+	case "running":
+		return ServiceStateRunning, nil
+	case "degraded":
+		return ServiceStateDegraded, nil
+	case "stopped":
+		return ServiceStateStopped, nil
+	case "gone":
+		return ServiceStateGone, nil
+	case "ending":
+		return ServiceStateEnding, nil
+	case "swarm-away":
+		return ServiceStateSwarmAway, nil
+	}
+	return ServiceState{}, &apicall.EnumError{Enum: "ServiceState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceState.
+func (e ServiceState) String() string { return e.isServiceState }
+
+// IsZero reports whether e is no value.
+func (e ServiceState) IsZero() bool { return e == ServiceState{} }
+
+// MarshalText refuses the zero ServiceState.
+func (e ServiceState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceState"}
+	}
+	return []byte(e.isServiceState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceState(string(text))
+	return err
+}
+
+// ServiceTakeover is the document's schema.
+type ServiceTakeover struct {
+	// Who takes it over. Printable characters.
+	Consumer string `json:"consumer"`
+	// The id of the swarm, or the target of a node that is a manager in it.
+	Swarm string `json:"swarm"`
+	// The value of its label qits.platform.deployments.application, as listSwarms has it.
+	Application string `json:"application"`
+}
+
+// ServiceTask: A task of Swarm. Health and outOfMemory come from the agent of its node: none
+// and false when that does not say.
+type ServiceTask struct {
+	ID   string `json:"id"`
+	Slot int32  `json:"slot"`
+	// Where it is. Null: nowhere yet.
+	Node *ServiceTaskNode `json:"node"`
+	// What Swarm wants of it, for example running or shutdown.
+	Wanted string `json:"wanted"`
+	// Swarm's word, for example running, preparing or failed.
+	State string     `json:"state"`
+	Since *time.Time `json:"since"`
+	Error *string    `json:"error"`
+	Image string     `json:"image"`
+	// The id of its container.
+	Container *string         `json:"container"`
+	Health    ContainerHealth `json:"health"`
+	ExitCode  *int32          `json:"exitCode"`
+	// Its container ended because it needed more than memoryMb.
+	OutOfMemory bool `json:"outOfMemory"`
+}
+
+// ServiceTaskNode is the document's schema.
+type ServiceTaskNode struct {
+	// Its id in the swarm.
+	ID string `json:"id"`
+	// Null when the swarm does not have it any more.
+	Hostname *string `json:"hostname"`
+	// The name of the target that it is, if it is a node here.
+	Target *string `json:"target"`
+}
+
+// ServiceUpdate is the document's schema.
+type ServiceUpdate struct {
+	Order ServiceUpdateOrder `json:"order,omitzero"`
+	// How long Swarm watches a new task before the next one. A failure in this time rolls back.
+	MonitorSeconds *int32 `json:"monitorSeconds,omitempty"`
+}
+
+// ServiceUpdateOrder: start-first: the new task runs before the old one ends. stop-first when
+// left out.
+type ServiceUpdateOrder struct{ isServiceUpdateOrder string }
+
+// The values of ServiceUpdateOrder. There are no others: the zero ServiceUpdateOrder is no value, and is not written.
+var (
+	ServiceUpdateOrderStartFirst = ServiceUpdateOrder{"start-first"}
+	ServiceUpdateOrderStopFirst  = ServiceUpdateOrder{"stop-first"}
+)
+
+// ParseServiceUpdateOrder is the ServiceUpdateOrder that s names, or an *apicall.EnumError.
+func ParseServiceUpdateOrder(s string) (ServiceUpdateOrder, error) {
+	switch s {
+	case "start-first":
+		return ServiceUpdateOrderStartFirst, nil
+	case "stop-first":
+		return ServiceUpdateOrderStopFirst, nil
+	}
+	return ServiceUpdateOrder{}, &apicall.EnumError{Enum: "ServiceUpdateOrder", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceUpdateOrder.
+func (e ServiceUpdateOrder) String() string { return e.isServiceUpdateOrder }
+
+// IsZero reports whether e is no value.
+func (e ServiceUpdateOrder) IsZero() bool { return e == ServiceUpdateOrder{} }
+
+// MarshalText refuses the zero ServiceUpdateOrder.
+func (e ServiceUpdateOrder) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceUpdateOrder"}
+	}
+	return []byte(e.isServiceUpdateOrder), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceUpdateOrder) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceUpdateOrder(string(text))
+	return err
+}
+
+// ServiceUpdateStatus: Docker's own UpdateStatus.
+type ServiceUpdateStatus struct {
+	// Docker's word, for example updating, completed or rollback_completed.
+	State     string     `json:"state"`
+	StartedAt *time.Time `json:"startedAt"`
+	Message   *string    `json:"message"`
+}
+
+// ServiceVolatile: What differs in every version and means nothing to the program. When
+// nothing else differs, the tasks run on.
+type ServiceVolatile struct {
+	// Names of variables in environment.
+	Environment []string `json:"environment,omitempty"`
+	// Names of labels in containerLabels.
+	ContainerLabels []string `json:"containerLabels,omitempty"`
+}
+
+// ServiceVolume: A volume of the machine that the service runs on. It keeps the service
+// there.
+type ServiceVolume struct {
+	// Its name in Docker. One that is missing is made. Names that begin with nodes- are refused.
+	Name string `json:"name"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly *bool  `json:"readOnly,omitempty"`
+}
+
+// ServiceWanted: ended: it is removed. released: it is handed back.
+type ServiceWanted struct{ isServiceWanted string }
+
+// The values of ServiceWanted. There are no others: the zero ServiceWanted is no value, and is not written.
+var (
+	ServiceWantedRunning  = ServiceWanted{"running"}
+	ServiceWantedEnded    = ServiceWanted{"ended"}
+	ServiceWantedReleased = ServiceWanted{"released"}
+)
+
+// ParseServiceWanted is the ServiceWanted that s names, or an *apicall.EnumError.
+func ParseServiceWanted(s string) (ServiceWanted, error) {
+	switch s {
+	case "running":
+		return ServiceWantedRunning, nil
+	case "ended":
+		return ServiceWantedEnded, nil
+	case "released":
+		return ServiceWantedReleased, nil
+	}
+	return ServiceWanted{}, &apicall.EnumError{Enum: "ServiceWanted", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceWanted.
+func (e ServiceWanted) String() string { return e.isServiceWanted }
+
+// IsZero reports whether e is no value.
+func (e ServiceWanted) IsZero() bool { return e == ServiceWanted{} }
+
+// MarshalText refuses the zero ServiceWanted.
+func (e ServiceWanted) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceWanted"}
+	}
+	return []byte(e.isServiceWanted), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceWanted) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceWanted(string(text))
+	return err
 }
 
 // Suggestion: A direct connection that a test showed to work, in the one direction that it
@@ -1935,6 +2942,61 @@ func (e *SuggestionState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// Swarm is the document's schema.
+type Swarm struct {
+	// The one that Docker gives it.
+	ID string `json:"id"`
+	// The one manager whose agent carries out what is wanted. Another one takes over once it has
+	// not called for 4 minutes. Null: there never was one that could.
+	ActingManager *NodeRef `json:"actingManager"`
+	// No manager has called for 60 s.
+	Away bool `json:"away"`
+	// How many managers it has.
+	Managers int32 `json:"managers"`
+	// By host name.
+	Nodes []SwarmNode `json:"nodes"`
+	// The DNS servers of the acting manager's machine.
+	UpstreamDns []string `json:"upstreamDns"`
+	// What can be taken over, by name.
+	Unmanaged []UnmanagedService `json:"unmanaged"`
+}
+
+// SwarmNode is the document's schema.
+type SwarmNode struct {
+	// Its id in the swarm.
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	// manager or worker.
+	Role string `json:"role"`
+	// Docker's word, for example ready or down.
+	State string `json:"state"`
+	// active, pause or drain.
+	Availability string `json:"availability"`
+	// The node of this network that it is. Null: it has none, or its agent has not reported.
+	Node *NodeRef `json:"node"`
+}
+
+// TaskContainer is the document's schema.
+type TaskContainer struct {
+	ID string `json:"id"`
+	// The id of the task.
+	Task string `json:"task"`
+	// Docker's word for it, for example running or exited.
+	State       string          `json:"state"`
+	Health      ContainerHealth `json:"health"`
+	ExitCode    *int32          `json:"exitCode"`
+	OutOfMemory bool            `json:"outOfMemory"`
+}
+
+// UnmanagedService: A service that somebody else started and nobody has taken over.
+type UnmanagedService struct {
+	// Its name in Docker.
+	Name string `json:"name"`
+	// The value of its label qits.platform.deployments.application. takeOverService takes it.
+	Application string `json:"application"`
+	Image       string `json:"image"`
+}
+
 // WantedContainer is the document's schema.
 type WantedContainer struct {
 	ID          string          `json:"id"`
@@ -1959,8 +3021,10 @@ type WantedList struct {
 	Revision   int64             `json:"revision"`
 	Network    WantedNetwork     `json:"network"`
 	Containers []WantedContainer `json:"containers"`
-	Removals   []WantedRemoval   `json:"removals"`
-	Logs       []LogQuestion     `json:"logs"`
+	// The services of the node's swarm. Empty for every node but its acting manager.
+	Services []WantedService `json:"services"`
+	Removals []WantedRemoval `json:"removals"`
+	Logs     []LogQuestion   `json:"logs"`
 }
 
 // WantedMount is the document's schema.
@@ -1993,6 +3057,41 @@ type WantedRemoval struct {
 type WantedRestart struct {
 	Policy         ContainerRestartPolicy `json:"policy"`
 	MaximumRetries int32                  `json:"maximumRetries"`
+}
+
+// WantedService is the document's schema.
+type WantedService struct {
+	ID         string           `json:"id"`
+	Generation int64            `json:"generation"`
+	Operation  ServiceOperation `json:"operation"`
+	Wanted     ServiceWanted    `json:"wanted"`
+	Consumer   string           `json:"consumer"`
+	// Null until a takeover is done.
+	Name *string `json:"name"`
+	// Only of one that was taken over.
+	Application *string `json:"application"`
+	// Null until a takeover is done.
+	Replicas *int32 `json:"replicas"`
+	// The service has the result of this generation. It is not applied any more, but for
+	// recreate.
+	Settled bool `json:"settled"`
+	// Some manager reported that it has begun this generation.
+	Begun bool `json:"begun"`
+	// The definition got healthy, so the service is made again when it is gone.
+	Recreate bool `json:"recreate"`
+	// The machines of the swarm that have all volumes of the definition, by their ids in it.
+	// Empty without volumes.
+	DataNodes []string `json:"dataNodes"`
+	// Null after a takeover, until the first one.
+	Definition  *ServiceDefinition `json:"definition"`
+	SecretNames []string           `json:"secretNames"`
+	// {"secrets": {name: value}, "registryLogin": {"username", "password"} or null, "files":
+	// {secret: content}} as JSON, in an anonymous NaCl box for sealedFor, base64. Null when the
+	// request has none of them, or was not sealed for this node: secretNames and secretFiles say
+	// what is missing.
+	Sealed *string `json:"sealed"`
+	// The sealingKey that it is sealed with.
+	SealedFor *string `json:"sealedFor"`
 }
 
 // WantedSpec: The request without its secrets. Null is what the request left out.
@@ -3352,7 +4451,7 @@ type RemoveOrphanCall struct{ isRemoveOrphanCall apicall.Call }
 // Node is the path parameter node. The node's target, by its name in qits-system or its id.
 func (c RemoveOrphanCall) Node() string { return c.isRemoveOrphanCall.Text("path", "node") }
 
-// Kind is the path parameter kind. container or volume
+// Kind is the path parameter kind. container, volume or service
 func (c RemoveOrphanCall) Kind() (OrphanKind, error) {
 	return apicall.Required(c.isRemoveOrphanCall, "path", "kind", ParseOrphanKind)
 }
@@ -3385,9 +4484,519 @@ func RemoveOrphan401() RemoveOrphanAnswer { return RemoveOrphanAnswer{apicall.Em
 func RemoveOrphan403() RemoveOrphanAnswer { return RemoveOrphanAnswer{apicall.Empty(403)} }
 
 // RemoveOrphan404 answers 404. unknown-node, or unknown-orphan: there is none, or it belongs
-// to a container
+// to a container, or it is a service that somebody requested
 func RemoveOrphan404(body Problem) RemoveOrphanAnswer {
 	return RemoveOrphanAnswer{apicall.JSON(404, body)}
+}
+
+// OpListServices is the operation listServices.
+var OpListServices = apicall.Operation{ID: "listServices", Pattern: "GET /nodes/api/services"}
+
+// ListServicesCall is a call of listServices.
+type ListServicesCall struct{ isListServicesCall apicall.Call }
+
+// Swarm is the query parameter swarm. Only those of this swarm, by its id or the target of a
+// node that is a manager in it.
+func (c ListServicesCall) Swarm() string { return c.isListServicesCall.Text("query", "swarm") }
+
+// HasSwarm reports whether the call has the parameter swarm, be it empty.
+func (c ListServicesCall) HasSwarm() bool { return c.isListServicesCall.Given("query", "swarm") }
+
+// Consumer is the query parameter consumer. Only those of this consumer.
+func (c ListServicesCall) Consumer() string { return c.isListServicesCall.Text("query", "consumer") }
+
+// HasConsumer reports whether the call has the parameter consumer, be it empty.
+func (c ListServicesCall) HasConsumer() bool { return c.isListServicesCall.Given("query", "consumer") }
+
+// ListServicesAnswer is an answer of listServices. Only the functions below make one.
+type ListServicesAnswer struct{ isListServicesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListServicesAnswer) With(name, value string) ListServicesAnswer {
+	return ListServicesAnswer{a.isListServicesAnswer.With(name, value)}
+}
+
+// ListServices200 answers 200. The oldest request first
+func ListServices200(body []Service) ListServicesAnswer {
+	return ListServicesAnswer{apicall.JSON(200, body)}
+}
+
+// ListServices401 answers 401. Not signed in
+func ListServices401() ListServicesAnswer { return ListServicesAnswer{apicall.Empty(401)} }
+
+// ListServices403 answers 403. The caller has none of the roles
+func ListServices403() ListServicesAnswer { return ListServicesAnswer{apicall.Empty(403)} }
+
+// ListServices404 answers 404. unknown-swarm: no swarm has this id, and no manager of one
+// this name
+func ListServices404(body Problem) ListServicesAnswer {
+	return ListServicesAnswer{apicall.JSON(404, body)}
+}
+
+// OpGetService is the operation getService.
+var OpGetService = apicall.Operation{ID: "getService", Pattern: "GET /nodes/api/services/{service}"}
+
+// GetServiceCall is a call of getService.
+type GetServiceCall struct{ isGetServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c GetServiceCall) Service() string { return c.isGetServiceCall.Text("path", "service") }
+
+// GetServiceAnswer is an answer of getService. Only the functions below make one.
+type GetServiceAnswer struct{ isGetServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetServiceAnswer) With(name, value string) GetServiceAnswer {
+	return GetServiceAnswer{a.isGetServiceAnswer.With(name, value)}
+}
+
+// GetService200 answers 200. The service
+func GetService200(body Service) GetServiceAnswer { return GetServiceAnswer{apicall.JSON(200, body)} }
+
+// GetService401 answers 401. Not signed in
+func GetService401() GetServiceAnswer { return GetServiceAnswer{apicall.Empty(401)} }
+
+// GetService403 answers 403. The caller has none of the roles
+func GetService403() GetServiceAnswer { return GetServiceAnswer{apicall.Empty(403)} }
+
+// GetService404 answers 404. unknown-service: none has this id, or it was removed or handed
+// back and is gone
+func GetService404(body Problem) GetServiceAnswer { return GetServiceAnswer{apicall.JSON(404, body)} }
+
+// OpPutService is the operation putService.
+var OpPutService = apicall.Operation{ID: "putService", Pattern: "PUT /nodes/api/services/{service}"}
+
+// PutServiceCall is a call of putService.
+type PutServiceCall struct{ isPutServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c PutServiceCall) Service() string { return c.isPutServiceCall.Text("path", "service") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutServiceCall) Body(limit int64) (ServiceRequest, error) {
+	return apicall.Body[ServiceRequest](c.isPutServiceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutServiceCall) ContentType() string { return c.isPutServiceCall.ContentType() }
+
+// PutServiceAnswer is an answer of putService. Only the functions below make one.
+type PutServiceAnswer struct{ isPutServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutServiceAnswer) With(name, value string) PutServiceAnswer {
+	return PutServiceAnswer{a.isPutServiceAnswer.With(name, value)}
+}
+
+// PutService200 answers 200. It was known. It is as requested now
+func PutService200(body Service) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(200, body)} }
+
+// PutService201 answers 201. It is new. The acting manager takes it over
+func PutService201(body Service) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(201, body)} }
+
+// PutService400 answers 400. invalid-request: the message says what is wrong. It never
+// repeats a value of the request that is secret
+func PutService400(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(400, body)} }
+
+// PutService401 answers 401. Not signed in
+func PutService401() PutServiceAnswer { return PutServiceAnswer{apicall.Empty(401)} }
+
+// PutService403 answers 403. The caller has none of the roles
+func PutService403() PutServiceAnswer { return PutServiceAnswer{apicall.Empty(403)} }
+
+// PutService404 answers 404. unknown-swarm, or unknown-node: the request names one that is
+// not known
+func PutService404(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(404, body)} }
+
+// PutService409 answers 409. update-running: the generation before has begun and has no
+// result yet, or it is a takeover that is not done; name-taken: another service here has the
+// name in this swarm; name-fixed: the name or the swarm of a service cannot change;
+// swarm-away: the request has secrets, and no manager of the swarm has ever reported a key
+// for them; too-large: the definitions in this swarm are together larger than its agent
+// reads; ended: it is removed or handed back
+func PutService409(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(409, body)} }
+
+// OpRemoveService is the operation removeService.
+var OpRemoveService = apicall.Operation{ID: "removeService", Pattern: "DELETE /nodes/api/services/{service}"}
+
+// RemoveServiceCall is a call of removeService.
+type RemoveServiceCall struct{ isRemoveServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c RemoveServiceCall) Service() string { return c.isRemoveServiceCall.Text("path", "service") }
+
+// RemoveServiceAnswer is an answer of removeService. Only the functions below make one.
+type RemoveServiceAnswer struct{ isRemoveServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RemoveServiceAnswer) With(name, value string) RemoveServiceAnswer {
+	return RemoveServiceAnswer{a.isRemoveServiceAnswer.With(name, value)}
+}
+
+// RemoveService202 answers 202. It is ending. It disappears once the acting manager has
+// confirmed it
+func RemoveService202(body Service) RemoveServiceAnswer {
+	return RemoveServiceAnswer{apicall.JSON(202, body)}
+}
+
+// RemoveService204 answers 204. It is gone: no manager had heard of it yet
+func RemoveService204() RemoveServiceAnswer { return RemoveServiceAnswer{apicall.Empty(204)} }
+
+// RemoveService401 answers 401. Not signed in
+func RemoveService401() RemoveServiceAnswer { return RemoveServiceAnswer{apicall.Empty(401)} }
+
+// RemoveService403 answers 403. The caller has none of the roles
+func RemoveService403() RemoveServiceAnswer { return RemoveServiceAnswer{apicall.Empty(403)} }
+
+// RemoveService404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func RemoveService404(body Problem) RemoveServiceAnswer {
+	return RemoveServiceAnswer{apicall.JSON(404, body)}
+}
+
+// RemoveService409 answers 409. ended: it is being handed back
+func RemoveService409(body Problem) RemoveServiceAnswer {
+	return RemoveServiceAnswer{apicall.JSON(409, body)}
+}
+
+// OpListServiceResults is the operation listServiceResults.
+var OpListServiceResults = apicall.Operation{ID: "listServiceResults", Pattern: "GET /nodes/api/services/{service}/results"}
+
+// ListServiceResultsCall is a call of listServiceResults.
+type ListServiceResultsCall struct{ isListServiceResultsCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c ListServiceResultsCall) Service() string {
+	return c.isListServiceResultsCall.Text("path", "service")
+}
+
+// Deployment is the query parameter deployment. Only those with this word of the caller.
+func (c ListServiceResultsCall) Deployment() string {
+	return c.isListServiceResultsCall.Text("query", "deployment")
+}
+
+// HasDeployment reports whether the call has the parameter deployment, be it empty.
+func (c ListServiceResultsCall) HasDeployment() bool {
+	return c.isListServiceResultsCall.Given("query", "deployment")
+}
+
+// ListServiceResultsAnswer is an answer of listServiceResults. Only the functions below make one.
+type ListServiceResultsAnswer struct{ isListServiceResultsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListServiceResultsAnswer) With(name, value string) ListServiceResultsAnswer {
+	return ListServiceResultsAnswer{a.isListServiceResultsAnswer.With(name, value)}
+}
+
+// ListServiceResults200 answers 200. The newest first
+func ListServiceResults200(body []ServiceResult) ListServiceResultsAnswer {
+	return ListServiceResultsAnswer{apicall.JSON(200, body)}
+}
+
+// ListServiceResults401 answers 401. Not signed in
+func ListServiceResults401() ListServiceResultsAnswer {
+	return ListServiceResultsAnswer{apicall.Empty(401)}
+}
+
+// ListServiceResults403 answers 403. The caller has none of the roles
+func ListServiceResults403() ListServiceResultsAnswer {
+	return ListServiceResultsAnswer{apicall.Empty(403)}
+}
+
+// ListServiceResults404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func ListServiceResults404(body Problem) ListServiceResultsAnswer {
+	return ListServiceResultsAnswer{apicall.JSON(404, body)}
+}
+
+// OpRestartService is the operation restartService.
+var OpRestartService = apicall.Operation{ID: "restartService", Pattern: "POST /nodes/api/services/{service}/restart"}
+
+// RestartServiceCall is a call of restartService.
+type RestartServiceCall struct{ isRestartServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c RestartServiceCall) Service() string { return c.isRestartServiceCall.Text("path", "service") }
+
+// Body is the call's body, of at most limit bytes.
+func (c RestartServiceCall) Body(limit int64) (*ServiceRestart, error) {
+	return apicall.OptionalBody[ServiceRestart](c.isRestartServiceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RestartServiceCall) ContentType() string { return c.isRestartServiceCall.ContentType() }
+
+// RestartServiceAnswer is an answer of restartService. Only the functions below make one.
+type RestartServiceAnswer struct{ isRestartServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RestartServiceAnswer) With(name, value string) RestartServiceAnswer {
+	return RestartServiceAnswer{a.isRestartServiceAnswer.With(name, value)}
+}
+
+// RestartService200 answers 200. The service
+func RestartService200(body Service) RestartServiceAnswer {
+	return RestartServiceAnswer{apicall.JSON(200, body)}
+}
+
+// RestartService400 answers 400. invalid-request: the message says what is wrong
+func RestartService400(body Problem) RestartServiceAnswer {
+	return RestartServiceAnswer{apicall.JSON(400, body)}
+}
+
+// RestartService401 answers 401. Not signed in
+func RestartService401() RestartServiceAnswer { return RestartServiceAnswer{apicall.Empty(401)} }
+
+// RestartService403 answers 403. The caller has none of the roles
+func RestartService403() RestartServiceAnswer { return RestartServiceAnswer{apicall.Empty(403)} }
+
+// RestartService404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func RestartService404(body Problem) RestartServiceAnswer {
+	return RestartServiceAnswer{apicall.JSON(404, body)}
+}
+
+// RestartService409 answers 409. update-running: the generation before has no result yet;
+// name-fixed: its takeover failed, so there is nothing to restart; ended: it is removed or
+// handed back
+func RestartService409(body Problem) RestartServiceAnswer {
+	return RestartServiceAnswer{apicall.JSON(409, body)}
+}
+
+// OpPutServiceReplicas is the operation putServiceReplicas.
+var OpPutServiceReplicas = apicall.Operation{ID: "putServiceReplicas", Pattern: "PUT /nodes/api/services/{service}/replicas"}
+
+// PutServiceReplicasCall is a call of putServiceReplicas.
+type PutServiceReplicasCall struct{ isPutServiceReplicasCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c PutServiceReplicasCall) Service() string {
+	return c.isPutServiceReplicasCall.Text("path", "service")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutServiceReplicasCall) Body(limit int64) (ServiceReplicas, error) {
+	return apicall.Body[ServiceReplicas](c.isPutServiceReplicasCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutServiceReplicasCall) ContentType() string { return c.isPutServiceReplicasCall.ContentType() }
+
+// PutServiceReplicasAnswer is an answer of putServiceReplicas. Only the functions below make one.
+type PutServiceReplicasAnswer struct{ isPutServiceReplicasAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutServiceReplicasAnswer) With(name, value string) PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{a.isPutServiceReplicasAnswer.With(name, value)}
+}
+
+// PutServiceReplicas200 answers 200. The service
+func PutServiceReplicas200(body Service) PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.JSON(200, body)}
+}
+
+// PutServiceReplicas400 answers 400. invalid-request: the message says what is wrong
+func PutServiceReplicas400(body Problem) PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.JSON(400, body)}
+}
+
+// PutServiceReplicas401 answers 401. Not signed in
+func PutServiceReplicas401() PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.Empty(401)}
+}
+
+// PutServiceReplicas403 answers 403. The caller has none of the roles
+func PutServiceReplicas403() PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.Empty(403)}
+}
+
+// PutServiceReplicas404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func PutServiceReplicas404(body Problem) PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.JSON(404, body)}
+}
+
+// PutServiceReplicas409 answers 409. update-running: the generation before has no result yet;
+// name-fixed: its takeover failed, so there is nothing to scale; ended: it is removed or
+// handed back
+func PutServiceReplicas409(body Problem) PutServiceReplicasAnswer {
+	return PutServiceReplicasAnswer{apicall.JSON(409, body)}
+}
+
+// OpTakeOverService is the operation takeOverService.
+var OpTakeOverService = apicall.Operation{ID: "takeOverService", Pattern: "POST /nodes/api/services/{service}/takeover"}
+
+// TakeOverServiceCall is a call of takeOverService.
+type TakeOverServiceCall struct{ isTakeOverServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c TakeOverServiceCall) Service() string { return c.isTakeOverServiceCall.Text("path", "service") }
+
+// Body is the call's body, of at most limit bytes.
+func (c TakeOverServiceCall) Body(limit int64) (ServiceTakeover, error) {
+	return apicall.Body[ServiceTakeover](c.isTakeOverServiceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c TakeOverServiceCall) ContentType() string { return c.isTakeOverServiceCall.ContentType() }
+
+// TakeOverServiceAnswer is an answer of takeOverService. Only the functions below make one.
+type TakeOverServiceAnswer struct{ isTakeOverServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a TakeOverServiceAnswer) With(name, value string) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{a.isTakeOverServiceAnswer.With(name, value)}
+}
+
+// TakeOverService200 answers 200. It was known
+func TakeOverService200(body Service) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{apicall.JSON(200, body)}
+}
+
+// TakeOverService201 answers 201. The acting manager takes it over
+func TakeOverService201(body Service) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{apicall.JSON(201, body)}
+}
+
+// TakeOverService400 answers 400. invalid-request: the message says what is wrong
+func TakeOverService400(body Problem) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{apicall.JSON(400, body)}
+}
+
+// TakeOverService401 answers 401. Not signed in
+func TakeOverService401() TakeOverServiceAnswer { return TakeOverServiceAnswer{apicall.Empty(401)} }
+
+// TakeOverService403 answers 403. The caller has none of the roles
+func TakeOverService403() TakeOverServiceAnswer { return TakeOverServiceAnswer{apicall.Empty(403)} }
+
+// TakeOverService404 answers 404. unknown-swarm: no swarm has this id, and no manager of one
+// this name
+func TakeOverService404(body Problem) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{apicall.JSON(404, body)}
+}
+
+// TakeOverService409 answers 409. name-taken: another service here has taken it over already,
+// or this id is one that was requested; name-fixed: this id has taken over another one;
+// ended: it is removed or handed back
+func TakeOverService409(body Problem) TakeOverServiceAnswer {
+	return TakeOverServiceAnswer{apicall.JSON(409, body)}
+}
+
+// OpHandBackService is the operation handBackService.
+var OpHandBackService = apicall.Operation{ID: "handBackService", Pattern: "POST /nodes/api/services/{service}/handback"}
+
+// HandBackServiceCall is a call of handBackService.
+type HandBackServiceCall struct{ isHandBackServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c HandBackServiceCall) Service() string { return c.isHandBackServiceCall.Text("path", "service") }
+
+// HandBackServiceAnswer is an answer of handBackService. Only the functions below make one.
+type HandBackServiceAnswer struct{ isHandBackServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a HandBackServiceAnswer) With(name, value string) HandBackServiceAnswer {
+	return HandBackServiceAnswer{a.isHandBackServiceAnswer.With(name, value)}
+}
+
+// HandBackService202 answers 202. It is ending here. It disappears once the acting manager
+// has confirmed it
+func HandBackService202(body Service) HandBackServiceAnswer {
+	return HandBackServiceAnswer{apicall.JSON(202, body)}
+}
+
+// HandBackService204 answers 204. It is unknown here: no manager had heard of it yet
+func HandBackService204() HandBackServiceAnswer { return HandBackServiceAnswer{apicall.Empty(204)} }
+
+// HandBackService401 answers 401. Not signed in
+func HandBackService401() HandBackServiceAnswer { return HandBackServiceAnswer{apicall.Empty(401)} }
+
+// HandBackService403 answers 403. The caller has none of the roles
+func HandBackService403() HandBackServiceAnswer { return HandBackServiceAnswer{apicall.Empty(403)} }
+
+// HandBackService404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func HandBackService404(body Problem) HandBackServiceAnswer {
+	return HandBackServiceAnswer{apicall.JSON(404, body)}
+}
+
+// HandBackService409 answers 409. ended: it is being removed
+func HandBackService409(body Problem) HandBackServiceAnswer {
+	return HandBackServiceAnswer{apicall.JSON(409, body)}
+}
+
+// OpListSwarms is the operation listSwarms.
+var OpListSwarms = apicall.Operation{ID: "listSwarms", Pattern: "GET /nodes/api/swarms"}
+
+// ListSwarmsCall is a call of listSwarms.
+type ListSwarmsCall struct{ isListSwarmsCall apicall.Call }
+
+// ListSwarmsAnswer is an answer of listSwarms. Only the functions below make one.
+type ListSwarmsAnswer struct{ isListSwarmsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListSwarmsAnswer) With(name, value string) ListSwarmsAnswer {
+	return ListSwarmsAnswer{a.isListSwarmsAnswer.With(name, value)}
+}
+
+// ListSwarms200 answers 200. By id
+func ListSwarms200(body []Swarm) ListSwarmsAnswer { return ListSwarmsAnswer{apicall.JSON(200, body)} }
+
+// ListSwarms401 answers 401. Not signed in
+func ListSwarms401() ListSwarmsAnswer { return ListSwarmsAnswer{apicall.Empty(401)} }
+
+// ListSwarms403 answers 403. The caller has none of the roles
+func ListSwarms403() ListSwarmsAnswer { return ListSwarmsAnswer{apicall.Empty(403)} }
+
+// OpListSwarmVolumeNodes is the operation listSwarmVolumeNodes.
+var OpListSwarmVolumeNodes = apicall.Operation{ID: "listSwarmVolumeNodes", Pattern: "GET /nodes/api/swarms/{swarm}/volumes"}
+
+// ListSwarmVolumeNodesCall is a call of listSwarmVolumeNodes.
+type ListSwarmVolumeNodesCall struct{ isListSwarmVolumeNodesCall apicall.Call }
+
+// Swarm is the path parameter swarm. Its id in Docker, or the target of a node that is a
+// manager in it, by its name in qits-system or its id.
+func (c ListSwarmVolumeNodesCall) Swarm() string {
+	return c.isListSwarmVolumeNodesCall.Text("path", "swarm")
+}
+
+// Name is the query parameter name. The name of the volume in Docker.
+func (c ListSwarmVolumeNodesCall) Name() string {
+	return c.isListSwarmVolumeNodesCall.Text("query", "name")
+}
+
+// ListSwarmVolumeNodesAnswer is an answer of listSwarmVolumeNodes. Only the functions below make one.
+type ListSwarmVolumeNodesAnswer struct{ isListSwarmVolumeNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListSwarmVolumeNodesAnswer) With(name, value string) ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{a.isListSwarmVolumeNodesAnswer.With(name, value)}
+}
+
+// ListSwarmVolumeNodes200 answers 200. By host name
+func ListSwarmVolumeNodes200(body []SwarmNode) ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{apicall.JSON(200, body)}
+}
+
+// ListSwarmVolumeNodes400 answers 400. invalid-request: the message says what is wrong
+func ListSwarmVolumeNodes400(body Problem) ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{apicall.JSON(400, body)}
+}
+
+// ListSwarmVolumeNodes401 answers 401. Not signed in
+func ListSwarmVolumeNodes401() ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{apicall.Empty(401)}
+}
+
+// ListSwarmVolumeNodes403 answers 403. The caller has none of the roles
+func ListSwarmVolumeNodes403() ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{apicall.Empty(403)}
+}
+
+// ListSwarmVolumeNodes404 answers 404. unknown-swarm: no swarm has this id, and no manager of
+// one this name
+func ListSwarmVolumeNodes404(body Problem) ListSwarmVolumeNodesAnswer {
+	return ListSwarmVolumeNodesAnswer{apicall.JSON(404, body)}
 }
 
 // OpGetAgentPeers is the operation getAgentPeers.
@@ -3741,6 +5350,80 @@ func PutAgentContainerInspect429(body Problem) PutAgentContainerInspectAnswer {
 	return PutAgentContainerInspectAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentServiceInspect is the operation putAgentServiceInspect.
+var OpPutAgentServiceInspect = apicall.Operation{ID: "putAgentServiceInspect", Pattern: "PUT /nodes/api/agent/services/{service}/inspect"}
+
+// PutAgentServiceInspectCall is a call of putAgentServiceInspect.
+type PutAgentServiceInspectCall struct{ isPutAgentServiceInspectCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentServiceInspectCall) NodesAgentToken() string {
+	return c.isPutAgentServiceInspectCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Service is the path parameter service. Its id, a UUID.
+func (c PutAgentServiceInspectCall) Service() string {
+	return c.isPutAgentServiceInspectCall.Text("path", "service")
+}
+
+// InspectHash is the header parameter Inspect-Hash. Its hash, as inspectHash in the report
+// has it. Left out, it is the SHA-256 of the body.
+func (c PutAgentServiceInspectCall) InspectHash() string {
+	return c.isPutAgentServiceInspectCall.Text("header", "Inspect-Hash")
+}
+
+// HasInspectHash reports whether the call has the parameter Inspect-Hash, be it empty.
+func (c PutAgentServiceInspectCall) HasInspectHash() bool {
+	return c.isPutAgentServiceInspectCall.Given("header", "Inspect-Hash")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentServiceInspectCall) Body(limit int64) (ServiceInspect, error) {
+	return apicall.Body[ServiceInspect](c.isPutAgentServiceInspectCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentServiceInspectCall) ContentType() string {
+	return c.isPutAgentServiceInspectCall.ContentType()
+}
+
+// PutAgentServiceInspectAnswer is an answer of putAgentServiceInspect. Only the functions below make one.
+type PutAgentServiceInspectAnswer struct{ isPutAgentServiceInspectAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentServiceInspectAnswer) With(name, value string) PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{a.isPutAgentServiceInspectAnswer.With(name, value)}
+}
+
+// PutAgentServiceInspect204 answers 204. It replaces the last one
+func PutAgentServiceInspect204() PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{apicall.Empty(204)}
+}
+
+// PutAgentServiceInspect400 answers 400. invalid-request: the message says what is wrong
+func PutAgentServiceInspect400(body Problem) PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentServiceInspect401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentServiceInspect401(body Problem) PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentServiceInspect404 answers 404. unknown-service: the last report of the node does
+// not have it, or the node is not the acting manager
+func PutAgentServiceInspect404(body Problem) PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentServiceInspect429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentServiceInspect429(body Problem) PutAgentServiceInspectAnswer {
+	return PutAgentServiceInspectAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentContainerLogs is the operation putAgentContainerLogs.
 var OpPutAgentContainerLogs = apicall.Operation{ID: "putAgentContainerLogs", Pattern: "PUT /nodes/api/agent/container-logs/{question}"}
 
@@ -4032,7 +5715,7 @@ type ContainersEndpoints interface {
 	// A page of the logs of a container
 	GetContainerLogs(ctx context.Context, call GetContainerLogsCall) (GetContainerLogsAnswer, error)
 	// ListOrphans answers GET /nodes/api/orphans.
-	// Containers and volumes that nobody has a place for
+	// Containers, volumes and services that nobody has a place for
 	ListOrphans(ctx context.Context, call ListOrphansCall) (ListOrphansAnswer, error)
 	// RemoveOrphan answers DELETE /nodes/api/orphans/{node}/{kind}/{id}.
 	// Remove an orphan
@@ -4088,6 +5771,92 @@ func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gat
 	}, options...)))
 }
 
+// ServicesEndpoints are the operations of the tag Services.
+type ServicesEndpoints interface {
+	// ListServices answers GET /nodes/api/services.
+	// The services of all swarms
+	ListServices(ctx context.Context, call ListServicesCall) (ListServicesAnswer, error)
+	// GetService answers GET /nodes/api/services/{service}.
+	// One service, with its tasks and its inspect document
+	GetService(ctx context.Context, call GetServiceCall) (GetServiceAnswer, error)
+	// PutService answers PUT /nodes/api/services/{service}.
+	// Request a service
+	PutService(ctx context.Context, call PutServiceCall) (PutServiceAnswer, error)
+	// RemoveService answers DELETE /nodes/api/services/{service}.
+	// Remove a service
+	RemoveService(ctx context.Context, call RemoveServiceCall) (RemoveServiceAnswer, error)
+	// ListServiceResults answers GET /nodes/api/services/{service}/results.
+	// What became of the last generations of a service
+	ListServiceResults(ctx context.Context, call ListServiceResultsCall) (ListServiceResultsAnswer, error)
+	// RestartService answers POST /nodes/api/services/{service}/restart.
+	// Restart a service
+	RestartService(ctx context.Context, call RestartServiceCall) (RestartServiceAnswer, error)
+	// PutServiceReplicas answers PUT /nodes/api/services/{service}/replicas.
+	// Scale a service
+	PutServiceReplicas(ctx context.Context, call PutServiceReplicasCall) (PutServiceReplicasAnswer, error)
+	// TakeOverService answers POST /nodes/api/services/{service}/takeover.
+	// Take over a service that somebody else started
+	TakeOverService(ctx context.Context, call TakeOverServiceCall) (TakeOverServiceAnswer, error)
+	// HandBackService answers POST /nodes/api/services/{service}/handback.
+	// Hand a service back
+	HandBackService(ctx context.Context, call HandBackServiceCall) (HandBackServiceAnswer, error)
+	// ListSwarms answers GET /nodes/api/swarms.
+	// The swarms
+	ListSwarms(ctx context.Context, call ListSwarmsCall) (ListSwarmsAnswer, error)
+	// ListSwarmVolumeNodes answers GET /nodes/api/swarms/{swarm}/volumes.
+	// The machines of a swarm that have a volume
+	ListSwarmVolumeNodes(ctx context.Context, call ListSwarmVolumeNodesCall) (ListSwarmVolumeNodesAnswer, error)
+}
+
+// RegisterServices registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterServices(mux apicall.Mux, h ServicesEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListServices.Pattern, gate(OpListServices, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListServices(ctx, ListServicesCall{c})
+		return a.isListServicesAnswer, err
+	}, options...)))
+	mux.Handle(OpGetService.Pattern, gate(OpGetService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetService(ctx, GetServiceCall{c})
+		return a.isGetServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpPutService.Pattern, gate(OpPutService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutService(ctx, PutServiceCall{c})
+		return a.isPutServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpRemoveService.Pattern, gate(OpRemoveService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RemoveService(ctx, RemoveServiceCall{c})
+		return a.isRemoveServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpListServiceResults.Pattern, gate(OpListServiceResults, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListServiceResults(ctx, ListServiceResultsCall{c})
+		return a.isListServiceResultsAnswer, err
+	}, options...)))
+	mux.Handle(OpRestartService.Pattern, gate(OpRestartService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RestartService(ctx, RestartServiceCall{c})
+		return a.isRestartServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpPutServiceReplicas.Pattern, gate(OpPutServiceReplicas, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutServiceReplicas(ctx, PutServiceReplicasCall{c})
+		return a.isPutServiceReplicasAnswer, err
+	}, options...)))
+	mux.Handle(OpTakeOverService.Pattern, gate(OpTakeOverService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.TakeOverService(ctx, TakeOverServiceCall{c})
+		return a.isTakeOverServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpHandBackService.Pattern, gate(OpHandBackService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.HandBackService(ctx, HandBackServiceCall{c})
+		return a.isHandBackServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpListSwarms.Pattern, gate(OpListSwarms, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListSwarms(ctx, ListSwarmsCall{c})
+		return a.isListSwarmsAnswer, err
+	}, options...)))
+	mux.Handle(OpListSwarmVolumeNodes.Pattern, gate(OpListSwarmVolumeNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListSwarmVolumeNodes(ctx, ListSwarmVolumeNodesCall{c})
+		return a.isListSwarmVolumeNodesAnswer, err
+	}, options...)))
+}
+
 // AgentsEndpoints are the operations of the tag Agents.
 type AgentsEndpoints interface {
 	// GetAgentPeers answers GET /nodes/api/agent/peers.
@@ -4108,6 +5877,9 @@ type AgentsEndpoints interface {
 	// PutAgentContainerInspect answers PUT /nodes/api/agent/containers/{container}/inspect.
 	// Docker's inspect document of a container
 	PutAgentContainerInspect(ctx context.Context, call PutAgentContainerInspectCall) (PutAgentContainerInspectAnswer, error)
+	// PutAgentServiceInspect answers PUT /nodes/api/agent/services/{service}/inspect.
+	// Docker's inspect document of a swarm service
+	PutAgentServiceInspect(ctx context.Context, call PutAgentServiceInspectCall) (PutAgentServiceInspectAnswer, error)
 	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
 	// The answer to a question about logs
 	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
@@ -4139,6 +5911,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentContainerInspect.Pattern, gate(OpPutAgentContainerInspect, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentContainerInspect(ctx, PutAgentContainerInspectCall{c})
 		return a.isPutAgentContainerInspectAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentServiceInspect.Pattern, gate(OpPutAgentServiceInspect, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentServiceInspect(ctx, PutAgentServiceInspectCall{c})
+		return a.isPutAgentServiceInspectAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentContainerLogs.Pattern, gate(OpPutAgentContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})

@@ -151,7 +151,7 @@ func (n *Nodes) create(ctx context.Context, w *work, id string, r apigen.Contain
 		"memoryMb", r.MemoryMb, "generation", was.generation+1, "by", by)
 	if err := w.InsertContainer(ctx, store.InsertContainerParams{
 		ID: id, NodeID: room.ID, Consumer: r.Consumer, Reference: orNil(r.Reference), MemoryMb: r.MemoryMb, RequestedMemoryMb: r.MemoryMb,
-		Generation: was.generation + 1, Wanted: apigen.ContainerWantedRunning.String(), Spec: spec, SecretNames: secretNames(r),
+		Generation: was.generation + 1, Wanted: apigen.ContainerWantedRunning.String(), Spec: spec, SecretNames: secretNames(r.Secrets),
 		Sealed: closed.box, SealedFor: closed.key, Salt: salt, RequestMac: sum, RequestedAt: n.now(), RequestedBy: by, ChangedAt: n.now(),
 		CreatedRevision: revision, ChangedRevision: revision,
 	}); err != nil {
@@ -251,7 +251,7 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 		"generation", c.Generation+1, "by", by)
 	if err := w.ReplaceContainer(ctx, store.ReplaceContainerParams{
 		ID: c.ID, Consumer: r.Consumer, Reference: orNil(r.Reference), MemoryMb: r.MemoryMb, RequestedMemoryMb: r.MemoryMb, Generation: c.Generation + 1,
-		Spec: spec, SecretNames: secretNames(r), Sealed: closed.box, SealedFor: closed.key, Salt: salt, RequestMac: sum,
+		Spec: spec, SecretNames: secretNames(r.Secrets), Sealed: closed.box, SealedFor: closed.key, Salt: salt, RequestMac: sum,
 		RequestedAt: n.now(), RequestedBy: by, ChangedAt: n.now(), ChangedRevision: revision,
 	}); err != nil {
 		return err

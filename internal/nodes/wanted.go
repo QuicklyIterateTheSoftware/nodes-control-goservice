@@ -24,12 +24,14 @@ const containerNetwork = "nodes-containers"
 type TaggedWanted struct {
 	List apigen.WantedList
 	Tag  string
+	// swarm is the one that the node acts for, "" for none.
+	swarm string
 }
 
 // wantedList is what the Docker of the agent's node is to run.
 func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedWanted, err error) {
 	list := apigen.WantedList{Version: wantedVersion, Revision: 0, Network: apigen.WantedNetwork{ID: node, Name: containerNetwork},
-		Containers: []apigen.WantedContainer{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}}
+		Containers: []apigen.WantedContainer{}, Services: []apigen.WantedService{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}}
 	agent, err := q.GetDockerAgent(ctx, node) // there is one: it has called
 	if err != nil {
 		return out, err
@@ -53,6 +55,12 @@ func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedW
 			return out, err
 		}
 		list.Containers = append(list.Containers, v)
+	}
+	if out.swarm, err = actsFor(ctx, q, node); err != nil {
+		return out, err
+	}
+	if list.Services, err = wantedServices(ctx, q, out.swarm, node); err != nil {
+		return out, err
 	}
 	for _, v := range volumes {
 		if v.Remove {
@@ -79,7 +87,8 @@ func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedW
 	}
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)
-	return TaggedWanted{list, `"` + hex.EncodeToString(sum[:16]) + `"`}, err
+	out.List, out.Tag = list, `"`+hex.EncodeToString(sum[:16])+`"`
+	return out, err
 }
 
 func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared []store.SharedVolume) (out apigen.WantedContainer, err error) {
@@ -198,6 +207,11 @@ func (n *Nodes) serve(ctx context.Context, agent Agent) (*TaggedWanted, error) {
 	}
 	if err := q.SetServedRevision(ctx, agent.id); err != nil {
 		return nil, err
+	}
+	if len(out.List.Services) > 0 {
+		if err := q.SetServicesServed(ctx, out.swarm); err != nil {
+			return nil, err
+		}
 	}
 	return &out, dbtx.Commit(ctx)
 }

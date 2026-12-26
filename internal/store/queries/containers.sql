@@ -26,7 +26,8 @@ INSERT INTO docker_agent (node_id, last_call_at) VALUES ($1, sqlc.arg(now)::time
 ON CONFLICT (node_id) DO UPDATE SET last_call_at = excluded.last_call_at;
 
 -- name: DockerAway :exec
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL WHERE node_id = $1;
+-- Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL WHERE node_id = $1;
 
 -- name: ListDockerAgents :many
 SELECT * FROM docker_agent;

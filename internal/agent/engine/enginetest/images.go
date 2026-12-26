@@ -21,6 +21,8 @@ type Image struct {
 	HealthCheck bool
 	// Volumes are the paths of its VOLUME lines.
 	Volumes []string
+	// Content is a name for what is in it: images with the same one have the same layers, though not the same digest. Without it each has its own.
+	Content string
 	// Login is what the registry wants for it; nil is nothing.
 	Login *Login
 }
@@ -208,7 +210,15 @@ func (e *Engine) inspectImage(c call, name string) error {
 	for _, l := range im.Layers {
 		size += l
 	}
-	doc := map[string]any{"Id": im.id, "RepoTags": repoTags, "RepoDigests": []string{short(im.repository) + "@" + im.digest}, "Architecture": "amd64", "Os": "linux",
+	content := im.Content
+	if content == "" {
+		content = im.digest
+	}
+	layers := []string{}
+	for i := range im.Layers {
+		layers = append(layers, hash(fmt.Sprint("layer ", content, i)))
+	}
+	doc := map[string]any{"RootFS": map[string]any{"Type": "layers", "Layers": layers}, "Id": im.id, "RepoTags": repoTags, "RepoDigests": []string{short(im.repository) + "@" + im.digest}, "Architecture": "amd64", "Os": "linux",
 		"Size": size, "Created": "2025-10-08T11:04:56Z", "Config": map[string]any{"Cmd": im.Cmd, "Entrypoint": im.Entrypoint, "Env": []string{"PATH=/usr/bin:/bin"}}}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)

@@ -79,6 +79,18 @@ func TestTheStatusOfTheContainers(t *testing.T) {
 	if out := show(); !strings.Contains(out, "29.1, swarm: worker") || !strings.Contains(out, "2 of 3") || !strings.Contains(out, now.Format(time.RFC3339)) {
 		t.Error(out)
 	}
+	if out := show(); strings.Contains(out, "services") {
+		t.Errorf("a worker has nothing to do with services: %s", out)
+	}
+	four := 4
+	write(containers.Status{Version: "dev", WrittenAt: now, Docker: "29.1", Swarm: "manager", Services: 5, ServicesRunning: &four})
+	if out := show(); !strings.Contains(out, "4 of 5") || strings.Count(out, "services") != 1 {
+		t.Error(out)
+	}
+	write(containers.Status{Version: "dev", WrittenAt: now, Docker: "29.1", Swarm: "manager", Services: 5})
+	if out := show(); !strings.Contains(out, "the swarm does not answer; 5 are wanted") {
+		t.Error(out)
+	}
 	write(containers.Status{Version: "dev", WrittenAt: now.Add(-time.Hour), Service: "no answer: x"})
 	if out := show(); !strings.Contains(out, "DOES NOT RUN") || !strings.Contains(out, "does not answer") || !strings.Contains(out, "no answer: x") {
 		t.Error(out)

@@ -276,22 +276,30 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	return contracts.MustReadGoldenMasters(t, golden, Provider).Pact(t, Consumer, nil, rows...)
 }
 
+// managerNode is the node of the recorded list of services. It is in no param of that state.
+const managerNode = "00000000-0000-4000-8000-000000000002"
+
 // inspectHash is the hash of the recorded inspect document.
 const inspectHash = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
 
-// containerRows are the calls of the agent's second process, which has the containers.
+// containerRows are the calls of the agent's second process, which has the containers and, on the acting manager, the swarm services.
 func containerRows(trigger contracts.Trigger, call string, client func(string, contracts.Operation) *control.Client, refused func(error, int, string) error) []contracts.GoldenRow {
 	// The recorded bodies go through the agent's own types. They name params of the state.
-	report := func(ctx context.Context, base string, op contracts.Operation) ([]string, error) {
+	report := func(ctx context.Context, base string, op contracts.Operation) (control.Inspects, error) {
 		var body control.ContainersReport
 		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
-			return nil, err
+			return control.Inspects{}, err
 		}
-		return client(base, op).PutContainers(ctx, body)
+		return client(base, op).PutContainersReport(ctx, body)
 	}
 	inspect := func(hash string) func(context.Context, string, contracts.Operation) error {
 		return func(ctx context.Context, base string, op contracts.Operation) error {
 			return client(base, op).PutInspect(ctx, op.Params["container"], hash, []byte(op.Example(string(op.Body))))
+		}
+	}
+	serviceInspect := func(hash string) func(context.Context, string, contracts.Operation) error {
+		return func(ctx context.Context, base string, op contracts.Operation) error {
+			return client(base, op).PutServiceInspect(ctx, op.Params["service"], hash, []byte(op.Example(string(op.Body))))
 		}
 	}
 	logs := func(ctx context.Context, base string, op contracts.Operation) error {
@@ -301,12 +309,15 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		}
 		return client(base, op).PutLogs(ctx, op.Params["question"], body)
 	}
-	const theirs = "containers, asked by the agent of their node"
+	const (
+		theirs  = "containers, asked by the agent of their node"
+		manager = "services, asked by the agent of their manager"
+	)
 	rows := []contracts.GoldenRow{
 		{
 			State: theirs, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
 			// That the network has the node's id is checked by ParseWanted.
-			Consumes: []string{"version", "revision", "network", "containers", "removals", "logs"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs"},
 			Exact:    []string{"version"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				raw, etag, err := client(base, op).Containers(ctx, "", 0)
@@ -317,7 +328,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				if err != nil {
 					return err
 				}
-				if etag == "" || len(l.Containers) != 1 || len(l.Removals) != 1 || len(l.Logs) != 1 || l.Logs[0].Cursor == nil {
+				if etag == "" || len(l.Containers) != 1 || len(l.Services) != 0 || len(l.Removals) != 1 || len(l.Logs) != 1 || l.Logs[0].Cursor == nil {
 					return fmt.Errorf("read as %+v", l)
 				}
 				if c := l.Containers[0]; c.Sealed == nil || c.SealedFor == nil || len(c.SecretNames) != 1 || len(c.Spec.Volumes) != 1 || len(c.Spec.SharedVolumes) != 1 {
@@ -338,10 +349,10 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 			},
 		},
 		{
-			State: theirs, OperationID: "putAgentContainers", Consumes: []string{"inspect"},
+			State: theirs, OperationID: "putAgentContainers", Consumes: []string{"inspect", "inspectServices"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				ids, err := report(ctx, base, op)
-				if err == nil && !slices.Equal(ids, []string{op.Params["container"]}) {
+				if err == nil && (!slices.Equal(ids.Containers, []string{op.Params["container"]}) || len(ids.Services) != 0) {
 					err = fmt.Errorf("asked for the inspect documents of %q", ids)
 				}
 				return err
@@ -349,7 +360,43 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{State: theirs, OperationID: "putAgentContainerInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: inspect(inspectHash)},
 		{State: theirs, OperationID: "putAgentContainerLogs", Call: logs},
+		{
+			State: manager, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, etag, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, managerNode)
+				if err != nil {
+					return err
+				}
+				if etag == "" || len(l.Services) != 1 || len(l.Removals) != 1 || l.Removals[0].Kind != control.RemoveService {
+					return fmt.Errorf("read as %+v", l)
+				}
+				w := l.Services[0]
+				if w.Definition == nil || w.Definition.Health == nil || len(w.Definition.SecretFiles) != 1 || w.Sealed == nil || w.SealedFor == nil || len(w.SecretNames) != 1 ||
+					len(w.DataNodes) != 1 || w.Replicas == nil || !w.Begun || w.Settled || w.Recreate {
+					return fmt.Errorf("the service is read as %+v", w)
+				}
+				return nil
+			},
+		},
+		{
+			State: manager, OperationID: "putAgentContainers", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				ids, err := report(ctx, base, op)
+				if err == nil && (len(ids.Containers) != 0 || !slices.Equal(ids.Services, []string{op.Params["service"]})) {
+					err = fmt.Errorf("asked for the inspect documents of %q", ids)
+				}
+				return err
+			},
+		},
+		{State: manager, OperationID: "putAgentServiceInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: serviceInspect(inspectHash)},
 	}
+	service := []string{"putAgentServiceInspect"}
 	for _, r := range []struct {
 		state      string
 		status     int
@@ -363,6 +410,12 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs"}},
+		{"services of a node that was removed, asked by its agent", 401, control.AgentRefused, service},
+		{manager + " whose clock is ten minutes slow", 401, control.ClockSkew, service},
+		{manager + " with a token that was used", 401, control.TokenReplayed, service},
+		{"services, asked too often by the agent of their manager", 429, control.RateLimited, service},
+		{manager + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentServiceInspect"}},
+		{"no such service, asked by the agent of a node", 404, "unknown-service", service},
 	} {
 		if r.operations == nil {
 			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}
@@ -374,7 +427,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 			if r.status == http.StatusBadRequest {
 				hash = "no hash"
 			}
-			if operation == "putAgentContainerInspect" {
+			if operation == "putAgentContainerInspect" || operation == "putAgentServiceInspect" {
 				row.RequestHeaders = map[string]string{control.InspectHash: hash}
 			}
 			row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
@@ -386,6 +439,8 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 					_, err = report(ctx, base, op)
 				case "putAgentContainerInspect":
 					err = inspect(hash)(ctx, base, op)
+				case "putAgentServiceInspect":
+					err = serviceInspect(hash)(ctx, base, op)
 				default:
 					err = logs(ctx, base, op)
 				}

@@ -97,19 +97,24 @@ type DirectConnection struct {
 }
 
 type DockerAgent struct {
-	NodeID          string
-	LastCallAt      *time.Time
-	ReportedAt      *time.Time
-	ReportHash      []byte
-	AgentVersion    *string
-	SealingKey      *string
-	DockerVersion   *string
-	Swarm           string
-	Kvm             bool
-	Architecture    *string
-	AppliedRevision int64
-	WantedRevision  int64
-	ServedRevision  int64
+	NodeID           string
+	LastCallAt       *time.Time
+	ReportedAt       *time.Time
+	ReportHash       []byte
+	AgentVersion     *string
+	SealingKey       *string
+	DockerVersion    *string
+	Swarm            string
+	Kvm              bool
+	Architecture     *string
+	AppliedRevision  int64
+	WantedRevision   int64
+	ServedRevision   int64
+	SwarmNodeID      *string
+	SwarmAnswers     bool
+	ServicesRevision int64
+	VolumeNames      []string
+	UpstreamDns      []string
 }
 
 type DownloadKey struct {
@@ -232,6 +237,25 @@ type ReportedContainer struct {
 	FirstSeenAt     time.Time
 }
 
+type ReportedService struct {
+	SwarmID      string
+	ID           string
+	Name         string
+	Consumer     *string
+	Generation   int64
+	State        string
+	StateSince   time.Time
+	Problem      *string
+	Image        string
+	Replicas     int32
+	Running      int32
+	UpdateStatus []byte
+	Tasks        []byte
+	InspectHash  *string
+	FirstSeenAt  time.Time
+	ContentHash  []byte
+}
+
 type ReportedVolume struct {
 	NodeID      string
 	ID          string
@@ -243,10 +267,69 @@ type ReportedVolume struct {
 	FirstSeenAt time.Time
 }
 
+type Service struct {
+	ID              string
+	SwarmID         string
+	Name            *string
+	Application     *string
+	Consumer        string
+	Generation      int64
+	Operation       string
+	Deployment      *string
+	Wanted          string
+	Replicas        *int32
+	Begun           bool
+	Served          bool
+	Spec            []byte
+	SpecGeneration  *int64
+	SpecHealthy     bool
+	VolumeNames     []string
+	SecretNames     []string
+	AskedSwarm      string
+	AskedNode       string
+	AskedReplicas   *int32
+	Salt            []byte
+	RequestMac      []byte
+	RequestedAt     time.Time
+	RequestedBy     string
+	ChangedAt       time.Time
+	ChangedRevision int64
+}
+
+type ServiceInspect struct {
+	SwarmID  string
+	ID       string
+	Hash     string
+	Document []byte
+}
+
 type ServiceKey struct {
 	One       bool
 	Seed      []byte
 	CreatedAt time.Time
+}
+
+type ServiceResult struct {
+	ServiceID   string
+	Generation  int64
+	Operation   string
+	Deployment  *string
+	Outcome     string
+	Kept        bool
+	Reason      *string
+	Problem     *string
+	FailedTasks []byte
+	ImageDigest *string
+	RequestedAt time.Time
+	RequestedBy string
+	At          *time.Time
+}
+
+type ServiceSecret struct {
+	ServiceID string
+	NodeID    string
+	Sealed    []byte
+	SealedFor string
 }
 
 type SharedVolume struct {
@@ -270,6 +353,31 @@ type Suggestion struct {
 	Settled         []netip.Addr
 }
 
+type Swarm struct {
+	ID         string
+	ActingNode *string
+	Managers   int32
+}
+
+type SwarmNode struct {
+	SwarmID      string
+	ID           string
+	Hostname     string
+	Role         string
+	State        string
+	Availability string
+}
+
+type TaskContainer struct {
+	NodeID      string
+	ID          string
+	Task        string
+	State       string
+	Health      string
+	ExitCode    *int32
+	OutOfMemory bool
+}
+
 type Test struct {
 	NodeID          string
 	PeerID          string
@@ -277,6 +385,13 @@ type Test struct {
 	Port            int32
 	RoundTripMicros *int32
 	TestedAt        time.Time
+}
+
+type UnmanagedService struct {
+	SwarmID     string
+	Name        string
+	Application string
+	Image       string
 }
 
 type Untold struct {

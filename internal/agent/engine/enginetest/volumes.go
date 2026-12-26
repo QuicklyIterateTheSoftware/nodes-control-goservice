@@ -3,10 +3,12 @@ package enginetest
 import (
 	"maps"
 	"net/http"
+	"net/netip"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,7 +35,7 @@ func (e *Engine) sortedVolumes() []*volume {
 func (e *Engine) mounting(name string) []string {
 	var ids []string
 	for id, c := range e.containers {
-		if slices.ContainsFunc(c.mounts(), func(m Mount) bool { return m.Source == name }) {
+		if slices.ContainsFunc(c.mounts(), func(m Mount) bool { return m.Type == "volume" && m.Source == name }) {
 			ids = append(ids, id)
 		}
 	}
@@ -181,6 +183,22 @@ type network struct {
 	Labels, Options map[string]string
 	Internal        bool
 	Scope           string
+	Attachable      bool
+	Ingress         bool
+	IPAM            networkPlan
+
+	subnet netip.Prefix
+	used   int // of its addresses
+}
+
+type networkPlan struct {
+	Driver  string
+	Options map[string]string
+	Config  []networkRange
+}
+
+type networkRange struct {
+	Subnet, IPRange, Gateway string `json:",omitempty"`
 }
 
 // findNetwork finds by ID, name or the beginning of an ID. The lock is held.
@@ -206,6 +224,8 @@ func (e *Engine) createNetwork(c call) error {
 		Name, Driver    string
 		Labels, Options map[string]string
 		Internal        bool
+		Attachable      bool
+		IPAM            *networkPlan
 	}
 	if err := readBody(c.r, &body); err != nil {
 		return err
@@ -219,6 +239,23 @@ func (e *Engine) createNetwork(c call) error {
 	if body.Driver == "" {
 		body.Driver = "bridge"
 	}
+	n := &network{ID: newID(), Name: body.Name, Driver: body.Driver, Labels: body.Labels, Options: body.Options, Internal: body.Internal, Attachable: body.Attachable, Scope: "local"}
+	if body.IPAM != nil {
+		n.IPAM = *body.IPAM
+	}
+	if len(n.IPAM.Config) > 1 {
+		return refuse(501, "the fake knows one subnet of a network")
+	}
+	for _, r := range n.IPAM.Config {
+		p, err := netip.ParsePrefix(r.Subnet)
+		if err != nil {
+			return refuse(400, "invalid JSON: %v", err)
+		}
+		if p != p.Masked() {
+			return refuse(400, "invalid network config:\ninvalid subnet %s: it should be %s", p, p.Masked())
+		}
+		n.subnet = p
+	}
 	e.mu.Lock()
 	for _, n := range e.networks {
 		if n.Name == body.Name {
@@ -226,7 +263,24 @@ func (e *Engine) createNetwork(c call) error {
 			return refuse(409, "network with name %s already exists", body.Name)
 		}
 	}
-	n := &network{ID: newID(), Name: body.Name, Driver: body.Driver, Labels: body.Labels, Options: body.Options, Internal: body.Internal, Scope: "local"}
+	if n.Driver == "overlay" {
+		if err := e.managed(); err != nil {
+			e.mu.Unlock()
+			return err
+		}
+		n.ID, n.Scope, n.Options = newSwarmID(), "swarm", maps.Clone(body.Options)
+		if n.Options == nil {
+			n.Options = map[string]string{}
+		}
+		if n.Labels == nil {
+			n.Labels = map[string]string{}
+		}
+		if !n.subnet.IsValid() {
+			n.subnet = e.cluster.subnet()
+		}
+		n.IPAM = networkPlan{Driver: "default", Config: []networkRange{{Subnet: n.subnet.String(), Gateway: n.subnet.Addr().Next().String()}}}
+		n.Options["com.docker.network.driver.overlay.vxlanid_list"] = strconv.Itoa(4096 + len(e.networks))
+	}
 	e.networks[n.ID] = n
 	e.emit("network", "create", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
 	e.mu.Unlock()
@@ -237,6 +291,9 @@ func (e *Engine) createNetwork(c call) error {
 func (e *Engine) inspectNetwork(c call, name string) error {
 	e.mu.Lock()
 	n := e.findNetwork(name)
+	if n != nil && n.Scope == "swarm" && e.managed() != nil {
+		n = nil // the answer is the same as when it is not there
+	}
 	e.mu.Unlock()
 	if n == nil {
 		return refuse(404, "network %s not found", name)

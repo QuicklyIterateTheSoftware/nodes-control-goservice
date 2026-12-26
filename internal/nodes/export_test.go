@@ -4,6 +4,7 @@ package nodes
 var (
 	WithDetected = withDetected
 	ValidRequest = validRequest
+	ValidService = validService
 )
 
 // Reserved is what the containers of a node may still take.

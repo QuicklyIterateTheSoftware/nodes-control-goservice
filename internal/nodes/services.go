@@ -1,0 +1,549 @@
+package nodes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+const (
+	// maxServiceBytes bounds the services of one swarm together. The agent refuses a wanted list of more than 16 MiB, in which
+	// the containers of the node may take maxWantedBytes.
+	maxServiceBytes = 12 << 20
+	// keptResults is how many generations of a service keep their result.
+	keptResults = 20
+)
+
+// The refusals of services.
+var (
+	ErrUnknownService = refusal("unknown-service", "no such service: nobody requested it, or it was removed or handed back and is gone")
+	ErrServiceEnded   = refusal("ended", "the service with this id is being removed or handed back: after a removal take a new id")
+	ErrUpdateRunning  = refusal("update-running", "the generation before has no result yet, and this cannot overtake it: ask again when it has")
+	errServicesFull   = refusal("too-large", "the definitions of the services in this swarm are together larger than its agent reads")
+	errNoManagerKey   = refusal("swarm-away", "no manager of the swarm has ever reported a key that the secrets could be sealed with")
+	errNameFixed      = refusal("name-fixed", "the service has another name or is in another swarm, and neither can change")
+	errNotTaken       = refusal("name-fixed", "the takeover of this service failed, so it has no name: hand it back, and take it over with a new id")
+)
+
+func (w *work) service(ctx context.Context, raw string) (store.Service, error) {
+	return service(ctx, w.Queries, raw)
+}
+
+func service(ctx context.Context, q *store.Queries, raw string) (none store.Service, _ error) {
+	id, ok := containerID(raw)
+	if !ok {
+		return none, ErrUnknownService
+	}
+	s, err := q.GetService(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, ErrUnknownService
+	}
+	return s, err
+}
+
+func ended(s store.Service) bool { return s.Wanted != apigen.ServiceWantedRunning.String() }
+
+// changeSwarm is the revision of this write, for the wanted list of whoever acts for the swarm. While nobody does, the
+// list waits here with it.
+func (w *work) changeSwarm(ctx context.Context, swarm string) (int64, error) {
+	s, err := w.GetSwarm(ctx, swarm)
+	if err != nil {
+		return 0, err
+	}
+	if s.ActingNode == nil {
+		return w.bump(ctx)
+	}
+	return w.change(ctx, *s.ActingNode)
+}
+
+// next makes a generation follow the present one, or refuses: what has begun is never overtaken. s has the new one then.
+func (n *Nodes) next(ctx context.Context, w *work, s *store.Service, operation apigen.ServiceOperation, deployment, by string) error {
+	before, err := w.GetServiceResult(ctx, store.GetServiceResultParams{ServiceID: s.ID, Generation: s.Generation})
+	if err != nil {
+		return err
+	}
+	pending := before.Outcome == apigen.ServiceOutcomePending.String()
+	switch {
+	case pending && (s.Begun || s.Name == nil): // whatever comes after a takeover needs it: it is not overtaken either
+		return ErrUpdateRunning
+	case pending && operation != apigen.ServiceOperationDeploy:
+		// Only a definition is complete. A restart or a scale starts from what is in Swarm, so what it overtook would be lost.
+		return ErrUpdateRunning
+	case s.Name == nil:
+		return errNotTaken
+	case pending:
+		if err := n.supersede(ctx, w, *s); err != nil {
+			return err
+		}
+	}
+	revision, err := w.changeSwarm(ctx, s.SwarmID)
+	if err != nil {
+		return err
+	}
+	s.Generation, s.Operation, s.Deployment, s.Begun = s.Generation+1, operation.String(), orNil(deployment), false
+	n.Log.InfoContext(ctx, "a service has a new generation", "service", s.ID, "swarm", s.SwarmID, "name", *s.Name, "generation", s.Generation,
+		"operation", s.Operation, "deployment", deployment, "by", by)
+	if err := w.NextService(ctx, store.NextServiceParams{ID: s.ID, Generation: s.Generation, Operation: s.Operation, Deployment: s.Deployment,
+		RequestedAt: n.now(), RequestedBy: by, ChangedRevision: revision}); err != nil {
+		return err
+	}
+	return n.openResult(ctx, w, *s, by)
+}
+
+func (n *Nodes) supersede(ctx context.Context, w *work, s store.Service) error {
+	_, err := w.SettleService(ctx, store.SettleServiceParams{ServiceID: s.ID, Generation: s.Generation, Outcome: apigen.ServiceOutcomeSuperseded.String(),
+		FailedTasks: []byte("[]"), At: n.now()})
+	return err
+}
+
+func (n *Nodes) openResult(ctx context.Context, w *work, s store.Service, by string) error {
+	if err := w.InsertServiceResult(ctx, store.InsertServiceResultParams{ServiceID: s.ID, Generation: s.Generation, Operation: s.Operation,
+		Deployment: s.Deployment, RequestedAt: n.now(), RequestedBy: by}); err != nil {
+		return err
+	}
+	return w.DropOldServiceResults(ctx, store.DropOldServiceResultsParams{ServiceID: s.ID, Generation: s.Generation - keptResults})
+}
+
+// PutService takes a request for the service id. created says whether it was unknown.
+func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRequest, by string) (out apigen.Service, created bool, err error) {
+	id, ok := containerID(rawID)
+	if !ok {
+		return out, false, Invalid("the id of a service is a UUID, which the caller chooses")
+	}
+	if err := validService(r); err != nil {
+		return out, false, err
+	}
+	err = n.work(ctx, func(w *work) error {
+		s, err := w.GetService(ctx, id)
+		created = errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !created {
+			return err
+		}
+		if err := n.request(ctx, w, id, s, created, r, by); err != nil {
+			return err
+		}
+		out, err = n.serviceView(ctx, w.Queries, id)
+		return err
+	})
+	return out, created && err == nil, err
+}
+
+func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceRequest, by string) error {
+	if !created && ended(s) {
+		return ErrServiceEnded
+	}
+	same := false
+	if s.RequestMac != nil {
+		sum, err := markService(s.Salt, r)
+		if err != nil {
+			return err
+		}
+		// After a change of the replicas both numbers are the same request, as it is with the memory of a container.
+		same = slices.Equal(sum, s.RequestMac) && (*r.Replicas == *s.AskedReplicas || *r.Replicas == *s.Replicas)
+	}
+	if same && r.Swarm == s.AskedSwarm && r.Node == s.AskedNode {
+		return nil // also when a target has another name since
+	}
+	swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
+	if err != nil {
+		return err
+	}
+	if !created && (swarm.ID != s.SwarmID || s.Name != nil && r.Name != *s.Name) {
+		return errNameFixed
+	}
+	var node *string
+	if r.Node != "" {
+		found, err := memberOf(ctx, w.Queries, swarm.ID, r.Node)
+		if err != nil {
+			return err
+		}
+		node = &found
+	}
+	if same {
+		was, err := definitionOf(s)
+		if err != nil {
+			return err
+		}
+		if deref(node) == deref(was.Node) {
+			return nil
+		}
+	}
+	if created {
+		if s, err = n.firstRequest(ctx, w, id, swarm.ID, r, by); err != nil {
+			return err
+		}
+	} else if err := n.next(ctx, w, &s, apigen.ServiceOperationDeploy, r.Deployment, by); err != nil {
+		return err
+	}
+	return n.define(ctx, w, s, r, define(r, swarm.ID, node))
+}
+
+// memberOf is the id in a swarm of a node that a request names.
+func memberOf(ctx context.Context, q *store.Queries, swarm, target string) (string, error) {
+	node, err := find(ctx, q, target)
+	if err != nil {
+		return "", err
+	}
+	members, err := q.ListSwarmNodes(ctx, &swarm)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range members {
+		if m.NodeID != nil && *m.NodeID == node.ID {
+			return m.ID, nil
+		}
+	}
+	return "", Invalid("node is %s, which is not in the swarm", node.TargetName)
+}
+
+// firstRequest makes the entry of a service that is unknown here.
+func (n *Nodes) firstRequest(ctx context.Context, w *work, id, swarm string, r apigen.ServiceRequest, by string) (none store.Service, _ error) {
+	was, err := w.leftOf(ctx, id)
+	if err != nil {
+		return none, err
+	}
+	if was != nil && there(*was) && (was.SwarmID != swarm || was.Name != r.Name) {
+		return none, errNameFixed
+	}
+	if err := w.nameFree(ctx, swarm, r.Name); err != nil {
+		return none, err
+	}
+	s := store.Service{ID: id, SwarmID: swarm, Name: &r.Name, Consumer: r.Consumer, Operation: apigen.ServiceOperationDeploy.String(), Deployment: &r.Deployment,
+		Generation: after(was), AskedSwarm: r.Swarm}
+	return s, n.insertService(ctx, w, s, by)
+}
+
+// after is the first generation of a service, or the one after what a lost database has left of it: its agent leaves a
+// service alone whose generation is a later one.
+func after(was *store.ReportedService) int64 {
+	if was == nil {
+		return 1
+	}
+	return was.Generation + 1
+}
+
+func (n *Nodes) insertService(ctx context.Context, w *work, s store.Service, by string) error {
+	revision, err := w.changeSwarm(ctx, s.SwarmID)
+	if err != nil {
+		return err
+	}
+	n.Log.InfoContext(ctx, "a service is requested", "service", s.ID, "swarm", s.SwarmID, "name", deref(s.Name), "application", deref(s.Application),
+		"consumer", s.Consumer, "generation", s.Generation, "operation", s.Operation, "deployment", deref(s.Deployment), "by", by)
+	if err := w.InsertService(ctx, store.InsertServiceParams{ID: s.ID, SwarmID: s.SwarmID, Name: s.Name, Application: s.Application, Consumer: s.Consumer,
+		Generation: s.Generation, Operation: s.Operation, Deployment: s.Deployment, AskedSwarm: s.AskedSwarm, RequestedAt: n.now(), RequestedBy: by,
+		ChangedAt: n.now(), ChangedRevision: revision}); err != nil {
+		return err
+	}
+	return n.openResult(ctx, w, s, by)
+}
+
+// leftOf is what a swarm still has of a service that is unknown here, nil for nothing. One that is being removed is refused.
+func (w *work) leftOf(ctx context.Context, id string) (*store.ReportedService, error) {
+	removals, err := w.ListOrphanRemovals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(removals, func(r store.OrphanRemoval) bool { return r.ID == id }) {
+		return nil, ErrServiceEnded
+	}
+	reported, err := w.ListReportedServices(ctx, &id)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(reported, there); i >= 0 {
+		return &reported[i], nil
+	}
+	if len(reported) > 0 {
+		return &reported[0], nil // gone, but its agent still has notes of its generations
+	}
+	return nil, nil
+}
+
+// nameFree refuses a name that another service here has, also one that is still being removed.
+func (w *work) nameFree(ctx context.Context, swarm, name string) error {
+	others, err := w.ListServicesOf(ctx, swarm)
+	if err != nil {
+		return err
+	}
+	for _, s := range others {
+		if s.Name != nil && *s.Name == name {
+			return refusal("name-taken", "the service %s has this name in the swarm", s.ID)
+		}
+	}
+	return nil
+}
+
+// define stores the definition of the present generation. Its secrets are sealed for every manager that is known now, as
+// any of them can become the one that acts.
+func (n *Nodes) define(ctx context.Context, w *work, s store.Service, r apigen.ServiceRequest, d apigen.ServiceDefinition) error {
+	spec, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	if err := w.DeleteServiceSecrets(ctx, s.ID); err != nil {
+		return err
+	}
+	size := len(spec) + 1024
+	if hasSecrets(r) {
+		managers, err := w.ListManagers(ctx, &s.SwarmID)
+		if err != nil {
+			return err
+		}
+		most := 0
+		for _, m := range managers {
+			if m.SealingKey == nil {
+				continue
+			}
+			closed, err := sealService(n.Random, *m.SealingKey, r)
+			if err != nil {
+				return err
+			}
+			if err := w.PutServiceSecret(ctx, store.PutServiceSecretParams{ServiceID: s.ID, NodeID: m.NodeID, Sealed: closed.box, SealedFor: *closed.key}); err != nil {
+				return err
+			}
+			most = max(most, len(closed.box))
+		}
+		if most == 0 {
+			return errNoManagerKey
+		}
+		size += most * 4 / 3
+	}
+	if others, err := w.SumServices(ctx, store.SumServicesParams{SwarmID: s.SwarmID, Without: s.ID}); err != nil {
+		return err
+	} else if others+int64(size) > maxServiceBytes {
+		return errServicesFull
+	}
+	salt, err := newSalt(n.Random)
+	if err != nil {
+		return err
+	}
+	sum, err := markService(salt, r)
+	if err != nil {
+		return err
+	}
+	return w.DefineService(ctx, store.DefineServiceParams{ID: s.ID, Spec: spec, Consumer: r.Consumer, VolumeNames: volumesOf(d),
+		SecretNames: secretNames(r.Secrets), AskedSwarm: r.Swarm, AskedNode: r.Node, Salt: salt, RequestMac: sum, Replicas: *r.Replicas})
+}
+
+// definitionOf is the last definition of a service, nil before the first one. The replicas are those that are wanted now.
+func definitionOf(s store.Service) (*apigen.ServiceDefinition, error) {
+	if s.Spec == nil {
+		return nil, nil
+	}
+	var d apigen.ServiceDefinition
+	if err := json.Unmarshal(s.Spec, &d); err != nil {
+		return nil, err
+	}
+	d.Replicas = or(s.Replicas, d.Replicas)
+	return &d, nil
+}
+
+// changeService is a write that ends with the service as it is then.
+func (n *Nodes) changeService(ctx context.Context, id string, do func(*work, store.Service) error) (out apigen.Service, err error) {
+	err = n.work(ctx, func(w *work) error {
+		s, err := w.service(ctx, id)
+		if err != nil {
+			return err
+		}
+		if ended(s) {
+			return ErrServiceEnded
+		}
+		if err := do(w, s); err != nil {
+			return err
+		}
+		out, err = n.serviceView(ctx, w.Queries, s.ID)
+		return err
+	})
+	return out, err
+}
+
+func validWord(deployment string) error {
+	if deployment != "" && !printable(deployment, maxDeployment) {
+		return Invalid("deployment is not 1 to %d printable characters", maxDeployment)
+	}
+	return nil
+}
+
+// again reports whether the present generation is that of the same call.
+func again(s store.Service, operation apigen.ServiceOperation, deployment string) bool {
+	return deployment != "" && s.Operation == operation.String() && deref(s.Deployment) == deployment
+}
+
+// RestartService replaces the tasks of a service. Without a deployment each call does.
+func (n *Nodes) RestartService(ctx context.Context, id, deployment, by string) (none apigen.Service, _ error) {
+	if err := validWord(deployment); err != nil {
+		return none, err
+	}
+	return n.changeService(ctx, id, func(w *work, s store.Service) error {
+		if again(s, apigen.ServiceOperationRestart, deployment) {
+			return nil
+		}
+		return n.next(ctx, w, &s, apigen.ServiceOperationRestart, deployment, by)
+	})
+}
+
+// PutServiceReplicas scales a service. Its definition has the new number from then on.
+func (n *Nodes) PutServiceReplicas(ctx context.Context, id string, replicas *int32, deployment, by string) (none apigen.Service, _ error) {
+	if err := firstOf(validReplicas(replicas), validWord(deployment)); err != nil {
+		return none, err
+	}
+	return n.changeService(ctx, id, func(w *work, s store.Service) error {
+		if s.Replicas != nil && *s.Replicas == *replicas && (deployment == "" || again(s, apigen.ServiceOperationScale, deployment)) {
+			return nil
+		}
+		if err := n.next(ctx, w, &s, apigen.ServiceOperationScale, deployment, by); err != nil {
+			return err
+		}
+		return w.SetServiceReplicas(ctx, store.SetServiceReplicasParams{ID: s.ID, Replicas: *replicas})
+	})
+}
+
+// TakeOverService makes an entry for a service that somebody else started. Whether there is one, its agent says.
+func (n *Nodes) TakeOverService(ctx context.Context, rawID string, r apigen.ServiceTakeover, by string) (out apigen.Service, created bool, err error) {
+	id, ok := containerID(rawID)
+	switch {
+	case !ok:
+		return out, false, Invalid("the id of a service is a UUID, which the caller chooses")
+	case !printable(r.Consumer, 128):
+		return out, false, Invalid("consumer is not 1 to 128 printable characters")
+	case r.Swarm == "":
+		return out, false, Invalid("swarm is missing: the id of the swarm, or a node that is a manager in it")
+	case !printable(r.Application, 255):
+		return out, false, Invalid("application is not 1 to 255 printable characters")
+	}
+	err = n.work(ctx, func(w *work) error {
+		s, err := w.GetService(ctx, id)
+		created = errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !created {
+			return err
+		}
+		if err := n.takeOver(ctx, w, id, s, created, r, by); err != nil {
+			return err
+		}
+		out, err = n.serviceView(ctx, w.Queries, id)
+		return err
+	})
+	return out, created && err == nil, err
+}
+
+func (n *Nodes) takeOver(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceTakeover, by string) error {
+	if !created {
+		switch {
+		case ended(s):
+			return ErrServiceEnded
+		case s.Application == nil:
+			return refusal("name-taken", "this id is that of a service that was requested: take another one")
+		case *s.Application != r.Application:
+			return refusal("name-fixed", "this id has taken over another service")
+		case r.Swarm == s.AskedSwarm:
+			return nil
+		}
+	}
+	swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
+	if err != nil {
+		return err
+	}
+	if !created {
+		if swarm.ID != s.SwarmID {
+			return errNameFixed
+		}
+		return nil
+	}
+	others, err := w.ListServicesOf(ctx, swarm.ID)
+	if err != nil {
+		return err
+	}
+	for _, o := range others {
+		if deref(o.Application) == r.Application {
+			return refusal("name-taken", "the service %s has taken it over already", o.ID)
+		}
+	}
+	unmanaged, err := w.ListUnmanagedServices(ctx, &swarm.ID)
+	if err != nil {
+		return err
+	}
+	for _, u := range unmanaged {
+		if u.Application == r.Application {
+			if err := w.nameFree(ctx, swarm.ID, u.Name); err != nil {
+				return err
+			}
+		}
+	}
+	was, err := w.leftOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	if was != nil && there(*was) && was.SwarmID != swarm.ID {
+		return errNameFixed
+	}
+	return n.insertService(ctx, w, store.Service{ID: id, SwarmID: swarm.ID, Application: &r.Application, Consumer: r.Consumer, Generation: after(was),
+		Operation: apigen.ServiceOperationTakeover.String(), AskedSwarm: r.Swarm}, by)
+}
+
+// RemoveService removes a service from its swarm.
+func (n *Nodes) RemoveService(ctx context.Context, id, by string) (*apigen.Service, error) {
+	return n.endService(ctx, id, apigen.ServiceWantedEnded, by)
+}
+
+// HandBackService leaves a service alone again. It runs on.
+func (n *Nodes) HandBackService(ctx context.Context, id, by string) (*apigen.Service, error) {
+	return n.endService(ctx, id, apigen.ServiceWantedReleased, by)
+}
+
+// endService ends the entry of a service once its manager has confirmed it. The answer is nil when nobody has to: no manager
+// ever heard of it, or no node is in its swarm any more.
+func (n *Nodes) endService(ctx context.Context, id string, wanted apigen.ServiceWanted, by string) (out *apigen.Service, err error) {
+	err = n.work(ctx, func(w *work) error {
+		s, err := w.service(ctx, id)
+		if err != nil {
+			return err
+		}
+		if ended(s) && s.Wanted != wanted.String() {
+			return ErrServiceEnded
+		}
+		alone, err := w.unheardService(ctx, s)
+		if err != nil {
+			return err
+		}
+		if alone || !ended(s) {
+			revision, err := w.changeSwarm(ctx, s.SwarmID)
+			if err != nil {
+				return err
+			}
+			n.Log.InfoContext(ctx, "a service is given up", "service", s.ID, "swarm", s.SwarmID, "name", deref(s.Name), "wanted", wanted, "by", by)
+			if alone {
+				return w.DeleteService(ctx, s.ID)
+			}
+			if err := w.EndService(ctx, store.EndServiceParams{ID: s.ID, Wanted: wanted.String(), ChangedAt: n.now(), ChangedRevision: revision}); err != nil {
+				return err
+			}
+		}
+		view, err := n.serviceView(ctx, w.Queries, s.ID)
+		out = &view
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (w *work) unheardService(ctx context.Context, s store.Service) (bool, error) {
+	if abandoned, err := w.IsAbandoned(ctx, s.SwarmID); err != nil || abandoned {
+		return abandoned, err
+	}
+	if s.Served {
+		return false, nil
+	}
+	reported, err := w.ListReportedServices(ctx, &s.ID)
+	return !slices.ContainsFunc(reported, there), err
+}
+
+// there reports whether Swarm has a service that was reported.
+func there(r store.ReportedService) bool { return r.State != apigen.ReportedServiceStateGone.String() }

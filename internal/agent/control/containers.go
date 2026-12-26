@@ -38,6 +38,12 @@ type ContainersReport struct {
 	Docker     *Docker             `json:"docker"`
 	Containers []ReportedContainer `json:"containers"`
 	Volumes    []ReportedVolume    `json:"volumes"`
+	// VolumeNames are those of all volumes of a node in a swarm, without the ones that Docker named itself; empty outside of a swarm.
+	VolumeNames []string `json:"volumeNames"`
+	// TaskContainers are the containers of Swarm's tasks here.
+	TaskContainers []TaskContainer `json:"taskContainers"`
+	// Swarm is nil when this node is no manager, or Swarm does not answer: nothing counts as gone then.
+	Swarm *ReportedSwarm `json:"swarm"`
 }
 
 // Docker is the engine of the node.
@@ -46,6 +52,8 @@ type Docker struct {
 	Swarm        string `json:"swarm"` // none, manager or worker
 	KVM          bool   `json:"kvm"`
 	Architecture string `json:"architecture"`
+	// SwarmNodeID is the id of this node in its swarm, nil outside of one.
+	SwarmNodeID *string `json:"swarmNodeId"`
 }
 
 // The states of a container that an agent reports.
@@ -137,31 +145,37 @@ func (c *Client) Containers(ctx context.Context, etag string, wait time.Duration
 	return raw, res.Header.Get("ETag"), nil
 }
 
-// PutContainers sends the report. The answer are the containers whose inspect document the service has not in the version
-// of the report. A container whose label is no id of the service has none.
+// Inspects are the containers and the services whose inspect document the control service has not in the version of the report.
+type Inspects struct{ Containers, Services []string }
+
+// PutContainers is PutContainersReport for who has no services.
 func (c *Client) PutContainers(ctx context.Context, r ContainersReport) (inspect []string, err error) {
+	both, err := c.PutContainersReport(ctx, r)
+	return both.Containers, err
+}
+
+// PutContainersReport sends the report. The answer are the containers and services whose inspect document the service has not in the version
+// of the report. One whose label is no id of the service has none.
+func (c *Client) PutContainersReport(ctx context.Context, r ContainersReport) (Inspects, error) {
 	if r.AgentVersion == "" {
 		r.AgentVersion = "dev"
 	}
-	if r.Containers == nil {
-		r.Containers = []ReportedContainer{}
-	}
-	if r.Volumes == nil {
-		r.Volumes = []ReportedVolume{}
-	}
+	r.Containers, r.Volumes, r.VolumeNames, r.TaskContainers, r.Swarm = list(r.Containers), list(r.Volumes), list(r.VolumeNames), list(r.TaskContainers), r.Swarm.whole()
 	body := func(time.Time) ([]byte, error) { return json.Marshal(r) }
 	_, raw, err := c.signed(ctx, http.MethodPut, containersPath, body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusOK)
 	if err != nil {
-		return nil, err
+		return Inspects{}, err
 	}
 	var answer struct {
-		Inspect []string `json:"inspect"`
+		Inspect  []string `json:"inspect"`
+		Services []string `json:"inspectServices"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, fmt.Errorf("the answer to the report cannot be read: %w", err)
+		return Inspects{}, fmt.Errorf("the answer to the report cannot be read: %w", err)
 	}
 	// They become part of a path.
-	return slices.DeleteFunc(answer.Inspect, func(id string) bool { return !uuidForm.MatchString(id) }), nil
+	bad := func(id string) bool { return !uuidForm.MatchString(id) }
+	return Inspects{slices.DeleteFunc(answer.Inspect, bad), slices.DeleteFunc(answer.Services, bad)}, nil
 }
 
 // PutInspect sends the inspect document of a container, without any secret, and its hash as the report has it.

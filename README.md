@@ -41,6 +41,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is only listed, and never removed by itself.
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
+- **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
+  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
+  one manager per swarm, the acting manager, carries it out.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
@@ -160,7 +163,7 @@ Consumers build their pacts from the golden masters only. So each answer of `doc
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
-`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers may be in the requests of the
+`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers and services may be in the requests of the
 index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 
 ## The agent
@@ -240,7 +243,11 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It runs as root,** as Docker's socket is as good as root, but with only one capability, to read the first one's state,
   and with at most 128 MiB.
 
-It was tested against a fake Docker (`internal/agent/engine/enginetest`), not yet with a real one or a real systemd.
+**Swarm services.** On the acting manager of a swarm the same process also makes the swarm's services look like the list, beside the containers: a
+fault there does not stop them. It touches only services with the label `qits.nodes.id`, and the one that a takeover names. What it has begun it notes
+in `services.state` in its state directory, so that a version is tried once, whatever becomes of the agent.
+
+It was tested against a fake Docker with a fake swarm (`internal/agent/engine/enginetest`), not yet with a real one or a real systemd.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
@@ -292,9 +299,11 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   DNS, no firewall, no forwarding, no route of its own.
 - `internal/agent/service`: the two systemd units. The first runs as a user of its own with `CAP_NET_ADMIN` only.
 - `internal/agent/containers`: the second process: its calls, its status, and the key for secrets. `containers/runner` is the loop that decides
-  and acts, one worker for each container.
+  and acts, one worker for each container. `containers/join.go` puts it and the loop for services together: one list in, one report out.
+- `internal/agent/containers/services`: the loop for swarm services, one worker for each. Its tests run it against the fake swarm of `enginetest`.
+- `internal/agent/redact`: takes secrets out of texts, such as the log of a failed task, before they leave the machine.
 - `internal/agent/engine`: a client of Docker's API at its unix socket, with only the calls that this needs. It needs Docker 25 or later.
-  `engine/enginetest` is the fake Docker of the tests.
+  `engine/enginetest` is the fake Docker of the tests, a swarm with its orchestrator too.
 - `internal/agent/wireguard`: a copy of wireguard-go with bounded buffers; its README has the reasons.
 
 A node needs a clock that is right. When it goes back, the other nodes refuse its handshakes until it is ahead again,

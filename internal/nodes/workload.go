@@ -15,13 +15,18 @@ type work struct {
 	revision int64 // 0 before change
 }
 
+// bump is the revision of this write.
+func (w *work) bump(ctx context.Context) (_ int64, err error) {
+	if w.revision == 0 {
+		w.revision, err = w.BumpWorkload(ctx)
+	}
+	return w.revision, err
+}
+
 // change is the revision of this write, for the wanted list of a node.
 func (w *work) change(ctx context.Context, node string) (int64, error) {
-	if w.revision == 0 {
-		var err error
-		if w.revision, err = w.BumpWorkload(ctx); err != nil {
-			return 0, err
-		}
+	if _, err := w.bump(ctx); err != nil {
+		return 0, err
 	}
 	return w.revision, w.SetWantedRevision(ctx, store.SetWantedRevisionParams{NodeID: node, WantedRevision: w.revision})
 }

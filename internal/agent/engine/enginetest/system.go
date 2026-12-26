@@ -24,7 +24,18 @@ func (e *Engine) getInfo(c call) error {
 	e.mu.Lock()
 	swarm := map[string]any{"NodeID": "", "NodeAddr": "", "LocalNodeState": "inactive", "ControlAvailable": false, "Error": "", "RemoteManagers": nil}
 	if e.swarm != "none" {
-		swarm["NodeID"], swarm["LocalNodeState"], swarm["ControlAvailable"] = "9gfwa51y4mfoxbm5bqqd1ys4h", "active", e.swarm == "manager"
+		swarm["NodeID"], swarm["LocalNodeState"], swarm["ControlAvailable"] = LocalNode, "active", e.swarm == "manager"
+	}
+	if err := e.managed(); err != nil && e.swarm == "manager" {
+		swarm["Error"], swarm["Cluster"] = err.Error(), map[string]any{"ID": ""}
+	} else if err == nil {
+		managers := 0
+		for _, n := range e.cluster.nodes {
+			if n.Role == "manager" {
+				managers++
+			}
+		}
+		swarm["Managers"], swarm["Nodes"], swarm["Cluster"] = managers, len(e.cluster.nodes), map[string]any{"ID": SwarmID, "Version": map[string]int{"Index": 11}}
 	}
 	doc := map[string]any{
 		"ID": "6a5ae7f7-9b3c-4d9b-8a7c-000000000000", "ServerVersion": e.version, "Architecture": "x86_64", "OSType": "linux", "CgroupVersion": "2",

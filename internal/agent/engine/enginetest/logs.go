@@ -78,6 +78,11 @@ func (e *Engine) getLogs(c call, name string) error {
 	if n, notNumber := strconv.Atoi(c.query("tail")); notNumber == nil && n >= 0 && n < len(entries) {
 		entries = entries[len(entries)-n:]
 	}
+	c.writeLog(entries, tty, out, err, since, until)
+	return nil
+}
+
+func (c call) writeLog(entries []entry, tty, out, err bool, since, until time.Time) {
 	kind := "application/vnd.docker.multiplexed-stream"
 	if tty {
 		kind = "application/vnd.docker.raw-stream"
@@ -115,8 +120,7 @@ func (e *Engine) getLogs(c call, name string) error {
 			frame = append(head, data...)
 		}
 		if _, gone := c.w.Write(frame); gone != nil {
-			return nil
+			return
 		}
 	}
-	return nil
 }

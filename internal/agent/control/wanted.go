@@ -13,7 +13,7 @@ import (
 
 const (
 	// maxWanted is the largest wanted list that is read.
-	maxWanted = 4 << 20
+	maxWanted = 16 << 20
 
 	maxContainers = 10000
 	maxRemovals   = 10000
@@ -35,15 +35,17 @@ const (
 	RemoveVolume    = "volume"
 )
 
-// WantedList is what the control service wants of the containers of a node, checked: every field can be used as it is. Of a
+// WantedList is what the control service wants of the containers of a node and of the services of its swarm, checked: every field can be used as it is. Of a
 // container that is wanted ended only the id, the generation and the time to stop are checked.
 type WantedList struct {
 	Version    int               `json:"version"`
 	Revision   int64             `json:"revision"`
 	Network    ContainerNetwork  `json:"network"`
 	Containers []WantedContainer `json:"containers"`
-	Removals   []Removal         `json:"removals"`
-	Logs       []LogQuestion     `json:"logs"`
+	// Services are nil from a control service that knows none, and empty for a node that is not the acting manager of a swarm.
+	Services []WantedService `json:"services"`
+	Removals []Removal       `json:"removals"`
+	Logs     []LogQuestion   `json:"logs"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -149,6 +151,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Revision   *int64             `json:"revision"`
 		Network    *ContainerNetwork  `json:"network"`
 		Containers *[]WantedContainer `json:"containers"`
+		Services   []WantedService    `json:"services"`
 		Removals   *[]Removal         `json:"removals"`
 		Logs       *[]LogQuestion     `json:"logs"`
 	}
@@ -161,7 +164,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Removals: *doc.Removals, Logs: *doc.Logs}
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}
@@ -171,8 +174,8 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if !dockerNameForm.MatchString(l.Network.Name) || hostNetwork(l.Network.Name) {
 		return nil, fmt.Errorf("its network is %.80q", l.Network.Name)
 	}
-	if len(l.Containers) > maxContainers || len(l.Removals) > maxRemovals || len(l.Logs) > maxQuestions {
-		return nil, fmt.Errorf("it has %d containers, %d removals and %d questions about logs", len(l.Containers), len(l.Removals), len(l.Logs))
+	if len(l.Containers) > maxContainers || len(l.Services) > maxServices || len(l.Removals) > maxRemovals || len(l.Logs) > maxQuestions {
+		return nil, fmt.Errorf("it has %d containers, %d services, %d removals and %d questions about logs", len(l.Containers), len(l.Services), len(l.Removals), len(l.Logs))
 	}
 	seen := map[string]bool{}
 	for i := range l.Containers {
@@ -185,8 +188,19 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 			return nil, fmt.Errorf("the container %s: %w", c.ID, err)
 		}
 	}
+	clear(seen)
+	for i := range l.Services {
+		s := &l.Services[i]
+		if !uuidForm.MatchString(s.ID) || seen[s.ID] {
+			return nil, fmt.Errorf("a service has the id %.80q, or that is in it twice", s.ID)
+		}
+		seen[s.ID] = true
+		if err := s.check(); err != nil {
+			return nil, fmt.Errorf("the service %s: %w", s.ID, err)
+		}
+	}
 	for _, r := range l.Removals {
-		if !printable(r.ID, 1, 255) || r.Kind != RemoveContainer && r.Kind != RemoveVolume {
+		if !printable(r.ID, 1, 255) || r.Kind != RemoveContainer && r.Kind != RemoveVolume && r.Kind != RemoveService {
 			return nil, fmt.Errorf("a removal is of the %.80q %.80q", r.Kind, r.ID)
 		}
 	}
@@ -220,30 +234,45 @@ func (c *WantedContainer) check() error {
 		return fmt.Errorf("its consumer is %.80q", c.Consumer)
 	case c.MemoryMb < 16 || c.MemoryMb > 1<<20:
 		return fmt.Errorf("its memory is %d MiB", c.MemoryMb)
-	case (c.Sealed == nil) != (c.SealedFor == nil):
-		return errors.New("its secrets are sealed for nobody, or the key is for nothing")
-	case len(c.SecretNames) > maxEntries || len(c.SecretNames) > 0 && c.Sealed == nil:
-		return fmt.Errorf("it has %d secrets, and they are missing or too many", len(c.SecretNames))
+	case len(c.SecretNames) > 0 && c.Sealed == nil:
+		return fmt.Errorf("it has %d secrets, and they are missing", len(c.SecretNames))
 	}
-	if c.Sealed != nil {
-		// The values are not shown: they are secrets.
-		if _, err := base64.StdEncoding.Strict().DecodeString(*c.Sealed); err != nil {
-			return errors.New("its secrets are no base64")
-		}
-		if key, err := base64.StdEncoding.Strict().DecodeString(*c.SealedFor); err != nil || len(key) != 32 {
-			return errors.New("its secrets are sealed for what is no key")
-		}
-	}
-	for _, name := range c.SecretNames {
-		if !variable(name) || strings.Contains(name, ",") { // the label that names them has commas in between
-			return fmt.Errorf("a secret is called %.80q", name)
-		}
+	if err := checkSealed(c.SecretNames, c.Sealed, c.SealedFor); err != nil {
+		return err
 	}
 	return c.Spec.check()
 }
 
+func checkSealed(names []string, sealed, sealedFor *string) error {
+	switch {
+	case (sealed == nil) != (sealedFor == nil):
+		return errors.New("its secrets are sealed for nobody, or the key is for nothing")
+	case len(names) > maxEntries:
+		return fmt.Errorf("it has %d secrets", len(names))
+	}
+	if sealed != nil {
+		// The values are not shown: they are secrets.
+		if _, err := base64.StdEncoding.Strict().DecodeString(*sealed); err != nil {
+			return errors.New("its secrets are no base64")
+		}
+		if key, err := base64.StdEncoding.Strict().DecodeString(*sealedFor); err != nil || len(key) != 32 {
+			return errors.New("its secrets are sealed for what is no key")
+		}
+	}
+	for _, name := range names {
+		if !variable(name) || strings.Contains(name, ",") { // the label that names them has commas in between
+			return fmt.Errorf("a secret is called %.80q", name)
+		}
+	}
+	return nil
+}
+
+func image(name string) bool {
+	return printable(name, 1, 1024) && !strings.ContainsFunc(name, unicode.IsSpace) && !strings.HasPrefix(name, "-")
+}
+
 func (s *ContainerSpec) check() error {
-	if !printable(s.Image, 1, 1024) || strings.ContainsFunc(s.Image, unicode.IsSpace) || strings.HasPrefix(s.Image, "-") {
+	if !image(s.Image) {
 		return fmt.Errorf("its image is %.80q", s.Image)
 	}
 	for _, list := range [][]string{s.Entrypoint, s.Command, s.Groups} {

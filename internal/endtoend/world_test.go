@@ -1,4 +1,4 @@
-// Package endtoend is a test of the two sides of the containers together (docs/contract.md, sections 14 and 15): the control
+// Package endtoend is a test of the two sides of the containers and swarm services together (docs/contract.md, sections 14 to 17): the control
 // service with its database, and on each node the second process of the agent with a Docker of enginetest. A test does what a
 // consumer does, over HTTP, and looks at the answers and at Docker.
 package endtoend
@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
@@ -36,9 +37,10 @@ const (
 	containersPath = "/nodes/api/containers"
 	mebi           = 1 << 20
 
-	// token and password are the secrets of every request here. They may be in Docker, and nowhere else.
+	// token, password and content are the secrets of every request here. They may be in Docker, and nowhere else.
 	token    = "hush-hush-token"
 	password = "hush-hush-password"
+	content  = "hush-hush-content" // of a secret file
 )
 
 // Ids that a consumer chose.
@@ -91,7 +93,8 @@ func (w *world) until(what string, is func() bool) {
 		}
 	}
 	_, _, all := w.Call(w.t, "qits:agent", "GET", containersPath, nil)
-	w.t.Errorf("not so: %s\ncontainers: %s", what, all)
+	_, _, deployed := w.Call(w.t, "qits:agent", "GET", servicesPath, nil)
+	w.t.Errorf("not so: %s\ncontainers: %s\nservices: %s", what, all, deployed)
 	for _, n := range w.nodes {
 		calls := n.d.Calls()
 		w.t.Logf("%s: %+v\ncalls: %q\nlog: %s", n.name, n.d.Containers(), calls[max(0, len(calls)-30):], n.log.String())
@@ -111,7 +114,7 @@ func (w *world) quiet() {
 		if text == "" {
 			w.t.Errorf("there is nothing in %s: this check checks nothing", place)
 		}
-		for _, secret := range []string{token, password} {
+		for _, secret := range []string{token, password, content} {
 			if strings.Contains(text, secret) {
 				w.t.Errorf("%s: a secret is in it", place)
 			}
@@ -259,11 +262,14 @@ type node struct {
 	free int64 // MiB
 }
 
-// join makes the machine of a target a node with so much free memory, and starts the second process there.
-func (w *world) join(target string, freeMb int64) *node {
+// join makes the machine of a target a node with so much free memory, and starts the second process there. prepare changes its Docker before that.
+func (w *world) join(target string, freeMb int64, prepare ...func(*enginetest.Engine)) *node {
 	w.t.Helper()
 	n := &node{w: w, name: target, dir: w.t.TempDir(), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now)),
 		line: newLine(w.t, strings.TrimPrefix(w.URL, "http://"))}
+	for _, do := range prepare {
+		do(n.d)
+	}
 	w.nodes = append(w.nodes, n)
 	if _, err := agent.Join(w.t.Context(), agent.Joining{StateDir: n.path("agent"), URL: "https://nodes." + testkit.Domain, Token: w.Token(w.t, target), HTTP: n.line.client()}); err != nil {
 		w.t.Fatal(err)
@@ -323,7 +329,9 @@ func (n *node) start() {
 	go func() {
 		ended <- containers.Run(ctx, containers.Options{StateDir: n.path("own"), RuntimeDir: n.path("run"), AgentStateDir: n.path("agent"), AgentRuntimeDir: n.path("agent-run"),
 			Version: testkit.AgentVersion, Log: slog.New(slog.NewTextHandler(&n.log, nil)), Now: n.w.now, HTTP: client,
-			Loop: runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Tick: 5 * time.Millisecond})})
+			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Tick: 5 * time.Millisecond}),
+				services.New(services.Options{Docker: engine.New(n.d.Socket), Servers: func() []string { return []string{"192.0.2.53"} },
+					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}))})
 	}()
 	n.end = func() {
 		cancel()

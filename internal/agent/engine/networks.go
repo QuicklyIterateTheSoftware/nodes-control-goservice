@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"net/netip"
 )
 
 // Network is one of Docker's.
@@ -10,9 +12,26 @@ type Network struct {
 	ID              string `json:"Id"`
 	Name, Driver    string
 	Labels, Options map[string]string
+	// Scope is local or swarm. The driver of a swarm's network is "" for a moment, until the swarm has set it up.
+	Scope string
+	// Attachable: containers that are no tasks may use it too. It only means something for a swarm's network.
+	Attachable bool
+	IPAM       struct{ Config []struct{ Subnet string } }
+}
+
+// Subnets are those that its addresses are of.
+func (n Network) Subnets() (all []netip.Prefix) {
+	for _, c := range n.IPAM.Config {
+		if p, err := netip.ParsePrefix(c.Subnet); err == nil {
+			all = append(all, p)
+		}
+	}
+	return all
 }
 
 // Network reads one by its ID or name.
+//
+// Docker leaves out what the swarm did not tell: on a worker, or while the swarm has no leader, a 404 of a swarm's network does not say that it is not there.
 func (c *Client) Network(ctx context.Context, name string) (Network, error) {
 	const op = "inspect network"
 	if err := checkWhole(op, name); err != nil {
@@ -35,20 +54,51 @@ type NetworkSpec struct {
 	// Options are the driver's: com.docker.network.bridge.enable_icc=false keeps the containers of a bridge apart.
 	Options map[string]string `json:",omitempty"`
 	Labels  map[string]string `json:",omitempty"`
+	// Attachable is for an overlay.
+	Attachable bool `json:",omitempty"`
+	// Encrypted lets an overlay encrypt what goes between the nodes.
+	Encrypted bool `json:"-"`
+	// Subnet is like "10.231.0.0/20"; "" lets Docker choose one.
+	Subnet string `json:"-"`
 }
 
-// CreateNetwork makes one. 409: there is one of that name.
+type networkBody struct {
+	NetworkSpec
+	IPAM *ipam `json:",omitempty"`
+}
+
+type ipam struct{ Config []ipamConfig }
+
+type ipamConfig struct{ Subnet string }
+
+func (s NetworkSpec) body() networkBody {
+	if s.Driver == "" {
+		s.Driver = "bridge"
+	}
+	if s.Encrypted {
+		s.Options = maps.Clone(s.Options)
+		if s.Options == nil {
+			s.Options = map[string]string{}
+		}
+		// Its presence counts, not its value.
+		s.Options["encrypted"] = ""
+	}
+	b := networkBody{NetworkSpec: s}
+	if s.Subnet != "" {
+		b.IPAM = &ipam{Config: []ipamConfig{{Subnet: s.Subnet}}}
+	}
+	return b
+}
+
+// CreateNetwork makes one. 409: there is one of that name. An overlay needs a manager of a swarm (503), which makes it for all nodes.
 func (c *Client) CreateNetwork(ctx context.Context, spec NetworkSpec) (id string, err error) {
 	const op = "create network"
 	if err := checkName(op, spec.Name); err != nil {
 		return "", err
 	}
-	if spec.Driver == "" {
-		spec.Driver = "bridge"
-	}
 	var out struct {
 		ID string `json:"Id"`
 	}
-	_, err = c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodPost, path: "/networks/create", body: spec}, maxInspect, &out)
+	_, err = c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodPost, path: "/networks/create", body: spec.body()}, maxInspect, &out)
 	return out.ID, err
 }

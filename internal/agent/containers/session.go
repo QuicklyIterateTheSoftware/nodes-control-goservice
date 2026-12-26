@@ -26,8 +26,8 @@ type session struct {
 	p         *Process
 	c         *control.Client
 	wg        sync.WaitGroup
-	inspect   chan []string // what the last answer to a report asks for
-	answering chan struct{} // the questions about logs that are worked on
+	inspect   chan control.Inspects // what the last answer to a report asks for
+	answering chan struct{}         // the questions about logs that are worked on
 }
 
 func wantedFile(dir string) string { return filepath.Join(dir, "wanted.list") }
@@ -35,7 +35,7 @@ func wantedFile(dir string) string { return filepath.Join(dir, "wanted.list") }
 // loadWanted reads the last good list of a node: the first line is its ETag, and the rest the document as it came. Nobody
 // waits for its questions about logs any more.
 func loadWanted(dir, node string) (*control.WantedList, string, error) {
-	raw, err := statefile.Read(wantedFile(dir), 5<<20)
+	raw, err := statefile.Read(wantedFile(dir), 17<<20)
 	if err != nil {
 		return nil, "", err
 	}
@@ -76,6 +76,7 @@ func (s *session) follow(ctx context.Context) {
 			continue
 		}
 		if l == nil { // unchanged. A service that does not wait is not asked all the time.
+			p.upToDate()
 			if time.Since(asked) < control.MaxWait-agent.EarlyPause && !agent.Wait(ctx, agent.EarlyPause) {
 				return
 			}
@@ -88,13 +89,14 @@ func (s *session) follow(ctx context.Context) {
 		}
 		questions := l.Logs
 		l.Logs = nil
-		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "removals", len(l.Removals))
+		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "services", len(l.Services), "removals", len(l.Removals))
 		if l.Revision < p.revision {
 			// The service has an older database, or an empty one. Until it knows what is here, it gives a container that is
 			// requested again to another node.
 			p.Changed()
 		}
 		p.take(l)
+		p.upToDate()
 		before := seen
 		seen = map[string]bool{}
 		for _, q := range questions {
@@ -149,7 +151,7 @@ func (s *session) report(ctx context.Context) {
 			ok = !refused || digest(r) != bad
 		}
 		if ok {
-			inspect, err := s.c.PutContainers(ctx, r)
+			inspect, err := s.c.PutContainersReport(ctx, r)
 			if ctx.Err() != nil {
 				return
 			}
@@ -200,33 +202,44 @@ func digest(r control.ContainersReport) [sha256.Size]byte {
 // the reports. What fails is asked for again with the next report.
 func (s *session) sendInspects(ctx context.Context) {
 	limit := rate.NewLimiter(1, 8)
-	refused := map[string]string{} // the hashes of what the service does not take
+	refused := map[document]string{} // the hashes of what the service does not take
 	for {
-		var ids []string
+		var asked control.Inspects
 		select {
 		case <-ctx.Done():
 			return
-		case ids = <-s.inspect:
+		case asked = <-s.inspect:
+		}
+		var all []document
+		for _, id := range asked.Containers {
+			all = append(all, document{id: id})
+		}
+		for _, id := range asked.Services {
+			all = append(all, document{id: id, service: true})
 		}
 		before := refused
-		refused = map[string]string{}
-		for _, id := range ids {
-			if hash, ok := before[id]; ok {
-				refused[id] = hash
+		refused = map[document]string{}
+		for _, d := range all {
+			if hash, ok := before[d]; ok {
+				refused[d] = hash
 			}
 		}
-		for _, id := range ids {
+		for _, d := range all {
 			if len(s.inspect) > 0 {
 				break // there is a newer answer
 			}
-			document, hash, err := s.p.loop.Inspect(ctx, id)
-			if old, ok := refused[id]; err != nil || ok && old == hash {
+			content, hash, err := s.read(ctx, d)
+			if old, ok := refused[d]; err != nil || ok && old == hash {
 				continue // it is gone by now, perhaps
 			}
 			if limit.Wait(ctx) != nil {
 				return
 			}
-			err = s.c.PutInspect(ctx, id, hash, document)
+			put := s.c.PutInspect
+			if d.service {
+				put = s.c.PutServiceInspect
+			}
+			err = put(ctx, d.id, hash, content)
 			if ctx.Err() != nil {
 				return
 			}
@@ -235,13 +248,29 @@ func (s *session) sendInspects(ctx context.Context) {
 			case err == nil:
 				continue
 			case errors.Is(err, control.ErrTooLarge), errors.As(err, &refusal) && (refusal.Status == http.StatusBadRequest || refusal.Status == http.StatusNotFound || refusal.Status == http.StatusRequestEntityTooLarge):
-				refused[id] = hash
-				s.p.o.Log.Warn("the control service does not take the inspect document of a container", "container", id, "error", err)
+				refused[d] = hash
+				s.p.o.Log.Warn("the control service does not take an inspect document", "of", d.id, "service", d.service, "error", err)
 				continue
 			}
 			break // the service is away
 		}
 	}
+}
+
+// document names an inspect document: that of a container, or of a swarm service.
+type document struct {
+	id      string
+	service bool
+}
+
+func (s *session) read(ctx context.Context, d document) ([]byte, string, error) {
+	if !d.service {
+		return s.p.loop.Inspect(ctx, d.id)
+	}
+	if l, ok := s.p.loop.(ServiceInspector); ok {
+		return l.InspectService(ctx, d.id)
+	}
+	return nil, "", errors.New("this agent knows no services")
 }
 
 // answer reads the page of logs that somebody waits for, and sends it while there is somebody.
