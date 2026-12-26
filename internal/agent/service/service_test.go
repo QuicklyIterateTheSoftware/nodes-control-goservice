@@ -92,6 +92,9 @@ func TestInstallAndUninstall(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, "x"), nil, 0o600)
 	}
 	_ = os.Symlink("private/nodes-agent", filepath.Join(root, "var/lib/nodes-agent"))
+	for _, p := range []string{s.dockerUnitFile() + ".old", s.dockerUnitFile() + ".absent"} { // what the runner keeps
+		_ = os.WriteFile(p, nil, 0o600)
+	}
 
 	fail = errors.New("no")
 	if err := s.Uninstall(); err == nil || !s.Installed() || !s.DockerInstalled() {
@@ -143,7 +146,8 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 			}
 			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json",
 				"etc/systemd/system/nodes-agent-docker.service", "var/lib/nodes-agent-docker/sealing.key",
-				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new"} {
+				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new",
+				"etc/systemd/system/nodes-agent-docker.service.old", "etc/systemd/system/nodes-agent-docker.service.absent"} {
 				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}

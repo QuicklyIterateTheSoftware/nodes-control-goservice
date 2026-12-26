@@ -847,9 +847,13 @@ the others wait for it as for any node. So a laptop that was switched off update
 each time stops only what comes after all the others. Of several skipped nodes, the one that was skipped last comes last.
 
 **The second process** (`nodes-agent docker`) is the same program. It looks every minute whether another file is in the place of
-its own, ends then, and systemd starts the new one. Its containers run on meanwhile. The runner of qits-system does not
-install its systemd unit yet (qits-5341), so an update by the runner alone gives a node no second process: that takes one
-`sudo nodes-agent install`, or a join.
+its own, ends then, and systemd starts the new one. Its containers run on meanwhile. Since qits-5373 the runner of qits-system installs and
+updates its systemd unit `nodes-agent-docker.service` too, but only within an update offer (the `install` state). Where the unit
+is missing, it is installed and started. Where it runs, it is replaced and restarted. Where somebody stopped it, only the file
+is replaced and it is not started. If it does not stay up, the VPN keeps the new version and the second unit is taken off again
+or the old one put back. What was there before is kept beside it as `nodes-agent-docker.service.old` or
+`nodes-agent-docker.service.absent`, and `nodes-agent uninstall` removes both. When the agent is put back, the second unit goes
+back to how it was.
 
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).
