@@ -1,0 +1,306 @@
+// Package enginetest is a Docker for tests: the calls of the Engine API that package engine makes, over a unix socket, with containers,
+// volumes, networks and images in memory. It refuses what the real one refuses, with its statuses and words, as moby's source at v29.1.0 has them.
+//
+// It is stricter in one thing: a field in a request that it does not know is a 400, where Docker ignores it without a word.
+package enginetest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Engine is one Docker with its machine. Its methods are the hooks of the tests; all are safe for concurrent use. A container is named to
+// them by its ID or name, and one that is not there fails the test.
+type Engine struct {
+	// Socket is where it listens.
+	Socket string
+
+	t   testing.TB
+	now func() time.Time
+
+	mu         sync.Mutex
+	server     *http.Server
+	served     chan struct{}
+	epoch      int // rises at each end of the daemon: what it had begun is void
+	started    time.Time
+	gate       chan struct{} // closed while it answers
+	restarts   time.Duration
+	version    string
+	api        apiVersion
+	least      apiVersion
+	swarm      string
+	security   []string
+	devices    map[string]bool
+	containers map[string]*container
+	volumes    map[string]*volume
+	networks   map[string]*network
+	images     map[string]*image // by "repository:tag" and "repository@digest"
+	registry   map[string]*image
+	pulls      map[string]*pullRule
+	logins     map[string]Login
+	failures   []*failure
+	calls      []string
+	events     []event
+	listeners  map[*listener]bool
+}
+
+// Option changes an Engine before it listens.
+type Option func(*Engine)
+
+// WithClock gives it another clock. Waiting (a restart, a slow stop) goes by the real one.
+func WithClock(now func() time.Time) Option { return func(e *Engine) { e.now = now } }
+
+// WithRestartDelay is how long a container waits before its restart policy starts it again; Docker begins with 100 ms, this with 10.
+func WithRestartDelay(d time.Duration) Option { return func(e *Engine) { e.restarts = d } }
+
+// WithVersion makes it another Docker: "25.0.0", "1.44".
+func WithVersion(version, api string) Option {
+	return func(e *Engine) { e.setVersion(version, api) }
+}
+
+// New starts one, which ends with the test. It is Docker 29.1.0 with API 1.52, without a swarm, and with /dev/kvm, /dev/fuse and /dev/net/tun.
+func New(t testing.TB, options ...Option) *Engine {
+	t.Helper()
+	// Not t.TempDir: it has the test's name in it, and a socket's path may have 107 bytes.
+	dir, err := os.MkdirTemp("", "dkr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{Socket: filepath.Join(dir, "docker.sock"), t: t, now: time.Now, restarts: 10 * time.Millisecond, gate: make(chan struct{}),
+		swarm: "none", security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
+		devices:    map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true},
+		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
+		registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
+	close(e.gate)
+	e.setVersion("29.1.0", "1.52")
+	for _, o := range options {
+		o(e)
+	}
+	for _, name := range []string{"bridge", "host", "none"} {
+		driver := name
+		if name == "none" {
+			driver = "null"
+		}
+		n := &network{ID: newID(), Name: name, Driver: driver, Options: map[string]string{}, Labels: map[string]string{}}
+		e.networks[n.ID] = n
+	}
+	e.Up()
+	t.Cleanup(func() {
+		e.Resume()
+		e.down(false)
+		_ = os.RemoveAll(dir)
+	})
+	return e
+}
+
+func newID() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (e *Engine) setVersion(version, api string) {
+	v, ok := parseVersion(api)
+	if !ok {
+		e.t.Fatalf("%q is not a version of the API", api)
+	}
+	e.version, e.api, e.least = version, v, apiVersion{1, 24}
+	if major, _, _ := strings.Cut(version, "."); major == "29" {
+		e.least = apiVersion{1, 44}
+	}
+}
+
+// SetVersion is another Docker from the next call on, as after an update; see Restart.
+func (e *Engine) SetVersion(version, api string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.setVersion(version, api)
+}
+
+// SetSwarm makes the node none, manager or worker.
+func (e *Engine) SetSwarm(role string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.swarm = role
+}
+
+// SetAppArmor says whether the machine has it, as it does at first.
+func (e *Engine) SetAppArmor(on bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.security = []string{"name=seccomp,profile=builtin", "name=cgroupns"}
+	if on {
+		e.security = append([]string{"name=apparmor"}, e.security...)
+	}
+}
+
+// SetDevices are those that the machine has from now on.
+func (e *Engine) SetDevices(paths ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.devices = map[string]bool{}
+	for _, p := range paths {
+		e.devices[p] = true
+	}
+}
+
+// StartedAt is when the daemon started, as the time of /run/docker.pid tells it.
+func (e *Engine) StartedAt() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.started
+}
+
+// Calls are all calls so far, like "POST /containers/create": without the version and the query.
+func (e *Engine) Calls() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.calls...)
+}
+
+// Hang keeps the socket open and answers nothing any more, until Resume. The containers go on.
+func (e *Engine) Hang() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.answers() {
+		e.gate = make(chan struct{})
+	}
+}
+
+// Resume answers again, also the calls that waited.
+func (e *Engine) Resume() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.answers() {
+		close(e.gate)
+	}
+}
+
+func (e *Engine) answers() bool {
+	select {
+	case <-e.gate:
+		return true
+	default:
+		return false
+	}
+}
+
+// pass waits while it hangs; false when the caller is gone.
+func (e *Engine) pass(ctx context.Context) bool {
+	e.mu.Lock()
+	gate := e.gate
+	e.mu.Unlock()
+	select {
+	case <-gate:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Shutdown ends the daemon in order, as systemctl stop or a shutdown of the machine does: it stops all containers, and the socket goes away.
+func (e *Engine) Shutdown() { e.down(true) }
+
+// Crash ends the machine at once. That the containers ended is found out by the next Up.
+func (e *Engine) Crash() { e.down(false) }
+
+func (e *Engine) down(orderly bool) {
+	e.mu.Lock()
+	server, served := e.server, e.served
+	if server == nil {
+		e.mu.Unlock()
+		return
+	}
+	e.server = nil
+	e.epoch++
+	if orderly {
+		for _, c := range e.containers {
+			if c.state.Running {
+				// Not by hand: its restart policy still counts.
+				e.end(c, 143, false)
+			}
+		}
+	}
+	e.mu.Unlock()
+	_ = server.Close()
+	<-served
+	_ = os.Remove(e.Socket)
+}
+
+// Up starts the daemon after Shutdown or Crash. Containers that it left running have exited now, with 255 and at a time AFTER the daemon's start.
+// Those whose restart policy says so are started: with always also one that was stopped by hand, with on-failure one with an exit code.
+func (e *Engine) Up() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.server != nil {
+		return
+	}
+	at := e.now().UTC()
+	if !at.After(e.started) {
+		at = e.started.Add(time.Millisecond)
+	}
+	for _, c := range e.containers {
+		if !at.After(c.state.FinishedAt) {
+			at = c.state.FinishedAt.Add(time.Millisecond)
+		}
+	}
+	e.started = at
+	for _, c := range e.containers {
+		if c.state.Running {
+			c.stopped(255, at.Add(time.Millisecond))
+		}
+	}
+	for _, c := range e.containers {
+		if c.startedBefore && c.wantsRestart() {
+			c.restartCount = 0
+			if err := e.run(c); err != nil {
+				c.failed(err)
+			}
+		}
+	}
+	l, err := net.Listen("unix", e.Socket)
+	if err != nil {
+		e.t.Errorf("the fake Docker cannot listen: %v", err)
+		return
+	}
+	server, served := &http.Server{Handler: http.HandlerFunc(e.serve)}, make(chan struct{})
+	e.server, e.served = server, served
+	go func() {
+		defer close(served)
+		_ = server.Serve(l)
+	}()
+}
+
+// Reboot is a crash of the machine and its next start.
+func (e *Engine) Reboot() {
+	e.Crash()
+	e.Up()
+}
+
+// Restart is systemctl restart docker, without live-restore.
+func (e *Engine) Restart() {
+	e.Shutdown()
+	e.Up()
+}
+
+type failure struct {
+	method, path string
+	status       int
+	message      string
+}
+
+// Fail refuses the next call with this method whose path (without the version) begins with path.
+func (e *Engine) Fail(method, path string, status int, message string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.failures = append(e.failures, &failure{method, path, status, message})
+}

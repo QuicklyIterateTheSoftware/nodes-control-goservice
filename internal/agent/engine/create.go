@@ -1,0 +1,183 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// Spec is what a container is created with. Fields that are empty are the image's or Docker's defaults.
+type Spec struct {
+	// Name is required.
+	Name string
+	// Image has to be there already: 404 otherwise.
+	Image string
+	// Entrypoint takes the place of the image's, and then the image's Cmd does not count either.
+	Entrypoint, Cmd []string
+	// Env is NAME=value. Values of 4 bytes and more are kept out of errors.
+	Env        []string
+	User       string
+	Labels     map[string]string
+	WorkingDir string
+	// StopTimeout is in seconds, for stops that name none, such as at the machine's shutdown; nil is 10.
+	StopTimeout *int
+
+	// Memory and MemorySwap are in bytes; MemorySwap is both together, so the same number means no swap.
+	Memory, MemorySwap int64
+	// NetworkMode is the name of a network, bridge, host or none. One that is missing is found out only at the start.
+	NetworkMode string
+	Mounts      []Mount
+	Devices     []Device
+	// GroupAdd are names or numbers.
+	GroupAdd []string
+	Restart  RestartPolicy
+	// Init puts a small init before the program; nil is the daemon's default.
+	Init *bool
+	// ShmSize is in bytes.
+	ShmSize         int64
+	CapDrop, CapAdd []string
+	// SecurityOpt are like no-new-privileges, apparmor=unconfined and seccomp=<the profile's JSON>, not its path.
+	SecurityOpt []string
+}
+
+// String leaves out everything that could be a secret.
+func (s Spec) String() string { return fmt.Sprintf("container %s of %s", s.Name, s.Image) }
+
+// GoString too.
+func (s Spec) GoString() string { return s.String() }
+
+// Mount is a volume in a container. Docker makes the volume when it is missing, without labels: make it before.
+type Mount struct {
+	// Volume is its name.
+	Volume string
+	// Target is an absolute path in the container.
+	Target   string
+	ReadOnly bool
+	// Subpath is a relative path in the volume, which has to be there at the start: 404 otherwise. It needs API 1.45 (Docker 26).
+	Subpath string
+}
+
+// Device is one of the machine's.
+type Device struct {
+	PathOnHost, PathInContainer string
+	// CgroupPermissions is "rwm" or less.
+	CgroupPermissions string
+}
+
+// RestartPolicy says when Docker starts a container again by itself.
+type RestartPolicy struct {
+	// Name is no, on-failure, unless-stopped or always.
+	Name string
+	// MaximumRetryCount is only for on-failure; 0 is without end.
+	MaximumRetryCount int
+}
+
+// secretValues are those of the environment that can be taken out of a text without ruining it.
+func (s Spec) secretValues() []string {
+	var out []string
+	for _, e := range s.Env {
+		if _, v, _ := strings.Cut(e, "="); len(v) >= 4 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+type volumeOptions struct {
+	Subpath string
+}
+
+type mountBody struct {
+	Type, Source, Target string
+	ReadOnly             bool           `json:",omitempty"`
+	VolumeOptions        *volumeOptions `json:",omitempty"`
+}
+
+type hostConfig struct {
+	Memory        int64          `json:",omitempty"`
+	MemorySwap    int64          `json:",omitempty"`
+	NetworkMode   string         `json:",omitempty"`
+	Mounts        []mountBody    `json:",omitempty"`
+	Devices       []Device       `json:",omitempty"`
+	GroupAdd      []string       `json:",omitempty"`
+	RestartPolicy *RestartPolicy `json:",omitempty"`
+	Init          *bool          `json:",omitempty"`
+	ShmSize       int64          `json:",omitempty"`
+	CapDrop       []string       `json:",omitempty"`
+	CapAdd        []string       `json:",omitempty"`
+	SecurityOpt   []string       `json:",omitempty"`
+}
+
+type createBody struct {
+	Image       string
+	Entrypoint  []string          `json:",omitempty"`
+	Cmd         []string          `json:",omitempty"`
+	Env         []string          `json:",omitempty"`
+	User        string            `json:",omitempty"`
+	Labels      map[string]string `json:",omitempty"`
+	WorkingDir  string            `json:",omitempty"`
+	StopTimeout *int              `json:",omitempty"`
+	HostConfig  hostConfig
+}
+
+func (s Spec) body() createBody {
+	host := hostConfig{Memory: s.Memory, MemorySwap: s.MemorySwap, NetworkMode: s.NetworkMode, Devices: s.Devices, GroupAdd: s.GroupAdd,
+		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt}
+	if s.Restart != (RestartPolicy{}) {
+		host.RestartPolicy = &s.Restart
+	}
+	for _, m := range s.Mounts {
+		b := mountBody{Type: "volume", Source: m.Volume, Target: m.Target, ReadOnly: m.ReadOnly}
+		if m.Subpath != "" {
+			b.VolumeOptions = &volumeOptions{Subpath: m.Subpath}
+		}
+		host.Mounts = append(host.Mounts, b)
+	}
+	return createBody{Image: s.Image, Entrypoint: s.Entrypoint, Cmd: s.Cmd, Env: s.Env, User: s.User, Labels: s.Labels, WorkingDir: s.WorkingDir,
+		StopTimeout: s.StopTimeout, HostConfig: host}
+}
+
+// Create makes a container, which does not run yet. 409: the name is taken. 404: the image is not there. The warnings are Docker's, for people.
+// After a timeout or a broken connection the container may be there all the same: look for it by a label.
+func (c *Client) Create(ctx context.Context, spec Spec) (id string, warnings []string, err error) {
+	const op = "create container"
+	if err := checkName(op, spec.Name); err != nil {
+		return "", nil, err
+	}
+	for i, e := range spec.Env {
+		// Docker would quote the whole variable in its refusal.
+		if name, _, _ := strings.Cut(e, "="); name == "" || strings.ContainsRune(e, 0) {
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("variable %d of the environment has no name, or a zero byte", i+1)}
+		}
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, c.within(workTimeout), errTimeout)
+	defer cancel()
+	for _, m := range spec.Mounts {
+		if m.Volume == "" {
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("the mount at %s names no volume", m.Target)}
+		}
+		if m.Subpath == "" {
+			continue
+		}
+		// Docker 25 does not know the field, ignores it, and would mount the whole volume.
+		v, err := c.negotiated(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		if v.less(subpaths) {
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("a subpath of a volume needs API %s (Docker 26) or later; this Docker speaks %s", subpaths, v)}
+		}
+	}
+	var out struct {
+		ID       string `json:"Id"`
+		Warnings []string
+	}
+	_, err = c.call(ctx, c.within(workTimeout), request{op: op, method: http.MethodPost, path: "/containers/create",
+		query: url.Values{"name": {spec.Name}}, body: spec.body(), secrets: hidden{values: spec.secretValues()}}, maxInspect, &out)
+	if err == nil && out.ID == "" {
+		err = &Error{Op: op, Message: "the answer has no ID"}
+	}
+	return out.ID, out.Warnings, err
+}

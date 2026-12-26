@@ -1,0 +1,307 @@
+package engine
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	repositories = regexp.MustCompile(`^(?:(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?/)?[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*$`)
+	tags         = regexp.MustCompile(`^\w[\w.-]{0,127}$`)
+	digests      = regexp.MustCompile(`^[a-z0-9]+(?:[.+_-][a-z0-9]+)*:[0-9a-fA-F]{32,}$`)
+	imageIDs     = regexp.MustCompile(`^(?:sha256:)?[0-9a-f]{64}$`)
+)
+
+// Reference is the name of an image, taken apart.
+type Reference struct {
+	// Repository has the registry, also with a port: "registry.example:5000/team/app".
+	Repository string
+	// Tag is latest when the name had neither tag nor digest; "" when there is only a digest.
+	Tag string
+	// Digest is like "sha256:..."; with one the tag does not count.
+	Digest string
+}
+
+// ParseReference takes a name apart: "app", "app:1", "host:5000/app", "app@sha256:...", "app:1@sha256:...".
+func ParseReference(image string) (Reference, error) {
+	var r Reference
+	var hasDigest bool
+	r.Repository, r.Digest, hasDigest = strings.Cut(image, "@")
+	// A colon before the last slash is that of a port.
+	if colon := strings.LastIndexByte(r.Repository, ':'); colon > strings.LastIndexByte(r.Repository, '/') {
+		r.Repository, r.Tag = r.Repository[:colon], r.Repository[colon+1:]
+		if !tags.MatchString(r.Tag) {
+			return Reference{}, fmt.Errorf("%q is not the name of an image", clip(image, 200))
+		}
+	}
+	if !repositories.MatchString(r.Repository) || strings.Contains(r.Repository, "..") || hasDigest && !digests.MatchString(r.Digest) {
+		return Reference{}, fmt.Errorf("%q is not the name of an image", clip(image, 200))
+	}
+	if r.Tag == "" && !hasDigest {
+		r.Tag = "latest"
+	}
+	return r, nil
+}
+
+// String is the name with the digest, or else with the tag.
+func (r Reference) String() string {
+	if r.Digest != "" {
+		return r.Repository + "@" + r.Digest
+	}
+	return r.Repository + ":" + r.Tag
+}
+
+// Image is one that Docker has.
+type Image struct {
+	ID string `json:"Id"`
+	// RepoTags are like "app:1", RepoDigests like "app@sha256:...". An image that was built here may have no digest.
+	RepoTags, RepoDigests []string
+	// Architecture is like "amd64".
+	Architecture, Os string
+	Size             int64
+}
+
+// Digest is that of the image in the repository of a reference, else the first that there is, else "".
+func (i Image) Digest(image string) string {
+	want, _ := ParseReference(image)
+	first := ""
+	for _, d := range i.RepoDigests {
+		repository, digest, _ := strings.Cut(d, "@")
+		if familiar(repository) == familiar(want.Repository) {
+			return digest
+		}
+		if first == "" {
+			first = digest
+		}
+	}
+	return first
+}
+
+// familiar is a repository as Docker shows it: without its own registry.
+func familiar(repository string) string {
+	repository = strings.TrimPrefix(repository, "docker.io/")
+	return strings.TrimPrefix(repository, "library/")
+}
+
+// Image reads one by its name or its whole ID. 404: it has to be pulled.
+func (c *Client) Image(ctx context.Context, image string) (Image, error) {
+	const op = "inspect image"
+	name := image
+	if !imageIDs.MatchString(image) {
+		ref, err := ParseReference(image)
+		if err != nil {
+			return Image{}, &Error{Op: op, Message: err.Error()}
+		}
+		// With the tag Docker does not take a short name for the beginning of an ID.
+		name = ref.String()
+	}
+	var i Image
+	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodGet, path: "/images/" + name + "/json"}, maxInspect, &i)
+	return i, err
+}
+
+// Login is one for a registry. It prints as ***.
+type Login struct{ Username, Password string }
+
+func (Login) String() string { return "***" }
+
+// GoString too.
+func (Login) GoString() string { return "***" }
+
+// header is the login as X-Registry-Auth: base64url with padding. No serveraddress in it: the daemon then uses it for the image's own registry.
+func (l Login) header() string {
+	raw, _ := json.Marshal(struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{l.Username, l.Password})
+	return base64.URLEncoding.EncodeToString(raw)
+}
+
+func (l Login) hidden() hidden {
+	return hidden{
+		values: []string{l.Password, l.header(), base64.StdEncoding.EncodeToString([]byte(l.Username + ":" + l.Password))},
+		words:  []string{l.Username},
+	}
+}
+
+// Progress is how far a pull is.
+type Progress struct {
+	Layers, LayersDone int
+	// Bytes are those of the layers whose size is known by now, so it grows. They are compressed ones.
+	Bytes, BytesDone int64
+}
+
+const opPull = "pull image"
+
+// Pull pulls an image, and calls progress (which may be nil) after each change, from the same goroutine. Its login (which may be nil) is only for this call.
+//
+// An error with status 200 came after the pull had begun. It has the registry's words and no status of its own: Docker gives none.
+func (c *Client) Pull(ctx context.Context, image string, login *Login, progress func(Progress)) error {
+	ref, err := ParseReference(image)
+	if err != nil {
+		return &Error{Op: opPull, Message: err.Error()}
+	}
+	query := url.Values{"fromImage": {ref.Repository}}
+	// The digest goes where the tag does. Without either, Docker would pull all tags.
+	if ref.Digest != "" {
+		query.Set("tag", ref.Digest)
+	} else {
+		query.Set("tag", ref.Tag)
+	}
+	r := request{op: opPull, method: http.MethodPost, path: "/images/create", query: query}
+	if login != nil {
+		r.login, r.secrets = login.header(), login.hidden()
+	}
+
+	silence := c.PullSilence
+	if silence <= 0 {
+		silence = pullSilence
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(silence, func() { cancel(errSilent) })
+	defer timer.Stop()
+	res, err := c.send(ctx, r)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	return c.follow(ctx, res.Body, func() { timer.Reset(silence) }, r.secrets, progress)
+}
+
+func (c *Client) follow(ctx context.Context, body io.Reader, alive func(), secrets hidden, progress func(Progress)) error {
+	in := newMessages(&heard{r: body, alive: alive})
+	layers, last := layers{}, Progress{}
+	tell := func() {
+		if now := layers.sum(); now != last {
+			last = now
+			if progress != nil {
+				progress(now)
+			}
+		}
+	}
+	for {
+		var m pullMessage
+		err := in.next(&m)
+		if errors.Is(err, io.EOF) && ctx.Err() == nil {
+			layers.finish()
+			tell()
+			return nil
+		}
+		if err != nil {
+			return c.unread(ctx, opPull, err)
+		}
+		if text := m.failure(); text != "" {
+			return &Error{Op: opPull, Status: http.StatusOK, Message: clip(secrets.blank(text), maxMessage)}
+		}
+		layers.note(m)
+		tell()
+	}
+}
+
+// heard says each time that something came.
+type heard struct {
+	r     io.Reader
+	alive func()
+}
+
+func (h *heard) Read(p []byte) (int, error) {
+	n, err := h.r.Read(p)
+	if n > 0 {
+		h.alive()
+	}
+	return n, err
+}
+
+type pullMessage struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Progress struct {
+		Current int64  `json:"current"`
+		Total   int64  `json:"total"`
+		Units   string `json:"units"`
+	} `json:"progressDetail"`
+	Error  string `json:"error"`
+	Detail *struct {
+		Message string `json:"message"`
+	} `json:"errorDetail"`
+}
+
+func (m pullMessage) failure() string {
+	switch {
+	case m.Detail != nil && m.Detail.Message != "":
+		return m.Detail.Message
+	case m.Error != "":
+		return m.Error
+	case m.Detail != nil:
+		return "it failed without a reason"
+	}
+	return ""
+}
+
+// maxLayers is far more than an image can have (127).
+const maxLayers = 1000
+
+type layer struct {
+	total, current int64
+	done           bool
+}
+
+type layers map[string]*layer
+
+// note takes a line of the pull. Both stores of images (overlay2 and containerd) use these words; "Extracting" has the seconds in the one and the bytes
+// again in the other, so only "Downloading" counts bytes.
+func (l layers) note(m pullMessage) {
+	switch m.Status {
+	case "Pulling fs layer", "Waiting", "Downloading", "Verifying Checksum", "Download complete", "Extracting", "Pull complete", "Already exists":
+	default:
+		// "Pulling from library/app" has the tag as its id.
+		return
+	}
+	one := l[m.ID]
+	if one == nil {
+		if m.ID == "" || len(l) >= maxLayers {
+			return
+		}
+		one = &layer{}
+		l[m.ID] = one
+	}
+	switch m.Status {
+	case "Downloading":
+		one.total = max(one.total, m.Progress.Total, m.Progress.Current)
+		// It falls when Docker begins a layer again.
+		one.current = max(m.Progress.Current, 0)
+	case "Download complete", "Extracting":
+		one.current = one.total
+	case "Pull complete", "Already exists":
+		one.current, one.done = one.total, true
+	}
+}
+
+// finish is for the end: the last lines of a pull may be missing.
+func (l layers) finish() {
+	for _, one := range l {
+		one.current, one.done = one.total, true
+	}
+}
+
+func (l layers) sum() Progress {
+	p := Progress{Layers: len(l)}
+	for _, one := range l {
+		p.Bytes += one.total
+		p.BytesDone += one.current
+		if one.done {
+			p.LayersDone++
+		}
+	}
+	return p
+}
