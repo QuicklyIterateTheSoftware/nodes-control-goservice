@@ -250,7 +250,8 @@ from the control service, makes the machine's Docker look like it, and reports w
 fault there does not stop them. It touches only services with the label `qits.nodes.id`, and the one that a takeover names. What it has begun it notes
 in `services.state` in its state directory, so that a version is tried once, whatever becomes of the agent.
 
-It was tested against a fake Docker with a fake swarm (`internal/agent/engine/enginetest`), not yet with a real one or a real systemd.
+The tests run it against a fake Docker with a fake swarm (`internal/agent/engine/enginetest`). With a real swarm of one machine, deploying, updating, scaling, a rollback, a takeover, a handback and removing were
+tried on 2026-12-26 (nodes-14).
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 

@@ -1287,7 +1287,7 @@ components:
         state: { type: string }
         error: { type: [string, "null"] }
         exitCode: { type: [integer, "null"], format: int32 }
-        log: { type: [string, "null"], description: "The end of its output, at most 6 KiB. Null when there is none, and in listServices. Nothing is blanked in it." }
+        log: { type: [string, "null"], description: "The end of its output, at most 6 KiB. Null when there is none, and in listServices. The agent puts *** in the place of the secret values that it knows, and of what looks like a credential." }
     ServiceHealth:
       type: object
       required: [command]

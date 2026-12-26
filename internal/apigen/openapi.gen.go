@@ -2305,8 +2305,9 @@ type ServiceFailedTask struct {
 	State    string           `json:"state"`
 	Error    *string          `json:"error"`
 	ExitCode *int32           `json:"exitCode"`
-	// The end of its output, at most 6 KiB. Null when there is none, and in listServices. Nothing
-	// is blanked in it.
+	// The end of its output, at most 6 KiB. Null when there is none, and in listServices. The
+	// agent puts *** in the place of the secret values that it knows, and of what looks like a
+	// credential.
 	Log *string `json:"log"`
 }
 
