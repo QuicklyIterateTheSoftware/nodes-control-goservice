@@ -35,7 +35,7 @@ func TestWhatIsPublic(t *testing.T) {
 	}
 	paths := []string{"/", "/nodes", "/nodes/", "/nodes/q/health", "/nodes/q/health/ready", "/nodes/q/openapi", "/join/", "/join/x", "/join/sh/",
 		"/join/nodes-agent", "/join/nodes-agent/", "/join/nodes-agent/linux-386", "/nodes/api/agent", "/nodes/api/agent/", "/nodes/api/agent/x",
-		"/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64", "/join/../nodes/api/nodes", "/nodes/api/agent/../nodes", "//join", "/JOIN", "/join/%73h/x", "/join/sh"}
+		"/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64", "/join/../nodes/api/nodes", "/nodes/api/agent/../nodes", "//join", "/JOIN", "/join/%73h/x", "/join/sh", "/join/probe", "/join/probe/x"}
 	for path := range spec.Paths {
 		paths = append(paths, strings.NewReplacer("{platform}", "linux-amd64", "{node}", "laptop", "{caller}", "laptop", "{callee}", "laptop", "{suggestion}", testkit.ID(1)).Replace(path))
 	}
@@ -87,7 +87,7 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 		}
 		declared[e["https"]] = e["access"]
 	}
-	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key"}
+	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key", "/join/probe": "open"}
 	if !maps.Equal(declared, want) {
 		t.Errorf("declared %v, want %v", declared, want)
 	}

@@ -18,3 +18,7 @@ endpoints:
     access: key
   - https: /join/nodes-agent
     access: key
+  # The live check of qits-5263: a new public path without a restart of the public ingress. /join covers it already and
+  # answers 404 there, so nothing new becomes reachable. It goes out again with nodes-22.
+  - https: /join/probe
+    access: open
