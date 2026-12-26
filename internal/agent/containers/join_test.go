@@ -1,0 +1,221 @@
+package containers
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"golang.org/x/crypto/nacl/box"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+)
+
+const swarmService = "33333333-0000-4000-8000-000000000001"
+
+// servicesLoop writes down what it is told.
+type servicesLoop struct {
+	p     *Process
+	mu    sync.Mutex
+	runs  int
+	run   func(ctx context.Context) error
+	taken []int64
+	knows bool
+	away  bool
+}
+
+func (l *servicesLoop) Run(ctx context.Context) error {
+	l.mu.Lock()
+	l.runs++
+	run := l.run
+	l.mu.Unlock()
+	return run(ctx)
+}
+
+func (l *servicesLoop) Take(w *control.WantedList) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.taken = append(l.taken, w.Revision)
+}
+
+func (l *servicesLoop) Add(r *control.ContainersReport) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.knows {
+		return false
+	}
+	r.VolumeNames = []string{"data"}
+	if !l.away {
+		r.Swarm = &control.ReportedSwarm{ID: "s", Managers: 1, Services: []control.ReportedService{{ID: swarmService, State: control.StateRunning, Replicas: 1, Running: 1}, {ID: "an orphan", Replicas: 1, Running: 1}}}
+	}
+	return true
+}
+
+func (l *servicesLoop) InspectService(_ context.Context, id string) ([]byte, string, error) {
+	return []byte(`{"of":"` + id + `"}`), strings.Repeat("a", 64), nil
+}
+
+func (l *servicesLoop) set(f func()) { l.mu.Lock(); f(); l.mu.Unlock(); l.p.Changed() }
+
+// joined is a machine with both loops.
+func joined(t *testing.T) (*machine, *servicesLoop) {
+	m := newMachine(t)
+	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
+	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services })
+	m.join(laptop)
+	return m, services
+}
+
+// One list and one report serve both loops.
+func TestBothLoops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, services := joined(t)
+		one := 1
+		m.service.services = []control.WantedService{{ID: swarmService, Generation: 1, Operation: control.OperationRestart, Wanted: control.WantedRunning, Consumer: "test", Name: "x", Replicas: &one}}
+		stop := m.start()
+		defer func() { _ = stop() }()
+		m.loop.set("running")
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		services.mu.Lock()
+		taken := slices.Clone(services.taken)
+		services.mu.Unlock()
+		if !slices.Equal(taken, []int64{1}) || !slices.Equal(m.loop.revisions(), []int64{1}) {
+			t.Errorf("%v %v", taken, m.loop.revisions())
+		}
+		m.service.see(func() {
+			if len(m.service.reports) != 0 {
+				t.Error("a report before anybody looked at the swarm: it would say that there is none")
+			}
+			m.service.inspectServices = []string{swarmService}
+		})
+		services.set(func() { services.knows = true })
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		m.service.see(func() {
+			if len(m.service.reports) == 0 {
+				t.Fatal("no report")
+			}
+			r := m.service.reports[len(m.service.reports)-1]
+			if r.Swarm == nil || len(r.Containers) != 2 || !slices.Equal(r.VolumeNames, []string{"data"}) {
+				t.Errorf("%+v", r)
+			}
+			if want := "services/" + swarmService + "/inspect "; len(m.service.documents) != 1 || !strings.HasPrefix(m.service.documents[0], want) || !strings.Contains(m.service.documents[0], `{"of":"`+swarmService+`"}`) {
+				t.Errorf("%q", m.service.documents)
+			}
+		})
+		if st := m.status(); st.Services != 1 || st.ServicesRunning == nil || *st.ServicesRunning != 1 {
+			t.Errorf("%+v", st)
+		}
+		services.set(func() { services.away = true })
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if st := m.status(); st.Services != 1 || st.ServicesRunning != nil {
+			t.Errorf("%+v", st)
+		}
+	})
+}
+
+// Trouble with the services does not hold up the containers.
+func TestTheServicesHaveTrouble(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, services := joined(t)
+		services.run = func(context.Context) error {
+			if services.runs%2 == 0 {
+				panic("hush-hush")
+			}
+			return errors.New("no")
+		}
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		m.service.see(func() {
+			if len(m.service.reports) == 0 {
+				t.Fatal("the containers are not reported")
+			}
+			if r := m.service.reports[0]; r.Swarm != nil || len(r.Containers) != 2 || m.service.reported[0].Sub(m.service.lists[0]) > 2*time.Minute {
+				t.Errorf("%+v", r)
+			}
+		})
+		services.mu.Lock()
+		if services.runs < 5 {
+			t.Errorf("it began %d times", services.runs)
+		}
+		services.mu.Unlock()
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(m.log.String(), "hush") {
+			t.Error(m.log.String())
+		}
+	})
+}
+
+// Listed is the time of the list, not of any answer: only that says that this node is still the one to act.
+func TestTheTimeOfTheList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, services := joined(t)
+		stop := m.start()
+		defer func() { _ = stop() }()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if old := time.Since(services.p.Listed()); old > contactTolerated {
+			t.Errorf("with a service that answers it is %s old", old)
+		}
+		m.service.see(func() { m.service.status, m.service.code = 503, "x" })
+		m.service.change(func() {})
+		last := services.p.Listed()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if now := services.p.Listed(); now.Sub(last) > contactTolerated {
+			t.Errorf("without an answer it went on by %s", now.Sub(last))
+		}
+	})
+}
+
+// contactTolerated is what the loop for the services takes for a contact of now.
+const contactTolerated = 2 * time.Minute
+
+func TestTheSecretsOfAService(t *testing.T) {
+	k, err := loadSealing(t.TempDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(text string) *string {
+		raw, err := box.SealAnonymous(nil, []byte(text), &k.public, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := base64.StdEncoding.EncodeToString(raw)
+		return &out
+	}
+	name := k.name()
+	w := &control.WantedService{SecretNames: []string{"TOKEN"}, SealedFor: &name,
+		Sealed: seal(`{"secrets":{"TOKEN":"hush-1"},"registryLogin":{"username":"u","password":"hush-2"},"files":{"tls":"hush-3"}}`)}
+	s, err := k.openService(w)
+	if err != nil || s.Values["TOKEN"] != "hush-1" || s.Login.Password != "hush-2" || s.Files["tls"] != "hush-3" {
+		t.Error(err)
+	}
+	if shown := fmt.Sprintf("%v %+v %#v %s", s, s, s, s.LogValue()); strings.Contains(shown, "hush") {
+		t.Error(shown)
+	}
+	other := "another"
+	if _, err := k.openService(&control.WantedService{Sealed: w.Sealed, SealedFor: &other}); !errors.Is(err, ErrOtherKey) {
+		t.Error(err)
+	}
+	if _, err := k.openService(&control.WantedService{Sealed: w.Sealed, SealedFor: &name}); err == nil || strings.Contains(err.Error(), "hush") {
+		t.Errorf("a value without a name in the label: %v", err)
+	}
+	if s, err := k.openService(&control.WantedService{SecretNames: []string{"TOKEN"}}); err != nil || len(s.Values) != 0 {
+		t.Errorf("nothing sealed is told by the caller: %v", err)
+	}
+}

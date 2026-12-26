@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/docjson"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 )
 
@@ -65,7 +66,7 @@ func TestLargeDocuments(t *testing.T) {
 		"one key": `{"Id":"abc","` + long + `":1}`,
 	} {
 		out := doc(t, map[string]string{labelSecrets: "A"}, raw)
-		if !strings.Contains(out, cutKey) || !strings.Contains(out, `"Id":"abc"`) || strings.Contains(out, "hush") {
+		if !strings.Contains(out, docjson.CutKey) || !strings.Contains(out, `"Id":"abc"`) || strings.Contains(out, "hush") {
 			t.Errorf("%s: %.300s", name, out)
 		}
 	}

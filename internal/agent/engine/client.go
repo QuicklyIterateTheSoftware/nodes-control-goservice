@@ -1,7 +1,7 @@
 // Package engine is a client of the Docker Engine API over its unix socket, with just the calls and fields that running containers
 // for somebody else needs. It knows nothing of who that is.
 //
-// What it relies on was read in the API's documents of v1.44 and v1.52 and in moby's source at v29.1.0 and v25.0.0; a comment says so where the
+// What it relies on was read in the API's documents of v1.44 and v1.52 and in moby's source at v29.1.0 and v25.0.0, with the swarmkit in them; a comment says so where the
 // daemon does something else than one expects. Engines: API 1.44 (Docker 25) and later.
 package engine
 
@@ -43,6 +43,8 @@ const (
 const (
 	maxInspect = 4 << 20
 	maxList    = 8 << 20
+	// maxSwarmList is for services and tasks: each service has its whole specification twice, and each task has it again.
+	maxSwarmList = 64 << 20
 	// maxStreamed bounds one message of a stream.
 	maxStreamed = 1 << 20
 )

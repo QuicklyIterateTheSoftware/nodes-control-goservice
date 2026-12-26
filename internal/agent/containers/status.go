@@ -19,6 +19,10 @@ type Status struct {
 	// Wanted is the number of containers that should run, and Running how many of them do.
 	Wanted  int `json:"wanted"`
 	Running int `json:"running"`
+	// Services is the number of swarm services that this node has to see to and that should run, and ServicesRunning how many of them have all their tasks: nil
+	// while the swarm does not answer.
+	Services        int  `json:"services,omitempty"`
+	ServicesRunning *int `json:"servicesRunning,omitempty"`
 	// Service is how the last question for the list went: ok, or what is wrong.
 	Service     string    `json:"service"`
 	LastContact time.Time `json:"lastContact,omitzero"`

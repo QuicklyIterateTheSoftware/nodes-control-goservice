@@ -45,6 +45,9 @@ type service struct {
 	status   int // of a refusal of everything, 0 for none
 	code     string
 	inspect  []string // what a report is answered with
+	// services are in the list, and inspectServices in the answer to a report.
+	services        []control.WantedService
+	inspectServices []string
 
 	lists     []time.Time
 	reports   []control.ContainersReport
@@ -69,7 +72,7 @@ func (s *service) change(f func()) {
 func (s *service) see(f func()) { s.mu.Lock(); defer s.mu.Unlock(); f() }
 
 func (s *service) list() []byte {
-	l := control.WantedList{Version: 1, Revision: int64(s.revision), Network: control.ContainerNetwork{ID: s.node, Name: "nodes-containers"}, Removals: []control.Removal{}, Logs: append([]control.LogQuestion{}, s.logs...),
+	l := control.WantedList{Version: 1, Revision: int64(s.revision), Network: control.ContainerNetwork{ID: s.node, Name: "nodes-containers"}, Removals: []control.Removal{}, Logs: append([]control.LogQuestion{}, s.logs...), Services: s.services,
 		Containers: []control.WantedContainer{{ID: container, Generation: 1, Wanted: control.WantedRunning, Consumer: "test", MemoryMb: 64, Spec: control.ContainerSpec{Image: "a"}}}}
 	raw, _ := json.Marshal(l)
 	return raw
@@ -117,10 +120,14 @@ func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		s.reports, s.reported = append(s.reports, report), append(s.reported, time.Now())
-		raw, _ := json.Marshal(map[string]any{"inspect": s.inspect})
+		raw, _ := json.Marshal(map[string]any{"inspect": s.inspect, "inspectServices": s.inspectServices})
 		return answer(200, string(raw))
 	case strings.HasSuffix(path, "/inspect"):
 		raw, _ := io.ReadAll(r.Body)
+		if strings.HasPrefix(path, "services/") {
+			s.documents, s.inspectServices = append(s.documents, path+" "+r.Header.Get(control.InspectHash)+" "+string(raw)), nil
+			return answer(204, "")
+		}
 		s.documents = append(s.documents, r.Header.Get(control.InspectHash)+" "+string(raw))
 		s.inspect = nil
 		return answer(204, "")

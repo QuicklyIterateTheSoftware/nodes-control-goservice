@@ -59,7 +59,7 @@ func TestTheWantedList(t *testing.T) {
 	for name, doc := range map[string]string{
 		"another version": change(`"version": 1`, `"version": 2`), "no revision": change(`"revision": 17,`, ""), "a negative revision": change(`17`, `-17`),
 		"no removals": change(`"removals"`, `"others"`), "no containers": change(`"containers"`, `"others"`), "no logs": change(`"logs"`, `"others"`), "no network": change(`"network": {`, `"other": {`),
-		"another node's": change(node, testkit.ID(2)), "too large": wantedList + strings.Repeat(" ", 4<<20), "no JSON": wantedList[:300],
+		"another node's": change(node, testkit.ID(2)), "too large": wantedList + strings.Repeat(" ", 16<<20), "no JSON": wantedList[:300],
 		"the machine's network": change(`"nodes-containers"`, `"host"`),
 		"an id that is none":    change("11111111-0000-4000-8000-000000000001", "../x"), "an id twice": change("11111111-0000-4000-8000-000000000002", "11111111-0000-4000-8000-000000000001"),
 		"no generation": change(`"generation": 3,`, ""), "a wish that is unknown": change(`"running"`, `"paused"`), "no memory": change(`4096`, `0`), "no consumer": change("qits-workspaces", ""),
@@ -113,7 +113,7 @@ func TestTheCallsAboutContainers(t *testing.T) {
 		t.Error("the answer to another question was taken")
 	}
 	// More than a peer list may have, and more than any list may have.
-	for size, good := range map[int]bool{2 << 20: true, 5 << 20: false} {
+	for size, good := range map[int]bool{2 << 20: true, 15 << 20: true, 17 << 20: false} {
 		answer = func(w http.ResponseWriter) { _, _ = io.WriteString(w, wantedList+strings.Repeat(" ", size)) }
 		raw, _, err := c.Containers(ctx, "", 0)
 		if err != nil {
@@ -132,7 +132,7 @@ func TestTheCallsAboutContainers(t *testing.T) {
 	}
 	// Every field is there, null where nothing is known.
 	want := `{"agentVersion":"dev","sealingKey":"k","revision":0,"docker":null,"containers":[{"id":"a","generation":0,"consumer":"","state":"running","health":"","startedAt":null,` +
-		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null}],"volumes":[]}`
+		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null}],"volumes":[],"volumeNames":[],"taskContainers":[],"swarm":null}`
 	if got.body != want || got.method != "PUT" {
 		t.Errorf("%+v", got)
 	}

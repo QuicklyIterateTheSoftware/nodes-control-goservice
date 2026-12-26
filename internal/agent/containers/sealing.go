@@ -28,6 +28,13 @@ type Secrets struct {
 	Login *Login `json:"registryLogin"`
 }
 
+// ServiceSecrets are those of a swarm service. They show themselves nowhere.
+type ServiceSecrets struct {
+	Secrets
+	// Files are the contents of its Docker secrets, by their names.
+	Files map[string]string `json:"files"`
+}
+
 // Login is for the registry of the image.
 type Login struct {
 	Username string `json:"username"`
@@ -47,6 +54,12 @@ func (Secrets) LogValue() slog.Value { return slog.StringValue(hidden) }
 
 // LogValue is of slog.LogValuer.
 func (Login) LogValue() slog.Value { return slog.StringValue(hidden) }
+
+// Format is of fmt.Formatter.
+func (ServiceSecrets) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(hidden)) }
+
+// LogValue is of slog.LogValuer.
+func (ServiceSecrets) LogValue() slog.Value { return slog.StringValue(hidden) }
 
 // sealing is the key pair that secrets for this node are sealed with.
 type sealing struct {
@@ -81,31 +94,53 @@ func loadSealing(dir string, log *slog.Logger) (*sealing, error) {
 
 // open gives the secrets of a container, empty ones when it has none. No error has any part of them.
 func (k *sealing) open(c *control.WantedContainer) (Secrets, error) {
-	if c.Sealed == nil || c.SealedFor == nil {
-		return Secrets{}, nil
+	var s Secrets
+	if err := k.read(c.Sealed, c.SealedFor, &s); err != nil || c.Sealed == nil {
+		return Secrets{}, err
 	}
-	if *c.SealedFor != k.name() {
-		return Secrets{}, ErrOtherKey
+	return s, s.check(c.SecretNames)
+}
+
+// openService does the same for a service. What was not sealed for this node is not there, and that is no error.
+func (k *sealing) openService(w *control.WantedService) (ServiceSecrets, error) {
+	var s ServiceSecrets
+	if err := k.read(w.Sealed, w.SealedFor, &s); err != nil || w.Sealed == nil {
+		return ServiceSecrets{}, err
 	}
-	raw, err := base64.StdEncoding.DecodeString(*c.Sealed)
+	return s, s.check(w.SecretNames)
+}
+
+// read opens a box into out. Without one it does nothing.
+func (k *sealing) read(sealed, sealedFor *string, out any) error {
+	if sealed == nil || sealedFor == nil {
+		return nil
+	}
+	if *sealedFor != k.name() {
+		return ErrOtherKey
+	}
+	raw, err := base64.StdEncoding.DecodeString(*sealed)
 	if err != nil {
-		return Secrets{}, errors.New("the secrets are no base64")
+		return errors.New("the secrets are no base64")
 	}
 	content, ok := box.OpenAnonymous(nil, raw, &k.public, &k.private)
 	if !ok {
-		return Secrets{}, errors.New("the secrets cannot be opened: they are damaged")
+		return errors.New("the secrets cannot be opened: they are damaged")
 	}
-	var s Secrets
-	if json.Unmarshal(content, &s) != nil {
-		return Secrets{}, errors.New("the secrets cannot be read")
+	if json.Unmarshal(content, out) != nil {
+		return errors.New("the secrets cannot be read")
 	}
-	for _, name := range c.SecretNames {
+	return nil
+}
+
+// check compares the values with the names that the list has.
+func (s Secrets) check(names []string) error {
+	for _, name := range names {
 		if _, ok := s.Values[name]; !ok {
-			return Secrets{}, fmt.Errorf("the secret %s is missing", name)
+			return fmt.Errorf("the secret %s is missing", name)
 		}
 	}
-	if len(s.Values) != len(c.SecretNames) { // one without a name in the label would not be blanked later
-		return Secrets{}, errors.New("there are more secrets than names")
+	if len(s.Values) != len(names) { // one without a name in the label would not be blanked later
+		return errors.New("there are more secrets than names")
 	}
-	return s, nil
+	return nil
 }

@@ -79,6 +79,8 @@ type container struct {
 	hold          chan struct{} // of the removal
 	usage, cache  int64
 	log           []entry
+	task          bool // of the swarm
+	remote        bool // on another node
 }
 
 func (c *container) status() string {
@@ -142,6 +144,12 @@ func (c *container) attributes(more ...string) map[string]string {
 }
 
 func (e *Engine) tell(c *container, action string, more ...string) {
+	if c.task {
+		e.kick()
+	}
+	if c.remote {
+		return
+	}
 	e.emit("container", action, c.id, c.attributes(more...))
 }
 
@@ -388,6 +396,10 @@ func (e *Engine) inspectContainer(c call, name string) error {
 	}
 	mounts := []map[string]any{}
 	for _, m := range one.mounts() {
+		if m.Type == "bind" {
+			mounts = append(mounts, map[string]any{"Type": "bind", "Source": m.Source, "Destination": m.Target, "Mode": "", "RW": !m.ReadOnly, "Propagation": "rprivate"})
+			continue
+		}
 		mounts = append(mounts, map[string]any{"Type": m.Type, "Name": m.Source, "Source": "/var/lib/docker/volumes/" + m.Source + "/_data", "Destination": m.Target,
 			"Driver": "local", "Mode": "z", "RW": !m.ReadOnly, "Propagation": ""})
 	}
@@ -514,6 +526,9 @@ func (e *Engine) end(c *container, code int, restart bool) {
 	}
 	e.tell(c, "die", "exitCode", strconv.Itoa(code), "execDuration", strconv.Itoa(int(at.Sub(c.state.StartedAt).Seconds())))
 	for _, m := range c.mounts() {
+		if m.Type != "volume" || c.remote {
+			continue
+		}
 		e.emit("volume", "unmount", m.Source, map[string]string{"container": c.id, "driver": "local"})
 	}
 }

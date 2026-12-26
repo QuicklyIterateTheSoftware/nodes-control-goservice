@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"errors"
-	"regexp"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
@@ -162,7 +161,7 @@ func (r *Runner) runPull(ctx context.Context, p *pull, image string, login conta
 		if !r.o.DaemonStart().Equal(daemon) {
 			return errOtherDaemon
 		}
-		network := engine.IsTimeout(err) || badNetwork.MatchString(err.Error())
+		network := engine.IsBadNetwork(err)
 		reason := words(err)
 		if engine.IsTimeout(err) { // Docker answers, so it is the registry that does not
 			reason = "nothing came from the registry for too long"
@@ -176,11 +175,6 @@ func (r *Runner) runPull(ctx context.Context, p *pull, image string, login conta
 		}
 	}
 }
-
-// badNetwork knows, by the words of Docker and of Go, the failures after which another try can help. Docker has no status for them.
-var badNetwork = regexp.MustCompile(`(?i)dial tcp|dial udp|i/o timeout|timed? ?out|deadline exceeded|connection (refused|reset|closed)|broken pipe|unexpected EOF|: EOF$|no such host|` +
-	`name resolution|server misbehaving|network is unreachable|no route to host|too ?many ?requests|request canceled|(bad gateway|service unavailable|gateway time-?out)|` +
-	`(status|status code|code):? ?(429|500|502|503|504)\b`)
 
 func (r *Runner) progress(p *pull, now engine.Progress) {
 	r.mu.Lock()

@@ -85,6 +85,13 @@ type Info struct {
 		// LocalNodeState is inactive, pending, active, error or locked.
 		LocalNodeState   string
 		ControlAvailable bool
+		// NodeID is that of this node in its swarm; "" outside of one.
+		NodeID string
+		// Managers is how many the swarm has, and Cluster.ID the swarm's id. Only a manager knows them, and only while the swarm has a leader:
+		// else they are 0 and "", with ControlAvailable still true and the reason in Error.
+		Managers int
+		Cluster  struct{ ID string }
+		Error    string
 	}
 }
 

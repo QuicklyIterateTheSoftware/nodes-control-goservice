@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -83,6 +84,78 @@ func IsUnreachable(err error) bool {
 func IsTimeout(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.timeout
+}
+
+// IsNoSwarm reports that the swarm did not answer: this node is no manager (503), or the managers have no leader or no quorum. Nothing is known then of what is in it.
+func IsNoSwarm(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	return e.Status == http.StatusServiceUnavailable || e.Status == http.StatusInternalServerError &&
+		(strings.Contains(e.Message, "does not have a leader") || strings.Contains(e.Message, "code = DeadlineExceeded") || strings.Contains(e.Message, "context deadline exceeded"))
+}
+
+// IsOutOfSequence reports that somebody, or Swarm itself, has changed the service since the version that an update names. Docker answers 500 to that.
+func IsOutOfSequence(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status >= 400 && strings.Contains(e.Message, "update out of sequence")
+}
+
+// IsInUse reports that a service uses the secret that should be removed. Docker answers 400 to that, not 409.
+func IsInUse(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusBadRequest && strings.Contains(e.Message, " is in use by the following service")
+}
+
+var missing = regexp.MustCompile(`(?:^|desc = )(?:network \S+ not found|secrets? not found: )`)
+
+// IsMissingReference reports that a service was refused because a network or a secret of its is not there. Docker answers 500 and 400 to these, not 404.
+func IsMissingReference(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusInternalServerError) && missing.MatchString(e.Message)
+}
+
+// PullFailure is a kind of failed pull. The values are the reasons of the contract.
+type PullFailure string
+
+// The kinds of a failed pull.
+const (
+	PullImageMissing    PullFailure = "image-missing"
+	PullRegistryRefused PullFailure = "registry-refused"
+	PullFailed          PullFailure = "pull-failed"
+)
+
+// ClassifyPull tells them apart by the words, as Docker gives no status of the registry's. A registry that wants a login says that before it says whether the
+// image is there, so the words for a refusal count first; and an error of the machine's own store may say "not found" of a layer.
+func ClassifyPull(err error) PullFailure {
+	var e *Error
+	if !errors.As(err, &e) || e.Status == 0 {
+		return PullFailed
+	}
+	text := strings.ToLower(e.Message)
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(text, w) })
+	}
+	switch {
+	case has("pull access denied", "docker login", "authorization failed", "no basic auth credentials", "unauthorized", "authentication required"):
+		return PullRegistryRefused
+	case has("failed to register layer", "failed to extract layer", "failed to cleanup", "snapshot"):
+		return PullFailed
+	case has("manifest unknown", "not found", "name unknown", "repository does not exist"):
+		return PullImageMissing
+	}
+	return PullFailed
+}
+
+// badNetwork knows, by the words of Docker and of Go, the failures after which another try can help. Docker has no status for them.
+var badNetwork = regexp.MustCompile(`(?i)dial tcp|dial udp|i/o timeout|timed? ?out|deadline exceeded|connection (refused|reset|closed)|broken pipe|unexpected EOF|: EOF$|no such host|` +
+	`name resolution|server misbehaving|network is unreachable|no route to host|too ?many ?requests|request canceled|(bad gateway|service unavailable|gateway time-?out)|` +
+	`(status|status code|code):? ?(429|500|502|503|504)\b`)
+
+// IsBadNetwork reports that a pull broke off on the way to the registry, or that the registry was too busy: another try can help.
+func IsBadNetwork(err error) bool {
+	return err != nil && (IsTimeout(err) || badNetwork.MatchString(err.Error()))
 }
 
 // failure is the error for a call that got no answer, or only a part of one.

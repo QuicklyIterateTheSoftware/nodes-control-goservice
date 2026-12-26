@@ -69,7 +69,10 @@ type Process struct {
 	mu      sync.Mutex // the rest
 	service string
 	contact time.Time
+	listed  time.Time
 	wanted  map[string]bool // the ids of what should run
+	// services are the ids of the swarm services that should run.
+	services map[string]bool
 }
 
 // Log is where the process logs.
@@ -93,6 +96,18 @@ func (p *Process) Changed() {
 // Open gives the secrets of a wanted container, empty ones when it has none. The error is for people and shows nothing of
 // them; it is ErrOtherKey when only a new request helps.
 func (p *Process) Open(c *control.WantedContainer) (Secrets, error) { return p.key.open(c) }
+
+// OpenService gives the secrets of a wanted service, as Open does. Without a box for this node they are empty.
+func (p *Process) OpenService(w *control.WantedService) (ServiceSecrets, error) {
+	return p.key.openService(w)
+}
+
+// Listed is when the control service last said what is wanted, or that nothing has changed: the loop has that list. It is zero before the first time since the start.
+func (p *Process) Listed() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.listed
+}
 
 // Options are what the process runs with. The last ones are for tests; nil or empty is the real thing.
 type Options struct {
@@ -261,7 +276,7 @@ func (p *Process) begin(ctx context.Context, id *agent.Identity) (stop func()) {
 		p.become(id.ID)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &session{p: p, c: c, inspect: make(chan []string, 1), answering: make(chan struct{}, 4)}
+	s := &session{p: p, c: c, inspect: make(chan control.Inspects, 1), answering: make(chan struct{}, 4)}
 	s.wg.Go(func() { s.follow(ctx) })
 	s.wg.Go(func() { s.report(ctx) })
 	s.wg.Go(func() { s.sendInspects(ctx) })
@@ -272,6 +287,9 @@ func (p *Process) begin(ctx context.Context, id *agent.Identity) (stop func()) {
 func (p *Process) become(node string) {
 	before := p.node
 	p.node, p.etag = node, ""
+	p.mu.Lock()
+	p.listed = time.Time{} // that was said to another node
+	p.mu.Unlock()
 	l, etag, err := loadWanted(p.o.StateDir, node)
 	switch {
 	case err == nil:
@@ -295,8 +313,14 @@ func (p *Process) take(l *control.WantedList) {
 			wanted[c.ID] = true
 		}
 	}
+	services := map[string]bool{}
+	for _, s := range l.Services {
+		if s.Wanted == control.WantedRunning && (s.Replicas == nil || *s.Replicas > 0) {
+			services[s.ID] = true
+		}
+	}
 	p.mu.Lock()
-	p.wanted = wanted
+	p.wanted, p.services = wanted, services
 	p.mu.Unlock()
 	p.writeStatus()
 }
@@ -316,6 +340,13 @@ func (p *Process) reached() {
 	p.mu.Unlock()
 }
 
+// upToDate notes that the loop has the newest list.
+func (p *Process) upToDate() {
+	p.mu.Lock()
+	p.listed = p.o.Now().UTC()
+	p.mu.Unlock()
+}
+
 func (p *Process) writeStatus() {
 	r, _ := p.loop.Report()
 	p.mu.Lock()
@@ -327,6 +358,15 @@ func (p *Process) writeStatus() {
 	for _, c := range r.Containers {
 		if c.State == control.StateRunning && p.wanted[c.ID] {
 			st.Running++
+		}
+	}
+	st.Services = len(p.services)
+	if r.Swarm != nil {
+		st.ServicesRunning = new(int)
+		for _, s := range r.Swarm.Services {
+			if p.services[s.ID] && s.Running > 0 && s.Running >= s.Replicas {
+				*st.ServicesRunning++
+			}
 		}
 	}
 	raw, err := json.Marshal(st)

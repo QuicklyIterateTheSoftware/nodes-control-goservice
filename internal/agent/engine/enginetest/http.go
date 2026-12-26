@@ -199,6 +199,32 @@ func (e *Engine) route(c call) error {
 	case is("GET", "networks", "*"):
 		return e.inspectNetwork(c, parts[1])
 	}
+	switch {
+	case is("GET", "services"):
+		return e.listServices(c)
+	case is("POST", "services", "create"):
+		return e.createService(c)
+	case is("GET", "services", "*"):
+		return e.inspectService(c, parts[1])
+	case is("POST", "services", "*", "update"):
+		return e.updateService(c, parts[1])
+	case is("DELETE", "services", "*"):
+		return e.removeService(c, parts[1])
+	case is("GET", "tasks"):
+		return e.listTasks(c)
+	case is("GET", "tasks", "*"):
+		return e.inspectTask(c, parts[1])
+	case is("GET", "tasks", "*", "logs"):
+		return e.getTaskLogs(c, parts[1])
+	case is("GET", "nodes"):
+		return e.listNodes(c)
+	case is("GET", "secrets"):
+		return e.listSecrets(c)
+	case is("POST", "secrets", "create"):
+		return e.createSecret(c)
+	case is("DELETE", "secrets", "*"):
+		return e.removeSecret(c, parts[1])
+	}
 	return refuse(404, "page not found")
 }
 
