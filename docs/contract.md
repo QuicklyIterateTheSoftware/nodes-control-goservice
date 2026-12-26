@@ -1134,7 +1134,7 @@ database that was lost, stops nothing.
 
 ### 15.2 The report
 
-`PUT /nodes/api/agent/containers`, whole each time: at the start, within a second or so of each change, and every 30 s. The answer is `200` with
+`PUT /nodes/api/agent/containers`, whole each time: at the start, within a second or so of each change and of a wanted list with a lower `revision` than the last, and every 30 s. The answer is `200` with
 `{"inspect": ["<id>"]}`: the containers whose inspect document is missing or old here.
 
 | Field | Meaning |

@@ -62,8 +62,9 @@ type Process struct {
 	loop Loop
 	poke chan struct{} // report soon
 
-	// node and etag belong to the list that the loop has. Only the goroutine that calls the service uses them.
+	// node, etag and revision belong to the list that the loop has. Only the goroutine that calls the service uses them.
 	node, etag string
+	revision   int64
 
 	mu      sync.Mutex // the rest
 	service string
@@ -287,6 +288,7 @@ func (p *Process) become(node string) {
 
 func (p *Process) take(l *control.WantedList) {
 	p.loop.Take(l)
+	p.revision = l.Revision
 	wanted := map[string]bool{}
 	for _, c := range l.Containers {
 		if c.Wanted == control.WantedRunning {

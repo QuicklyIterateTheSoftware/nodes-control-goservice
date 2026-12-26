@@ -405,6 +405,29 @@ func TestTheReports(t *testing.T) {
 	})
 }
 
+// A service with an older database, or an empty one, hears at once what is here: until then it would give the same container to
+// another node.
+func TestTheServiceHasLostItsDatabase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.join(laptop)
+		m.service.revision = 7
+		defer m.start()()
+		m.loop.set(control.StateRunning)
+		m.after(2 * together)
+		m.service.change(func() {})
+		m.after(2 * together)
+		if n := len(m.service.reports); n != 1 {
+			t.Fatalf("%d reports after a newer list", n)
+		}
+		m.service.change(func() { m.service.revision = 0 })
+		m.after(together)
+		if n := len(m.service.reports); n != 2 {
+			t.Errorf("%d reports after an older list", n)
+		}
+	})
+}
+
 func TestTheQuestionsAboutLogs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

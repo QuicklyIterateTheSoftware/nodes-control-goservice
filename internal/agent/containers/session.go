@@ -89,6 +89,11 @@ func (s *session) follow(ctx context.Context) {
 		questions := l.Logs
 		l.Logs = nil
 		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "removals", len(l.Removals))
+		if l.Revision < p.revision {
+			// The service has an older database, or an empty one. Until it knows what is here, it gives a container that is
+			// requested again to another node.
+			p.Changed()
+		}
 		p.take(l)
 		before := seen
 		seen = map[string]bool{}
