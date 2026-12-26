@@ -77,6 +77,103 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Container",
+      "table": "container",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ContainerInspect",
+      "table": "container_inspect",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ContainerVolume",
+      "table": "container_volume",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "dto": "Orphan",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DirectConnection",
       "table": "direct_connection",
       "marking": "domain",
@@ -100,6 +197,41 @@
           "dto": "DirectConnection",
           "kind": "schema",
           "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DockerAgent",
+      "table": "docker_agent",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
         }
       ]
     },
@@ -128,6 +260,16 @@
       "table": "join_token",
       "marking": "technical",
       "reason": "the hash of a one-time secret; a node shows until when its token works",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.LogQuestion",
+      "table": "log_question",
+      "marking": "technical",
+      "reason": "a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],
@@ -209,6 +351,33 @@
           "method": "GET",
           "path": "/nodes/api/resources",
           "dto": "NodeResources",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.OrphanRemoval",
+      "table": "orphan_removal",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "dto": "Orphan",
           "kind": "schema",
           "cardinality": "list"
         }
@@ -304,6 +473,76 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ReportedContainer",
+      "table": "reported_container",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "dto": "Orphan",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ReportedVolume",
+      "table": "reported_volume",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "dto": "Orphan",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceKey",
       "table": "service_key",
       "marking": "technical",
@@ -312,6 +551,25 @@
       "knownGap": null,
       "dtos": [],
       "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.SharedVolume",
+      "table": "shared_volume",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Suggestion",
@@ -347,6 +605,16 @@
       "table": "untold",
       "marking": "technical",
       "reason": "which nodes changed since the last NodesChanged, until the next one",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Workload",
+      "table": "workload",
+      "marking": "technical",
+      "reason": "the lock and the revision of the wanted lists; an agent sees the revision that its own list last changed at",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

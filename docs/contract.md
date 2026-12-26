@@ -1,10 +1,12 @@
 # Contract of the `nodes` project: control service and agent
 
-Version 2, 2026-12-24 (qits-5011). It replaces the version with a gateway and a door.
+Version 2, 2026-12-26 (qits-5011, nodes-13). It replaces the version with a gateway and a door. New since 2026-12-24:
+sections 14 and 15, the containers, and gateways that nobody has to record (section 6).
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
-**A gateway is a node with a recorded public address.** At first every pair of nodes goes through a gateway.
+**A gateway is a node that the others can dial from the internet:** it reports a public IPv4 address, or an admin has recorded
+an address for it (section 6). At first every pair of nodes goes through a gateway.
 **Direct connections** between two nodes are defined by people and agents (section 8), and take their
 traffic off the gateways. The service tests which would work and suggests them (section 9). There can be
 several gateways, and none is special or active. This is not the single gateway of version 1: a gateway is an
@@ -19,11 +21,15 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
+| second process of the agent, which has the containers | control service | `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...` (section 15) | the same |
+| consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
 | runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
+- The agent has two processes. The first one makes the network and is what sections 3 to 13 mean by "the agent". The second
+  one, `nodes-agent docker`, runs containers with the machine's Docker. The first does not need the second.
 - The control service, a gateway and the platform host need not be the same machine, and none of them
   has to keep its address. The control service moves no packet.
 - The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the
@@ -60,6 +66,7 @@ How the agents build and choose the paths between them is in section 10. The con
   `403` of the operations with roles come from the platform's sign-in check: decide by the status alone.
 - No document holds a private key. A join token stands in two places only: the answer that makes it and
   the join request. Neither may be logged, by anybody.
+- The secrets of a container stand readable in one place only: the request for it (section 14.6). Nobody may log that either.
 
 ## 3. The peer list
 
@@ -128,8 +135,8 @@ The answer to a join, and what each agent reads.
 | `self.name`, `peers[].name` | string or null, at most 63 characters | A DNS label. `null` when the target's name is none, or is in use. For people and logs; nothing may depend on it |
 | `self.address`, `peers[].address` | string | IPv4 address inside `network.cidr`. Unique in the list |
 | `self.publicKey`, `peers[].publicKey` | string, 44 characters | WireGuard. Unique in the list |
-| `self.role`, `peers[].role` | string | `gateway` or `node`. A gateway is a node with a recorded public address (section 6) |
-| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where every node can dial it. Only a gateway has any: its public addresses. They have one port, and its agent listens on it. What an agent reports (section 4.5) is never here |
+| `self.role`, `peers[].role` | string | `gateway` or `node`. Section 6 says what makes a gateway |
+| `self.endpoints`, `peers[].endpoints` | array, 0 to 8 | Where every node can dial it. Only a gateway has any: its public addresses, recorded or detected (section 6). They have one port, and its agent listens on it. No other address that an agent reports (section 4.5) is here |
 | `endpoints[].kind` | string | `public` |
 | `endpoints[].address` | string | IPv4 or IPv6 literal |
 | `endpoints[].port` | integer, 1 to 65535 | UDP |
@@ -224,7 +231,8 @@ starts with its stored list, before it asks anybody.
 | `POST /join`, all calls together that are refused as `token-refused` | 5 a second, 20 at once. Beyond it they get `429`. A join with a good token is not counted, so strangers cannot keep a machine from joining |
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
-| `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed` | 1 a second, 10 at once |
+| `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
+| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 2 a second, 20 at once. So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -258,7 +266,7 @@ one. The body is at most 512 KiB.
 | Field | Type | Meaning and limits |
 |---|---|---|
 | `agentVersion` | string, 3 to 16 characters | The agent's own version: that of its release, `<year>.<month and day>.<time>` without leading zeros, or `dev` for a developer's build. Anything else is refused. The control service lists the versions in use at `GET /nodes/api/pins`, so that it is tested against the pacts of each |
-| `port` | integer, 1 to 65535 | The UDP port that the agent listens on. A gateway listens on its recorded port. Another node chooses one and keeps it over restarts |
+| `port` | integer, 1 to 65535 | The UDP port that the agent listens on. A gateway listens on the port of its `endpoints`: the recorded one, or for a detected gateway the one that it reports itself. Another node chooses one and keeps it over restarts |
 | `wsl2Nat` | boolean | The machine is a WSL2 in its default mode. No other machine can reach its addresses, so it can only call out. They are reported all the same |
 | `addresses` | array, 0 to 32 | Each address once. Leave out loopback, link-local, Docker's bridges, tunnels, this network, and IPv6 addresses that change by themselves (privacy extensions): each new one makes new tests. Loopback, link-local, multicast and this network are refused |
 | `addresses[].address` | string | IPv4 or IPv6 literal |
@@ -280,7 +288,7 @@ one. The body is at most 512 KiB.
   of a `since` or `testedAt` before 2000.
 - **When:** after the start, after each join, on every change, and every 10 minutes without one. Changes
   within 5 s go together.
-- A report changes the peer lists only where it changes a `direct` or a `test`.
+- A report changes the peer lists only where it changes a `direct`, a `test`, or the public addresses of a detected gateway (section 6).
 - A join and a removal forget the report. An old machine's addresses are not the new one's.
 
 | Status | Meaning |
@@ -398,10 +406,11 @@ request, and that of the exact body of the answer (32 bytes each). The agent tak
 Refusals are not signed: a hostile ingress can keep a machine from joining in any case.
 
 - **The first node** joins an empty network like every other. Its `peers` is empty, and no gateway has
-  to exist. It becomes a gateway when its public address is recorded, before or after the join.
+  to exist. It becomes a gateway with its first report of a public IPv4 address, or when an address is recorded, before or
+  after the join (section 6).
 - **One active node per target.** A join replaces both keys of an earlier one and keeps its address, name,
-  allowed ports, public addresses, role and, unless the token names another, its memory limit. The machine
-  with the old keys loses its tunnels.
+  allowed ports, recorded public addresses and, unless the token names another, its memory limit. The machine
+  with the old keys loses its tunnels. A gateway that was only detected is an ordinary node until the new agent has reported.
 - **A repeated join does no harm.** The same token with the same two keys gets the current list again,
   until the token expires or the node's keys change. So an agent whose answer was lost sends the same
   request again.
@@ -434,8 +443,18 @@ plain file from another place too: `internal/server/join.sh` says which variable
 
 ## 6. Public addresses: what makes a gateway
 
-Recorded by an admin, never observed. `PUT /nodes/api/nodes/<name or id>/public-addresses` replaces the
-node's whole list, 0 to 8 entries. A joined node with an entry is a gateway.
+A joined node is a gateway when it has a public address, in one of two ways:
+
+- **Detected:** its agent reports an IPv4 address of kind `public` (section 4.5), and the machine is no WSL2 behind its
+  host's NAT (`wsl2Nat`). Nobody has to do anything. Its `endpoints` are these addresses, at most 8, with the port that the
+  agent reports. They follow each report.
+- **Recorded** by an admin. This is for what an agent cannot see: a machine behind a router that passes the port on, or an IPv6
+  address. **What is recorded wins:** the node's `endpoints` are then the recorded addresses only.
+
+A public IPv6 address alone makes no gateway, because most home routers let nobody in there.
+
+`PUT /nodes/api/nodes/<name or id>/public-addresses` replaces the node's whole recorded list, 0 to 8 entries. An empty one
+leaves what is detected, so a node with a public IPv4 address stays a gateway.
 
 ```json
 { "addresses": [ { "address": "203.0.113.7", "port": 27812 } ] }
@@ -446,12 +465,28 @@ node's whole list, 0 to 8 entries. A joined node with an entry is a gateway.
 | `address` | string | a public IPv4 or IPv6 literal, once in the list. Private, shared (`100.64.0.0/10`), loopback, link-local and multicast addresses are refused |
 | `port` | integer | 1 to 65535, the UDP port that the node's agent listens on. The same in every entry |
 
-- The entries are the node's `endpoints`. A change reaches the agents like every other.
-- At most 46 nodes have public addresses (`409` `too-many-gateways`), because of the limit in section 7.
-- **Only this makes a gateway.** An address of kind `public` that an agent reports does not.
-- They can be recorded before the node joins. They stay when it is removed.
+- A change of either kind reaches the agents like every other.
+- **At most 46 nodes are gateways,** because of the limit in section 7. Recorded ones come first, then the detected ones by
+  their address in the network. A detected one beyond that is an ordinary node. Recording for a 47th node is refused
+  (`409` `too-many-gateways`).
+- They can be recorded before the node joins. Recorded ones stay when it is removed; detected ones go with its report.
+- **A public address says nothing about a firewall in front of the machine.** Where one keeps UDP out, the paths through this
+  gateway do not work, and the agents take another one (section 10). Nothing tests this beforehand.
 - They have no purpose and no protocol. The public ingress is reached at the same addresses by the name
   `public.<node>`, and its port is its own matter.
+
+### 6.1 What a node can do: `capabilities`
+
+Every node of `GET /nodes/api/nodes` has them. They come from its reports only; nobody sets them.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `gateway` | boolean | It reports a public IPv4 address and is no `wsl2Nat`. A node that is a gateway only because of a recorded address has `false`, and so it can be `true` for a node beyond the limit of 46 |
+| `docker` | boolean | Its Docker answered at the last report of the second process. `false` also before the first one |
+| `dockerSwarm` | string | `none`, `manager` or `worker` |
+| `dockerReportedAt` | string or null | When the second process reported last. An old time means that `docker` is old too |
+
+`docker: true` is not enough to get a container: section 14.3 has the rest.
 
 ## 7. The name source
 
@@ -466,7 +501,7 @@ first, so a deployed service wins over a node of the same name.
 ```
 
 - `<node>` when the node has joined and has a name. `public.<node>` when it has a name and a recorded
-  public address, joined or not.
+  public address, joined or not, or is a detected gateway.
 - The list is always whole and has at most 300 names, the limit of qits-dns.
 - `400` `invalid-request`, `404` `unknown-project`, `503` `unavailable`, with the error format of
   section 2. After each of them qits-dns keeps the names it has, and so it does while the control service
@@ -529,7 +564,7 @@ Two nodes without a direct connection, both of which have reported. The caller t
 
 - those of kind `public`, unless the other is a gateway, which every node dials already;
 - the rest only when both have **the same outside address**: the one a gateway sees (`paths[].seenAt`), or the
-  recorded one of a gateway. For IPv6 the same /64 counts. Elsewhere a private address belongs to a stranger;
+  public one of a gateway, recorded or detected. For IPv6 the same /64 counts. Elsewhere a private address belongs to a stranger;
 - at most 4 of kind `public` and 4 others of each node, the lowest first;
 - none of a node with `wsl2Nat`: nobody can reach them. It still tests the others.
 
@@ -743,12 +778,13 @@ do not need it.
 | `removed` | the node is out of the network. It stays in the list |
 | `deleted` | its target is deleted, and the node with it |
 | `settings` | its allowed ports, public addresses or memory limit were written |
-| `report` | its agent reports another version, port, address or `wsl2Nat` |
+| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm |
 | `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
 | `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
 | `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
 
-`lastContactAt` and `reportedAt` change all the time and are not told.
+`lastContactAt`, `reportedAt` and `dockerReportedAt` change all the time and are not told. **Containers are not told either:** read
+them again (section 14).
 
 **How often.** The first change after a quiet time is told at once. After that:
 
@@ -810,6 +846,11 @@ all others: when its runner asks and nobody else is to update or is at it, it ge
 the others wait for it as for any node. So a laptop that was switched off updates when it is back, and a node that fails
 each time stops only what comes after all the others. Of several skipped nodes, the one that was skipped last comes last.
 
+**The second process** (`nodes-agent docker`) is the same program. It looks every minute whether another file is in the place of
+its own, ends then, and systemd starts the new one. Its containers run on meanwhile. The runner of qits-system does not
+install its systemd unit yet (qits-5341), so an update by the runner alone gives a node no second process: that takes one
+`sudo nodes-agent install`, or a join.
+
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).
 
@@ -844,3 +885,293 @@ in 14 s; the next connection tries others. The first one with the right certific
   `sudo ufw allow in on nodes0 to any port 27813 proto tcp`.
 - **At least one node needs a way of its own** to the private network. Today that is the old tunnel; a way without it is
   qits-4988. An agent from before 2026-12-24's version of this contract passes nothing on.
+
+## 14. Containers: what a consumer calls
+
+A consumer requests a container, and the control service chooses the node. The second process of that node's agent runs it with the
+machine's own Docker. The calls are in `docs/openapi.yml` under "Containers", with every field and limit.
+
+| Call | What it does |
+|---|---|
+| `PUT /nodes/api/containers/<id>` | requests a container, or changes the request |
+| `GET /nodes/api/containers/<id>` | shows it, with Docker's inspect document |
+| `GET /nodes/api/containers?node=&consumer=` | shows all, or those of a node or a consumer, without inspect documents |
+| `POST /nodes/api/containers/<id>/stop`, `/start` | stops it, starts it again |
+| `PUT /nodes/api/containers/<id>/memory` `{"memoryMb": 4096}` | changes its memory without a restart |
+| `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
+| `DELETE /nodes/api/containers/<id>/volumes/<name>` | removes one of its volumes |
+| `DELETE /nodes/api/containers/<id>` | gives it up |
+| `GET /nodes/api/orphans`, `DELETE /nodes/api/orphans/<node>/<kind>/<id>` | section 14.7 |
+
+Reading is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`, `qits:desk` and `qits:agent`. Everything else is for the
+first three only: who may request a container can mount the shared volumes of every node. Every consumer sees the containers of
+all others. `consumer` is a word in the request, not a check.
+
+### 14.1 Requesting one
+
+```json
+{ "consumer": "qits-workspaces", "reference": "workspace 17", "memoryMb": 2048,
+  "image": "registry.example.org/workspace:1",
+  "environment": { "LOG_LEVEL": "info" }, "secrets": { "TOKEN": "..." },
+  "restart": { "policy": "on-failure", "maximumRetries": 3 },
+  "volumes": [ { "name": "work", "path": "/workspace" } ] }
+```
+
+- **The caller chooses the id,** a new random UUID, and stores it before the call. When the answer is lost, it makes the same call
+  again. So there are never two containers for one wish.
+- **`201`: it has a node.** It does not run yet: the node pulls the image and starts it. Ask `GET` until `state` is `running`, or
+  `failed`, or `exited`. No event tells it.
+- **The same request again** changes nothing and answers `200`, while the container runs or is on its way. Once it was
+  stopped or has ended, the same request starts it again.
+- **Another request** for the same id is a new **generation**: a new container in the place of the old one, on the same node and
+  with the same volumes. The old one runs on while the new image is pulled, and ends before the new one is made. They never
+  run at the same time. `generation` rises by one each time.
+- A new `registryLogin` alone is no other request. Another `memoryMb` alone is one, with a new container: to keep the running one,
+  use the call for the memory. After that call, both the old and the new number count as the same request.
+- **An image that the node has already is not pulled again.** So use a new tag, or a digest, for a new image.
+- A request has at most 128 KiB.
+
+| Status | Code | Meaning |
+|---|---|---|
+| `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
+| `404` | `unknown-container`, `unknown-node`, `unknown-volume` | there is none. A container is also unknown when it was given up and is gone |
+| `409` | `no-space` | no node has the memory: section 14.3. Try again later, or ask for less |
+| `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why |
+| `409` | `ended` | a container with this id was given up. Take a new id |
+| `409` | `secrets-lost` | only from `start`: section 14.6. Request it again, with its secrets |
+| `409` | `volume-in-use` | the request mounts the volume and `wanted` is not `stopped`: call `stop` first, also when the container has ended by itself |
+| `503` | `node-away` | only from `logs`: the node cannot be asked now |
+| `504` | `no-answer` | only from `logs`: the node has not answered within 20 s |
+
+### 14.2 What a container shows
+
+`wanted` is what was asked for: `running`, `stopped` or `ended`. `state` is what is:
+
+| `state` | Meaning |
+|---|---|
+| `waiting` | the node has not taken this generation over yet |
+| `pulling` | the node gets the image. `pull` has the progress |
+| `starting` | it is made or started |
+| `running` | it runs. `health` is what the health check of the image says |
+| `restarting` | it has ended, and Docker starts it again by the restart policy |
+| `stopping` | it was told to stop, and has not ended yet |
+| `stopped` | it was stopped, or stopped before it was ever made |
+| `exited` | it ended by itself, and the restart policy does not start it again. `exitCode` and `outOfMemory` say how |
+| `failed` | it could not be pulled, made or started. `problem` says why. **This is not tried again by itself**, except that a pull is tried three times when the network fails |
+| `gone` | it was there and is not any more: somebody removed it with Docker. It is not made again by itself |
+| `ending` | it was given up, and its node has not confirmed the end |
+| `node-away` | nothing is known of it now. `lastState` is the state of before, and `stateSince` when the second process called last |
+
+- **`waiting` and `node-away` are not the same.** `waiting` normally takes a second or so: the node is there. `node-away` lasts as long as
+  the node is away.
+- **`node-away` does not mean that the container has stopped.** It means that the node's second process has not called for
+  60 s, or that the node's resources (section 4.6) are older than that. The container most probably runs (section 14.8). Do not
+  request another one in its place, unless two of them do no harm.
+- After `exited`, `failed` or `gone`, call `start`: it makes a new generation of the same request, with the same volumes.
+- **When a new generation fails, the one before does not come back.** It is stopped, and it stays until the next generation, for
+  whoever looks at the machine.
+- `reportedAt` says how old all this is. `startedAt`, `exitCode`, `problem` and the like are always those of the present
+  generation, and `null` until the node has reported it.
+- `inspect` is Docker's own document. It is there soon after `running`, and `null` before. Its form is Docker's, not this contract's.
+  A very large one is shortened; the field `qits.nodes.cut` in it says so.
+
+### 14.3 Which node gets it
+
+**The only limit is memory.** `memoryMb` is the most that the container may use, swap included. There is no limit of processors.
+
+- **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
+  Docker answers, and that has `/dev/kvm` when the request asks for it.
+- **Free** is the memory that Linux says is available there, less what the containers on it may still take up to their limits. So
+  a container counts with its whole limit from the answer to its request on.
+- **The fit node with the most free memory gets it.** A place never moves: each later generation is on the same node.
+- `node` in the request names one node. It is only for what prepares a node, not for choosing a better one.
+
+**`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has.
+With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
+caller tries again. It also comes when the requests on one node are together larger than 3 MiB of JSON; its message says so.
+
+A container that is stopped, has exited or has failed takes no memory, and nobody keeps its place in the memory. So `start` can be
+refused with `no-space`.
+
+### 14.4 Changing one
+
+- **Stop** works while the node is away too: it stops when the node is back. The stopped container stays, for its logs. It gets
+  `stopTimeoutSeconds` (10 by default) to end by itself. A stopped container stays stopped after a reboot.
+- **Memory:** more than the node has free is refused with `no-space`, and nothing changes. When the machine cannot set a
+  lower limit, because the container uses more, it runs on with the old one: `problem` says so, and the agent tries again every
+  5 minutes.
+- **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
+  needs more, and the start of one that takes none now, is refused with `node-unfit`.
+
+### 14.5 Logs
+
+The control service keeps no logs. It asks the node for each page and waits up to 20 s.
+
+- Without `cursor` the page begins with the first line that there is. Ask again with `nextCursor` for the next one, and again later for
+  new lines. When it is `null`, ask with the same cursor as before. A cursor is only for giving back: do not read it.
+- `limit` is 1 to 1000 lines, 200 without it. A line longer than 16 KiB is cut.
+- `problem` says why there are no lines, for example that no container was made yet. The answer is a `200` all the same.
+- The lines are those of the newest generation that is on the node. **Nothing is blanked in them:** a container that prints a
+  secret shows it to everybody who may read.
+
+### 14.6 Secrets
+
+`secrets` are environment variables like those of `environment`, but nobody can read their values again. `registryLogin`, the
+name and password for the image's registry, is just as secret.
+
+- The control service seals both for the chosen node before it stores them, with a key whose private half only that node's
+  second process has. **It cannot open them itself.** Its answers have only the names, `secretNames`.
+- **In the inspect document** the agent puts `***` in the place of each secret value, before it leaves the machine. It does so
+  wherever the value stands, but a value of less than 4 characters only in its own variable. It does the same in the texts of
+  `problem`.
+- **What is not hidden:** `environment`, `entrypoint` and `command`. Do not put a secret there. On the machine itself root
+  and everybody who may use Docker can read all of it.
+- **When the node has lost its key**, for example after a new installation, `start` answers `secrets-lost`, and a generation that
+  is not made yet fails. The consumer requests the container again, with its secrets. So keep them where they came from.
+
+### 14.7 Volumes, giving up, and orphans
+
+**Its own volumes** (`volumes`) are made with the container and belong to it. They stay for every later generation, also when a request does
+not mount them any more (`mounted: false`). They are on the one node, and nobody copies them.
+
+**Shared volumes** (`sharedVolumes`) are volumes of the node by their name in Docker, for caches for example. One that is there is
+used as it is, another one is made. They never belong to a container, are never orphans, and nothing here ever
+deletes them. Names that begin with `nodes-` are refused, as those are the own volumes. On another node the same name is
+another volume.
+
+- `subpath` mounts only one directory of a volume. It has to be there already, and needs Docker 26 or later; else the container is `failed`.
+- **Removing one volume** takes everything in it, for ever. `wanted` has to be `stopped`, or the request must not mount it any more. The next generation
+  that mounts the name gets an empty one.
+
+**Giving up** (`DELETE`) ends the container for good:
+
+- `204`: its node had not heard of it. Everything is gone.
+- `202`: it is `ending`. It is stopped and removed as soon as the node can, so later when the node is away. Then the id is unknown.
+- **Its volumes stay, as orphans, for a week.** The operator sets how long with `QITS_NODES_ORPHAN_VOLUMES_FOR`. Nobody can mount them again
+  by requesting the container again: the id answers `ended` as long as anything of it is known. Until the week is over
+  somebody can save the data on the machine.
+
+**An orphan** is a container or a volume on a node that has a label of this network, and for which there is no request.
+`GET /nodes/api/orphans` has them:
+
+| | `deleteAt` | Removed by itself |
+|---|---|---|
+| the volume of a container that was given up | a week after that | yes, soon after `deleteAt` |
+| what the control service does not know, for example after it has lost its database | `null` | **never** |
+
+- `DELETE /nodes/api/orphans/<node>/<kind>/<id>`, with the kind `container` or `volume`, removes one now, for ever, with everything in it. `202`
+  means that the node was told; `state` is `removing` until it has done so. A volume that something still uses waits.
+- **After a lost database** a consumer requests its containers again, with their old ids. Each goes to the node that still
+  has its container or its own volumes, and finds the volumes there again.
+- What has no label of this network is never listed and never touched.
+
+### 14.8 Without the control service, and after a reboot
+
+- **While the control service is away, everything runs on.** Each node has its last list on disk, and does what that says. New
+  requests, stops and logs have to wait, as the calls themselves fail.
+- **While the second process is away**, for example during its update, the containers run on too, as they belong to Docker.
+- **After a reboot, a crash or a restart of Docker**, every container that ran then is started again, whatever its restart policy says. The node needs the
+  control service for that neither. It is the same container, with the same generation and what was written in it.
+- One that had ended by itself before stays `exited`, and one that was stopped stays stopped.
+- **The restart policy** is for what ends while the machine runs. Docker itself carries it out.
+- **A node that is removed, or whose machine is replaced by another join,** keeps its containers in the list, as `node-away` until a second
+  process calls as this node. Nothing moves to another node. When the target is deleted in qits-system, its containers are forgotten with it.
+
+### 14.9 Networks, devices, image builds
+
+- **Network:** without `network` a container is in the network `nodes-containers` of its node. From there it reaches the
+  outside, but not the other containers in it. `network` names another Docker network, which has to be on the node already.
+  `host`, `none` and the network of another container are refused. No port is published, and `allowedPorts` (section 3) have nothing to do with containers.
+- **Devices:** `/dev/kvm`, `/dev/fuse` and `/dev/net/tun`, no others. With `/dev/kvm` the container also gets the group that
+  the device has on that machine.
+- **`imageBuilds: true`** gives what a rootless BuildKit in the container needs: two capabilities (`SETUID`, `SETGID`), a seccomp profile that
+  allows user namespaces, and no AppArmor profile. It needs a numeric `user` other than 0 and `dropCapabilities`, and does not
+  go with `noNewPrivileges`. Its group is the number of the user. It never makes a container privileged. Leave it out where nothing is built.
+
+## 15. Containers: what the agent calls
+
+These are the calls of the second process, with the signed token, the refusals and the pauses of section 4. It has the key of
+the node from the first one's state, and goes through another node as that does (section 13). Its limit of calls is its own (section 4.4).
+
+| Call | Largest body |
+|---|---|
+| `GET /nodes/api/agent/containers` | the agent refuses an answer of more than 4 MiB |
+| `PUT /nodes/api/agent/containers` | 8 MiB, 10000 containers and 10000 volumes |
+| `PUT /nodes/api/agent/containers/<id>/inspect` | 256 KiB |
+| `PUT /nodes/api/agent/container-logs/<question>` | 1 MiB, 1000 lines |
+
+### 15.1 The wanted list
+
+`GET /nodes/api/agent/containers` works as `GET /nodes/api/agent/peers` does (section 4.2): `ETag`, `If-None-Match`, and
+`Prefer: wait=<seconds>` up to 50. The agent saves each good list before it uses it, and begins with the saved one. An agent refuses a list whose
+`network.id` is not its own node, as section 2 says for a document that breaks a rule.
+
+| Field | Meaning |
+|---|---|
+| `version` | `1` |
+| `revision` | rises with each change of this node's list. It is another number than that of the peer list |
+| `network` | the node's own Docker network for containers. The agent makes it when it is missing |
+| `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `spec` (the request without its secrets) and the sealed secrets |
+| `removals` | orphans to remove: `kind` and `id` |
+| `logs` | pages of logs that somebody waits for |
+
+**What is not in the list is left alone.** Only `wanted: ended` and `removals` remove something. So an empty list, from a
+database that was lost, stops nothing.
+
+**What it does for a container:**
+
+- `running`: it pulls the image, ends an older generation, makes the container and starts it. Each generation is made **once**. What
+  was made, has failed or has ended by itself is noted on disk, so that a restart of the agent repeats nothing.
+- When a container ended together with its machine or its Docker, it starts the same one again.
+- `stopped`: it stops it, also when Docker has started it again by a restart policy.
+- `ended`: it stops and removes it. Its volumes stay.
+- Another `memoryMb` of the same generation is set while the container runs.
+- **A generation on the machine that is newer than the wanted one is left alone**, with a `problem`: the control service has an older database then.
+
+**Labels** on everything that it makes: `qits.nodes.id` (the container's, the volume's or the network's id), and on containers also `qits.nodes.generation`,
+`qits.nodes.consumer` and `qits.nodes.secrets` (the names only), on volumes `qits.nodes.volume` and `qits.nodes.consumer`. A container is called `nodes-<id>`, its volumes
+`nodes-<id>-<name>`. **What has no `qits.nodes.id` is never touched,** also when it has a name that is needed: the container fails then.
+
+### 15.2 The report
+
+`PUT /nodes/api/agent/containers`, whole each time: at the start, within a second or so of each change, and every 30 s. The answer is `200` with
+`{"inspect": ["<id>"]}`: the containers whose inspect document is missing or old here.
+
+| Field | Meaning |
+|---|---|
+| `agentVersion` | as in section 4.5 |
+| `sealingKey` | the X25519 public key that secrets for this node are sealed with, base64 |
+| `revision` | the **applied revision**, see below |
+| `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
+| `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
+
+- **With `docker: null` nothing of the containers and volumes is taken over.** Nobody knows then what is there, so nothing counts as gone.
+- **The applied revision** is that of the last list of which everything that had to go is gone: `ended` containers and `removals`. It does not say that
+  every container runs. The control service forgets a thing that was given up only when this revision has the change **and** the
+  report does not have the thing any more. A volume that is still in use holds the revision back.
+- A revision that is higher than any that the control service has made counts as 0: its database is an older one.
+- Every call of this process shows that the node is there, also one that waits.
+- `400` means that a field breaks its limits. The agent does not repeat the same report.
+
+### 15.3 Inspect documents and logs
+
+- **Inspect:** the agent sends what the last answer asked for, with the header `Inspect-Hash`: the `inspectHash` of its report. Without the
+  header the hash is the SHA-256 of the body. `204`, or `404` `unknown-container` when the control service has no report of that
+  container. The secret values are `***` by then. What changes without a change of the container is left out: the log of the
+  health checks and the commands that run in it.
+- **Logs:** each entry of `logs` has `id`, `container`, `cursor` (or `null`) and `limit`. The agent answers with `lines`, `nextCursor` and `problem`.
+  `204`, or `404` `unknown-question` when nobody waits any more, which is normal. It answers up to four at a time.
+
+### 15.4 The sealing key
+
+The second process makes an X25519 key pair at its first start and reports the public half. `sealed` in the wanted list is
+an anonymous NaCl box for `sealedFor`, base64, with this JSON inside:
+
+```json
+{ "secrets": { "TOKEN": "..." }, "registryLogin": { "username": "...", "password": "..." } }
+```
+
+- `registryLogin` can be `null`. `sealed` and `sealedFor` are `null` when the request has neither.
+- With another key than `sealedFor` the generation fails, and `start` answers `secrets-lost` (section 14.6).
+- A key file that cannot be read stops the process. One that is damaged is replaced, and the log says that containers with
+  secrets have to be requested again.

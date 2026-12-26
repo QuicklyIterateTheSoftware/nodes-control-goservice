@@ -3807,6 +3807,3562 @@
           }
         }
       ]
+    },
+    {
+      "name": "a node with Docker, asked by an admin",
+      "slug": "a-node-with-docker-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 201,
+          "file": "a-node-with-docker-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-docker-asked-by-an-admin/getNode.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.capabilities.dockerReportedAt",
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-docker-asked-by-an-admin/listContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-docker-asked-by-an-admin/listOrphans.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container, asked by an admin",
+      "slug": "a-running-container-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "query": {
+            "consumer": "qits-workspaces",
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/listContainers.json",
+          "frozen": {
+            "ids": [
+              "$[*].id",
+              "$[*].node.id",
+              "$[*].requestedBy",
+              "$[*].volumes[*].id"
+            ],
+            "instants": [
+              "$[*].reportedAt",
+              "$[*].requestedAt",
+              "$[*].startedAt",
+              "$[*].stateSince"
+            ],
+            "strings": [
+              "$[*].volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "debug"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/putContainerMemory.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/stopContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-running-container-asked-by-an-admin/giveUpContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-running-container-asked-by-an-admin/removeContainerVolume.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container whose node answers for its logs, asked by an admin",
+      "slug": "a-running-container-whose-node-answers-for-its-logs-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "query": {
+            "cursor": "1767600000000000000-1",
+            "limit": "100"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-whose-node-answers-for-its-logs-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.lines[*].at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container whose node does not answer for its logs, asked by an admin",
+      "slug": "a-running-container-whose-node-does-not-answer-for-its-logs-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 504,
+          "file": "a-running-container-whose-node-does-not-answer-for-its-logs-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped container, asked by an admin",
+      "slug": "a-stopped-container-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-stopped-container-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.finishedAt",
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-stopped-container-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-stopped-container-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-stopped-container-asked-by-an-admin/stopContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.finishedAt",
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-stopped-container-asked-by-an-admin/removeContainerVolume.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy"
+            ],
+            "instants": [
+              "$.finishedAt",
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container that ended by itself, asked by an admin",
+      "slug": "a-container-that-ended-by-itself-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-ended-by-itself-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.finishedAt",
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-ended-by-itself-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container that failed, asked by an admin",
+      "slug": "a-container-that-failed-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-failed-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-failed-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container whose image is being pulled, asked by an admin",
+      "slug": "a-container-whose-image-is-being-pulled-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-whose-image-is-being-pulled-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container that its node has not heard of, asked by an admin",
+      "slug": "a-container-that-its-node-has-not-heard-of-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-its-node-has-not-heard-of-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container without volumes, asked by an admin",
+      "slug": "a-container-without-volumes-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "a-container-without-volumes-asked-by-an-admin/removeContainerVolume.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a container that was given up, asked by an admin",
+      "slug": "a-container-that-was-given-up-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "orphan": "00000000-0000-4000-8000-000000000002",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/giveUpContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/stopContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/removeContainerVolume.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/listOrphans.json",
+          "frozen": {
+            "ids": [
+              "$[*].id",
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].deleteAt",
+              "$[*].since"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{orphan}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/removeOrphan.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id"
+            ],
+            "instants": [
+              "$.deleteAt",
+              "$.since"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container on a node that is away, asked by an admin",
+      "slug": "a-running-container-on-a-node-that-is-away-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-on-a-node-that-is-away-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-running-container-on-a-node-that-is-away-asked-by-an-admin/giveUpContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-on-a-node-that-is-away-asked-by-an-admin/stopContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 409,
+          "file": "a-running-container-on-a-node-that-is-away-asked-by-an-admin/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 503,
+          "file": "a-running-container-on-a-node-that-is-away-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped container on a node that is away, asked by an admin",
+      "slug": "a-stopped-container-on-a-node-that-is-away-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-stopped-container-on-a-node-that-is-away-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-stopped-container-on-a-node-that-is-away-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container on a node without free memory, asked by an admin",
+      "slug": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "other": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 409,
+          "file": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped container on a node without free memory, asked by an admin",
+      "slug": "a-stopped-container-on-a-node-without-free-memory-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-stopped-container-on-a-node-without-free-memory-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped container whose secrets its node cannot open any more, asked by an admin",
+      "slug": "a-stopped-container-whose-secrets-its-node-cannot-open-any-more-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-stopped-container-whose-secrets-its-node-cannot-open-any-more-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an orphan that nobody gave up, asked by an admin",
+      "slug": "an-orphan-that-nobody-gave-up-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "orphan": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "an-orphan-that-nobody-gave-up-asked-by-an-admin/listOrphans.json",
+          "frozen": {
+            "ids": [
+              "$[*].id",
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].since"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{orphan}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "an-orphan-that-nobody-gave-up-asked-by-an-admin/removeOrphan.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id"
+            ],
+            "instants": [
+              "$.since"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such container, asked by an admin",
+      "slug": "no-such-container-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/giveUpContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/stopContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/removeContainerVolume.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-an-admin/removeOrphan.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such node for containers, asked by an admin",
+      "slug": "no-such-node-for-containers-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "nowhere"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "query": {
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-node-for-containers-asked-by-an-admin/listContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ],
+            "node": "{node}"
+          },
+          "status": 404,
+          "file": "no-such-node-for-containers-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-node-for-containers-asked-by-an-admin/removeOrphan.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by an admin with wrong values",
+      "slug": "containers-asked-by-an-admin-with-wrong-values",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 1,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 1
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "query": {
+            "limit": "0"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/network/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/removeOrphan.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked without a sign-in",
+      "slug": "containers-asked-without-a-sign-in",
+      "params": {
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/listContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/getContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/giveUpContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/startContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/stopContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/putContainerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/removeContainerVolume.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/listOrphans.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{container}",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/removeOrphan.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by somebody without a role",
+      "slug": "containers-asked-by-somebody-without-a-role",
+      "params": {
+        "authorization": "Bearer contract-no-role",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/start",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopContainer",
+          "method": "POST",
+          "path": "/nodes/api/containers/{container}/stop",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putContainerMemory",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}/memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "memoryMb": 4096
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeContainerVolume",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}/volumes/{volume}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listOrphans",
+          "method": "GET",
+          "path": "/nodes/api/orphans",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeOrphan",
+          "method": "DELETE",
+          "path": "/nodes/api/orphans/{node}/volume/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by the agent of their node",
+      "slug": "containers-asked-by-the-agent-of-their-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "container": "00000000-0000-4000-8000-000000000002",
+        "node": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000003"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "ETag": "\"155d5d97bcb92f77fc6f77fcc5f2c8ec\""
+          },
+          "file": "containers-asked-by-the-agent-of-their-node/getAgentContainers.json",
+          "frozen": {
+            "ids": [
+              "$.containers[*].id",
+              "$.containers[*].spec.sharedVolumes[*].id",
+              "$.containers[*].spec.volumes[*].id",
+              "$.logs[*].container",
+              "$.logs[*].id",
+              "$.network.id",
+              "$.removals[*].id"
+            ],
+            "instants": [],
+            "strings": [
+              "$.containers[*].spec.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 200,
+          "file": "containers-asked-by-the-agent-of-their-node/putAgentContainers.json",
+          "frozen": {
+            "ids": [
+              "$.inspect[*]"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by the agent of their node that has the list already",
+      "slug": "containers-asked-by-the-agent-of-their-node-that-has-the-list-already",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "etag": "\"52bba6eca21a03a65f2b83532151e51c\""
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "If-None-Match": "{etag}"
+          },
+          "status": 304,
+          "responseHeaders": {
+            "ETag": "\"52bba6eca21a03a65f2b83532151e51c\""
+          },
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by the agent of their node with wrong values",
+      "slug": "containers-asked-by-the-agent-of-their-node-with-wrong-values",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Prefer": "wait=soon",
+            "If-None-Match": "\"none\""
+          },
+          "status": 400,
+          "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/getAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "no key",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 400,
+          "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "no hash"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 400,
+          "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "",
+            "problem": null
+          },
+          "status": 400,
+          "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by the agent of their node whose clock is ten minutes slow",
+      "slug": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow",
+      "params": {
+        "agentToken": "contract-agent-of-laptop-ten-minutes-ago",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/getAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked by the agent of their node with a token that was used",
+      "slug": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used",
+      "params": {
+        "agentToken": "contract-agent-of-laptop-used",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/getAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers of a node that was removed, asked by its agent",
+      "slug": "containers-of-a-node-that-was-removed-asked-by-its-agent",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 401,
+          "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/getAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 401,
+          "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 401,
+          "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "containers, asked too often by the agent of their node",
+      "slug": "containers-asked-too-often-by-the-agent-of-their-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "containers-asked-too-often-by-the-agent-of-their-node/getAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 1,
+            "docker": {
+              "version": "29.1",
+              "swarm": "worker",
+              "kvm": false,
+              "architecture": "amd64"
+            },
+            "containers": [
+              {
+                "id": "{container}",
+                "generation": 1,
+                "consumer": "qits-workspaces",
+                "state": "running",
+                "health": "healthy",
+                "startedAt": "2026-01-05T08:00:00Z",
+                "finishedAt": null,
+                "exitCode": null,
+                "outOfMemory": false,
+                "image": "registry.example.org/workspace:1",
+                "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "memoryUsedBytes": 536870912,
+                "problem": null,
+                "pull": null,
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+              }
+            ],
+            "volumes": [
+              {
+                "id": "0e000000-0000-4000-8000-000000000001",
+                "name": "work",
+                "dockerName": "nodes-{container}-work",
+                "consumer": "qits-workspaces",
+                "shared": false,
+                "sizeBytes": 73400320
+              }
+            ]
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "containers-asked-too-often-by-the-agent-of-their-node/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "containers-asked-too-often-by-the-agent-of-their-node/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "containers-asked-too-often-by-the-agent-of-their-node/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such container, asked by the agent of a node",
+      "slug": "no-such-container-asked-by-the-agent-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "question": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putAgentContainerInspect",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers/{container}/inspect",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}",
+            "Inspect-Hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+          },
+          "body": {
+            "Id": "5a1f0c",
+            "Name": "/nodes-{container}",
+            "State": {
+              "Status": "running",
+              "Running": true,
+              "ExitCode": 0
+            },
+            "Config": {
+              "Image": "registry.example.org/workspace:1",
+              "Env": [
+                "LOG_LEVEL=info",
+                "TOKEN=***"
+              ]
+            }
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-the-agent-of-a-node/putAgentContainerInspect.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainerLogs",
+          "method": "PUT",
+          "path": "/nodes/api/agent/container-logs/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "lines": [
+              {
+                "at": "2026-01-05T08:00:00.000000001Z",
+                "stream": "stdout",
+                "text": "listening on port 8080"
+              },
+              {
+                "at": "2026-01-05T08:00:01Z",
+                "stream": "stderr",
+                "text": "no configuration, using the defaults"
+              }
+            ],
+            "nextCursor": "1767600001000000000-1",
+            "problem": null
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-the-agent-of-a-node/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

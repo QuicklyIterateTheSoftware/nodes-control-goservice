@@ -49,3 +49,35 @@ func TestNoRecordingHasTheIssuerKey(t *testing.T) {
 		t.Errorf("only %d files were read", files)
 	}
 }
+
+// The secrets of a requested container are in no answer, and in no pact. The index has them, as the requests of the
+// recordings need some value.
+func TestNoRecordingHasTheSecretsOfAContainer(t *testing.T) {
+	const index = "../../golden-masters/index.json"
+	raw, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{secretValue, secretPassword} {
+		if !strings.Contains(string(raw), secret) {
+			t.Errorf("no request has %s: this test looks for the wrong text", secret)
+		}
+	}
+	for _, dir := range []string{"../../golden-masters", "../../pacts"} {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || path == index {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			for _, secret := range []string{secretValue, secretPassword} {
+				if strings.Contains(string(raw), secret) {
+					t.Errorf("%s has %s", path, secret)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

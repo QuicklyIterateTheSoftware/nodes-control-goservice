@@ -2,10 +2,10 @@
 
 The control service of the project `nodes`, at `https://nodes.<domain>` (qits-5011): which machines
 are in the WireGuard network `100.97.0.0/24`, with which key, address and name, and how a machine
-joins. It moves no packet: the agents on the nodes do that, from the peer list they read here. The agent is in this
-repository too, see [The agent](#the-agent).
+joins. It also gives the containers of other services to these machines (nodes-13). It moves no packet and starts no container:
+the agents on the nodes do that, from the lists they read here. The agent is in this repository too, see [The agent](#the-agent).
 
-[docs/contract.md](docs/contract.md) is the contract with the agents and qits-dns.
+[docs/contract.md](docs/contract.md) is the contract with the agents, qits-dns and the services that request containers.
 `docs/openapi.yml` has every operation and who may call it.
 
 - **A node is a target of qits-system**, by the target's id. Every target is listed, joined or not.
@@ -19,7 +19,8 @@ repository too, see [The agent](#the-agent).
   same token with the same keys answers again until it expires, for a machine that lost the answer.
 - **Agents** sign each call with an Ed25519 key of their own, whose public half came with the join. Such a
   token lives two minutes at most and works once. `internal/nodes/agent.go` has the checks.
-- **Gateways** are nodes with a recorded public address, up to 46. None is special, and the network starts
+- **Gateways** are nodes that can be dialled from the internet, up to 46: those whose agent reports a public IPv4 address, and those
+  for which an admin recorded an address, which wins (`internal/nodes/capabilities.go`). None is special, and the network starts
   without one.
 - **Agents report** their machine's addresses, their port and the way to each peer (`internal/nodes/report.go`).
   A node shows the last report.
@@ -33,11 +34,19 @@ repository too, see [The agent](#the-agent).
 - **Suggestions** (`internal/nodes/suggest.go`): agents test the addresses that others report, where that can work, and
   a direct connection that passed in one direction is suggested. The same roles accept or dismiss it. Every write
   works out the tests and the open suggestions again.
+- **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
+  fit node with the most free memory (`placement.go`), or `no-space`. It never moves. Each node has a wanted list
+  (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
+- **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
+  know is only listed, and never removed by itself.
+- **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
-- **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its public
-  addresses stay: they say where the machine is. So do its direct connections.
+- **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its
+  recorded public addresses stay: they say where the machine is. So do its direct connections, and its containers in the list,
+  as `node-away`.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
@@ -121,6 +130,7 @@ token.
 | --- | --- |
 | `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
+| `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
 `QITS_PUBLIC_ENDPOINT_HOST` and `QITS_PUBLIC_ENDPOINT_PORT` come from the deployer with `endpoints.yml`; without them
@@ -149,7 +159,8 @@ Consumers build their pacts from the golden masters only. So each answer of `doc
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
-`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs.
+`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers may be in the requests of the
+index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 
 ## The agent
 
@@ -206,10 +217,35 @@ What this does not solve yet:
 - **Only the agent uses this way.** The runner of qits-system does not, so on a machine without the old tunnel somebody
   updates the agent.
 
+### The second process: containers
+
+`nodes-agent docker` is the same program as a service of its own, `nodes-agent-docker.service`. It takes the node's wanted list
+from the control service, makes the machine's Docker look like it, and reports what is there (contract, sections 14 and 15).
+
+- **The network does not need it.** The first service does not depend on it. When it cannot be started, the install says so and goes on,
+  and what `nodes-agent status` says about containers never makes that command fail. It only reads the first one's
+  state, for the node's key, and waits until the machine has joined.
+- **Without Docker** it runs all the same and reports that there is none. Such a node gets no containers.
+- **A node gets it** by `sudo nodes-agent install`, and by a join, which both install the two units. **The runner of qits-system does not
+  install the second unit yet (qits-5341):** a node that only the runner has updated has the new program, but not this
+  service. Run `sudo nodes-agent install` there once. `nodes-agent unit docker` prints the unit, for the runner. After that it takes
+  a new program by itself: it sees within a minute that the file is another one, ends, and systemd starts it again.
+- **To look at it:** `sudo nodes-agent status` has a part about containers: Docker, how many run of those that should, and when the control
+  service answered last. Its log is `sudo journalctl -u nodes-agent-docker`, and what it has made is
+  `docker ps -a --filter label=qits.nodes.id`.
+- **It never touches what has no label `qits.nodes.id`.** A container of the machine's owner is safe from it.
+- **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
+  reboot it needs no control service. Without that key the containers with secrets have to be requested again.
+- **`uninstall`** removes the service, its state and that key. The containers run on.
+- **It runs as root,** as Docker's socket is as good as root, but with only one capability, to read the first one's state,
+  and with at most 128 MiB.
+
+It was tested against a fake Docker (`internal/agent/engine/enginetest`), not yet with a real one or a real systemd.
+
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
-`nodes-agent join`, which installs the systemd service, says whether the node works, and compares the machine before and
+`nodes-agent join`, which installs both systemd services, says whether the node works, and compares the machine before and
 after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, which it also watches meanwhile). `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
 `systemd=true` in `/etc/wsl.conf`.
 
@@ -254,7 +290,11 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   One port of the agent's own is open to the other nodes, see [Without the old tunnel](#without-the-old-tunnel).
 - `internal/agent/machine`: what it reads and changes of the machine: the interface with its address, nothing else. No
   DNS, no firewall, no forwarding, no route of its own.
-- `internal/agent/service`: the systemd unit. It runs as a user of its own with `CAP_NET_ADMIN` only.
+- `internal/agent/service`: the two systemd units. The first runs as a user of its own with `CAP_NET_ADMIN` only.
+- `internal/agent/containers`: the second process: its calls, its status, and the key for secrets. `containers/runner` is the loop that decides
+  and acts, one worker for each container.
+- `internal/agent/engine`: a client of Docker's API at its unix socket, with only the calls that this needs. It needs Docker 25 or later.
+  `engine/enginetest` is the fake Docker of the tests.
 - `internal/agent/wireguard`: a copy of wireguard-go with bounded buffers; its README has the reasons.
 
 A node needs a clock that is right. When it goes back, the other nodes refuse its handshakes until it is ahead again,

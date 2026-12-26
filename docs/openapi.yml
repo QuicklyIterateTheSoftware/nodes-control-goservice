@@ -423,7 +423,7 @@ components:
       description: >-
         waiting: the node has not taken it over yet. pulling: its image. exited: it ended by itself. failed: it could not be pulled,
         made or started; that is tried once, see problem. gone: it was there and is not any more; startContainer makes it again. ending: it was given up.
-        node-away: the node's agent has not called for 60 s, see lastState.
+        node-away: nothing new came from the node for 60 s, neither from the agent's Docker process nor its resources, see lastState.
     ContainerVolume:
       type: object
       required: [id, name, dockerName, mounted, sizeBytes]
@@ -2182,7 +2182,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "volume-in-use: the container mounts it and is not stopped; ended: it was given up"
+          description: "volume-in-use: the container mounts it and is wanted running, also when it has ended by itself: stop it first; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2234,7 +2234,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: "node-away: its node has not called for 60 s, or its Docker does not answer"
+          description: "node-away: nothing new came from its node for 60 s, or its Docker does not answer"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

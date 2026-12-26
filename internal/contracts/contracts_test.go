@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -66,17 +67,19 @@ const (
 // platform is the service as it is deployed, behind its gate, and what a state can put in its place.
 type platform struct {
 	*testkit.Env
-	// closed is a deployment without a public host.
-	usual, busy, broken, closed *url.URL
-	now                         atomic.Pointer[url.URL]
-	usedToken                   atomic.Value
+	// closed is a deployment without a public host. hasty waits for no answer about logs.
+	usual, busy, broken, closed, hasty *url.URL
+	now                                atomic.Pointer[url.URL]
+	usedToken                          atomic.Value
+	// leave ends what a state has left running.
+	leave func()
 }
 
 // start runs the service behind a proxy that turns the callers' fixed texts into real credentials. An
 // agent's token works once, so each call gets a new one.
 func start(t *testing.T) (*platform, string) {
 	t.Helper()
-	p := &platform{Env: testkit.Start(t)}
+	p := &platform{Env: testkit.Start(t), leave: func() {}}
 	at := func(raw string) *url.URL {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -86,11 +89,15 @@ func start(t *testing.T) (*platform, string) {
 	}
 	p.usual = at(p.URL)
 	none := rate.NewLimiter(0, 0)
-	p.busy = at(p.Serve(t, p.Nodes, &server.Limits{Joins: none, Refused: none, PerNode: func() *rate.Limiter { return none }, Downloads: none}))
+	p.busy = at(p.Serve(t, p.Nodes, &server.Limits{Joins: none, Refused: none, PerNode: func() *rate.Limiter { return none }, PerDocker: func() *rate.Limiter { return none }, Downloads: none}))
 	gone := testkit.OpenDB(t)
 	gone.Close()
 	p.broken = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: gone, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+	}), nil))
+	p.hasty = at(p.Serve(t, nodes.New(&nodes.Nodes{
+		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		LogWait: 10 * time.Millisecond,
 	}), nil))
 	p.Outside.None = true
 	p.closed = at(p.Serve(t, p.Nodes, nil))
@@ -195,7 +202,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		offer := ask(2, testkit.AgentVersion, nil)
 		ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
 	}
-	return map[string]func() map[string]any{
+	out := map[string]func() map[string]any{
 		"a new release of the agent, asked by the runner of a node": func() map[string]any {
 			network()
 			ask(1, testkit.AgentVersion, nil)
@@ -433,6 +440,8 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"names of nodes": func() map[string]any { network(); return map[string]any{} },
 	}
+	maps.Copy(out, containerStates(t, e, network))
+	return out
 }
 
 func setUp(env *platform) func(*testing.T, string) map[string]any {
@@ -442,6 +451,7 @@ func setUp(env *platform) func(*testing.T, string) map[string]any {
 		if !ok {
 			t.Fatalf("no provider state %q", state)
 		}
+		env.leave()
 		env.Reset(t)
 		env.now.Store(env.usual)
 		params := enter()
@@ -630,6 +640,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
 		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
 		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
+		"internal/agent/engine.Client.exchange": "asks the Docker of the same machine at its unix socket: Docker's own API, and no service of the platform. " +
+			"internal/agent/engine/enginetest holds the client to it",
 	}})
 }
 
@@ -657,6 +669,20 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"join_token":         entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
 			"download_key":       entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
 			"ended_download_key": entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
+
+			"workload": entitydocs.Technical("the lock and the revision of the wanted lists; an agent sees the revision that its own list last changed at"),
+			// Answers have the names of secrets only. sealed and sealed_for go to the node's agent, salt and request_mac nowhere, and
+			// of spec only the image and the readable environment are shown to others than the agent.
+			"container":          entitydocs.Domain("getContainer", "listContainers", "getAgentContainers"),
+			"container_volume":   entitydocs.Domain("getContainer", "listContainers", "listOrphans", "getAgentContainers"),
+			"shared_volume":      entitydocs.Domain("getAgentContainers"),
+			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers"),
+			"reported_container": entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
+			"reported_volume":    entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
+			// The agent has blanked the secrets of the document before it left the machine.
+			"container_inspect": entitydocs.Domain("getContainer"),
+			"orphan_removal":    entitydocs.Domain("listOrphans", "getAgentContainers"),
+			"log_question":      entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}
 }

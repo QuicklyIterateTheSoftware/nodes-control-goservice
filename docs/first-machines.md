@@ -107,8 +107,9 @@ answers there, and only to nodes that have joined.
   ping between the two, and define it again: `qits nodes direct delete --node qits-laptop --to ws-proof`.
 - **Its restart takes the platform and the desk down**, so agree on its window with the owner. The desk's own workspace counts as a
   lease: wait for 1, not 0.
-- To make it a node that is no gateway: `echo '{"addresses":[]}' | qits nodes address --node ubuntu-16gb-fsn1-1`. Nodes without a
-  direct connection then lose each other. The owner closes the port at the provider.
+- To stop the others from using it as a gateway, the owner closes the port at the provider. Taking the recorded address away
+  (`echo '{"addresses":[]}' | qits nodes address --node ubuntu-16gb-fsn1-1`) is not enough when its agent reports a public IPv4 address: that alone makes a
+  gateway too ([contract](contract.md), section 6). Nodes without a direct connection then lose each other.
 
 ## Good to know
 

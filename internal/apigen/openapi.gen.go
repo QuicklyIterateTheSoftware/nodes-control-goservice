@@ -847,7 +847,8 @@ func (e *ContainerRestartPolicy) UnmarshalText(text []byte) (err error) {
 // ContainerState: waiting: the node has not taken it over yet. pulling: its image. exited: it
 // ended by itself. failed: it could not be pulled, made or started; that is tried once, see
 // problem. gone: it was there and is not any more; startContainer makes it again. ending: it
-// was given up. node-away: the node's agent has not called for 60 s, see lastState.
+// was given up. node-away: nothing new came from the node for 60 s, neither from the agent's
+// Docker process nor its resources, see lastState.
 type ContainerState struct{ isContainerState string }
 
 // The values of ContainerState. There are no others: the zero ContainerState is no value, and is not written.
@@ -3233,8 +3234,8 @@ func RemoveContainerVolume404(body Problem) RemoveContainerVolumeAnswer {
 	return RemoveContainerVolumeAnswer{apicall.JSON(404, body)}
 }
 
-// RemoveContainerVolume409 answers 409. volume-in-use: the container mounts it and is not
-// stopped; ended: it was given up
+// RemoveContainerVolume409 answers 409. volume-in-use: the container mounts it and is wanted
+// running, also when it has ended by itself: stop it first; ended: it was given up
 func RemoveContainerVolume409(body Problem) RemoveContainerVolumeAnswer {
 	return RemoveContainerVolumeAnswer{apicall.JSON(409, body)}
 }
@@ -3300,8 +3301,8 @@ func GetContainerLogs409(body Problem) GetContainerLogsAnswer {
 	return GetContainerLogsAnswer{apicall.JSON(409, body)}
 }
 
-// GetContainerLogs503 answers 503. node-away: its node has not called for 60 s, or its Docker
-// does not answer
+// GetContainerLogs503 answers 503. node-away: nothing new came from its node for 60 s, or its
+// Docker does not answer
 func GetContainerLogs503(body Problem) GetContainerLogsAnswer {
 	return GetContainerLogsAnswer{apicall.JSON(503, body)}
 }

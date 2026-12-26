@@ -1,0 +1,345 @@
+package contracts_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+)
+
+const (
+	containerID = "0c000000-0000-4000-8000-000000000001"
+	otherID     = "0c000000-0000-4000-8000-000000000002"
+	questionID  = "0d000000-0000-4000-8000-000000000001"
+
+	containersPath = "/nodes/api/containers"
+	wantedPath     = "/nodes/api/agent/containers"
+
+	// The secrets of every request here. Only a request in golden-masters/index.json may have them.
+	secretValue    = "not-a-real-token"
+	secretPassword = "not-a-real-password"
+
+	imageDigest = "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+)
+
+// inspectDocument is as the agent sends it: it has blanked the secret. hash is what the report has of it.
+func inspectDocument(status string, exitCode int) (document, hash string) {
+	document = fmt.Sprintf(`{"Id":"5a1f0c","Name":"/nodes-%s","State":{"Status":"%s","Running":%t,"ExitCode":%d},`+
+		`"Config":{"Image":"registry.example.org/workspace:1","Env":["LOG_LEVEL=info","TOKEN=***"]}}`, containerID, status, status == "running", exitCode)
+	sum := sha256.Sum256([]byte(document))
+	return document, hex.EncodeToString(sum[:])
+}
+
+// containerRequest has every kind of field. The index has the same one.
+func containerRequest() map[string]any {
+	return map[string]any{
+		"consumer": "qits-workspaces", "reference": "workspace 17", "memoryMb": 2048,
+		"image": "registry.example.org/workspace:1", "registryLogin": map[string]any{"username": "puller", "password": secretPassword},
+		"entrypoint": []any{"/usr/bin/run"}, "command": []any{"serve"}, "workingDirectory": "/workspace", "user": "1000:1000", "groups": []any{"44"},
+		"environment": map[string]any{"LOG_LEVEL": "info"}, "secrets": map[string]any{"TOKEN": secretValue},
+		"network": "workspaces", "devices": []any{"/dev/fuse"}, "restart": map[string]any{"policy": "on-failure", "maximumRetries": 3},
+		"init": true, "sharedMemoryMb": 256, "stopTimeoutSeconds": 30, "dropCapabilities": true, "noNewPrivileges": true,
+		"volumes":       []any{map[string]any{"name": "work", "path": "/workspace", "subpath": "tree"}},
+		"sharedVolumes": []any{map[string]any{"name": "maven", "path": "/maven", "readOnly": true, "subpath": "repository"}},
+	}
+}
+
+// docker is the second process of laptop's agent.
+type docker struct {
+	*platform
+	key                 string
+	revision            int64
+	generation          int64
+	volume              string // the id of the container's own one
+	containers, volumes []any
+}
+
+func (d *docker) headers(t *testing.T, more ...string) []string {
+	return d.Agent(t, testkit.ID(2), "laptop", more...)
+}
+
+// free has laptop report that much free memory.
+func (d *docker) free(t *testing.T, mb int64) {
+	t.Helper()
+	const total = 16 << 30
+	d.Must(t, "", "PUT", "/nodes/api/agent/resources", map[string]any{
+		"memory": map[string]any{"totalBytes": total, "availableBytes": mb << 20, "usedBytes": total - mb<<20},
+		"cpu":    map[string]any{"cores": 4, "busyPercent": 12.5}, "fileSystems": []any{}, "unmeasurableMountPoints": []any{},
+	}, nil, d.headers(t)...)
+}
+
+func (d *docker) report(t *testing.T) {
+	t.Helper()
+	d.Must(t, "", "PUT", wantedPath, map[string]any{
+		"agentVersion": testkit.AgentVersion, "sealingKey": d.key, "revision": d.revision,
+		"docker":     map[string]any{"version": "29.1", "swarm": "worker", "kvm": false, "architecture": "amd64"},
+		"containers": append([]any{}, d.containers...), "volumes": append([]any{}, d.volumes...),
+	}, nil, d.headers(t)...)
+}
+
+// take reads the wanted list, and the next report has carried it out.
+func (d *docker) take(t *testing.T) {
+	t.Helper()
+	var list apigen.WantedList
+	d.Must(t, "", "GET", wantedPath, nil, &list, d.headers(t)...)
+	d.revision = list.Revision
+	for _, c := range list.Containers {
+		d.generation = c.Generation
+		for _, v := range c.Spec.Volumes {
+			d.volume = v.ID
+			d.volumes = []any{map[string]any{"id": v.ID, "name": v.Name, "dockerName": v.DockerName, "consumer": c.Consumer, "shared": false, "sizeBytes": 73400320}}
+		}
+	}
+}
+
+func (d *docker) request(t *testing.T, change func(map[string]any)) {
+	t.Helper()
+	body := containerRequest()
+	if change != nil {
+		change(body)
+	}
+	d.Must(t, testkit.Admin, "PUT", containersPath+"/"+containerID, body, nil)
+}
+
+// says has laptop take the wanted list and report its container in a state.
+func (d *docker) says(t *testing.T, state string, more map[string]any) {
+	t.Helper()
+	d.take(t)
+	c := map[string]any{"id": containerID, "generation": d.generation, "consumer": "qits-workspaces", "state": state, "health": "none", "startedAt": nil,
+		"finishedAt": nil, "exitCode": nil, "outOfMemory": false, "image": "registry.example.org/workspace:1", "imageDigest": nil, "memoryUsedBytes": nil,
+		"problem": nil, "pull": nil, "inspectHash": nil}
+	maps.Copy(c, more)
+	d.containers = []any{c}
+	d.report(t)
+}
+
+// made is says of a container that Docker has: with its image, its start and its inspect document.
+func (d *docker) made(t *testing.T, state, status string, exitCode int, more map[string]any) {
+	t.Helper()
+	document, hash := inspectDocument(status, exitCode)
+	all := map[string]any{"startedAt": d.Clock.Now(), "inspectHash": hash, "imageDigest": imageDigest}
+	maps.Copy(all, more)
+	d.says(t, state, all)
+	d.Must(t, "", "PUT", wantedPath+"/"+containerID+"/inspect", document, nil, d.headers(t, "Inspect-Hash", hash)...)
+}
+
+func (d *docker) runs(t *testing.T) {
+	t.Helper()
+	d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20})
+}
+
+func (d *docker) stops(t *testing.T) {
+	t.Helper()
+	d.Must(t, testkit.Admin, "POST", containersPath+"/"+containerID+"/stop", nil, nil)
+	d.made(t, "stopped", "exited", 143, map[string]any{"finishedAt": d.Clock.Now(), "exitCode": 143})
+}
+
+// answer has laptop answer questions about logs until ctx ends or the state is left.
+func (d *docker) answer(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	d.leave = cancel
+	agent, err := d.Nodes.Authenticate(ctx, testkit.Sign(t, "laptop", d.Claims(testkit.ID(2))), func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page apigen.ContainerLogs
+	if err := json.Unmarshal([]byte(`{"lines":[{"at":"2026-01-05T08:00:00.000000001Z","stream":"stdout","text":"listening on port 8080"},
+		{"at":"2026-01-05T08:00:01Z","stream":"stderr","text":"no configuration, using the defaults"}],"nextCursor":"1767600001000000000-1","problem":null}`), &page); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		tag := ""
+		for {
+			list, err := d.Nodes.Wanted(ctx, agent, tag, nodes.MaxWait)
+			if err != nil {
+				return // the state was left
+			}
+			if list == nil {
+				continue
+			}
+			tag = list.Tag
+			for _, q := range list.List.Logs {
+				if d.Nodes.AnswerLogs(ctx, agent, q.ID, page) != nil {
+					return
+				}
+			}
+		}
+	}()
+}
+
+// containerStates are the provider states of the containers. network sets up the nodes: laptop has Docker, and nobody else.
+func containerStates(t *testing.T, e *platform, network func()) map[string]func() map[string]any {
+	params := func(caller string, more ...string) map[string]any {
+		out := map[string]any{"container": containerID}
+		if caller != "" {
+			out["authorization"] = caller
+		}
+		for i := 0; i < len(more); i += 2 {
+			out[more[i]] = more[i+1]
+		}
+		return out
+	}
+	laptop := func() *docker {
+		network()
+		d := &docker{platform: e, key: testkit.Key("a sealing key")}
+		d.free(t, 8192)
+		d.report(t)
+		return d
+	}
+	running := func() *docker {
+		d := laptop()
+		d.request(t, nil)
+		d.runs(t)
+		return d
+	}
+	stopped := func() *docker {
+		d := running()
+		d.stops(t)
+		return d
+	}
+	givenUp := func() *docker {
+		d := running()
+		d.Must(t, testkit.Admin, "DELETE", containersPath+"/"+containerID, nil, nil)
+		return d
+	}
+	// away does what it does two minutes ago, and nobody has heard of laptop since.
+	away := func(do func() *docker) {
+		now := e.Clock.Now()
+		e.Clock.Set(now.Add(-2 * time.Minute))
+		do()
+		e.Clock.Set(now)
+	}
+	const byAdmin = ", asked by an admin"
+	of := func(token string) map[string]any {
+		return map[string]any{"agentToken": token, "container": containerID, "question": questionID}
+	}
+	const byAgent = "containers, asked by the agent of their node"
+	return map[string]func() map[string]any{
+		"a node with Docker" + byAdmin: func() map[string]any { laptop(); return params(admin, "node", "laptop") },
+		"a running container" + byAdmin: func() map[string]any {
+			running()
+			return params(admin, "node", "laptop", "volume", "work")
+		},
+		"a running container whose node answers for its logs" + byAdmin: func() map[string]any {
+			running().answer(t)
+			return params(admin)
+		},
+		"a running container whose node does not answer for its logs" + byAdmin: func() map[string]any {
+			running()
+			e.now.Store(e.hasty)
+			return params(admin)
+		},
+		"a stopped container" + byAdmin: func() map[string]any { stopped(); return params(admin, "volume", "work") },
+		"a container that ended by itself" + byAdmin: func() map[string]any {
+			d := running()
+			d.made(t, "exited", "exited", 137, map[string]any{"finishedAt": e.Clock.Now(), "exitCode": 137, "outOfMemory": true})
+			return params(admin)
+		},
+		"a container that failed" + byAdmin: func() map[string]any {
+			d := laptop()
+			d.request(t, nil)
+			d.says(t, "failed", map[string]any{"problem": "the image cannot be pulled: manifest unknown"})
+			return params(admin)
+		},
+		"a container whose image is being pulled" + byAdmin: func() map[string]any {
+			d := laptop()
+			d.request(t, nil)
+			d.says(t, "pulling", map[string]any{"pull": map[string]any{"layers": 7, "layersDone": 3, "bytes": 104857600, "bytesDone": 52428800}})
+			return params(admin)
+		},
+		"a container that its node has not heard of" + byAdmin: func() map[string]any {
+			laptop().request(t, nil)
+			return params(admin)
+		},
+		"a container without volumes" + byAdmin: func() map[string]any {
+			laptop().request(t, func(r map[string]any) { delete(r, "volumes") })
+			return params(admin, "volume", "work")
+		},
+		"a container that was given up" + byAdmin: func() map[string]any {
+			d := givenUp()
+			return params(admin, "node", "laptop", "volume", "work", "orphan", d.volume)
+		},
+		"a running container on a node that is away" + byAdmin: func() map[string]any { away(running); return params(admin) },
+		"a stopped container on a node that is away" + byAdmin: func() map[string]any { away(stopped); return params(admin) },
+		"a running container on a node without free memory" + byAdmin: func() map[string]any {
+			running().free(t, 1024)
+			return params(admin, "other", otherID)
+		},
+		"a stopped container on a node without free memory" + byAdmin: func() map[string]any { stopped().free(t, 1024); return params(admin) },
+		"a stopped container whose secrets its node cannot open any more" + byAdmin: func() map[string]any {
+			d := stopped()
+			d.key = testkit.Key("another sealing key")
+			d.report(t)
+			return params(admin)
+		},
+		"an orphan that nobody gave up" + byAdmin: func() map[string]any {
+			d := laptop()
+			d.volumes = []any{map[string]any{"id": otherID, "name": "work", "dockerName": "nodes-" + containerID + "-work", "consumer": "qits-workspaces",
+				"shared": false, "sizeBytes": 73400320}}
+			d.report(t)
+			return map[string]any{"authorization": admin, "node": "laptop", "orphan": otherID}
+		},
+		"no such container" + byAdmin: func() map[string]any { laptop(); return params(admin, "node", "laptop", "volume", "work") },
+		"no such node for containers" + byAdmin: func() map[string]any {
+			laptop()
+			return params(admin, "node", "nowhere")
+		},
+		"containers, asked by an admin with wrong values": func() map[string]any { running(); return params(admin, "node", "laptop") },
+		"containers, asked without a sign-in": func() map[string]any {
+			running()
+			return params("", "node", "laptop", "volume", "work")
+		},
+		"containers, asked by somebody without a role": func() map[string]any {
+			running()
+			return params(nobody, "node", "laptop", "volume", "work")
+		},
+
+		// The second process of the agent. Its list has one of everything, so that a consumer can bind all its fields.
+		byAgent: func() map[string]any {
+			d := running()
+			d.volumes = append(d.volumes, map[string]any{"id": otherID, "name": "work", "dockerName": "nodes-" + otherID + "-work", "consumer": "qits-workspaces",
+				"shared": false, "sizeBytes": nil})
+			d.report(t)
+			d.Must(t, testkit.Admin, "DELETE", "/nodes/api/orphans/laptop/volume/"+otherID, nil, nil)
+			e.Exec(t, "INSERT INTO log_question (id, container_id, node_id, cursor, lines, asked_at) VALUES ($1, $2, $3, '1767600001000000000-1', 200, $4)",
+				questionID, containerID, testkit.ID(2), e.Clock.Now())
+			out := of(agent)
+			out["node"] = testkit.ID(2) // the network of the list has its id
+			return out
+		},
+		byAgent + " that has the list already": func() map[string]any {
+			d := running()
+			_, header, _ := e.Call(t, "", "GET", wantedPath, nil, d.headers(t)...)
+			return map[string]any{"agentToken": agent, "etag": header.Get("ETag")}
+		},
+		byAgent + " with wrong values":                    func() map[string]any { running(); return of(agent) },
+		byAgent + " whose clock is ten minutes slow":      func() map[string]any { running(); return of(agentWrongClock) },
+		"no such container, asked by the agent of a node": func() map[string]any { laptop(); return of(agent) },
+		byAgent + " with a token that was used": func() map[string]any {
+			d := running()
+			token := d.headers(t)
+			e.Must(t, "", "GET", wantedPath, nil, nil, token...)
+			e.usedToken.Store(token[1])
+			return of(agentUsedToken)
+		},
+		"containers of a node that was removed, asked by its agent": func() map[string]any {
+			running()
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+			return of(agent)
+		},
+		"containers, asked too often by the agent of their node": func() map[string]any {
+			running()
+			e.now.Store(e.busy)
+			return of(agent)
+		},
+	}
+}

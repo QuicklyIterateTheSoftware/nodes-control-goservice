@@ -149,7 +149,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		call     = "internal/agent/control.Client.once"
 		one      = "nodes, asked by the agent of one"
 	)
-	command, loop := contracts.OnCall("nodes-agent join"), contracts.OnSchedule("nodes-agent run")
+	command, loop, docker := contracts.OnCall("nodes-agent join"), contracts.OnSchedule("nodes-agent run"), contracts.OnSchedule("nodes-agent docker")
 	rows := []contracts.GoldenRow{
 		{
 			Trigger: command, State: "a join token", OperationID: "join", Client: joinCall,
@@ -264,6 +264,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 			rows = append(rows, row)
 		}
 	}
+	rows = append(rows, containerRows(docker, call, client, refused)...)
 	for i := range rows {
 		if rows[i].Client == call {
 			if rows[i].RequestHeaders == nil {
@@ -273,6 +274,130 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		}
 	}
 	return contracts.MustReadGoldenMasters(t, golden, Provider).Pact(t, Consumer, nil, rows...)
+}
+
+// inspectHash is the hash of the recorded inspect document.
+const inspectHash = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+
+// containerRows are the calls of the agent's second process, which has the containers.
+func containerRows(trigger contracts.Trigger, call string, client func(string, contracts.Operation) *control.Client, refused func(error, int, string) error) []contracts.GoldenRow {
+	// The recorded bodies go through the agent's own types. They name params of the state.
+	report := func(ctx context.Context, base string, op contracts.Operation) ([]string, error) {
+		var body control.ContainersReport
+		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
+			return nil, err
+		}
+		return client(base, op).PutContainers(ctx, body)
+	}
+	inspect := func(hash string) func(context.Context, string, contracts.Operation) error {
+		return func(ctx context.Context, base string, op contracts.Operation) error {
+			return client(base, op).PutInspect(ctx, op.Params["container"], hash, []byte(op.Example(string(op.Body))))
+		}
+	}
+	logs := func(ctx context.Context, base string, op contracts.Operation) error {
+		var body control.LogAnswer
+		if err := json.Unmarshal(op.Body, &body); err != nil {
+			return err
+		}
+		return client(base, op).PutLogs(ctx, op.Params["question"], body)
+	}
+	const theirs = "containers, asked by the agent of their node"
+	rows := []contracts.GoldenRow{
+		{
+			State: theirs, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
+			// That the network has the node's id is checked by ParseWanted.
+			Consumes: []string{"version", "revision", "network", "containers", "removals", "logs"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, etag, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err != nil {
+					return err
+				}
+				if etag == "" || len(l.Containers) != 1 || len(l.Removals) != 1 || len(l.Logs) != 1 || l.Logs[0].Cursor == nil {
+					return fmt.Errorf("read as %+v", l)
+				}
+				if c := l.Containers[0]; c.Sealed == nil || c.SealedFor == nil || len(c.SecretNames) != 1 || len(c.Spec.Volumes) != 1 || len(c.Spec.SharedVolumes) != 1 {
+					return fmt.Errorf("the container is read as %+v", c)
+				}
+				return nil
+			},
+		},
+		{
+			State: theirs + " that has the list already", OperationID: "getAgentContainers", Variant: "(unchanged)", ReadsHeaders: []string{"ETag"},
+			RequestHeaders: map[string]string{"If-None-Match": "{etag}"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, etag, err := client(base, op).Containers(ctx, op.Params["etag"], control.MaxWait)
+				if err == nil && (raw != nil || etag != op.Params["etag"]) {
+					err = fmt.Errorf("a new list: %s", raw)
+				}
+				return err
+			},
+		},
+		{
+			State: theirs, OperationID: "putAgentContainers", Consumes: []string{"inspect"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				ids, err := report(ctx, base, op)
+				if err == nil && !slices.Equal(ids, []string{op.Params["container"]}) {
+					err = fmt.Errorf("asked for the inspect documents of %q", ids)
+				}
+				return err
+			},
+		},
+		{State: theirs, OperationID: "putAgentContainerInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: inspect(inspectHash)},
+		{State: theirs, OperationID: "putAgentContainerLogs", Call: logs},
+	}
+	for _, r := range []struct {
+		state      string
+		status     int
+		code       string
+		operations []string
+	}{
+		{"containers of a node that was removed, asked by its agent", 401, control.AgentRefused, nil},
+		{theirs + " whose clock is ten minutes slow", 401, control.ClockSkew, nil},
+		{theirs + " with a token that was used", 401, control.TokenReplayed, nil},
+		{"containers, asked too often by the agent of their node", 429, control.RateLimited, nil},
+		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}},
+		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
+		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs"}},
+	} {
+		if r.operations == nil {
+			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}
+		}
+		for _, operation := range r.operations {
+			row := refusal(r.state, r.status, r.code)
+			row.OperationID, row.Variant = operation, "("+r.code+")"
+			hash := inspectHash
+			if r.status == http.StatusBadRequest {
+				hash = "no hash"
+			}
+			if operation == "putAgentContainerInspect" {
+				row.RequestHeaders = map[string]string{control.InspectHash: hash}
+			}
+			row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+				var err error
+				switch operation {
+				case "getAgentContainers":
+					_, _, err = client(base, op).Containers(ctx, "", 0)
+				case "putAgentContainers":
+					_, err = report(ctx, base, op)
+				case "putAgentContainerInspect":
+					err = inspect(hash)(ctx, base, op)
+				default:
+					err = logs(ctx, base, op)
+				}
+				return refused(err, r.status, r.code)
+			}
+			rows = append(rows, row)
+		}
+	}
+	for i := range rows {
+		rows[i].Trigger, rows[i].Client = trigger, call
+	}
+	return rows
 }
 
 // refusal is what the agent reads of one.
