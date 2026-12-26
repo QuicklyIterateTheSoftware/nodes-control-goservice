@@ -65,6 +65,7 @@ type wanted struct {
 				ReadOnly                   bool
 				Subpath                    *string
 			}
+			Directories []wantedDirectory
 		}
 		SecretNames       []string
 		Sealed, SealedFor *string
@@ -76,6 +77,11 @@ type wanted struct {
 		Cursor        *string
 		Limit         int
 	}
+}
+
+type wantedDirectory struct {
+	Source, Path     string
+	ReadOnly, Create bool
 }
 
 type orphan struct {
@@ -99,6 +105,7 @@ type machine struct {
 	volumes    []any
 	docker     any
 	swarm      *member // nil for an agent from before nodes-14
+	old        bool    // its agent is from before directories
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -132,6 +139,9 @@ func (m *machine) key() string { return base64.StdEncoding.EncodeToString(m.publ
 func (m *machine) body() map[string]any {
 	out := map[string]any{"agentVersion": testkit.AgentVersion, "sealingKey": m.key(), "revision": m.revision, "docker": m.docker,
 		"containers": m.containers, "volumes": m.volumes}
+	if !m.old {
+		out["directories"] = true
+	}
 	if m.swarm != nil {
 		m.swarm.add(out, m.revision)
 	}
@@ -654,7 +664,28 @@ func TestRequestsThatAreWrong(t *testing.T) {
 	mount := func(name, path, sub string) []any {
 		return []any{map[string]any{"name": name, "path": path, "subpath": sub}}
 	}
+	directory := func(source, path string) []any {
+		return []any{map[string]any{"source": source, "path": path}}
+	}
+	var many []any
+	for i := range 65 {
+		many = append(many, directory("/srv/qits", fmt.Sprintf("/d%d", i))...)
+	}
 	for name, change := range map[string]map[string]any{
+		"no source":              {"directories": directory("", "/work")},
+		"source is relative":     {"directories": directory("srv/qits", "/work")},
+		"source is not shortest": {"directories": directory("/srv/qits/../other", "/work")},
+		"source ends with /":     {"directories": directory("/srv/qits/", "/work")},
+		"source is the root":     {"directories": directory("/", "/work")},
+		"source with NUL":        {"directories": directory("/srv/qits/\x00", "/work")},
+		"source is long":         {"directories": directory("/srv/qits/"+strings.Repeat("x", 4096), "/work")},
+		"directory without path": {"directories": directory("/srv/qits", "")},
+		"directory at the root":  {"directories": directory("/srv/qits", "/")},
+		"directory's path":       {"directories": directory("/srv/qits", "/work/")},
+		"directories at a path":  {"directories": append(directory("/srv/qits/a", "/work"), directory("/srv/qits/b", "/work")...)},
+		"directory at a volume":  {"directories": directory("/srv/qits", "/work"), "volumes": mount("work", "/work", "")},
+		"directory at a shared":  {"directories": directory("/srv/qits", "/work"), "sharedVolumes": mount("m2", "/work", "")},
+		"many directories":       {"directories": many},
 		"no consumer":            {"consumer": ""},
 		"image":                  {"image": "a b"},
 		"little memory":          {"memoryMb": 15},

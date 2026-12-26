@@ -116,7 +116,8 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 		Spec: apigen.WantedSpec{Image: r.Image, Entrypoint: r.Entrypoint, Command: r.Command, WorkingDirectory: orNil(r.WorkingDirectory), User: orNil(r.User),
 			Groups: append([]string{}, r.Groups...), Environment: r.Environment, Network: orNil(r.Network), Devices: append([]apigen.ContainerDevice{}, r.Devices...),
 			Restart: restart, Init: is(r.Init), SharedMemoryMb: r.SharedMemoryMb, StopTimeoutSeconds: timeout, DropCapabilities: is(r.DropCapabilities),
-			NoNewPrivileges: is(r.NoNewPrivileges), ImageBuilds: is(r.ImageBuilds), Volumes: []apigen.WantedMount{}, SharedVolumes: []apigen.WantedMount{}},
+			NoNewPrivileges: is(r.NoNewPrivileges), ImageBuilds: is(r.ImageBuilds), Volumes: []apigen.WantedMount{}, SharedVolumes: []apigen.WantedMount{},
+			Directories: []apigen.WantedDirectory{}},
 	}
 	if out.Spec.Environment == nil {
 		out.Spec.Environment = map[string]string{}
@@ -138,6 +139,9 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 				out.Spec.SharedVolumes = append(out.Spec.SharedVolumes, wantedMount(v.ID, v.Name, m))
 			}
 		}
+	}
+	for _, d := range r.Directories {
+		out.Spec.Directories = append(out.Spec.Directories, apigen.WantedDirectory{Source: d.Source, Path: d.Path, ReadOnly: is(d.ReadOnly), Create: is(d.Create)})
 	}
 	return out, nil
 }

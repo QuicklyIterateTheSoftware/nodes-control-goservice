@@ -115,6 +115,7 @@ type DockerAgent struct {
 	ServicesRevision int64
 	VolumeNames      []string
 	UpstreamDns      []string
+	Directories      bool
 }
 
 type DownloadKey struct {

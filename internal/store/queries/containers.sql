@@ -44,13 +44,13 @@ UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at =
 
 -- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10
 WHERE node_id = $1;
 
 -- name: ListRooms :many
 -- What decides whether a node can take a container.
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_available_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id;
 

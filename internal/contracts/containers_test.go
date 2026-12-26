@@ -23,6 +23,9 @@ const (
 	containersPath = "/nodes/api/containers"
 	wantedPath     = "/nodes/api/agent/containers"
 
+	// serviceOfQits is who the test kit calls as for service.
+	serviceOfQits = "qits-workspaces of qits"
+
 	// The secrets of every request here. Only a request in golden-masters/index.json may have them.
 	secretValue    = "not-a-real-token"
 	secretPassword = "not-a-real-password"
@@ -50,6 +53,11 @@ func containerRequest() map[string]any {
 		"volumes":       []any{map[string]any{"name": "work", "path": "/workspace", "subpath": "tree"}},
 		"sharedVolumes": []any{map[string]any{"name": "maven", "path": "/maven", "readOnly": true, "subpath": "repository"}},
 	}
+}
+
+// withDirectory has the request mount a directory of the project qits too, which only a service of it may.
+func withDirectory(r map[string]any) {
+	r["directories"] = []any{map[string]any{"source": "/srv/qits/workspaces/17", "path": "/data", "readOnly": false, "create": true}}
 }
 
 // docker is the second process of laptop's agent.
@@ -82,7 +90,7 @@ func (d *docker) report(t *testing.T) {
 	body := map[string]any{
 		"agentVersion": testkit.AgentVersion, "sealingKey": d.key, "revision": d.revision,
 		"docker":     map[string]any{"version": "29.1", "swarm": "worker", "kvm": false, "architecture": "amd64"},
-		"containers": append([]any{}, d.containers...), "volumes": append([]any{}, d.volumes...),
+		"containers": append([]any{}, d.containers...), "volumes": append([]any{}, d.volumes...), "directories": true,
 	}
 	maps.Copy(body, d.member)
 	d.Must(t, "", "PUT", wantedPath, body, nil, d.headers(t)...)
@@ -105,11 +113,16 @@ func (d *docker) take(t *testing.T) {
 
 func (d *docker) request(t *testing.T, change func(map[string]any)) {
 	t.Helper()
+	d.requestAs(t, testkit.Admin, change)
+}
+
+func (d *docker) requestAs(t *testing.T, caller string, change func(map[string]any)) {
+	t.Helper()
 	body := containerRequest()
 	if change != nil {
 		change(body)
 	}
-	d.Must(t, testkit.Admin, "PUT", containersPath+"/"+containerID, body, nil)
+	d.Must(t, caller, "PUT", containersPath+"/"+containerID, body, nil)
 }
 
 // says has laptop take the wanted list and report its container in a state.
@@ -231,7 +244,12 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 	}
 	const byAgent = "containers, asked by the agent of their node"
 	return map[string]func() map[string]any{
-		"a node with Docker" + byAdmin: func() map[string]any { laptop(); return params(admin, "node", "laptop") },
+		"a node with Docker" + byAdmin:                               func() map[string]any { laptop(); return params(admin, "node", "laptop") },
+		"a node with Docker, asked by a service of the project qits": func() map[string]any { laptop(); return params(service) },
+		"a node with Docker, asked by a service of the project qits for a directory of another project": func() map[string]any {
+			laptop()
+			return params(service)
+		},
 		"a running container" + byAdmin: func() map[string]any {
 			running()
 			return params(admin, "node", "laptop", "volume", "work")
@@ -312,7 +330,9 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 
 		// The second process of the agent. Its list has one of everything, so that a consumer can bind all its fields.
 		byAgent: func() map[string]any {
-			d := running()
+			d := laptop()
+			d.requestAs(t, serviceOfQits, withDirectory)
+			d.runs(t)
 			d.volumes = append(d.volumes, map[string]any{"id": otherID, "name": "work", "dockerName": "nodes-" + otherID + "-work", "consumer": "qits-workspaces",
 				"shared": false, "sizeBytes": nil})
 			d.report(t)

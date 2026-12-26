@@ -59,6 +59,9 @@ func (r *Runner) specOf(w *control.WantedContainer, network string, secrets map[
 		}
 		out.Mounts = append(out.Mounts, one)
 	}
+	for _, d := range c.Directories {
+		out.Mounts = append(out.Mounts, engine.Mount{Directory: d.Source, Target: d.Path, ReadOnly: d.ReadOnly, Create: d.Create})
+	}
 	for _, path := range c.Devices {
 		if path == kvm {
 			group, ok := r.o.Device(path)

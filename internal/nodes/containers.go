@@ -80,13 +80,17 @@ func (n *Nodes) changeContainer(ctx context.Context, id string, do func(*work, s
 }
 
 // PutContainer takes a request for the container id. A new one gets a node, a known one stays where it is. created says
-// which it was. Two calls at once go one after the other, so the second finds what the first has made.
-func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.ContainerRequest, by string) (out apigen.Container, created bool, err error) {
+// which it was. Two calls at once go one after the other, so the second finds what the first has made. project is the caller's,
+// "" for none: every request with directories is checked against it, also one that is repeated.
+func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.ContainerRequest, project, by string) (out apigen.Container, created bool, err error) {
 	id, ok := containerID(rawID)
 	if !ok {
 		return out, false, Invalid("the id of a container is a UUID, which the caller chooses")
 	}
 	if err := validRequest(r); err != nil {
+		return out, false, err
+	}
+	if err := mayMount(project, r); err != nil {
 		return out, false, err
 	}
 	err = n.work(ctx, func(w *work) error {
@@ -222,7 +226,7 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if same && onItsWay(own) && (r.MemoryMb == c.MemoryMb || r.MemoryMb == c.RequestedMemoryMb) {
 		return nil
 	}
-	room, err := w.stays(ctx, c, r.MemoryMb, needsKVM(r), n.now())
+	room, err := w.stays(ctx, c, r.MemoryMb, needsOf(r), n.now())
 	if err != nil {
 		return err
 	}
@@ -332,7 +336,7 @@ func (n *Nodes) StartContainer(ctx context.Context, id, by string) (apigen.Conta
 		if err != nil {
 			return err
 		}
-		room, err := w.stays(ctx, c, c.MemoryMb, needsKVM(r), n.now())
+		room, err := w.stays(ctx, c, c.MemoryMb, needsOf(r), n.now())
 		if err != nil {
 			return err
 		}
@@ -380,7 +384,7 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 			return err
 		}
 		if takes(own) {
-			if _, err := w.stays(ctx, c, memoryMb, false, n.now()); err != nil {
+			if _, err := w.stays(ctx, c, memoryMb, needs{}, n.now()); err != nil {
 				return err
 			}
 		}

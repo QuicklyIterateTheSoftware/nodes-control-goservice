@@ -9,6 +9,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
 
 const (
@@ -53,10 +54,11 @@ func (d Deps) PutContainer(ctx context.Context, call apigen.PutContainerCall) (a
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		c, created, err = d.Nodes.PutContainer(ctx, call.Container(), body, by(ctx))
+		c, created, err = d.Nodes.PutContainer(ctx, call.Container(), body, auth.ClaimsFrom(ctx).ServiceProject, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutContainerAnswer]{400: apigen.PutContainer400, 404: apigen.PutContainer404, 409: apigen.PutContainer409})
+		return refused(err, problems[apigen.PutContainerAnswer]{
+			400: apigen.PutContainer400, 403: apigen.PutContainer403, 404: apigen.PutContainer404, 409: apigen.PutContainer409})
 	}
 	if created {
 		return apigen.PutContainer201(c), nil

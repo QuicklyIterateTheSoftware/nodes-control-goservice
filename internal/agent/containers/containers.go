@@ -44,8 +44,8 @@ type Loop interface {
 	Take(l *control.WantedList)
 	// Report is how things are now, or false while the loop has not looked at Docker yet. It is asked right before each
 	// sending, and for the status: it must give what is in memory, not wait, and never change
-	// what it gave. The version of the agent and the sealing
-	// key are filled in by the process.
+	// what it gave. The version of the agent, the sealing
+	// key and that it can mount directories are filled in by the process.
 	Report() (r control.ContainersReport, ok bool)
 	// Inspect is the inspect document of a container, blanked, and its hash as in the report. It has at most
 	// control.MaxInspect bytes.

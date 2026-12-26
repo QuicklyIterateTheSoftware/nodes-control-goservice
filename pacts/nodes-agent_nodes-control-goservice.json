@@ -80,6 +80,14 @@
                   "devices": [
                     "/dev/fuse"
                   ],
+                  "directories": [
+                    {
+                      "create": true,
+                      "path": "/data",
+                      "readOnly": false,
+                      "source": "/srv/qits/workspaces/17"
+                    }
+                  ],
                   "dropCapabilities": true,
                   "entrypoint": [
                     "/usr/bin/run"
@@ -157,7 +165,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"f6a62dad34d01db91e02d8b7256971f2\""
+            "\"490740c750b03d4f030b34fc6957bdfb\""
           ]
         },
         "matchingRules": {
@@ -268,6 +276,48 @@
               ]
             },
             "$.containers[*].spec.devices[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.directories": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.containers[*].spec.directories[*].create": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.directories[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.directories[*].readOnly": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.directories[*].source": {
               "combine": "AND",
               "matchers": [
                 {
@@ -2092,7 +2142,7 @@
           "name": "containers, asked by the agent of their node that has the list already",
           "params": {
             "agentToken": "contract-agent-of-laptop",
-            "etag": "db2b6d432bf447ec5bda409d8801a093"
+            "etag": "3b890d6d3b458c74e3354a77f2d1c7d1"
           }
         }
       ],
@@ -2111,7 +2161,7 @@
         },
         "headers": {
           "If-None-Match": [
-            "\"db2b6d432bf447ec5bda409d8801a093\""
+            "\"3b890d6d3b458c74e3354a77f2d1c7d1\""
           ],
           "Nodes-Agent-Token": [
             "contract-agent-of-laptop"
@@ -2143,7 +2193,7 @@
       "response": {
         "headers": {
           "ETag": [
-            "\"db2b6d432bf447ec5bda409d8801a093\""
+            "\"3b890d6d3b458c74e3354a77f2d1c7d1\""
           ]
         },
         "matchingRules": {
@@ -4169,6 +4219,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -4339,6 +4390,7 @@
           "content": {
             "agentVersion": "2026.1224.93000",
             "containers": [],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -4600,6 +4652,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -4776,6 +4829,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -4962,6 +5016,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -5119,6 +5174,7 @@
           "content": {
             "agentVersion": "2026.1224.93000",
             "containers": [],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -5367,6 +5423,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,
@@ -5555,6 +5612,7 @@
                 "state": "running"
               }
             ],
+            "directories": true,
             "docker": {
               "architecture": "amd64",
               "kvm": false,

@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -290,6 +291,9 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
 			return control.Inspects{}, err
 		}
+		if !body.Directories { // this agent always says so
+			return control.Inspects{}, errors.New("the recorded report does not say that the agent can mount directories")
+		}
 		return client(base, op).PutContainersReport(ctx, body)
 	}
 	inspect := func(hash string) func(context.Context, string, contracts.Operation) error {
@@ -333,6 +337,9 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				}
 				if c := l.Containers[0]; c.Sealed == nil || c.SealedFor == nil || len(c.SecretNames) != 1 || len(c.Spec.Volumes) != 1 || len(c.Spec.SharedVolumes) != 1 {
 					return fmt.Errorf("the container is read as %+v", c)
+				}
+				if d := l.Containers[0].Spec.Directories; len(d) != 1 || !strings.HasPrefix(d[0].Source, "/srv/") || d[0].Path == "" || !d[0].Create {
+					return fmt.Errorf("its directories are read as %+v", d)
 				}
 				return nil
 			},

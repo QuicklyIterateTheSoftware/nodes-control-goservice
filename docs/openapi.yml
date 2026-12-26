@@ -76,6 +76,7 @@ components:
           maxItems: 10000
           description: "Each id once. An entry whose id is no UUID is ignored: somebody else made its label."
           items: { $ref: "#/components/schemas/ReportedVolume" }
+        directories: { type: boolean, description: "The agent can mount directories. Left out by an agent from before nodes-32, which gets no container with directories." }
         volumeNames:
           type: array
           maxItems: 10000
@@ -352,6 +353,14 @@ components:
           items: { $ref: "#/components/schemas/ContainerLogLine" }
         nextCursor: { type: [string, "null"], maxLength: 1024, description: "What to ask with for the next page, also later for new lines. Null: ask with the same as now." }
         problem: { type: [string, "null"], description: "Why there are none, for people: for example no container was made yet." }
+    ContainerDirectory:
+      type: object
+      required: [source, path]
+      properties:
+        source: { type: string, minLength: 2, maxLength: 4096, description: "The directory of the node: absolute and in its shortest form. It is /srv/<project>, with the project of the calling service, or below it." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once, over volumes and sharedVolumes too." }
+        readOnly: { type: boolean }
+        create: { type: boolean, description: "Docker makes the source when it is missing, owned by root with mode 0755. Without it a missing source fails the container." }
     ContainerMemory:
       type: object
       required: [memoryMb]
@@ -388,7 +397,7 @@ components:
         consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-workspaces. Printable characters." }
         reference: { type: string, maxLength: 200, description: "What it is for the consumer, for people. Printable characters." }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB, swap included. The only limit there is." }
-        node: { type: string, description: "The node's target, by its name in qits-system or its id. Left out, the node with the most free memory is chosen. Only for what prepares a node." }
+        node: { type: string, description: "The node's target, by its name in qits-system or its id. Left out, the node with the most free memory is chosen, which is the default. A consumer may choose the node, for speed too, for example where its data is." }
         image: { type: string, minLength: 1, maxLength: 512 }
         registryLogin: { $ref: "#/components/schemas/ContainerRegistryLogin" }
         entrypoint:
@@ -440,6 +449,11 @@ components:
           maxItems: 64
           description: "Volumes of the node by their Docker name, which others may use too. One that is there is used as it is, another one is made. They are never orphans and never deleted. Names that begin with nodes- are refused."
           items: { $ref: "#/components/schemas/ContainerMount" }
+        directories:
+          type: array
+          maxItems: 64
+          description: "Directories of the node below /srv/<project>, with the project of the calling service. Several containers can mount one. They are never orphans and never deleted."
+          items: { $ref: "#/components/schemas/ContainerDirectory" }
     ContainerRestart:
       type: object
       required: [policy]
@@ -1662,6 +1676,14 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+    WantedDirectory:
+      type: object
+      required: [source, path, readOnly, create]
+      properties:
+        source: { type: string, description: "Below /srv/<one segment>, or that itself. The agent checks it again, and refuses a symlink in it." }
+        path: { type: string }
+        readOnly: { type: boolean }
+        create: { type: boolean, description: "Docker makes the source when it is missing. Without it a missing source fails the container." }
     WantedMount:
       type: object
       required: [id, name, dockerName, path, readOnly, subpath]
@@ -1722,7 +1744,7 @@ components:
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
     WantedSpec:
       type: object
-      required: [image, entrypoint, command, workingDirectory, user, groups, environment, network, devices, restart, init, sharedMemoryMb, stopTimeoutSeconds, dropCapabilities, noNewPrivileges, imageBuilds, volumes, sharedVolumes]
+      required: [image, entrypoint, command, workingDirectory, user, groups, environment, network, devices, restart, init, sharedMemoryMb, stopTimeoutSeconds, dropCapabilities, noNewPrivileges, imageBuilds, volumes, sharedVolumes, directories]
       description: "The request without its secrets. Null is what the request left out."
       properties:
         image: { type: string }
@@ -1757,6 +1779,9 @@ components:
         sharedVolumes:
           type: array
           items: { $ref: "#/components/schemas/WantedMount" }
+        directories:
+          type: array
+          items: { $ref: "#/components/schemas/WantedDirectory" }
 paths:
   /join/nodes-agent/{platform}:
     get:
@@ -2771,7 +2796,7 @@ paths:
     put:
       summary: "Request a container"
       description: >-
-        The caller chooses the id, so the same call can be made again after a lost answer. A new id gets a node: the one with the most free memory, and it never moves. A known id stays on its node. The same request changes nothing while the container is wanted and has not ended. Another registryLogin alone makes no other request. Another request is a new generation: a new container in the place of the old one, with the same volumes. A container that was stopped or has ended is started. There is no queue: after no-space nothing is kept.
+        The caller chooses the id, so the same call can be made again after a lost answer. A new id gets a node: the one that the request names, or else the one with the most free memory, and it never moves. A known id stays on its node. The same request changes nothing while the container is wanted and has not ended. Another registryLogin alone makes no other request. Another request is a new generation: a new container in the place of the old one, with the same volumes. A container that was stopped or has ended is started. There is no queue: after no-space nothing is kept.
       operationId: putContainer
       tags: [Containers]
       x-qits-no-action: "For consumers such as qits-workspaces, not people: they request their containers with the full request."
@@ -2805,14 +2830,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
+        "403":
+          description: "directory-refused: the request has a directory that is not in /srv/<project>, with the project that the caller's token names, or the token names none. A caller with none of the roles gets a 403 too, but from the check of its token, with another body"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-node: the request names a node that is not known"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: no node has so much free memory, and the message says how much there is; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm; ended: a container with this id was given up, take another id"
+          description: "no-space: no node has so much free memory, and the message says how much there is; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2899,7 +2928,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
+          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -37,6 +37,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
   fit node with the most free memory (`placement.go`), or `no-space`. It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
+  `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is only listed, and never removed by itself.
@@ -162,7 +164,8 @@ service. `docs/actions.lock.json` records the commands, and a test refuses a cha
 Consumers build their pacts from the golden masters only. So each answer of `docs/openapi.yml` has a
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
-have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
+have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`,
+`Bearer contract-service-of-qits` is a service of the project `qits`, and
 `contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers and services may be in the requests of the
 index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 

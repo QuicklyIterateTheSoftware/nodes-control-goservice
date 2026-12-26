@@ -319,7 +319,8 @@ func (e *Env) Agent(t testing.TB, node, name string, more ...string) []string {
 	return append([]string{"Nodes-Agent-Token", Sign(t, name, e.Claims(node))}, more...)
 }
 
-// Bearer is a token for a caller: "" nobody, a client, Admin, or a role.
+// Bearer is a token for a caller: "" nobody, a client, a client with the project of its service ("qits-workspaces of qits"),
+// Admin, or a role.
 func (e *Env) Bearer(t testing.TB, caller string) string {
 	switch {
 	case caller == "":
@@ -330,6 +331,9 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 		return e.Idp.Runner(t, strings.TrimPrefix(caller, "runner "))
 	case strings.HasPrefix(caller, "qits:"):
 		return e.Idp.Mint(t, "a-"+caller, caller)
+	}
+	if client, project, ok := strings.Cut(caller, " of "); ok {
+		return e.Idp.mint(t, client, jwt.MapClaims{"service_project": project}, "clients/"+client, "qits:system")
 	}
 	return e.Idp.Mint(t, caller, "clients/"+caller, "qits:system")
 }

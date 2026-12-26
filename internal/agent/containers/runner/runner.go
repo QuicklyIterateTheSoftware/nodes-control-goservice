@@ -11,7 +11,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -58,6 +60,8 @@ type Options struct {
 	DaemonStart func() time.Time
 	// Device is the group of a device of the machine, and whether that is there.
 	Device func(path string) (group int, ok bool)
+	// Lstat looks at a path of the machine without following a link at its end.
+	Lstat func(path string) (fs.FileInfo, error)
 	// Sleep waits, and reports whether ctx goes on.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock.
@@ -167,6 +171,9 @@ func newRunner(h Host, o Options) (*Runner, error) {
 	}
 	if o.Device == nil {
 		o.Device = device
+	}
+	if o.Lstat == nil {
+		o.Lstat = os.Lstat
 	}
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait

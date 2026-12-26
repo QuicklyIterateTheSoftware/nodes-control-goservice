@@ -48,10 +48,13 @@ func (s Spec) String() string { return fmt.Sprintf("container %s of %s", s.Name,
 // GoString too.
 func (s Spec) GoString() string { return s.String() }
 
-// Mount is a volume in a container. Docker makes the volume when it is missing, without labels: make it before.
+// Mount is a volume or a directory of the machine in a container. Exactly one of Volume and Directory is set.
 type Mount struct {
-	// Volume is its name.
+	// Volume is its name. Docker makes the volume when it is missing, without labels: make it before.
 	Volume string
+	// Directory is an absolute path on the machine. A missing one is a 400, at the start too, unless Create is set: Docker makes it then.
+	Directory string
+	Create    bool
 	// Target is an absolute path in the container.
 	Target   string
 	ReadOnly bool
@@ -89,10 +92,15 @@ type volumeOptions struct {
 	Subpath string
 }
 
+type bindOptions struct {
+	CreateMountpoint bool
+}
+
 type mountBody struct {
 	Type, Source, Target string
 	ReadOnly             bool           `json:",omitempty"`
 	VolumeOptions        *volumeOptions `json:",omitempty"`
+	BindOptions          *bindOptions   `json:",omitempty"`
 }
 
 type hostConfig struct {
@@ -133,6 +141,13 @@ func (s Spec) body() createBody {
 		if m.Subpath != "" {
 			b.VolumeOptions = &volumeOptions{Subpath: m.Subpath}
 		}
+		// Not HostConfig.Binds: for those Docker makes whatever is missing.
+		if m.Directory != "" {
+			b.Type, b.Source = "bind", m.Directory
+			if m.Create {
+				b.BindOptions = &bindOptions{CreateMountpoint: true}
+			}
+		}
 		host.Mounts = append(host.Mounts, b)
 	}
 	return createBody{Image: s.Image, Entrypoint: s.Entrypoint, Cmd: s.Cmd, Env: s.Env, User: s.User, Labels: s.Labels, WorkingDir: s.WorkingDir,
@@ -152,8 +167,13 @@ func (c *Client) Create(ctx context.Context, spec Spec) (id string, warnings []s
 	ctx, cancel := context.WithTimeoutCause(ctx, c.within(workTimeout), errTimeout)
 	defer cancel()
 	for _, m := range spec.Mounts {
-		if m.Volume == "" {
-			return "", nil, &Error{Op: op, Message: fmt.Sprintf("the mount at %s names no volume", m.Target)}
+		switch {
+		case m.Volume == "" && m.Directory == "":
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("the mount at %s names no volume and no directory", m.Target)}
+		case m.Volume != "" && m.Directory != "":
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("the mount at %s names a volume and a directory", m.Target)}
+		case m.Directory != "" && m.Subpath != "", m.Volume != "" && m.Create:
+			return "", nil, &Error{Op: op, Message: fmt.Sprintf("the mount at %s has a subpath of a directory, or creates a volume", m.Target)}
 		}
 		if m.Subpath == "" {
 			continue

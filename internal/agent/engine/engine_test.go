@@ -182,6 +182,33 @@ func TestLifeOfAContainer(t *testing.T) {
 	check(t, "logs of nothing", err, engine.IsNoContainer)
 }
 
+func TestDirectories(t *testing.T) {
+	d, c := setup(t)
+	d.SetDirectories("/srv/a")
+	id := create(t, c, engine.Spec{Name: "binds", Image: "app:1", Mounts: []engine.Mount{{Directory: "/srv/a", Target: "/a", ReadOnly: true}, {Directory: "/srv/b/c", Target: "/c", Create: true}}})
+	got, _ := d.Container(id)
+	m := got.Config.HostConfig.Mounts
+	if len(m) != 2 || m[0] != (enginetest.Mount{Type: "bind", Source: "/srv/a", Target: "/a", ReadOnly: true}) ||
+		m[1].Type != "bind" || m[1].Source != "/srv/b/c" || m[1].Target != "/c" || m[1].ReadOnly || m[1].BindOptions == nil || !m[1].BindOptions.CreateMountpoint {
+		t.Errorf("%+v", m)
+	}
+	details := inspect(t, c, id)
+	// The image has a volume of its own.
+	binds := slices.DeleteFunc(slices.Clone(details.Mounts), func(m engine.MountPoint) bool { return m.Type == "volume" })
+	if !slices.Equal(binds, []engine.MountPoint{{Type: "bind", Destination: "/a"}, {Type: "bind", Destination: "/c", RW: true}}) {
+		t.Errorf("%+v", details.Mounts)
+	}
+	d.SetDirectories("/srv")
+	if _, err := c.Start(t.Context(), id); err == nil || !strings.Contains(err.Error(), "bind source path does not exist: /srv/a") {
+		t.Errorf("a start without the directory: %v", err)
+	}
+	d.SetDirectories("/srv/a")
+	start(t, c, id)
+	if all := d.Directories(); !slices.Equal(all, []string{"/srv", "/srv/a", "/srv/b", "/srv/b/c"}) {
+		t.Errorf("%q", all)
+	}
+}
+
 func TestCreateRefusals(t *testing.T) {
 	_, c := setup(t)
 	create(t, c, engine.Spec{Name: "taken"})
@@ -195,7 +222,11 @@ func TestCreateRefusals(t *testing.T) {
 		"path as a name":    {engine.Spec{Name: "../x", Image: "app:1"}, nil, "not a name"},
 		"ID as a name":      {engine.Spec{Name: "abc", Image: "app:1"}, nil, "beginning of another one's ID"},
 		"nameless variable": {engine.Spec{Name: "new", Image: "app:1", Env: []string{"A=1", "=geheim"}}, nil, "variable 2"},
-		"mount of nothing":  {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Target: "/x"}}}, nil, "names no volume"},
+		"mount of nothing":  {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Target: "/x"}}}, nil, "names no volume and no directory"},
+		"both":              {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Volume: "vol", Directory: "/srv/a", Target: "/x"}}}, nil, "a volume and a directory"},
+		"subpath of a bind": {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Directory: "/srv", Target: "/x", Subpath: "y"}}}, nil, "subpath of a directory"},
+		"create a volume":   {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Volume: "vol", Target: "/x", Create: true}}}, nil, "creates a volume"},
+		"missing directory": {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Directory: "/srv/a", Target: "/x"}}}, nil, "bind source path does not exist: /srv/a"},
 		"policy":            {engine.Spec{Name: "new", Image: "app:1", Restart: engine.RestartPolicy{Name: "always", MaximumRetryCount: 1}}, nil, "400"},
 		"subpath outside":   {engine.Spec{Name: "new", Image: "app:1", Mounts: []engine.Mount{{Volume: "vol", Target: "/x", Subpath: "../y"}}}, nil, "400"},
 	} {

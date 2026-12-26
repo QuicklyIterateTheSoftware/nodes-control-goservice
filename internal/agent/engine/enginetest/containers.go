@@ -3,6 +3,7 @@ package enginetest
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"path/filepath"
@@ -41,11 +42,17 @@ type HostConfig struct {
 	SecurityOpt        []string
 }
 
-// Mount is one of its volumes.
+// Mount is one of its volumes, or a directory of the machine.
 type Mount struct {
 	Type, Source, Target string
 	ReadOnly             bool
 	VolumeOptions        *VolumeOptions `json:",omitempty"`
+	BindOptions          *BindOptions   `json:",omitempty"`
+}
+
+// BindOptions are those of a Mount.
+type BindOptions struct {
+	CreateMountpoint bool `json:",omitempty"`
 }
 
 // VolumeOptions are those of a Mount.
@@ -233,8 +240,17 @@ func (cfg *Config) check(version, daemon apiVersion) error {
 		bad := func(format string, a ...any) error {
 			return refuse(400, "invalid mount config for type %q: %s", m.Type, fmt.Sprintf(format, a...))
 		}
-		if m.Type != "volume" {
-			return bad("the fake only knows volumes")
+		switch {
+		case m.Type != "volume" && m.Type != "bind":
+			return bad("the fake only knows volumes and binds")
+		case m.Type == "volume" && m.BindOptions != nil:
+			return bad("exactly one options field must be set")
+		case m.Type == "bind" && m.VolumeOptions != nil:
+			return bad("exactly one options field must be set")
+		case m.Type == "bind" && m.Source == "":
+			return bad("field Source must not be empty")
+		case m.Type == "bind" && !filepath.IsAbs(m.Source):
+			return bad("invalid mount path: '%s' mount path must be absolute", m.Source)
 		}
 		if sub := m.sub(); sub != "" {
 			if !daemon.atLeast(45) {
@@ -309,6 +325,11 @@ func (e *Engine) createContainer(c call) error {
 	if err := cfg.check(c.version, e.api); err != nil {
 		return err
 	}
+	for _, m := range cfg.HostConfig.Mounts {
+		if err := e.checkBind(m); err != nil {
+			return err
+		}
+	}
 	im := e.findImage(cfg.Image)
 	if im == nil {
 		return noImage(cfg.Image)
@@ -335,6 +356,10 @@ func (e *Engine) createContainer(c call) error {
 	one := &container{id: id, name: name, created: e.now().UTC(), image: im, config: cfg}
 	covered := map[string]bool{}
 	for i, m := range cfg.HostConfig.Mounts {
+		covered[filepath.Clean(m.Target)] = true
+		if m.Type != "volume" {
+			continue
+		}
 		v, err := e.makeVolume(m.Source, nil)
 		if err != nil {
 			return err
@@ -342,7 +367,6 @@ func (e *Engine) createContainer(c call) error {
 		if cfg.HostConfig.Mounts[i].Source == "" {
 			cfg.HostConfig.Mounts[i].Source = v.name
 		}
-		covered[filepath.Clean(m.Target)] = true
 	}
 	for _, path := range im.Volumes {
 		if !covered[filepath.Clean(path)] {
@@ -463,6 +487,15 @@ func (e *Engine) run(c *container) error {
 		return refuse(404, "failed to set up container networking: could not find a network matching network mode %s: network %s not found", mode, mode)
 	}
 	for _, m := range c.mounts() {
+		if m.Type == "bind" {
+			if err := e.checkBind(m); err != nil {
+				return err
+			}
+			if e.paths[m.Source] == 0 { // it is made only now, not at the create
+				e.addPath(m.Source, fs.ModeDir)
+			}
+			continue
+		}
 		v := e.volumes[m.Source]
 		if v == nil {
 			return refuse(404, "get %s: no such volume", m.Source)
@@ -496,6 +529,9 @@ func (e *Engine) run(c *container) error {
 		c.state.Health = "starting"
 	}
 	for _, m := range c.mounts() {
+		if m.Type != "volume" {
+			continue
+		}
 		e.emit("volume", "mount", m.Source, map[string]string{"container": c.id, "destination": m.Target, "driver": "local", "propagation": "", "read/write": strconv.FormatBool(!m.ReadOnly)})
 	}
 	e.tell(c, "start")
