@@ -156,7 +156,7 @@ func TestTheTimeOfAnUpdate(t *testing.T) {
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
 	w.until("the new task runs", func() bool { r := w.report(one); return r.Running == 1 && r.Tasks[0].Image == "app:2" })
 	w.later(181 * time.Second)
-	w.rests2()
+	w.until("it gets more time", func() bool { return w.l.notes.get(one).Watched })
 	if r := w.report(one).Result; r.Outcome != control.OutcomePending {
 		t.Fatalf("%s", w.show())
 	}
@@ -170,7 +170,7 @@ func TestTheTimeOfAnUpdate(t *testing.T) {
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:1b" })
 	w.until("it is rolling back", func() bool { return w.report(one).State == control.StateRollingBack })
 	w.later(181 * time.Second)
-	w.rests2()
+	w.until("it gets more time", func() bool { return w.l.notes.get(one).Longer })
 	if r := w.report(one).Result; r.Outcome != control.OutcomePending {
 		t.Fatalf("%s", w.show())
 	}
