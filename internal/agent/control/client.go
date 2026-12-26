@@ -1,5 +1,5 @@
 // Package control is the only place where the agent talks to the control service: joining, the peer list, the
-// report, the measured resources, and every refusal that the agent reacts to. docs/contract.md has the calls; the pact in
+// report, the measured resources, the containers, and every refusal that the agent reacts to. docs/contract.md has the calls; the pact in
 // internal/agent/contracts holds this package to the service's own recordings.
 package control
 
@@ -111,7 +111,7 @@ func (c *Client) Join(ctx context.Context, token string, serviceKey ed25519.Publ
 	if c.DownloadKey != "" {
 		r.Header.Set("Qits-Key", c.DownloadKey)
 	}
-	res, raw, err := c.send(r, http.StatusOK)
+	res, raw, err := c.send(r, maxList, http.StatusOK)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +180,14 @@ func (c *Client) Skew() time.Duration {
 	return c.skew
 }
 
+// most is how much of an answer to a call is read: a larger one is refused by whoever reads it.
+func most(path string) int64 {
+	if path == containersPath {
+		return maxWanted
+	}
+	return maxList
+}
+
 func (c *Client) once(ctx context.Context, method, path string, body func(now time.Time) ([]byte, error), header http.Header, wait time.Duration, good ...int) (*http.Response, []byte, error) {
 	now := c.Now().Add(c.Skew())
 	var content []byte
@@ -208,18 +216,18 @@ func (c *Client) once(ctx context.Context, method, path string, body func(now ti
 	}
 	r.Header = header.Clone()
 	r.Header.Set("Nodes-Agent-Token", token)
-	return c.send(r, good...)
+	return c.send(r, most(path), good...)
 }
 
 // send reads the whole answer, and turns one with another status into a Refusal.
-func (c *Client) send(r *http.Request, good ...int) (*http.Response, []byte, error) {
+func (c *Client) send(r *http.Request, most int64, good ...int) (*http.Response, []byte, error) {
 	r.Header.Set("Accept", "application/json")
 	res, err := c.HTTP.Do(r)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxList+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, most+1))
 	if err != nil {
 		return nil, nil, err
 	}

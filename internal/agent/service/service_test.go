@@ -1,7 +1,9 @@
 package service
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -64,7 +66,8 @@ func TestInstallAndUninstall(t *testing.T) {
 	if err := s.Install(program); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service"}; !slices.Equal(calls, want) {
+	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service",
+		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	if info, err := os.Stat(s.Binary()); err != nil || info.Mode().Perm() != 0o755 {
@@ -84,10 +87,14 @@ func TestInstallAndUninstall(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "run/systemd/system.control/nodes-agent.service.d/50-MemoryMax.conf"), nil, 0o600)
 	_ = os.MkdirAll(s.RuntimeDir(), 0o700)
 	_ = os.WriteFile(filepath.Join(s.RuntimeDir(), "status.json"), nil, 0o600)
+	for _, dir := range []string{s.DockerStateDir(), s.DockerRuntimeDir()} {
+		_ = os.MkdirAll(dir, 0o700)
+		_ = os.WriteFile(filepath.Join(dir, "x"), nil, 0o600)
+	}
 	_ = os.Symlink("private/nodes-agent", filepath.Join(root, "var/lib/nodes-agent"))
 
 	fail = errors.New("no")
-	if err := s.Uninstall(); err == nil || !s.Installed() {
+	if err := s.Uninstall(); err == nil || !s.Installed() || !s.DockerInstalled() {
 		t.Error("a service that does not stop is taken apart")
 	}
 	fail = nil
@@ -123,25 +130,29 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 		lost string
 		want []string
 	}{
-		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent.service", "revert nodes-agent.service", "daemon-reload"}},
+		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent.service", "revert nodes-agent.service",
+			"disable --now nodes-agent-docker.service", "revert nodes-agent-docker.service", "daemon-reload"}},
 		{"systemd is off, as in a WSL2", "run/systemd", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
-			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent"} {
+			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent", "var/lib/nodes-agent-docker"} {
 				if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json",
+				"etc/systemd/system/nodes-agent-docker.service", "var/lib/nodes-agent-docker/sealing.key",
 				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new"} {
 				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			link := filepath.Join(root, wants, "nodes-agent.service")
-			if err := os.Symlink("/etc/systemd/system/nodes-agent.service", link); err != nil {
-				t.Fatal(err)
+			link := func(unit string) string { return filepath.Join(root, wants, unit) }
+			for _, unit := range []string{Unit, DockerUnit} {
+				if err := os.Symlink("/etc/systemd/system/"+unit, link(unit)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := os.RemoveAll(filepath.Join(root, c.lost)); err != nil {
 				t.Fatal(err)
@@ -150,7 +161,7 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 			s := Service{Root: root, Systemctl: func(args ...string) error {
 				calls = append(calls, strings.Join(args, " "))
 				if args[0] == "disable" {
-					return os.Remove(link)
+					return os.Remove(link(args[2]))
 				}
 				if c.want == nil {
 					return errors.New("System has not been booted with systemd as init system")
@@ -169,5 +180,124 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What it may do, being root: more than this needs a reason. And neither unit may stop with the other.
+func TestTheRightsOfTheDockerUnit(t *testing.T) {
+	text := "\n" + string(DockerUnitFile())
+	for _, line := range []string{
+		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH", "NoNewPrivileges=yes", "DevicePolicy=closed", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
+		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "MemoryMax=128M", "Environment=GOMEMLIMIT=96MiB", "Restart=always", "RestartSec=2", "StartLimitIntervalSec=0",
+		"StateDirectory=nodes-agent-docker", "StateDirectoryMode=0700", "RuntimeDirectory=nodes-agent-docker", "RuntimeDirectoryMode=0700",
+		"After=network.target docker.service nodes-agent.service", "ExecStart=/usr/local/bin/nodes-agent docker",
+	} {
+		if strings.Count(text, "\n"+line+"\n") != 1 {
+			t.Errorf("without %s", line)
+		}
+	}
+	for _, not := range []string{"\nDeviceAllow", "\nPrivateDevices", "\nAmbientCapabilities", "=+", "\nReadWritePaths", "\nUser="} {
+		if strings.Contains(text, not) {
+			t.Errorf("with %q", not)
+		}
+	}
+	if strings.Count(text, "\nCapabilityBoundingSet") != 1 || strings.Count(text, "\nExec") != 1 {
+		t.Error("more capabilities, or another command")
+	}
+	for _, unit := range []string{string(UnitFile()), text} {
+		for _, bound := range []string{"Requires", "Requisite", "BindsTo", "PartOf", "Upholds", "Conflicts", "Wants=", "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf"} {
+			if strings.Contains(unit, "\n"+bound) {
+				t.Errorf("one unit depends on the other: %s", bound)
+			}
+		}
+	}
+}
+
+// The deployed runner of qits-system compares and replaces this file: a change of it restarts the tunnels of every node.
+func TestTheFirstUnitStays(t *testing.T) {
+	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "ad7b17993318e6ed2dafa273db15d0d47a63671a0909d2ff70080d4d65d8e8ad" {
+		t.Errorf("the unit of the tunnels is another one: %s", sum)
+	}
+}
+
+// The tunnels never suffer from what goes wrong with the second unit.
+func TestAFailureOfTheSecondUnit(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"run/systemd/system", "usr/local/bin"} {
+		_ = os.MkdirAll(filepath.Join(root, dir), 0o755)
+	}
+	program := filepath.Join(t.TempDir(), "nodes-agent")
+	_ = os.WriteFile(program, []byte("one"), 0o700)
+	var calls, warnings []string
+	bad := ""
+	s := Service{Root: root, Warn: func(err error) { warnings = append(warnings, err.Error()) }, Systemctl: func(args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		if args[0] == bad && slices.Contains(args, DockerUnit) {
+			return errors.New("no")
+		}
+		return nil
+	}}
+	for _, bad = range []string{"enable", "restart"} {
+		calls, warnings = nil, nil
+		if err := s.Install(program); err != nil || len(warnings) != 1 || !slices.Contains(calls, "restart nodes-agent.service") || !s.Installed() {
+			t.Errorf("%s fails: %v, %q, %q", bad, err, warnings, calls)
+		}
+	}
+	// Its file cannot be written.
+	_ = os.Remove(s.dockerUnitFile())
+	_ = os.MkdirAll(filepath.Join(s.dockerUnitFile(), "x"), 0o755)
+	bad, warnings = "", nil
+	if err := s.Install(program); err != nil || len(warnings) != 1 {
+		t.Errorf("no file: %v, %q", err, warnings)
+	}
+	warnings = nil
+	if _, err := s.Backup(); err != nil || len(warnings) != 1 {
+		t.Errorf("a backup without it: %v, %q", err, warnings)
+	}
+	_ = os.RemoveAll(s.dockerUnitFile())
+
+	// The backup has both, and puts both back.
+	_ = s.Install(program)
+	_ = os.WriteFile(s.dockerUnitFile(), []byte("the unit before"), 0o600)
+	restore, err := s.Backup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Install(program)
+	bad, calls, warnings = "restart", nil, nil
+	if err := restore(); err != nil || len(warnings) != 1 {
+		t.Errorf("%v, %q", err, warnings)
+	}
+	if raw, _ := os.ReadFile(s.dockerUnitFile()); string(raw) != "the unit before" {
+		t.Errorf("it is %q", raw)
+	}
+	if want := []string{"daemon-reload", "restart nodes-agent.service", "daemon-reload", "restart nodes-agent-docker.service"}; !slices.Equal(calls, want) {
+		t.Errorf("%q", calls)
+	}
+	_ = os.Remove(s.dockerUnitFile())
+	restore, _ = s.Backup()
+	calls = nil
+	if err := restore(); err != nil || slices.Contains(calls, "restart nodes-agent-docker.service") {
+		t.Errorf("one that was not there: %v, %q", err, calls)
+	}
+
+	// It does not stop: the tunnels are gone, and the program is there to try again.
+	_ = s.Install(program)
+	_ = os.MkdirAll(s.DockerStateDir(), 0o700)
+	bad = "disable"
+	if err := s.Uninstall(); err == nil || s.Installed() || !s.DockerInstalled() {
+		t.Errorf("%v, installed: %t, the second: %t", err, s.Installed(), s.DockerInstalled())
+	}
+	for _, p := range []string{s.Binary(), s.DockerStateDir()} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+	bad = ""
+	if err := s.Uninstall(); err != nil || s.DockerInstalled() {
+		t.Error(err)
+	}
+	if _, err := os.Stat(s.Binary()); err == nil {
+		t.Error("the program is left")
 	}
 }

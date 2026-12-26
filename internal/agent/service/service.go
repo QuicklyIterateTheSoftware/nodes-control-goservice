@@ -16,14 +16,25 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
-// Unit is the name of the systemd service.
-const Unit = "nodes-agent.service"
+const (
+	// Unit is the name of the systemd service.
+	Unit = "nodes-agent.service"
+	// DockerUnit is that of the second one, for the containers of the node. The first one never depends on it: what goes
+	// wrong with it is said (Service.Warn), and nothing else.
+	DockerUnit = "nodes-agent-docker.service"
+)
 
 //go:embed nodes-agent.service
 var unit []byte
 
+//go:embed nodes-agent-docker.service
+var dockerUnit []byte
+
 // UnitFile is the systemd unit.
 func UnitFile() []byte { return unit }
+
+// DockerUnitFile is the second one.
+func DockerUnitFile() []byte { return dockerUnit }
 
 // Service is the agent's place on a machine.
 type Service struct {
@@ -33,6 +44,15 @@ type Service struct {
 	Systemctl func(args ...string) error
 	// WSL2 says what kind of machine it is, for the advice.
 	WSL2 bool
+	// Warn is told what went wrong with the second unit, which is no failure of anything here; nil tells nobody.
+	Warn func(error)
+}
+
+// second tells of a failure of the second unit.
+func (s Service) second(doing string, err error) {
+	if err != nil && s.Warn != nil {
+		s.Warn(fmt.Errorf("%s: %w", doing, err))
+	}
 }
 
 func (s Service) systemctl(args ...string) error {
@@ -53,11 +73,19 @@ func (s Service) Binary() string { return s.path("/usr/local/bin/nodes-agent") }
 
 func (s Service) unitFile() string { return s.path("/etc/systemd/system/" + Unit) }
 
+func (s Service) dockerUnitFile() string { return s.path("/etc/systemd/system/" + DockerUnit) }
+
 // StateDir is where systemd keeps the state of a service with a user of its own.
 func (s Service) StateDir() string { return s.path("/var/lib/private/nodes-agent") }
 
 // RuntimeDir has the status.
 func (s Service) RuntimeDir() string { return s.path("/run/nodes-agent") }
+
+// DockerStateDir has the state of the second service, whose user is root.
+func (s Service) DockerStateDir() string { return s.path("/var/lib/nodes-agent-docker") }
+
+// DockerRuntimeDir has its status.
+func (s Service) DockerRuntimeDir() string { return s.path("/run/nodes-agent-docker") }
 
 func (s Service) systemdRuns() bool {
 	_, err := os.Stat(s.path("/run/systemd/system"))
@@ -89,7 +117,13 @@ func (s Service) Installed() bool {
 	return err == nil
 }
 
-// Stop stops the service when it is there.
+// DockerInstalled reports whether the second service is there.
+func (s Service) DockerInstalled() bool {
+	_, err := os.Stat(s.dockerUnitFile())
+	return err == nil
+}
+
+// Stop stops the service when it is there. The second one goes on: it only reads the state, and reads it again.
 func (s Service) Stop() error {
 	if !s.Installed() {
 		return nil
@@ -97,7 +131,8 @@ func (s Service) Stop() error {
 	return s.systemctl("stop", Unit)
 }
 
-// Install copies the program and the unit to their places, and starts the service, also at each boot.
+// Install copies the program and the units to their places, and starts the services, also at each boot. An error is of the
+// first one only.
 func (s Service) Install(program string) error {
 	// Join may have made it. For a state directory of root, systemd changes the owner at the start.
 	if err := os.Chmod(filepath.Dir(s.StateDir()), 0o700); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -109,7 +144,20 @@ func (s Service) Install(program string) error {
 	if err := write(s.unitFile(), strings.NewReader(string(unit)), 0o644); err != nil {
 		return err
 	}
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", Unit}, {"restart", Unit}} {
+	if err := s.begin(Unit); err != nil {
+		return err
+	}
+	err := write(s.dockerUnitFile(), bytes.NewReader(dockerUnit), 0o644)
+	if err == nil {
+		err = s.begin(DockerUnit)
+	}
+	s.second("the service for containers could not be started, and the network does not need it", err)
+	return nil
+}
+
+// begin starts a unit whose file is new.
+func (s Service) begin(unit string) error {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", unit}, {"restart", unit}} {
 		if err := s.systemctl(args...); err != nil {
 			return err
 		}
@@ -117,8 +165,8 @@ func (s Service) Install(program string) error {
 	return nil
 }
 
-// Backup reads the program, the unit and the state of an installed service. The function that it returns puts them back
-// and starts the service.
+// Backup reads the program, the units and the state of an installed service. The function that it returns puts them back
+// and starts the services. The state of the second one is its own: neither a join nor an installation changes it.
 func (s Service) Backup() (restore func() error, err error) {
 	type file struct {
 		path    string
@@ -131,17 +179,34 @@ func (s Service) Backup() (restore func() error, err error) {
 			return nil, err
 		}
 	}
+	back := func(f file) error {
+		if f.content == nil {
+			return nil // it was not there
+		}
+		if now, err := statefile.Read(f.path, maxFile); err == nil && bytes.Equal(now, f.content) {
+			return nil
+		}
+		return write(f.path, bytes.NewReader(f.content), f.mode)
+	}
+	docker := file{path: s.dockerUnitFile(), mode: 0o644}
+	docker.content, err = statefile.Read(docker.path, maxFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.second("the unit for containers cannot be read, so it would not be put back", err)
+	}
 	return func() error {
 		var errs []error
 		for _, f := range files {
-			if f.content == nil {
-				continue // it was not there
-			}
-			if now, err := statefile.Read(f.path, maxFile); err != nil || !bytes.Equal(now, f.content) {
-				errs = append(errs, write(f.path, bytes.NewReader(f.content), f.mode))
-			}
+			errs = append(errs, back(f))
 		}
-		return errors.Join(append(errs, s.systemctl("daemon-reload"), s.Restart())...)
+		err := errors.Join(append(errs, s.systemctl("daemon-reload"), s.Restart())...)
+		if docker.content != nil {
+			again := back(docker)
+			if again == nil {
+				again = errors.Join(s.systemctl("daemon-reload"), s.systemctl("restart", DockerUnit))
+			}
+			s.second("the service for containers could not be started again", again)
+		}
+		return err
 	}, nil
 }
 
@@ -155,32 +220,47 @@ func (s Service) Limit(mib int) error {
 	return s.systemctl("set-property", "--runtime", Unit, fmt.Sprintf("MemoryMax=%dM", mib))
 }
 
-// Uninstall removes the service and everything that belongs to it. The tunnel device goes with the process. It asks for
+// Uninstall removes the services and everything that belongs to them, but no container. The tunnel device goes with the process. It asks for
 // nothing that only a running agent needs, so not for Possible. Without a systemd the agent does not run as a service.
 func (s Service) Uninstall() error {
 	if s.Root == "" && os.Geteuid() != 0 {
 		return errors.New("this needs root. Nothing was changed")
 	}
-	var errs []error
 	systemd := s.systemdRuns()
-	if systemd && s.Installed() {
-		errs = append(errs, s.systemctl("disable", "--now", Unit))
-		if errs[0] != nil {
-			return errs[0] // it may still run: nothing is taken away from under it
-		}
-		errs = append(errs, s.systemctl("revert", Unit))
+	errs, stopped := s.remove(Unit, systemd)
+	if !stopped {
+		return errors.Join(errs...) // it may still run: nothing is taken away from under it
 	}
-	for _, p := range []string{
-		s.path("/etc/systemd/system/multi-user.target.wants/" + Unit), s.unitFile(), s.unitFile() + ".d", s.path("/run/systemd/system.control/" + Unit + ".d"), s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(), s.Binary(),
+	more, stopped := s.remove(DockerUnit, systemd)
+	errs = append(errs, more...)
+	paths := []string{s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
 		// What the runner of qits-system keeps from an update.
-		s.Binary() + ".old", s.Binary() + ".new", s.unitFile() + ".old", s.unitFile() + ".new",
-	} {
+		s.Binary() + ".old", s.Binary() + ".new", s.unitFile() + ".old", s.unitFile() + ".new"}
+	if stopped { // else the program stays, too: it is how to try again
+		paths = append(paths, s.DockerStateDir(), s.DockerRuntimeDir(), s.Binary())
+	}
+	for _, p := range paths {
 		errs = append(errs, os.RemoveAll(p))
 	}
 	if systemd {
 		errs = append(errs, s.systemctl("daemon-reload"))
 	}
 	return errors.Join(errs...)
+}
+
+// remove stops a unit and removes what systemd has of it. When it does not stop, it stays.
+func (s Service) remove(unit string, systemd bool) (errs []error, stopped bool) {
+	file := s.path("/etc/systemd/system/" + unit)
+	if _, err := os.Stat(file); systemd && err == nil {
+		if err := s.systemctl("disable", "--now", unit); err != nil {
+			return []error{err}, false
+		}
+		errs = append(errs, s.systemctl("revert", unit))
+	}
+	for _, p := range []string{s.path("/etc/systemd/system/multi-user.target.wants/" + unit), file, file + ".d", s.path("/run/systemd/system.control/" + unit + ".d")} {
+		errs = append(errs, os.RemoveAll(p))
+	}
+	return errs, true
 }
 
 // replace copies a program over another that may run.

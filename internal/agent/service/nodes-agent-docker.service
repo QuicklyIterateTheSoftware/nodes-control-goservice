@@ -1,0 +1,50 @@
+[Unit]
+Description=Agent of the qits nodes network, for the containers of this node
+# An order only. It ends before Docker does, so it takes no shutdown for the end of the containers.
+After=network.target docker.service nodes-agent.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/nodes-agent docker
+Restart=always
+RestartSec=2
+
+# Docker's socket is as good as root, so this is root. Its one right beyond its own files: to read those of the other
+# service, which has a user of its own.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+# It opens no device. PrivateDevices would hide /dev/kvm, and it has to see whether that is there.
+DevicePolicy=closed
+
+MemoryMax=128M
+Environment=GOMEMLIMIT=96MiB
+
+StateDirectory=nodes-agent-docker
+StateDirectoryMode=0700
+RuntimeDirectory=nodes-agent-docker
+RuntimeDirectoryMode=0700
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

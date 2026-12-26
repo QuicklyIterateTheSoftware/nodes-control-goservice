@@ -1,0 +1,38 @@
+package containers
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+)
+
+// Status is what `nodes-agent status` shows of this process. It has no secrets.
+type Status struct {
+	Version   string    `json:"version"`
+	WrittenAt time.Time `json:"writtenAt"`
+	// Docker is the version of the engine, empty when it does not answer.
+	Docker string `json:"docker,omitempty"`
+	// Swarm is the role of the engine: none, manager or worker.
+	Swarm string `json:"swarm,omitempty"`
+	// Wanted is the number of containers that should run, and Running how many of them do.
+	Wanted  int `json:"wanted"`
+	Running int `json:"running"`
+	// Service is how the last question for the list went: ok, or what is wrong.
+	Service     string    `json:"service"`
+	LastContact time.Time `json:"lastContact,omitzero"`
+}
+
+// StatusFile is its file in the runtime directory.
+func StatusFile(dir string) string { return filepath.Join(dir, "status.json") }
+
+// ReadStatus reads it.
+func ReadStatus(dir string) (*Status, error) {
+	raw, err := statefile.Read(StatusFile(dir), 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	st := &Status{}
+	return st, json.Unmarshal(raw, st)
+}

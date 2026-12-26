@@ -1,0 +1,274 @@
+package containers
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+)
+
+// answerWithin is how long the service waits for a page of logs.
+const answerWithin = 20 * time.Second
+
+// session are the calls as one node, with one key.
+type session struct {
+	p         *Process
+	c         *control.Client
+	wg        sync.WaitGroup
+	inspect   chan []string // what the last answer to a report asks for
+	answering chan struct{} // the questions about logs that are worked on
+}
+
+func wantedFile(dir string) string { return filepath.Join(dir, "wanted.list") }
+
+// loadWanted reads the last good list of a node: the first line is its ETag, and the rest the document as it came. Nobody
+// waits for its questions about logs any more.
+func loadWanted(dir, node string) (*control.WantedList, string, error) {
+	raw, err := statefile.Read(wantedFile(dir), 5<<20)
+	if err != nil {
+		return nil, "", err
+	}
+	etag, document, ok := bytes.Cut(raw, []byte("\n"))
+	if !ok {
+		return nil, "", errors.New("its file is damaged")
+	}
+	l, err := control.ParseWanted(document, node)
+	if err != nil {
+		return nil, "", err
+	}
+	l.Logs = nil
+	return l, string(etag), nil
+}
+
+// follow asks for the wanted list for ever, as the agent asks for the peer list, and hands on each new one after it is saved.
+func (s *session) follow(ctx context.Context) {
+	p := s.p
+	seen := map[string]bool{} // the questions about logs
+	pause, patience := time.Duration(0), time.Duration(0)
+	said := ""
+	for ctx.Err() == nil {
+		asked := time.Now()
+		raw, etag, err := s.c.Containers(ctx, p.etag, patience)
+		if ctx.Err() != nil {
+			return
+		}
+		var l *control.WantedList
+		if err == nil && raw != nil {
+			l, err = control.ParseWanted(raw, p.node)
+		}
+		if patience = control.MaxWait; err != nil {
+			patience = 0
+		}
+		said = s.called(err, said)
+		if d := agent.PauseAfter(err, &pause); d > 0 {
+			agent.Wait(ctx, d)
+			continue
+		}
+		if l == nil { // unchanged. A service that does not wait is not asked all the time.
+			if time.Since(asked) < control.MaxWait-agent.EarlyPause && !agent.Wait(ctx, agent.EarlyPause) {
+				return
+			}
+			continue
+		}
+		same := etag == "" || etag == p.etag // nothing to wait with: what stands between has changed the answer
+		p.etag = etag
+		if err := statefile.Write(wantedFile(p.o.StateDir), []byte(etag+"\n"), raw); err != nil {
+			p.o.Log.Error("the list of containers cannot be saved; after a restart the last one counts", "error", err)
+		}
+		questions := l.Logs
+		l.Logs = nil
+		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "removals", len(l.Removals))
+		p.take(l)
+		before := seen
+		seen = map[string]bool{}
+		for _, q := range questions {
+			seen[q.ID] = true
+			if !before[q.ID] {
+				s.wg.Go(func() { s.answer(ctx, q) })
+			}
+		}
+		if same {
+			agent.Wait(ctx, agent.EarlyPause)
+		}
+	}
+}
+
+// called notes how a question for the list went, and logs what is new.
+func (s *session) called(err error, before string) string {
+	refused := control.Is(err, http.StatusUnauthorized, control.AgentRefused)
+	now := "ok"
+	switch {
+	case err == nil:
+		s.p.reached()
+	case refused:
+		now = "refused: this machine is not in the network any more, or another one has joined in its place. Join again with a new token. The containers stay as they are until then."
+	default:
+		now = "no answer: " + err.Error()
+	}
+	if now != before {
+		switch {
+		case refused:
+			s.p.o.Log.Error("the control service refuses this node: join again with a new token (nodes-agent join). The containers stay as they are", "error", err)
+		case err != nil:
+			s.p.o.Log.Warn("no new list of containers; the last one counts", "error", err)
+		case before != "":
+			s.p.o.Log.Info("the control service answers again")
+		}
+	}
+	s.p.says(now)
+	return now
+}
+
+// report says how things are: at the start, soon after each change, and now and then. While the service is away nothing is
+// kept: the loop is asked anew before each try.
+func (s *session) report(ctx context.Context) {
+	p := s.p
+	var bad [sha256.Size]byte // the one that was refused as wrong
+	refused, said := false, ""
+	pause := time.Duration(0)
+	for ctx.Err() == nil {
+		r, ok := p.loop.Report()
+		if ok {
+			r.AgentVersion, r.SealingKey = p.o.Version, p.key.name()
+			ok = !refused || digest(r) != bad
+		}
+		if ok {
+			inspect, err := s.c.PutContainers(ctx, r)
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				refused, said = false, ""
+				p.reached()
+				select { // the newest answer counts
+				case <-s.inspect:
+				default:
+				}
+				s.inspect <- inspect
+				p.writeStatus()
+			} else if err.Error() != said {
+				said = err.Error()
+				p.o.Log.Warn("the report about the containers did not arrive; the newest one is sent later", "error", err)
+			}
+			var refusal *control.Refusal
+			if errors.As(err, &refusal) && refusal.Status == http.StatusBadRequest {
+				refused, bad, err = true, digest(r), nil
+			}
+			if d := agent.PauseAfter(err, &pause); d > 0 {
+				agent.Wait(ctx, d)
+				continue
+			}
+		}
+		again := time.NewTimer(repeated)
+		select {
+		case <-ctx.Done():
+		case <-again.C:
+		case <-p.poke:
+			agent.Wait(ctx, together)
+			select { // what came meanwhile is in this one
+			case <-p.poke:
+			default:
+			}
+		}
+		again.Stop()
+	}
+}
+
+func digest(r control.ContainersReport) [sha256.Size]byte {
+	h := sha256.New()
+	_ = json.NewEncoder(h).Encode(r)
+	return [sha256.Size]byte(h.Sum(nil))
+}
+
+// sendInspects sends the documents that the service asks for, one after the other, and leaves most of the limit of calls to
+// the reports. What fails is asked for again with the next report.
+func (s *session) sendInspects(ctx context.Context) {
+	limit := rate.NewLimiter(1, 8)
+	refused := map[string]string{} // the hashes of what the service does not take
+	for {
+		var ids []string
+		select {
+		case <-ctx.Done():
+			return
+		case ids = <-s.inspect:
+		}
+		before := refused
+		refused = map[string]string{}
+		for _, id := range ids {
+			if hash, ok := before[id]; ok {
+				refused[id] = hash
+			}
+		}
+		for _, id := range ids {
+			if len(s.inspect) > 0 {
+				break // there is a newer answer
+			}
+			document, hash, err := s.p.loop.Inspect(ctx, id)
+			if old, ok := refused[id]; err != nil || ok && old == hash {
+				continue // it is gone by now, perhaps
+			}
+			if limit.Wait(ctx) != nil {
+				return
+			}
+			err = s.c.PutInspect(ctx, id, hash, document)
+			if ctx.Err() != nil {
+				return
+			}
+			var refusal *control.Refusal
+			switch {
+			case err == nil:
+				continue
+			case errors.Is(err, control.ErrTooLarge), errors.As(err, &refusal) && (refusal.Status == http.StatusBadRequest || refusal.Status == http.StatusNotFound || refusal.Status == http.StatusRequestEntityTooLarge):
+				refused[id] = hash
+				s.p.o.Log.Warn("the control service does not take the inspect document of a container", "container", id, "error", err)
+				continue
+			}
+			break // the service is away
+		}
+	}
+}
+
+// answer reads the page of logs that somebody waits for, and sends it while there is somebody.
+func (s *session) answer(ctx context.Context, q control.LogQuestion) {
+	ctx, cancel := context.WithTimeout(ctx, answerWithin)
+	defer cancel()
+	select {
+	case s.answering <- struct{}{}:
+		defer func() { <-s.answering }()
+	case <-ctx.Done():
+		return
+	}
+	a := s.p.loop.Logs(ctx, q)
+	for ctx.Err() == nil {
+		err := s.c.PutLogs(ctx, q.ID, a)
+		var refusal *control.Refusal
+		wait := time.Second
+		switch {
+		case err == nil:
+			return
+		case errors.Is(err, control.ErrTooLarge):
+			problem := "the page is too large: ask for fewer lines"
+			a = control.LogAnswer{Problem: &problem}
+			continue
+		case errors.As(err, &refusal) && refusal.Status < 500 && refusal.Status != http.StatusTooManyRequests:
+			if refusal.Status != http.StatusNotFound { // else nobody waits any more
+				s.p.o.Log.Warn("the control service does not take the logs of a container", "container", q.Container, "error", err)
+			}
+			return
+		case refusal != nil:
+			wait = max(wait, refusal.RetryAfter)
+		}
+		agent.Wait(ctx, wait)
+	}
+}

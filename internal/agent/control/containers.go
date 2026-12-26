@@ -1,0 +1,193 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+)
+
+const containersPath = "/nodes/api/agent/containers"
+
+const (
+	// MaxInspect is the largest inspect document that the service takes, and MaxLogAnswer the largest answer about logs, both in
+	// bytes of JSON.
+	MaxInspect   = 256 << 10
+	MaxLogAnswer = 1 << 20
+	// InspectHash is the header with the hash of an inspect document, as the report has it.
+	InspectHash = "Inspect-Hash"
+)
+
+// ErrTooLarge is of a document that the service would not take. It was not sent.
+var ErrTooLarge = errors.New("the document is too large")
+
+// ContainersReport is what the agent says of its Docker and of everything there that has a label of this network. It is
+// whole each time.
+type ContainersReport struct {
+	AgentVersion string `json:"agentVersion"`
+	// SealingKey is the public key that secrets for this node are sealed with, base64.
+	SealingKey string `json:"sealingKey"`
+	// Revision is the last wanted list whose removals were all carried out, 0 for none.
+	Revision int64 `json:"revision"`
+	// Docker is nil when it does not answer. Then the rest is what was last known.
+	Docker     *Docker             `json:"docker"`
+	Containers []ReportedContainer `json:"containers"`
+	Volumes    []ReportedVolume    `json:"volumes"`
+}
+
+// Docker is the engine of the node.
+type Docker struct {
+	Version      string `json:"version"`
+	Swarm        string `json:"swarm"` // none, manager or worker
+	KVM          bool   `json:"kvm"`
+	Architecture string `json:"architecture"`
+}
+
+// The states of a container that an agent reports.
+const (
+	StatePulling    = "pulling"
+	StateStarting   = "starting"
+	StateRunning    = "running"
+	StateRestarting = "restarting"
+	StateStopping   = "stopping"
+	StateStopped    = "stopped"
+	StateExited     = "exited"
+	StateFailed     = "failed"
+	StateGone       = "gone"
+)
+
+// ReportedContainer is a container as it is. A nil field is not known, or does not apply.
+type ReportedContainer struct {
+	ID              string     `json:"id"`
+	Generation      int64      `json:"generation"`
+	Consumer        string     `json:"consumer"`
+	State           string     `json:"state"`
+	Health          string     `json:"health"` // none, starting, healthy or unhealthy
+	StartedAt       *time.Time `json:"startedAt"`
+	FinishedAt      *time.Time `json:"finishedAt"`
+	ExitCode        *int       `json:"exitCode"`
+	OutOfMemory     bool       `json:"outOfMemory"`
+	Image           string     `json:"image"`
+	ImageDigest     *string    `json:"imageDigest"`
+	MemoryUsedBytes *int64     `json:"memoryUsedBytes"`
+	Problem         *string    `json:"problem"`
+	Pull            *Pull      `json:"pull"`
+	// InspectHash is the SHA-256 of the inspect document that the agent would send now.
+	InspectHash *string `json:"inspectHash"`
+}
+
+// Pull is how far the pull of an image is.
+type Pull struct {
+	Layers     int   `json:"layers"`
+	LayersDone int   `json:"layersDone"`
+	Bytes      int64 `json:"bytes"`
+	BytesDone  int64 `json:"bytesDone"`
+}
+
+// ReportedVolume is a volume with a label of this network.
+type ReportedVolume struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	DockerName string `json:"dockerName"`
+	Consumer   string `json:"consumer"`
+	Shared     bool   `json:"shared"`
+	SizeBytes  *int64 `json:"sizeBytes"`
+}
+
+// LogAnswer is the page of logs that a LogQuestion asks for.
+type LogAnswer struct {
+	Lines      []LogLine `json:"lines"`
+	NextCursor *string   `json:"nextCursor"`
+	// Problem is why there are none, for people.
+	Problem *string `json:"problem"`
+}
+
+// LogLine is one line of a container's output.
+type LogLine struct {
+	At     time.Time `json:"at"`
+	Stream string    `json:"stream"` // stdout or stderr
+	Text   string    `json:"text"`
+}
+
+// Containers reads the wanted list, as it came, and its ETag. With the ETag of the last one it waits up to wait for a change;
+// the list is nil when there was none.
+func (c *Client) Containers(ctx context.Context, etag string, wait time.Duration) (raw []byte, newETag string, err error) {
+	header := http.Header{}
+	if etag != "" {
+		header.Set("If-None-Match", etag)
+		header.Set("Prefer", "wait="+strconv.Itoa(int(wait.Seconds())))
+	} else {
+		wait = 0
+	}
+	res, raw, err := c.signed(ctx, http.MethodGet, containersPath, nil, header, wait, http.StatusOK, http.StatusNotModified)
+	if err != nil {
+		return nil, "", err
+	}
+	if res.StatusCode == http.StatusNotModified {
+		if now := res.Header.Get("ETag"); etag == "" || now != "" && now != etag {
+			return nil, "", errors.New("the answer is for another question")
+		}
+		return nil, etag, nil
+	}
+	return raw, res.Header.Get("ETag"), nil
+}
+
+// PutContainers sends the report. The answer are the containers whose inspect document the service has not in the version
+// of the report. A container whose label is no id of the service has none.
+func (c *Client) PutContainers(ctx context.Context, r ContainersReport) (inspect []string, err error) {
+	if r.AgentVersion == "" {
+		r.AgentVersion = "dev"
+	}
+	if r.Containers == nil {
+		r.Containers = []ReportedContainer{}
+	}
+	if r.Volumes == nil {
+		r.Volumes = []ReportedVolume{}
+	}
+	body := func(time.Time) ([]byte, error) { return json.Marshal(r) }
+	_, raw, err := c.signed(ctx, http.MethodPut, containersPath, body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Inspect []string `json:"inspect"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return nil, fmt.Errorf("the answer to the report cannot be read: %w", err)
+	}
+	// They become part of a path.
+	return slices.DeleteFunc(answer.Inspect, func(id string) bool { return !uuidForm.MatchString(id) }), nil
+}
+
+// PutInspect sends the inspect document of a container, without any secret, and its hash as the report has it.
+func (c *Client) PutInspect(ctx context.Context, container, hash string, document []byte) error {
+	if len(document) > MaxInspect {
+		return ErrTooLarge
+	}
+	header := http.Header{"Content-Type": {"application/json"}, InspectHash: {hash}}
+	body := func(time.Time) ([]byte, error) { return document, nil }
+	_, _, err := c.signed(ctx, http.MethodPut, containersPath+"/"+url.PathEscape(container)+"/inspect", body, header, 0, http.StatusNoContent)
+	return err
+}
+
+// PutLogs answers a question about logs. The refusal is a 404 when nobody waits for it any more.
+func (c *Client) PutLogs(ctx context.Context, question string, a LogAnswer) error {
+	if a.Lines == nil {
+		a.Lines = []LogLine{}
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if len(raw) > MaxLogAnswer {
+		return ErrTooLarge
+	}
+	body := func(time.Time) ([]byte, error) { return raw, nil }
+	_, _, err = c.signed(ctx, http.MethodPut, "/nodes/api/agent/container-logs/"+url.PathEscape(question), body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusNoContent)
+	return err
+}

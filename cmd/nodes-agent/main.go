@@ -38,22 +38,28 @@ var client *http.Client
 const usage = `nodes-agent makes this machine a node of the network.
 
   nodes-agent join --url https://nodes.<domain>
-        joins, or joins again, starts the service, and says whether the node works and whether anything else on the
+        joins, or joins again, starts the services, and says whether the node works and whether anything else on the
         machine changed. The join token comes from the environment, QITS_NODES_TOKEN, or from the file of --token-file, or it
         is asked for. As an argument everybody could see it. ` + "`qits nodes invite`" + ` prints the whole line for a machine.
   nodes-agent status
         shows how this node reaches the others, and how it gets along with the machine. It ends with 1 when something is wrong.
+        What it says about containers does not count for that.
   nodes-agent install
         puts this version of the program in the place of the one that runs.
   nodes-agent uninstall
-        removes the service, its keys and the program.
+        removes both services, their keys and the program. Containers stay as they are.
   nodes-agent run
         is what the service does. In a container it is the only command: it joins by itself with
         NODES_AGENT_URL and NODES_AGENT_TOKEN_FILE (or NODES_AGENT_TOKEN), keeps its state in
         /var/lib/nodes-agent, and needs /dev/net/tun and the capability NET_ADMIN.
+  nodes-agent docker
+        is what the second service does: it runs the containers that the control service gives to this node, with the Docker
+        of the machine. The network does not need it.
   nodes-agent version
   nodes-agent unit
         prints the systemd unit of this version, for the runner of qits-system, which updates the agent.
+  nodes-agent unit docker
+        prints the unit of the second service.
 `
 
 func main() {
@@ -75,11 +81,16 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		flags.StringVar(&audience, "audience", "", "")
 		flags.StringVar(&tokenFile, "token-file", "", "")
 	}
-	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+	err := flags.Parse(args)
+	second := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "docker"
+	if err != nil || flags.NArg() > 0 && !second {
 		if err == nil {
 			fmt.Fprint(errs, usage)
 		}
 		return 2
+	}
+	if s.Warn == nil {
+		s.Warn = func(err error) { fmt.Fprintln(errs, "nodes-agent:", err) }
 	}
 	if command == "join" { // it catches the signals later
 		if err := join(url, audience, tokenFile, in, out, s); err != nil {
@@ -90,8 +101,9 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	}
 	ctx, stop := caught()
 	defer stop()
-	var err error
 	switch command {
+	case "docker":
+		err = startDocker(ctx, slog.New(slog.NewTextHandler(errs, nil)), s)
 	case "run":
 		err = start(ctx, slog.New(slog.NewTextHandler(errs, nil)))
 	case "status":
@@ -103,7 +115,11 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	case "uninstall":
 		err = uninstall(out, s)
 	case "unit":
-		_, err = out.Write(service.UnitFile())
+		unit := service.UnitFile()
+		if second {
+			unit = service.DockerUnitFile()
+		}
+		_, err = out.Write(unit)
 	case "version":
 		fmt.Fprintln(out, version)
 	case "help", "-h", "--help":
@@ -378,10 +394,14 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 }
 
 func uninstall(out io.Writer, s service.Service) error {
+	docker := s.DockerInstalled()
 	if err := s.Uninstall(); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "The service, its keys and the program are gone. The others still have this node in their lists: an admin removes it in the control service.")
+	fmt.Fprintln(out, "The services, their keys and the program are gone. The others still have this node in their lists: an admin removes it in the control service.")
+	if docker {
+		fmt.Fprintln(out, "Containers that it started run on, and their volumes are there: `docker ps --filter label=qits.nodes.id` shows them.")
+	}
 	return nil
 }
 
@@ -400,6 +420,7 @@ func status(out, errs io.Writer, s service.Service) int {
 		runtime = s.RuntimeDir()
 	}
 	st, err := read(runtime)
+	defer showContainers(out, s, time.Now()) // whatever becomes of the tunnels
 	if err != nil {
 		fmt.Fprintln(errs, "nodes-agent: there is no status; does the agent run, and are you root?", err)
 		return 1
