@@ -60,6 +60,7 @@ type docker struct {
 	generation          int64
 	volume              string // the id of the container's own one
 	containers, volumes []any
+	member              map[string]any // of the report: what laptop is in a swarm
 }
 
 func (d *docker) headers(t *testing.T, more ...string) []string {
@@ -78,11 +79,13 @@ func (d *docker) free(t *testing.T, mb int64) {
 
 func (d *docker) report(t *testing.T) {
 	t.Helper()
-	d.Must(t, "", "PUT", wantedPath, map[string]any{
+	body := map[string]any{
 		"agentVersion": testkit.AgentVersion, "sealingKey": d.key, "revision": d.revision,
 		"docker":     map[string]any{"version": "29.1", "swarm": "worker", "kvm": false, "architecture": "amd64"},
 		"containers": append([]any{}, d.containers...), "volumes": append([]any{}, d.volumes...),
-	}, nil, d.headers(t)...)
+	}
+	maps.Copy(body, d.member)
+	d.Must(t, "", "PUT", wantedPath, body, nil, d.headers(t)...)
 }
 
 // take reads the wanted list, and the next report has carried it out.
@@ -176,8 +179,25 @@ func (d *docker) answer(t *testing.T) {
 	}()
 }
 
-// containerStates are the provider states of the containers. network sets up the nodes: laptop has Docker, and nobody else.
-func containerStates(t *testing.T, e *platform, network func()) map[string]func() map[string]any {
+// twoMinutesAgo does what it does two minutes ago, and nobody has heard of laptop since.
+func (p *platform) twoMinutesAgo(do func()) {
+	now := p.Clock.Now()
+	p.Clock.Set(now.Add(-2 * time.Minute))
+	do()
+	p.Clock.Set(now)
+}
+
+// withDocker is laptop with Docker and free memory.
+func withDocker(t *testing.T, e *platform) *docker {
+	t.Helper()
+	d := &docker{platform: e, key: testkit.Key("a sealing key")}
+	d.free(t, 8192)
+	d.report(t)
+	return d
+}
+
+// containerStates are the provider states of the containers. laptop has Docker, and nobody else.
+func containerStates(t *testing.T, e *platform, laptop func() *docker) map[string]func() map[string]any {
 	params := func(caller string, more ...string) map[string]any {
 		out := map[string]any{"container": containerID}
 		if caller != "" {
@@ -187,13 +207,6 @@ func containerStates(t *testing.T, e *platform, network func()) map[string]func(
 			out[more[i]] = more[i+1]
 		}
 		return out
-	}
-	laptop := func() *docker {
-		network()
-		d := &docker{platform: e, key: testkit.Key("a sealing key")}
-		d.free(t, 8192)
-		d.report(t)
-		return d
 	}
 	running := func() *docker {
 		d := laptop()
@@ -211,13 +224,7 @@ func containerStates(t *testing.T, e *platform, network func()) map[string]func(
 		d.Must(t, testkit.Admin, "DELETE", containersPath+"/"+containerID, nil, nil)
 		return d
 	}
-	// away does what it does two minutes ago, and nobody has heard of laptop since.
-	away := func(do func() *docker) {
-		now := e.Clock.Now()
-		e.Clock.Set(now.Add(-2 * time.Minute))
-		do()
-		e.Clock.Set(now)
-	}
+	away := func(do func() *docker) { e.twoMinutesAgo(func() { do() }) }
 	const byAdmin = ", asked by an admin"
 	of := func(token string) map[string]any {
 		return map[string]any{"agentToken": token, "container": containerID, "question": questionID}

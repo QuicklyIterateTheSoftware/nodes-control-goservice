@@ -160,7 +160,7 @@ Consumers build their pacts from the golden masters only. So each answer of `doc
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`, and
-`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers may be in the requests of the
+`contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers and services may be in the requests of the
 index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 
 ## The agent

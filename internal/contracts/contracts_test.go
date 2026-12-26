@@ -440,7 +440,9 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"names of nodes": func() map[string]any { network(); return map[string]any{} },
 	}
-	maps.Copy(out, containerStates(t, e, network))
+	laptop := func() *docker { network(); return withDocker(t, e) }
+	maps.Copy(out, containerStates(t, e, laptop))
+	maps.Copy(out, serviceStates(t, e, laptop))
 	return out
 }
 
@@ -676,12 +678,24 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"container":          entitydocs.Domain("getContainer", "listContainers", "getAgentContainers"),
 			"container_volume":   entitydocs.Domain("getContainer", "listContainers", "listOrphans", "getAgentContainers"),
 			"shared_volume":      entitydocs.Domain("getAgentContainers"),
-			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers"),
+			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes"),
 			"reported_container": entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":    entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			// The agent has blanked the secrets of the document before it left the machine.
 			"container_inspect": entitydocs.Domain("getContainer"),
 			"orphan_removal":    entitydocs.Domain("listOrphans", "getAgentContainers"),
+			// As with the containers: salt and request_mac go nowhere, and of spec only the image, the memory and the readable environment are shown to
+			// others than the agent.
+			"swarm":            entitydocs.Domain("listSwarms", "listSwarmVolumeNodes"),
+			"swarm_node":       entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "getService"),
+			"service":          entitydocs.Domain("getService", "listServices", "getAgentContainers"),
+			"service_secret":   entitydocs.Technical("the secrets of a definition, sealed once for each manager: only that manager's agent gets its box, and opens it"),
+			"service_result":   entitydocs.Domain("getService", "listServices", "listServiceResults"),
+			"reported_service": entitydocs.Domain("getService", "listServices", "listOrphans"),
+			// The agent has blanked the secrets of the document before it left the machine.
+			"service_inspect":   entitydocs.Domain("getService"),
+			"unmanaged_service": entitydocs.Domain("listSwarms"),
+			"task_container":    entitydocs.Domain("getService"),
 			"log_question":      entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}

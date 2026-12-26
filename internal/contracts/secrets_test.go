@@ -50,15 +50,16 @@ func TestNoRecordingHasTheIssuerKey(t *testing.T) {
 	}
 }
 
-// The secrets of a requested container are in no answer, and in no pact. The index has them, as the requests of the
+// The secrets of a requested container or service are in no answer, and in no pact. The index has them, as the requests of the
 // recordings need some value.
 func TestNoRecordingHasTheSecretsOfAContainer(t *testing.T) {
 	const index = "../../golden-masters/index.json"
+	secrets := []string{secretValue, secretPassword, secretContent}
 	raw, err := os.ReadFile(index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{secretValue, secretPassword} {
+	for _, secret := range secrets {
 		if !strings.Contains(string(raw), secret) {
 			t.Errorf("no request has %s: this test looks for the wrong text", secret)
 		}
@@ -69,7 +70,7 @@ func TestNoRecordingHasTheSecretsOfAContainer(t *testing.T) {
 				return err
 			}
 			raw, err := os.ReadFile(path)
-			for _, secret := range []string{secretValue, secretPassword} {
+			for _, secret := range secrets {
 				if strings.Contains(string(raw), secret) {
 					t.Errorf("%s has %s", path, secret)
 				}

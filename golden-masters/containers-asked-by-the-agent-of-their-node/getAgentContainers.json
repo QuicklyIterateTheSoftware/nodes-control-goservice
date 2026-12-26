@@ -70,6 +70,7 @@
       "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA="
     }
   ],
+  "services": [],
   "removals": [
     {
       "kind": "volume",
