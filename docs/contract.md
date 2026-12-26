@@ -1243,7 +1243,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   machine. While they cannot be found, an update keeps the servers that the service has. A new service gets none when the resolver is not there, and fails when only the
   machine's servers are missing.
 - **`secretFiles`** are Docker secrets, below `/run/secrets/`. The agent makes one that is missing. One that is there under this name is used
-  as it is, so new content needs a new name; `labels` are for one that it makes. The agent removes a secret that it made once no service uses it.
+  as it is, so new content needs a new name; `labels` are for one that it makes. The agent removes a secret that it made once no service uses it. It is then at least 5 minutes old; and in a swarm of several managers those of the very last service can stay until there is another service.
 - **`volatile`** names variables and container labels that differ in every version and mean nothing to the program. When a new version differs only in
   them, and its image has the same content as the running one, **the tasks run on** and only the labels of the service change. The result is `healthy` with `kept: true`.
 - **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.

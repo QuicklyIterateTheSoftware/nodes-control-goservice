@@ -19,7 +19,8 @@ func (l *Loop) sweepSecrets(ctx context.Context) {
 	s := situation{it: &item{}, facts: l.facts}
 	list := l.list
 	l.mu.Unlock()
-	if s.facts.swarm == "" || list == nil || !acts(list) {
+	// Without a service in the list another manager could be the one to act. The only one of a swarm clears up after its last service too.
+	if s.facts.swarm == "" || list == nil || !acts(list) && s.facts.managers != 1 {
 		again()
 		return
 	}

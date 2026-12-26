@@ -201,6 +201,7 @@ func TestSecretsThatStay(t *testing.T) {
 	s := of(one, 1, "app:1")
 	s.Definition.SecretFiles = []control.ServiceSecretFile{{Secret: "wanted", Path: "x", UID: "0", GID: "0"}}
 	s.Settled = true // and there is none
+	w.d.SetNode(enginetest.SwarmNode{ID: second, Role: "manager"}) // which may be the one that acts
 	w.unchanged("a manager that does not act", func() { w.tell(); w.later(sweepAge) })
 	if _, err := c.CreateSecret(t.Context(), "young", id("young"), []byte("x")); err != nil {
 		t.Fatal(err)

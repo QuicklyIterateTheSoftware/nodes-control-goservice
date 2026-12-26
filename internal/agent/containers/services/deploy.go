@@ -33,15 +33,15 @@ func (l *Loop) deploy(ctx context.Context, s *situation) result {
 	next := s.note
 	next.Kept, next.Ports = false, false
 	d := s.want.Definition
-	if s.live == nil {
-		return l.send(ctx, s, doc, login, next)
-	}
 	im, err := l.docker.Image(ctx, d.Image)
 	if err != nil && !engine.IsNotFound(err) {
 		return l.blame(ctx, s, "its image cannot be looked at", err)
 	}
 	next.Digest = im.Digest(d.Image)
 	next.Deployed = next.Digest
+	if s.live == nil {
+		return l.send(ctx, s, doc, login, next)
+	}
 	same := im.ContentKey != "" && im.ContentKey == s.note.Content
 	but := engine.Ignoring{Env: d.Volatile.Environment, ContainerLabels: d.Volatile.ContainerLabels, Image: true, Placement: next.Node != ""}
 	if same && l.atRest(s) && s.live.Replicated && s.live.Replicas > 0 && *s.want.Replicas > 0 && engine.SameTasks(s.live.Spec, doc, but) {
