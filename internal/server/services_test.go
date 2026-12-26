@@ -469,7 +469,7 @@ func TestTheSecretsOfAService(t *testing.T) {
 	}
 
 	// beta acts, and has its own box.
-	e.Clock.Add(61 * time.Second)
+	e.Clock.Add(4*time.Minute + time.Second)
 	beta.report(t)
 	if o := beta.open(t, beta.only(t)); o.Secrets["TOKEN"] != secret {
 		t.Errorf("%+v", o)
@@ -478,7 +478,7 @@ func TestTheSecretsOfAService(t *testing.T) {
 	gamma := withDocker(t, e, 3, "gamma", 4000)
 	nodes := []any{inSwarm("m1", "manager"), inSwarm("m2", "manager"), inSwarm("m3", "manager")}
 	gamma.swarm = &member{id: theSwarm, node: "m3", role: "manager", nodes: nodes, services: []any{}, unmanaged: []any{}, tasks: []any{}, names: []any{}}
-	e.Clock.Add(61 * time.Second)
+	e.Clock.Add(4*time.Minute + time.Second)
 	gamma.report(t)
 	if w := gamma.only(t); w.Sealed != nil || w.SealedFor != nil || !slices.Equal(w.SecretNames, []string{"TOKEN"}) {
 		t.Errorf("%+v", w)
@@ -549,6 +549,13 @@ func TestWhoActsForASwarm(t *testing.T) {
 	if s := look(); s.ActingManager.Target != "alpha" || workload(t, e) != before {
 		t.Fatalf("too early: %+v", s)
 	}
+	// The agent of alpha may still change something for a while, though it hears nothing.
+	e.Clock.Add(3 * time.Minute)
+	beta.report(t)
+	clean()
+	if s := look(); s.ActingManager.Target != "alpha" || workload(t, e) != before {
+		t.Fatalf("too early: %+v", s)
+	}
 	e.Clock.Add(11 * time.Second)
 	clean() // nobody asks for anything
 	if s := look(); s.ActingManager.Target != "beta" || !slices.Equal(s.UpstreamDNS, []string{"192.0.2.2"}) {
@@ -603,6 +610,7 @@ func TestWhoActsForASwarm(t *testing.T) {
 	if s := viewService(t, e, id); s.State != "swarm-away" || str(s.LastState) != "running" || !s.StateSince.Equal(e.Clock.Now().Add(-61*time.Second)) || !look().Away {
 		t.Errorf("%+v", s)
 	}
+	e.Clock.Add(3 * time.Minute) // now beta has lost its turn
 	// A report that repeats the last one is enough.
 	alpha.swarm.role = "manager"
 	alpha.report(t)
@@ -612,9 +620,12 @@ func TestWhoActsForASwarm(t *testing.T) {
 	if s := look(); s.ActingManager.Target != "alpha" {
 		t.Errorf("%+v", s)
 	}
-	e.Clock.Add(40 * time.Second)
+	e.Clock.Add(4 * time.Minute)
 	beta.report(t)
-	e.Clock.Add(30 * time.Second)
+	if s := look(); s.ActingManager.Target != "alpha" {
+		t.Errorf("too early: %+v", s)
+	}
+	e.Clock.Add(time.Second)
 	beta.report(t)
 	if s := look(); s.ActingManager.Target != "beta" {
 		t.Errorf("%+v", s)

@@ -1324,8 +1324,8 @@ somebody changes with Docker by hand stays until the next generation.
 
 - **While the control service is away, the services run on.** A generation that has begun is finished, and its result reported later. So the control
   service updates itself this way.
-- **The acting manager stays the same** while it calls. When it has been away for 60 s and another manager of the swarm is there, that one takes over. A manager that does not reach the control
-  service changes nothing, unless it is the only one of its swarm: two must not do the same work.
+- **The acting manager stays the same** while it calls. When it has been away for 4 minutes and another manager of the swarm is there, that one takes over. A manager that has not heard
+  from the control service for 2 minutes changes nothing, unless it is the only one of its swarm: two must not do the same work.
 - Secrets are sealed for each manager that is known when the request comes. One that joins later answers `secrets-lost` for a version that has not begun.
 - **When no node is in the swarm any more,** as after it was dissolved, nobody can confirm anything: `DELETE` and `handback` answer `204` then.
 - **A service with the label and without a request is an orphan** (section 14.7), of the kind `service`, at the acting manager. It is never removed by itself. After a lost database the consumer requests it

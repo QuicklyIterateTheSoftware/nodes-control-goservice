@@ -1576,7 +1576,7 @@ components:
       properties:
         id: { type: string, description: "The one that Docker gives it." }
         actingManager:
-          description: "The one manager whose agent carries out what is wanted. Another one takes over once it has not called for 60 s. Null: there never was one that could."
+          description: "The one manager whose agent carries out what is wanted. Another one takes over once it has not called for 4 minutes. Null: there never was one that could."
           oneOf:
           - $ref: "#/components/schemas/NodeRef"
           - type: "null"

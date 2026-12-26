@@ -65,21 +65,25 @@ func actsFor(ctx context.Context, q *store.Queries, node string) (string, error)
 
 func fresh(at *time.Time, now time.Time) bool { return at != nil && now.Sub(*at) <= dockerFresh }
 
-// canAct reports whether a manager can carry out what is wanted.
-func canAct(m store.ListManagersRow, now time.Time) bool {
-	return fresh(m.LastCallAt, now) && m.DockerVersion != nil && m.Swarm == apigen.DockerSwarmManager.String()
+// keepsActing is for how long the manager that acts for a swarm stays the one without a call. Its agent stops changing anything
+// 2 minutes after the last list that it got, and that can come 50 s after the call for it. Only then may another one begin.
+const keepsActing = 4 * time.Minute
+
+// canAct reports whether a manager can carry out what is wanted. silent is how long it may be that it called.
+func canAct(m store.ListManagersRow, now time.Time, silent time.Duration) bool {
+	return m.LastCallAt != nil && now.Sub(*m.LastCallAt) <= silent && m.DockerVersion != nil && m.Swarm == apigen.DockerSwarmManager.String()
 }
 
 // whoActs is the manager that acts for a swarm from now on. Two must never do the same work, and one that has begun should
 // finish it. So it stays the same as long as it can act, and also when nobody else can.
 func whoActs(acting *string, managers []store.ListManagersRow, now time.Time) *string {
 	for _, m := range managers {
-		if m.NodeID == deref(acting) && canAct(m, now) {
+		if m.NodeID == deref(acting) && canAct(m, now, keepsActing) {
 			return acting
 		}
 	}
 	for _, m := range managers { // the lowest id first
-		if m.SwarmAnswers && canAct(m, now) {
+		if m.SwarmAnswers && canAct(m, now, dockerFresh) {
 			return &m.NodeID
 		}
 	}

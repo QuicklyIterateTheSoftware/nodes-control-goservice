@@ -2947,7 +2947,7 @@ type Swarm struct {
 	// The one that Docker gives it.
 	ID string `json:"id"`
 	// The one manager whose agent carries out what is wanted. Another one takes over once it has
-	// not called for 60 s. Null: there never was one that could.
+	// not called for 4 minutes. Null: there never was one that could.
 	ActingManager *NodeRef `json:"actingManager"`
 	// No manager has called for 60 s.
 	Away bool `json:"away"`
