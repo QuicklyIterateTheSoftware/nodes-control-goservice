@@ -513,8 +513,11 @@ type Events struct {
 	sent []eventstream.Event
 }
 
-// Publish is that of an event bus.
+// Publish is that of an event bus. An event that does not say how long it is kept is refused and not recorded.
 func (s *Events) Publish(_ context.Context, e eventstream.Event) (string, error) {
+	if !e.Keep.Declared() {
+		return "", fmt.Errorf("%s does not say how long it is kept", e.Name)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sent = append(s.sent, e)

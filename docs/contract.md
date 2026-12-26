@@ -659,7 +659,7 @@ A suggestion has `id`, `caller` and `callee` (`id`, `target`), `address`, `port`
 `NodeDirectConnectionSuggested`, for a new suggestion, on the platform's event bus. A pair is announced at the same
 address at most once in 24 hours, and at most 3 times in 24 hours in all, new addresses included. So a link that comes
 and goes, or a node that reports ever new addresses, makes few events, and the list has every suggestion all the same.
-All fields are always there:
+qits-events keeps the event for 30 days. All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
@@ -802,6 +802,7 @@ the last change, and a reader that reads again after each event ends with the pr
 - It collects what several callers did. The person or cause in its envelope is that of the call that sent it, not of
   every change.
 - An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
+- qits-events keeps the event for 30 days.
 
 ## 12. Updates of the agent
 

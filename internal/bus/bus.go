@@ -46,10 +46,28 @@ type Publisher interface {
 	Publish(ctx context.Context, e eventstream.Event) (string, error)
 }
 
+// How long qits-events keeps each event that is published here: 30 days, as nobody replays them from the start of
+// the log.
+var keep = map[string]eventstream.Keep{
+	NodesChanged:              eventstream.KeepDays(30),
+	DirectConnectionSuggested: eventstream.KeepDays(30),
+}
+
+// publish sends e with how long it is kept. A name that is not in keep is not published.
+func publish(ctx context.Context, to Publisher, e eventstream.Event) error {
+	k, ok := keep[e.Name]
+	if !ok {
+		return fmt.Errorf("it is not said how long %q is kept", e.Name)
+	}
+	e.Keep = k
+	_, err := to.Publish(ctx, e)
+	return err
+}
+
 // Announce publishes a new suggestion. One that cannot be published is in the list all the same.
 func Announce(to Publisher, log *slog.Logger) func(context.Context, apigen.Suggestion) {
 	return func(ctx context.Context, s apigen.Suggestion) {
-		_, err := to.Publish(ctx, eventstream.Event{
+		err := publish(ctx, to, eventstream.Event{
 			Name: DirectConnectionSuggested, OccurredAt: s.CreatedAt,
 			Description: fmt.Sprintf("%s can call %s directly at %s", s.Caller.Target, s.Callee.Target, s.Address),
 			Payload: suggested{SuggestionID: s.ID, CallerID: s.Caller.ID, CallerName: s.Caller.Target, CalleeID: s.Callee.ID, CalleeName: s.Callee.Target,
@@ -81,7 +99,7 @@ func Changed(to Publisher, log *slog.Logger) func(context.Context, []nodes.Chang
 		for _, c := range all {
 			payload.Nodes = append(payload.Nodes, changedNode{NodeID: c.Node, Changes: c.What})
 		}
-		if _, err := to.Publish(ctx, eventstream.Event{Name: NodesChanged, Description: fmt.Sprintf("changed nodes: %d", len(all)), Payload: payload}); err != nil {
+		if err := publish(ctx, to, eventstream.Event{Name: NodesChanged, Description: fmt.Sprintf("changed nodes: %d", len(all)), Payload: payload}); err != nil {
 			log.ErrorContext(ctx, "changes of nodes cannot be told", "nodes", len(all), "error", err)
 		}
 	}

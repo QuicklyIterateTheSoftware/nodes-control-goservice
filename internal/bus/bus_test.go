@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
 
@@ -48,5 +53,40 @@ func TestListeners(t *testing.T) {
 	}
 	if err := handle(renamed, `{"targetId":"`+id+`"}`); err != nil || nodes.pokes != 1 {
 		t.Errorf("%v, %d pokes", err, nodes.pokes)
+	}
+}
+
+type recorder struct{ sent []eventstream.Event }
+
+func (r *recorder) Publish(_ context.Context, e eventstream.Event) (string, error) {
+	r.sent = append(r.sent, e)
+	return "", nil
+}
+
+func TestPublishedEventsAreKept(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	var names []string
+	for what, send := range map[string]func(Publisher){
+		"Announce": func(to Publisher) { Announce(to, log)(t.Context(), apigen.Suggestion{}) },
+		"Changed":  func(to Publisher) { Changed(to, log)(t.Context(), []nodes.Changes{}) },
+	} {
+		to := &recorder{}
+		send(to)
+		if len(to.sent) != 1 || to.sent[0].Keep != eventstream.KeepDays(30) {
+			t.Fatalf("%s: %+v", what, to.sent)
+		}
+		names = append(names, to.sent[0].Name)
+	}
+	slices.Sort(names)
+	if want := slices.Sorted(maps.Keys(keep)); !slices.Equal(names, want) {
+		t.Errorf("published %v, the table has %v", names, want)
+	}
+}
+
+func TestPublishUnknownName(t *testing.T) {
+	to := &recorder{}
+	err := publish(t.Context(), to, eventstream.Event{Name: "NodeUnheardOf"})
+	if err == nil || !strings.Contains(err.Error(), "NodeUnheardOf") || len(to.sent) != 0 {
+		t.Errorf("%v, %v", err, to.sent)
 	}
 }

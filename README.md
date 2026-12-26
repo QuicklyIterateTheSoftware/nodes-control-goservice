@@ -53,6 +53,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
   address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
   seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
+  qits-events keeps both for 30 days.
 
 ## What is public
 
