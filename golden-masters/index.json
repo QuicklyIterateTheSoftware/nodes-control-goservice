@@ -3957,6 +3957,195 @@
       ]
     },
     {
+      "name": "a node with Docker, asked by a service of the project qits",
+      "slug": "a-node-with-docker-asked-by-a-service-of-the-project-qits",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ],
+            "directories": [
+              {
+                "source": "/srv/qits/workspaces/17",
+                "path": "/data",
+                "readOnly": false,
+                "create": true
+              }
+            ]
+          },
+          "status": 201,
+          "file": "a-node-with-docker-asked-by-a-service-of-the-project-qits/putContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node with Docker, asked by a service of the project qits for a directory of another project",
+      "slug": "a-node-with-docker-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ],
+            "directories": [
+              {
+                "source": "/srv/other/data",
+                "path": "/data",
+                "readOnly": false,
+                "create": true
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-node-with-docker-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a running container, asked by an admin",
       "slug": "a-running-container-asked-by-an-admin",
       "params": {
@@ -6344,7 +6533,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"f6a62dad34d01db91e02d8b7256971f2\""
+            "ETag": "\"490740c750b03d4f030b34fc6957bdfb\""
           },
           "file": "containers-asked-by-the-agent-of-their-node/getAgentContainers.json",
           "frozen": {
@@ -6411,6 +6600,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -6498,7 +6688,7 @@
       "slug": "containers-asked-by-the-agent-of-their-node-that-has-the-list-already",
       "params": {
         "agentToken": "contract-agent-of-laptop",
-        "etag": "\"db2b6d432bf447ec5bda409d8801a093\""
+        "etag": "\"3b890d6d3b458c74e3354a77f2d1c7d1\""
       },
       "dependsOn": [],
       "operations": [
@@ -6512,7 +6702,7 @@
           },
           "status": 304,
           "responseHeaders": {
-            "ETag": "\"db2b6d432bf447ec5bda409d8801a093\""
+            "ETag": "\"3b890d6d3b458c74e3354a77f2d1c7d1\""
           },
           "file": null,
           "frozen": {
@@ -6599,6 +6789,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -6754,6 +6945,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -6913,6 +7105,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -7066,6 +7259,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -7222,6 +7416,7 @@
                 "sizeBytes": 73400320
               }
             ],
+            "directories": true,
             "volumeNames": [],
             "taskContainers": [],
             "swarm": null
@@ -12757,6 +12952,7 @@
             },
             "containers": [],
             "volumes": [],
+            "directories": true,
             "volumeNames": [
               "example-data"
             ],
@@ -12944,6 +13140,7 @@
             },
             "containers": [],
             "volumes": [],
+            "directories": true,
             "volumeNames": [
               "example-data"
             ],

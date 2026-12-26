@@ -1,6 +1,7 @@
 package nodes_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -109,6 +110,12 @@ func TestARefusalShowsNoSecret(t *testing.T) {
 		"volume": func(r *apigen.ContainerRequest) {
 			r.Volumes = []apigen.ContainerMount{{Name: secret + "/", Path: "/x"}}
 		},
+		"source": func(r *apigen.ContainerRequest) {
+			r.Directories = []apigen.ContainerDirectory{{Source: secret, Path: "/x"}}
+		},
+		"path of a directory": func(r *apigen.ContainerRequest) {
+			r.Directories = []apigen.ContainerDirectory{{Source: "/srv/qits", Path: secret}}
+		},
 		"path of a mount": func(r *apigen.ContainerRequest) { r.Volumes = []apigen.ContainerMount{{Name: "a", Path: secret}} },
 	} {
 		r := good
@@ -188,6 +195,17 @@ func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
 		change(&r)
 		if err := nodes.ValidService(r); err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A request from before directories is known again: its mark is an HMAC of this JSON.
+func TestDirectoriesLeaveOldMarksAlone(t *testing.T) {
+	r := apigen.ContainerRequest{Consumer: "tests", Image: "alpine", MemoryMb: 100}
+	for _, none := range [][]apigen.ContainerDirectory{nil, {}} {
+		r.Directories = none
+		if raw, err := json.Marshal(r); err != nil || string(raw) != `{"consumer":"tests","memoryMb":100,"image":"alpine"}` {
+			t.Errorf("%v %s", err, raw)
 		}
 	}
 }

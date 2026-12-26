@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -89,6 +90,8 @@ type ContainerSpec struct {
 	ImageBuilds        bool          `json:"imageBuilds"`
 	Volumes            []Mount       `json:"volumes"`
 	SharedVolumes      []Mount       `json:"sharedVolumes"`
+	// Directories are nil from a control service that knows none.
+	Directories []Directory `json:"directories"`
 }
 
 // RestartPolicy is Docker's.
@@ -106,6 +109,15 @@ type Mount struct {
 	Path       string  `json:"path"`
 	ReadOnly   bool    `json:"readOnly"`
 	Subpath    *string `json:"subpath"`
+}
+
+// Directory is one of the machine in a container. It is below /srv/<project>, and belongs to no container.
+type Directory struct {
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+	// Create lets Docker make it when it is missing. Without it that is a failure.
+	Create bool `json:"create"`
 }
 
 // Removal is of something that nobody has a place for any more.
@@ -334,6 +346,25 @@ func (s *ContainerSpec) check() error {
 		if err := m.check(); err != nil {
 			return err
 		}
+	}
+	if len(s.Directories) > maxEntries {
+		return fmt.Errorf("it has %d directories", len(s.Directories))
+	}
+	for i := range s.Directories {
+		if err := s.Directories[i].check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// check does not know the project of the container: that the source is in that one is for the service to see.
+func (d *Directory) check() error {
+	if !absolute(d.Source) || path.Clean(d.Source) != d.Source || !strings.HasPrefix(d.Source, "/srv/") {
+		return fmt.Errorf("it wants the directory %.80q", d.Source)
+	}
+	if !absolute(d.Path) {
+		return fmt.Errorf("its directory %.80q has the path %.80q", d.Source, d.Path)
 	}
 	return nil
 }

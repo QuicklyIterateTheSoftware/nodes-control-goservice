@@ -44,6 +44,8 @@ type ContainersReport struct {
 	TaskContainers []TaskContainer `json:"taskContainers"`
 	// Swarm is nil when this node is no manager, or Swarm does not answer: nothing counts as gone then.
 	Swarm *ReportedSwarm `json:"swarm"`
+	// Directories says that this agent can mount directories of the machine. One from before does not send it, and gets no container with any.
+	Directories bool `json:"directories"`
 }
 
 // Docker is the engine of the node.

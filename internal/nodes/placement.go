@@ -68,8 +68,21 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 		room.ReceivedAt == nil || now.Sub(*room.ReceivedAt) > resourcesFresh
 }
 
+// needs is what a request asks of its node beside memory.
+type needs struct{ kvm, directories bool }
+
+func needsOf(r apigen.ContainerRequest) needs {
+	return needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
+}
+
+const (
+	noKVM = "it has no /dev/kvm"
+	// Such an agent would run the container without the mount.
+	noDirectories = "its agent is from before directories and needs an update"
+)
+
 // unfit is why a node cannot take a container, "" when it can.
-func unfit(room store.ListRoomsRow, kvm bool, now time.Time) string {
+func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 	switch {
 	case !room.Joined:
 		return "it has not joined"
@@ -79,14 +92,12 @@ func unfit(room store.ListRoomsRow, kvm bool, now time.Time) string {
 		return "it has no Docker that answers"
 	case room.SealingKey == nil:
 		return "its agent has no key for secrets"
-	case kvm && !*room.Kvm:
-		return "it has no /dev/kvm"
+	case need.kvm && !*room.Kvm:
+		return noKVM
+	case need.directories && !is(room.Directories):
+		return noDirectories
 	}
 	return ""
-}
-
-func needsKVM(r apigen.ContainerRequest) bool {
-	return slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm)
 }
 
 func noSpace(memoryMb int32, most int64) error {
@@ -119,12 +130,12 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 	}
 	if named != "" {
 		room := roomOf(rooms, named)
-		if why := unfit(room, needsKVM(r), now); why != "" {
+		if why := unfit(room, needsOf(r), now); why != "" {
 			return none, nodeUnfit(room.TargetName, why)
 		}
 		rooms = []store.ListRoomsRow{room}
 	} else {
-		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool { return unfit(room, needsKVM(r), now) != "" })
+		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool { return unfit(room, needsOf(r), now) != "" })
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 	}
 	if len(rooms) == 0 {
@@ -159,34 +170,37 @@ func (w *work) listFull(ctx context.Context, node, without string, size int) (bo
 	return sum+int64(size) > maxWantedBytes, err
 }
 
-// stays checks that the node of a container can give it so much memory, and the devices. Nothing is asked of the node when the
-// container has as much already: then a change waits for a node that is away.
-func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, kvm bool, now time.Time) (room store.ListRoomsRow, _ error) {
+// stays checks that the node of a container can give it so much memory, and what else it needs. Nothing is asked of the node when
+// the container has as much already: then a change waits for a node that is away. Only its agent has to know directories in any case.
+func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, need needs, now time.Time) (room store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
 		return room, err
 	}
 	room = roomOf(rooms, c.NodeID)
 	own := all.of(c.ID)
-	if kvm && room.Kvm != nil && !*room.Kvm && !isAway(room, now) {
-		return room, nodeUnfit(room.TargetName, "it has no /dev/kvm")
+	if need.kvm && room.Kvm != nil && !*room.Kvm && !isAway(room, now) {
+		return room, nodeUnfit(room.TargetName, noKVM)
+	}
+	if need.directories && !is(room.Directories) {
+		return room, nodeUnfit(room.TargetName, noDirectories)
 	}
 	if takes(own) && memoryMb <= c.MemoryMb {
 		return room, nil
 	}
-	if why := unfit(room, kvm, now); why != "" {
+	if why := unfit(room, need, now); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
 	free := *room.MemoryAvailableBytes - all.reserved(c.NodeID, c.ID)
-	need := int64(memoryMb) * mib
+	asked := int64(memoryMb) * mib
 	if takes(own) {
-		need = rest(memoryMb, own.MemoryUsedBytes)
+		asked = rest(memoryMb, own.MemoryUsedBytes)
 		if own.MemoryUsedBytes != nil {
 			free += *own.MemoryUsedBytes // for people: what it has already counts as free for it
-			need += *own.MemoryUsedBytes
+			asked += *own.MemoryUsedBytes
 		}
 	}
-	if free < need {
+	if free < asked {
 		return room, noSpace(memoryMb, free)
 	}
 	return room, nil

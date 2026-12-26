@@ -208,7 +208,8 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		applied = 0 // of a list that this database never made: it is an older one that was restored
 	}
 	if err := w.SetDockerReport(ctx, store.SetDockerReportParams{NodeID: node, ReportHash: hash, AgentVersion: &r.AgentVersion, SealingKey: &r.SealingKey,
-		DockerVersion: &r.Docker.Version, Swarm: swarm.String(), Kvm: r.Docker.Kvm, Architecture: &r.Docker.Architecture, AppliedRevision: applied, Now: n.now()}); err != nil {
+		DockerVersion: &r.Docker.Version, Swarm: swarm.String(), Kvm: r.Docker.Kvm, Architecture: &r.Docker.Architecture, AppliedRevision: applied,
+		Directories: is(r.Directories), Now: n.now()}); err != nil {
 		return err
 	}
 	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {

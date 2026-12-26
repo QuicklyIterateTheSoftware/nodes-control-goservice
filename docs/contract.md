@@ -64,7 +64,8 @@ How the agents build and choose the paths between them is in section 10. The con
   and the reader keeps its last one.
 - An error is `{"code": "<word>", "message": "<text for people>"}`. Decide by status and `code`,
   never by `message`. An unknown `code` counts as its status alone. The `401` and
-  `403` of the operations with roles come from the platform's sign-in check: decide by the status alone.
+  `403` of the operations with roles come from the platform's sign-in check: decide by the status alone. **One exception:** the request
+  for a container has a `403` of its own too, with the code `directory-refused` (section 14.1). The one of the sign-in check has another body.
 - No document holds a private key. A join token stands in two places only: the answer that makes it and
   the join request. Neither may be logged, by anybody.
 - The secrets of a container stand readable in one place only: the request for it (section 14.6). Nobody may log that either.
@@ -896,8 +897,8 @@ in 14 s; the next connection tries others. The first one with the right certific
 
 ## 14. Containers: what a consumer calls
 
-A consumer requests a container, and the control service chooses the node. The second process of that node's agent runs it with the
-machine's own Docker. The calls are in `docs/openapi.yml` under "Containers", with every field and limit.
+A consumer requests a container. The control service chooses the node, unless the request names one. The second process of that node's
+agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml` under "Containers", with every field and limit.
 
 | Call | What it does |
 |---|---|
@@ -912,8 +913,9 @@ machine's own Docker. The calls are in `docs/openapi.yml` under "Containers", wi
 | `GET /nodes/api/orphans`, `DELETE /nodes/api/orphans/<node>/<kind>/<id>` | section 14.7 |
 
 Reading is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`, `qits:desk` and `qits:agent`. Everything else is for the
-first three only: who may request a container can mount the shared volumes of every node. Every consumer sees the containers of
-all others. `consumer` is a word in the request, not a check.
+first three only: who may request a container can mount the shared volumes of every node. Directories of a node are for services only,
+and each gets only those of its own project (section 14.7). Every consumer sees the containers of all others. `consumer` is a word in
+the request, not a check.
 
 ### 14.1 Requesting one
 
@@ -942,9 +944,10 @@ all others. `consumer` is a word in the request, not a check.
 | Status | Code | Meaning |
 |---|---|---|
 | `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
+| `403` | `directory-refused` | the request has a directory that is not of the caller's project, or the caller's token names no project: section 14.7. Without this code it is the sign-in check: the caller has none of the roles |
 | `404` | `unknown-container`, `unknown-node`, `unknown-volume` | there is none. A container is also unknown when it was given up and is gone |
 | `409` | `no-space` | no node has the memory: section 14.3. Try again later, or ask for less |
-| `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why |
+| `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why. It also comes when the request has directories and the node's agent is from before them: update it |
 | `409` | `ended` | a container with this id was given up. Take a new id |
 | `409` | `secrets-lost` | only from `start`: section 14.6. Request it again, with its secrets |
 | `409` | `volume-in-use` | the request mounts the volume and `wanted` is not `stopped`: call `stop` first, also when the container has ended by itself |
@@ -988,11 +991,13 @@ all others. `consumer` is a word in the request, not a check.
 **The only limit is memory.** `memoryMb` is the most that the container may use, swap included. There is no limit of processors.
 
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
-  Docker answers, and that has `/dev/kvm` when the request asks for it.
+  Docker answers, and that has `/dev/kvm` when the request asks for it. For a request with directories its agent has to know them: one from before
+  nodes-32 would run the container without them.
 - **Free** is the memory that Linux says is available there, less what the containers on it may still take up to their limits. So
   a container counts with its whole limit from the answer to its request on.
 - **The fit node with the most free memory gets it.** A place never moves: each later generation is on the same node.
-- `node` in the request names one node. It is only for what prepares a node, not for choosing a better one.
+- **A consumer may choose the node** with `node`, for speed too, for example the one where its data is. Only that node is looked at then.
+  Without `node` the placement is automatic, which is the default.
 
 **`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has.
 With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
@@ -1009,7 +1014,8 @@ refused with `no-space`.
   lower limit, because the container uses more, it runs on with the old one: `problem` says so, and the agent tries again every
   5 minutes.
 - **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
-  needs more, and the start of one that takes none now, is refused with `node-unfit`.
+  needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with directories, when the node's agent
+  is from before them.
 
 ### 14.5 Logs
 
@@ -1037,7 +1043,7 @@ name and password for the image's registry, is just as secret.
 - **When the node has lost its key**, for example after a new installation, `start` answers `secrets-lost`, and a generation that
   is not made yet fails. The consumer requests the container again, with its secrets. So keep them where they came from.
 
-### 14.7 Volumes, giving up, and orphans
+### 14.7 Volumes, directories, giving up, and orphans
 
 **Its own volumes** (`volumes`) are made with the container and belong to it. They stay for every later generation, also when a request does
 not mount them any more (`mounted: false`). They are on the one node, and nobody copies them.
@@ -1050,6 +1056,26 @@ another volume.
 - `subpath` mounts only one directory of a volume. It has to be there already, and needs Docker 26 or later; else the container is `failed`.
 - **Removing one volume** takes everything in it, for ever. `wanted` has to be `stopped`, or the request must not mount it any more. The next generation
   that mounts the name gets an empty one.
+
+**Directories** (`directories`) are directories of the node itself, below `/srv/<project>`:
+
+```json
+[{"source": "/srv/qits/workspaces/17", "path": "/workspace", "readOnly": false, "create": false}]
+```
+
+- **Which ones:** `source` is `/srv/<project>` or below it, absolute and in its shortest form. `<project>` is the project of the calling
+  service, the claim `service_project` of its token. Anything else is refused with `directory-refused`. A person or an admin agent has no such
+  claim, so they cannot request a directory themselves.
+- **When it is checked:** on every `PUT`, also one that repeats a request. Not on `start`, which repeats what was allowed already.
+- `path` follows the rules of the volumes, and each path is there once over `volumes`, `sharedVolumes` and `directories`.
+- **A missing source fails the generation,** and `problem` says so. With `create: true` Docker makes it, owned by root with mode 0755.
+- **A source that is a file fails too,** and so does one with a symlink in any part of it.
+- **Do not mount a path whose parent another container can write to.** That one could put something else in its place.
+  The agent looks for symlinks when it makes or starts a container, not when Docker itself starts one again by the restart policy.
+- **Several containers can mount the same directory** at the same time, also of different services of the project.
+- **Hard links work only inside one mount.** So mount the common parent of two directories, not each of them.
+- **Nothing here ever deletes a directory,** and none is an orphan. Who fills it cleans it up, also after the container was given up.
+- On another node the same source is another directory, and nobody copies it. So name the node, or have the data on each.
 
 **Giving up** (`DELETE`) ends the container for good:
 
@@ -1124,6 +1150,10 @@ the node from the first one's state, and goes through another node as that does 
 | `removals` | orphans to remove: `kind` and `id` |
 | `logs` | pages of logs that somebody waits for |
 
+**Directories:** `spec.directories` has `source`, `path`, `readOnly` and `create` for each one, and is `[]` for none. The control service has
+checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
+and each start of the container, and refuses a symlink in any part of it.
+
 **What is not in the list is left alone.** Only `wanted: ended` and `removals` remove something. So an empty list, from a
 database that was lost, stops nothing.
 
@@ -1153,6 +1183,7 @@ database that was lost, stops nothing.
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
+| `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 
 - **With `docker: null` nothing of the containers and volumes is taken over.** Nobody knows then what is there, so nothing counts as gone.
 - **The applied revision** is that of the last list of which everything that had to go is gone: `ended` containers and `removals`. It does not say that

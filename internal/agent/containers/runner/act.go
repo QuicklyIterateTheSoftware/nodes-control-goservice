@@ -182,6 +182,10 @@ func (r *Runner) start(ctx context.Context, id string, s *situation, d *engine.D
 		}
 		return r.blame(ctx, "its network is missing", err)
 	}
+	// Only a container of the wanted generation is started, so the directories are its own. They can be others than at the create.
+	if err := checkDirectories(r.o.Lstat, s.want.Spec.Directories); err != nil {
+		return r.fails(ctx, id, generation(d), err.Error())
+	}
 	again := !d.State.StartedAt.IsZero()
 	if again {
 		r.log.Info("a container is started again: its machine or its Docker went down", "container", id, "ended", d.State.FinishedAt)
@@ -251,6 +255,9 @@ func (r *Runner) make(ctx context.Context, id string, it *item, s *situation, ol
 		if err := r.sharedVolume(ctx, w, m); err != nil {
 			return bad("the shared volume "+m.Name+" cannot be made", err)
 		}
+	}
+	if err := checkDirectories(r.o.Lstat, w.Spec.Directories); err != nil {
+		return r.fails(ctx, id, w.Generation, err.Error())
 	}
 	_, warnings, err := r.docker.Create(ctx, spec)
 	if len(warnings) > 0 {

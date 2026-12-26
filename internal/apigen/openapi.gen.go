@@ -114,6 +114,9 @@ type AgentContainerReport struct {
 	Containers []ReportedContainer `json:"containers"`
 	// Each id once. An entry whose id is no UUID is ignored: somebody else made its label.
 	Volumes []ReportedVolume `json:"volumes"`
+	// The agent can mount directories. Left out by an agent from before nodes-32, which gets no
+	// container with directories.
+	Directories *bool `json:"directories,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
 	VolumeNames []string `json:"volumeNames,omitempty"`
@@ -714,6 +717,20 @@ type ContainerLogs struct {
 	Problem *string `json:"problem"`
 }
 
+// ContainerDirectory is the document's schema.
+type ContainerDirectory struct {
+	// The directory of the node: absolute and in its shortest form. It is /srv/<project>, with
+	// the project of the calling service, or below it.
+	Source string `json:"source"`
+	// Where it is in the container: absolute, not /, and each path once, over volumes and
+	// sharedVolumes too.
+	Path     string `json:"path"`
+	ReadOnly *bool  `json:"readOnly,omitempty"`
+	// Docker makes the source when it is missing, owned by root with mode 0755. Without it a
+	// missing source fails the container.
+	Create *bool `json:"create,omitempty"`
+}
+
 // ContainerMemory is the document's schema.
 type ContainerMemory struct {
 	// In MiB.
@@ -755,7 +772,8 @@ type ContainerRequest struct {
 	// The most memory it may use, in MiB, swap included. The only limit there is.
 	MemoryMb int32 `json:"memoryMb"`
 	// The node's target, by its name in qits-system or its id. Left out, the node with the most
-	// free memory is chosen. Only for what prepares a node.
+	// free memory is chosen, which is the default. A consumer may choose the node, for speed too,
+	// for example where its data is.
 	Node          string                  `json:"node,omitempty"`
 	Image         string                  `json:"image"`
 	RegistryLogin *ContainerRegistryLogin `json:"registryLogin,omitempty"`
@@ -799,6 +817,9 @@ type ContainerRequest struct {
 	// used as it is, another one is made. They are never orphans and never deleted. Names that
 	// begin with nodes- are refused.
 	SharedVolumes []ContainerMount `json:"sharedVolumes,omitempty"`
+	// Directories of the node below /srv/<project>, with the project of the calling service.
+	// Several containers can mount one. They are never orphans and never deleted.
+	Directories []ContainerDirectory `json:"directories,omitempty"`
 }
 
 // ContainerRestart: Docker itself carries it out.
@@ -3027,6 +3048,18 @@ type WantedList struct {
 	Logs     []LogQuestion   `json:"logs"`
 }
 
+// WantedDirectory is the document's schema.
+type WantedDirectory struct {
+	// Below /srv/<one segment>, or that itself. The agent checks it again, and refuses a symlink
+	// in it.
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+	// Docker makes the source when it is missing. Without it a missing source fails the
+	// container.
+	Create bool `json:"create"`
+}
+
 // WantedMount is the document's schema.
 type WantedMount struct {
 	// The id for the volume's label.
@@ -3115,6 +3148,7 @@ type WantedSpec struct {
 	ImageBuilds        bool              `json:"imageBuilds"`
 	Volumes            []WantedMount     `json:"volumes"`
 	SharedVolumes      []WantedMount     `json:"sharedVolumes"`
+	Directories        []WantedDirectory `json:"directories"`
 }
 
 // OpJoin is the operation join.
@@ -4097,8 +4131,13 @@ func PutContainer400(body Problem) PutContainerAnswer {
 // PutContainer401 answers 401. Not signed in
 func PutContainer401() PutContainerAnswer { return PutContainerAnswer{apicall.Empty(401)} }
 
-// PutContainer403 answers 403. The caller has none of the roles
-func PutContainer403() PutContainerAnswer { return PutContainerAnswer{apicall.Empty(403)} }
+// PutContainer403 answers 403. directory-refused: the request has a directory that is not in
+// /srv/<project>, with the project that the caller's token names, or the token names none. A
+// caller with none of the roles gets a 403 too, but from the check of its token, with another
+// body
+func PutContainer403(body Problem) PutContainerAnswer {
+	return PutContainerAnswer{apicall.JSON(403, body)}
+}
 
 // PutContainer404 answers 404. unknown-node: the request names a node that is not known
 func PutContainer404(body Problem) PutContainerAnswer {
@@ -4107,7 +4146,8 @@ func PutContainer404(body Problem) PutContainerAnswer {
 
 // PutContainer409 answers 409. no-space: no node has so much free memory, and the message
 // says how much there is; node-unfit: the named node, or the one that it is on, is away or
-// has no Docker or no /dev/kvm; ended: a container with this id was given up, take another id
+// has no Docker or no /dev/kvm, or the request has directories and the agent there is from
+// before them; ended: a container with this id was given up, take another id
 func PutContainer409(body Problem) PutContainerAnswer {
 	return PutContainerAnswer{apicall.JSON(409, body)}
 }
@@ -4188,9 +4228,9 @@ func StartContainer404(body Problem) StartContainerAnswer {
 }
 
 // StartContainer409 answers 409. no-space: its node has not so much free memory; node-unfit:
-// its node is away, or has no Docker; secrets-lost: the node has another key than the one
-// that the secrets were sealed with, so request it again with putContainer; ended: it was
-// given up
+// its node is away, or has no Docker, or the request has directories and the agent there is
+// from before them; secrets-lost: the node has another key than the one that the secrets were
+// sealed with, so request it again with putContainer; ended: it was given up
 func StartContainer409(body Problem) StartContainerAnswer {
 	return StartContainerAnswer{apicall.JSON(409, body)}
 }

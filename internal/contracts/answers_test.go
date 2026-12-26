@@ -27,6 +27,7 @@ func TestEveryDocumentedAnswerIsRecorded(t *testing.T) {
 	var spec struct {
 		Paths map[string]map[string]struct {
 			OperationID string `yaml:"operationId"`
+			Security    []any
 			Responses   map[string]struct{ Description string }
 		}
 	}
@@ -45,6 +46,9 @@ func TestEveryDocumentedAnswerIsRecorded(t *testing.T) {
 				}
 				for _, c := range codes {
 					want = append(want, name+" "+c)
+				}
+				if status == "403" && len(o.Security) > 0 { // the one by role comes beside those with a code
+					want = append(want, name)
 				}
 			}
 		}

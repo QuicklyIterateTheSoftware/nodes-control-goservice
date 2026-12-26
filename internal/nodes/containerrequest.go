@@ -1,6 +1,7 @@
 package nodes
 
 import (
+	"fmt"
 	"path"
 	"regexp"
 	"strconv"
@@ -15,7 +16,7 @@ const (
 	maxContainerMemory = 1 << 20
 	maxEntries         = 1000 // of a list of words, or of variables
 	maxGroups          = 64
-	maxMounts          = 64
+	maxMounts          = 64 // of each kind
 	maxPath            = 4096
 	maxStopTimeout     = 300
 	defaultStopTimeout = 10
@@ -168,21 +169,25 @@ func validBuilds(r apigen.ContainerRequest) error {
 }
 
 func validMounts(r apigen.ContainerRequest) error {
-	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts {
-		return Invalid("volumes or sharedVolumes has more than %d entries", maxMounts)
+	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts || len(r.Directories) > maxMounts {
+		return Invalid("volumes, sharedVolumes or directories has more than %d entries", maxMounts)
 	}
 	seen := map[string]bool{}
-	mount := func(m apigen.ContainerMount) error {
+	at := func(what, p string) error {
 		switch {
-		case !absolute(m.Path) || path.Clean(m.Path) != m.Path || m.Path == "/":
-			return Invalid("the path of the volume %s is not absolute and in its shortest form, or it is /", m.Name)
-		case seen[m.Path]:
-			return Invalid("two volumes are mounted at the path of the volume %s", m.Name)
-		case m.Subpath != "" && !within(m.Subpath):
+		case !shortest(p):
+			return Invalid("the path of %s is not absolute and in its shortest form, or it is /", what)
+		case seen[p]:
+			return Invalid("something else is mounted at the path of %s too", what)
+		}
+		seen[p] = true
+		return nil
+	}
+	mount := func(m apigen.ContainerMount) error {
+		if m.Subpath != "" && !within(m.Subpath) {
 			return Invalid("the subpath of the volume %s is not relative and in its shortest form", m.Name)
 		}
-		seen[m.Path] = true
-		return nil
+		return at("the volume "+m.Name, m.Path)
 	}
 	for _, m := range r.Volumes {
 		if !volumeName.MatchString(m.Name) {
@@ -203,8 +208,41 @@ func validMounts(r apigen.ContainerRequest) error {
 			return err
 		}
 	}
+	for i, d := range r.Directories {
+		what := fmt.Sprintf("directories[%d]", i)
+		if !shortest(d.Source) {
+			return Invalid("the source of %s is not absolute and in its shortest form, or it is /", what)
+		}
+		if err := at(what, d.Path); err != nil {
+			return err
+		}
+	}
 	return nil
 }
+
+// mayMount refuses directories that are not of the caller's project. project is what its token says, "" for none: only a
+// service has one.
+func mayMount(project string, r apigen.ContainerRequest) error {
+	if len(r.Directories) == 0 {
+		return nil
+	}
+	if project == "" {
+		return refusal("directory-refused", "the caller's token names no project, and a directory has to be in /srv/<project>")
+	}
+	if project == "." || project == ".." || strings.ContainsAny(project, "/\x00") {
+		return refusal("directory-refused", "the project %q of the caller's token is no name of a directory", project)
+	}
+	root := "/srv/" + project
+	for _, d := range r.Directories {
+		if d.Source != root && !strings.HasPrefix(d.Source, root+"/") {
+			return refusal("directory-refused", "the directory %q is not allowed: a service of the project %s may mount %s and what is below it", d.Source, project, root)
+		}
+	}
+	return nil
+}
+
+// shortest reports whether p is absolute, in its shortest form, and not /.
+func shortest(p string) bool { return absolute(p) && path.Clean(p) == p && p != "/" }
 
 func absolute(p string) bool {
 	return strings.HasPrefix(p, "/") && len(p) <= maxPath && !strings.ContainsRune(p, 0)

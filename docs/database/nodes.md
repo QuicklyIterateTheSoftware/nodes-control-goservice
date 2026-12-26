@@ -98,6 +98,7 @@ erDiagram
     text agent_version
     bigint applied_revision "not null"
     text architecture
+    boolean directories "not null"
     text docker_version
     boolean kvm "not null"
     timestamptz last_call_at

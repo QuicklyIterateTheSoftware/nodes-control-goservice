@@ -272,7 +272,7 @@ func TestTheProcessFollowsTheNode(t *testing.T) {
 			t.Errorf("%+v", st)
 		}
 		key, _ := loadSealing(m.o.StateDir, m.o.Log)
-		if r := m.service.reports; len(r) != 1 || r[0].SealingKey != key.name() || r[0].AgentVersion != "dev" {
+		if r := m.service.reports; len(r) != 1 || r[0].SealingKey != key.name() || r[0].AgentVersion != "dev" || !r[0].Directories {
 			t.Errorf("%+v", r)
 		}
 		// A change comes at once, while the call is held.

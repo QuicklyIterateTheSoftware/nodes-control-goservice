@@ -56,6 +56,8 @@ const (
 	admin  = bearer + "qits-admin"
 	robot  = bearer + "qits-agent"
 	nobody = bearer + "no-role"
+	// A service of the project qits, as its token says.
+	service = bearer + "service-of-qits"
 	// The runner of the target laptop.
 	runner = bearer + "runner-of-laptop"
 	// Tokens that the agent of the node laptop signs.
@@ -110,6 +112,8 @@ func start(t *testing.T) (*platform, string) {
 			switch caller {
 			case "qits:admin":
 				caller = testkit.Admin
+			case "service-of-qits":
+				caller = serviceOfQits
 			case "runner-of-laptop":
 				caller = "runner " + testkit.ID(2)
 			case "no-role":

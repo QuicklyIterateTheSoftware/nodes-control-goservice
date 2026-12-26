@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -41,6 +42,8 @@ type world struct {
 	secrets map[string]containers.Secrets
 	openErr error
 	device  func(string) (int, bool)
+	lookErr error             // of every lookup of a path
+	looked  func(path string) // after each lookup of a path
 	pauses  []time.Duration
 	daemon  func() time.Time
 	timeout time.Duration
@@ -78,6 +81,19 @@ func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 	return w.secrets[c.ID], w.openErr
 }
 
+func (w *world) lstat(path string) (fs.FileInfo, error) {
+	w.mu.Lock()
+	err := w.lookErr
+	w.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if w.looked != nil {
+		defer w.looked(path)
+	}
+	return w.d.Lstat(path)
+}
+
 // silence begins a world whose loop does not run yet.
 func silence(t *testing.T, options ...enginetest.Option) *world {
 	t.Helper()
@@ -105,6 +121,7 @@ func (w *world) start() {
 	docker.Timeout = w.timeout
 	r, err := newRunner(w, Options{Docker: docker, Tick: 2 * time.Millisecond,
 		DaemonStart: func() time.Time { w.mu.Lock(); f := w.daemon; w.mu.Unlock(); return f() },
+		Lstat:       w.lstat,
 		Device:      func(p string) (int, bool) { w.mu.Lock(); f := w.device; w.mu.Unlock(); return f(p) },
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			w.mu.Lock()

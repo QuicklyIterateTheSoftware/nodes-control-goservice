@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -46,6 +47,7 @@ type Engine struct {
 	cluster    *swarm
 	security   []string
 	devices    map[string]bool
+	paths      map[string]fs.FileMode // see SetPath
 	containers map[string]*container
 	volumes    map[string]*volume
 	networks   map[string]*network
@@ -83,7 +85,7 @@ func New(t testing.TB, options ...Option) *Engine {
 	}
 	e := &Engine{Socket: filepath.Join(dir, "docker.sock"), t: t, now: time.Now, restarts: 10 * time.Millisecond, gate: make(chan struct{}),
 		swarm: "none", cluster: newSwarm(), security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
-		devices:    map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true},
+		devices: map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true}, paths: map[string]fs.FileMode{"/srv": fs.ModeDir},
 		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
 		registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
 	close(e.gate)

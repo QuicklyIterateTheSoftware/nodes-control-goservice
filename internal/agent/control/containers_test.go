@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,8 @@ const wantedList = `{ "version": 1, "revision": 17,
       "environment": {"A": "b", "EMPTY": ""}, "network": null, "devices": ["/dev/kvm"], "restart": {"policy": "on-failure", "maximumRetries": 3}, "init": true,
       "sharedMemoryMb": 64, "stopTimeoutSeconds": 0, "dropCapabilities": true, "noNewPrivileges": false, "imageBuilds": true,
       "volumes": [ {"id": "22222222-0000-4000-8000-000000000001", "name": "work", "dockerName": "nodes-11111111-0000-4000-8000-000000000001-work", "path": "/workspace", "readOnly": false, "subpath": null} ],
-      "sharedVolumes": [ {"id": "22222222-0000-4000-8000-000000000002", "name": "qits_m2", "path": "/m2", "readOnly": true, "subpath": "a/b"} ] },
+      "sharedVolumes": [ {"id": "22222222-0000-4000-8000-000000000002", "name": "qits_m2", "path": "/m2", "readOnly": true, "subpath": "a/b"} ],
+      "directories": [ {"source": "/srv/qits", "path": "/all", "readOnly": true, "create": false}, {"source": "/srv/qits/workspaces/17", "path": "/w", "readOnly": false, "create": true} ] },
     "secretNames": ["TOKEN"], "sealed": "c2VhbGVk", "sealedFor": "bm9kZS1rZXktb2YtYm94LTAwMDAwMDAwMDAwMDAwMDA=" },
    { "id": "11111111-0000-4000-8000-000000000002", "generation": 1, "wanted": "ended", "later": true } ],
   "removals": [ { "kind": "volume", "id": "33333333-0000-4000-8000-000000000001" } ],
@@ -44,6 +46,9 @@ func TestTheWantedList(t *testing.T) {
 		*c.Sealed != "c2VhbGVk" || l.Removals[0].Kind != control.RemoveVolume || l.Logs[0].Limit != 500 || *l.Containers[1].Spec.StopTimeoutSeconds != 10 {
 		t.Errorf("%+v", l)
 	}
+	if d := c.Spec.Directories; !slices.Equal(d, []control.Directory{{Source: "/srv/qits", Path: "/all", ReadOnly: true}, {Source: "/srv/qits/workspaces/17", Path: "/w", Create: true}}) {
+		t.Errorf("%+v", d)
+	}
 	if again, err := json.Marshal(l); err != nil {
 		t.Error(err)
 	} else if two, err := control.ParseWanted(again, node); err != nil || !reflect.DeepEqual(l, two) {
@@ -56,7 +61,19 @@ func TestTheWantedList(t *testing.T) {
 		}
 		return strings.Replace(wantedList, old, new, 1)
 	}
+	// A control service from before does not have the field.
+	for _, doc := range []string{change(`"directories": [`, `"others": [`), change(`"directories": [`, `"directories": null, "others": [`)} {
+		if l, err := control.ParseWanted([]byte(doc), node); err != nil || len(l.Containers[0].Spec.Directories) != 0 {
+			t.Errorf("without directories: %+v, %v", l, err)
+		}
+	}
+	for _, source := range []string{"", "/", "/srv", "/srv/", "/srv/../etc", "/srv/qits/../../etc", "/etc", "/srvx/a", "srv/qits", "/srv/qits/", "/srv//qits", "/srv/./qits", "//srv/qits", `/srv/a\u0000b`, "/srv/" + strings.Repeat("a", 4096)} {
+		if _, err := control.ParseWanted([]byte(change(`"/srv/qits/workspaces/17"`, `"`+source+`"`)), node); err == nil || !strings.Contains(err.Error(), "directory") {
+			t.Errorf("the directory %.80q: %v", source, err)
+		}
+	}
 	for name, doc := range map[string]string{
+		"a directory at no path": change(`"/w"`, `"w"`), "too many directories": change(`"directories": [`, `"directories": [`+strings.Repeat(`{"source": "/srv/a", "path": "/a"},`, 1000)),
 		"another version": change(`"version": 1`, `"version": 2`), "no revision": change(`"revision": 17,`, ""), "a negative revision": change(`17`, `-17`),
 		"no removals": change(`"removals"`, `"others"`), "no containers": change(`"containers"`, `"others"`), "no logs": change(`"logs"`, `"others"`), "no network": change(`"network": {`, `"other": {`),
 		"another node's": change(node, testkit.ID(2)), "too large": wantedList + strings.Repeat(" ", 16<<20), "no JSON": wantedList[:300],
@@ -132,7 +149,7 @@ func TestTheCallsAboutContainers(t *testing.T) {
 	}
 	// Every field is there, null where nothing is known.
 	want := `{"agentVersion":"dev","sealingKey":"k","revision":0,"docker":null,"containers":[{"id":"a","generation":0,"consumer":"","state":"running","health":"","startedAt":null,` +
-		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null}],"volumes":[],"volumeNames":[],"taskContainers":[],"swarm":null}`
+		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null}],"volumes":[],"volumeNames":[],"taskContainers":[],"swarm":null,"directories":false}`
 	if got.body != want || got.method != "PUT" {
 		t.Errorf("%+v", got)
 	}

@@ -205,7 +205,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -230,6 +230,7 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.ServicesRevision,
 		&i.VolumeNames,
 		&i.UpstreamDns,
+		&i.Directories,
 	)
 	return i, err
 }
@@ -555,7 +556,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -586,6 +587,7 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.ServicesRevision,
 			&i.VolumeNames,
 			&i.UpstreamDns,
+			&i.Directories,
 		); err != nil {
 			return nil, err
 		}
@@ -942,7 +944,7 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_available_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id
 `
@@ -957,6 +959,7 @@ type ListRoomsRow struct {
 	ReportedAt           *time.Time
 	DockerVersion        *string
 	Kvm                  *bool
+	Directories          *bool
 	SealingKey           *string
 }
 
@@ -980,6 +983,7 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.ReportedAt,
 			&i.DockerVersion,
 			&i.Kvm,
+			&i.Directories,
 			&i.SealingKey,
 		); err != nil {
 			return nil, err
@@ -1277,8 +1281,8 @@ func (q *Queries) SetContainerMemory(ctx context.Context, arg SetContainerMemory
 }
 
 const setDockerReport = `-- name: SetDockerReport :exec
-UPDATE docker_agent SET last_call_at = $10::timestamptz, reported_at = $10::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9
+UPDATE docker_agent SET last_call_at = $11::timestamptz, reported_at = $11::timestamptz, report_hash = $2,
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10
 WHERE node_id = $1
 `
 
@@ -1292,6 +1296,7 @@ type SetDockerReportParams struct {
 	Kvm             bool
 	Architecture    *string
 	AppliedRevision int64
+	Directories     bool
 	Now             time.Time
 }
 
@@ -1306,6 +1311,7 @@ func (q *Queries) SetDockerReport(ctx context.Context, arg SetDockerReportParams
 		arg.Kvm,
 		arg.Architecture,
 		arg.AppliedRevision,
+		arg.Directories,
 		arg.Now,
 	)
 	return err
