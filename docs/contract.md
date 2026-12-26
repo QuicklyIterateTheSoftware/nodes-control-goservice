@@ -1102,7 +1102,7 @@ the node from the first one's state, and goes through another node as that does 
 
 | Call | Largest body |
 |---|---|
-| `GET /nodes/api/agent/containers` | the agent refuses an answer of more than 4 MiB |
+| `GET /nodes/api/agent/containers` | the agent refuses an answer of more than 16 MiB, one from before nodes-14 of more than 4 MiB |
 | `PUT /nodes/api/agent/containers` | 8 MiB, 10000 containers and 10000 volumes |
 | `PUT /nodes/api/agent/containers/<id>/inspect` | 256 KiB |
 | `PUT /nodes/api/agent/container-logs/<question>` | 1 MiB, 1000 lines |
@@ -1182,3 +1182,194 @@ an anonymous NaCl box for `sealedFor`, base64, with this JSON inside:
 - With another key than `sealedFor` the generation fails, and `start` answers `secrets-lost` (section 14.6).
 - A key file that cannot be read stops the process. One that is damaged is replaced, and the log says that containers with
   secrets have to be requested again.
+
+## 16. Swarm services: what a consumer calls
+
+A consumer such as qits-deployments sends the complete definition of a service and names the swarm. One manager of that swarm, the
+**acting manager**, creates, updates or removes it. The calls are in `docs/openapi.yml` under "Services", with every field and limit.
+
+| Call | What it does |
+|---|---|
+| `PUT /nodes/api/services/<id>` | requests a service, or its next version |
+| `GET /nodes/api/services/<id>` | shows it, with its tasks, the last result and `docker service inspect` |
+| `GET /nodes/api/services?swarm=&consumer=` | shows all, without inspect documents, tasks and logs |
+| `GET /nodes/api/services/<id>/results?deployment=` | the results of its last 20 generations, the newest first |
+| `POST /nodes/api/services/<id>/restart` `{"deployment": "..."}` | replaces its tasks, one after the other |
+| `PUT /nodes/api/services/<id>/replicas` `{"replicas": 2, "deployment": "..."}` | scales it, also to 0 |
+| `DELETE /nodes/api/services/<id>` | removes it |
+| `POST /nodes/api/services/<id>/takeover` | takes over a service that somebody else started: section 16.5 |
+| `POST /nodes/api/services/<id>/handback` | leaves it alone again: section 16.5 |
+| `GET /nodes/api/swarms` | the swarms: nodes, acting manager, DNS servers, and services that nobody has taken over |
+| `GET /nodes/api/swarms/<swarm>/volumes?name=` | the nodes of the swarm that have a volume of this name |
+
+The roles are those of section 14: five may read, and only `qits:admin`, `qits:admin-agent` and `qits:desk-admin` may change something.
+`<swarm>` is the id that Docker gives the swarm, or the target name of a node that is a manager in it.
+
+### 16.1 Requesting one
+
+```json
+{ "consumer": "qits-deployments", "swarm": "ubuntu-16gb-fsn1-1", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
+  "image": "registry.example.org/example:1", "memoryMb": 256, "init": true,
+  "environment": { "LOG_LEVEL": "info", "VERSION": "abc" }, "secrets": { "TOKEN": "..." },
+  "labels": { "app": "example" }, "containerLabels": { "deployment": "7c1c..." },
+  "networks": [ { "name": "example-net", "aliases": ["example"], "create": { "encrypted": true, "subnet": "10.231.0.0/20", "labels": {} } } ],
+  "dns": { "resolver": { "service": "dev-dns", "network": "example-net" } },
+  "health": { "command": "curl -fsS http://localhost:8080/ready || exit 1", "intervalSeconds": 3, "retries": 3, "startPeriodSeconds": 60 },
+  "update": { "order": "start-first", "monitorSeconds": 60 }, "stopGraceSeconds": 10,
+  "volumes": [ { "name": "example-data", "path": "/data" } ],
+  "secretFiles": [ { "secret": "example-tls-1-key", "path": "tls.key", "content": "...", "mode": 288 } ],
+  "volatile": { "environment": ["VERSION"], "containerLabels": ["deployment"] } }
+```
+
+- **The caller chooses the id,** a new random UUID, and stores it before the call, as with containers. The same request again changes nothing
+  and answers `200`, **also after it has failed**: a lost answer never starts a broken version again. Another `registryLogin` alone is
+  no other request.
+- **The definition is complete.** What it does not state, the service has no longer after the update. That holds for environment, mounts, ports,
+  networks, limits and labels alike.
+- **`deployment`** is the caller's own word for this version. The result has it. Another `deployment` makes another request, so that is how a
+  version is tried again on purpose.
+- Each request that changes something, each restart and each change of `replicas` is a new **generation** with one **result**.
+- `name` is the service's name in Docker and never changes: Docker cannot rename one.
+- **Networks:** each has to be there, or has `create`: then the agent makes it, an attachable overlay. One that is there is used as it is. Networks are never removed.
+- **`dns`** is `{"servers": [...]}` or a `resolver`: the address of that service in that network, followed by the DNS servers of the acting manager's
+  machine. While they cannot be found, an update keeps the servers that the service has. A new service gets none when the resolver is not there, and fails when only the
+  machine's servers are missing.
+- **`secretFiles`** are Docker secrets, below `/run/secrets/`. The agent makes one that is missing. One that is there under this name is used
+  as it is, so new content needs a new name. The agent removes a secret that it made once no service uses it.
+- **`volatile`** names variables and container labels that differ in every version and mean nothing to the program. When a new version differs only in
+  them, and its image has the same content as the running one, **the tasks run on** and only the labels of the service change. The result is `healthy` with `kept: true`.
+- **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.
+
+| Status | Code | Meaning |
+|---|---|---|
+| `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
+| `404` | `unknown-service`, `unknown-swarm`, `unknown-node` | there is none. A service is also unknown when it was removed |
+| `409` | `update-running` | the generation before has begun and has no result yet. Ask again when it has |
+| `409` | `name-taken`, `name-fixed` | another service here has the name in this swarm; the name or the swarm of a service cannot change |
+| `409` | `swarm-away` | only for a request with secrets, when no manager of the swarm ever reported a key for them |
+| `409` | `ended` | the service is being removed or handed back. After a removal take a new id |
+
+### 16.2 The result
+
+`result` belongs to one generation, and stays what it is once it is not `pending`:
+
+| `outcome` | Meaning |
+|---|---|
+| `pending` | not begun, or not decided yet |
+| `healthy` | all tasks run this version, and are healthy where it has a health check. `kept` says that they are the old ones |
+| `rolled-back` | Swarm has put the version before back. That one runs |
+| `failed` | it was not applied, or did not get healthy in time. `problem` says why. What there is of it stays |
+| `superseded` | the next request came before this one was begun |
+
+- **`reason`** is for programs: `image-missing`, `registry-refused`, `pull-failed`, `secrets-lost`, `not-found`, `refused` (by Docker), `unhealthy`, `timeout`, or null.
+- **`failedTasks`** has up to 3, the newest first: node, state, error, exit code, and `log`, the end of its output, up to 6 KiB.
+- **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
+- It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
+  check may take. When Swarm is rolling back at that moment, the agent waits as long once more.
+
+### 16.3 What a service shows
+
+`wanted` is `running`, `ended` or `released`. `state` is what is:
+
+| `state` | Meaning |
+|---|---|
+| `waiting` | the acting manager has not taken this generation over yet |
+| `pulling` | it gets the image |
+| `updating`, `rolling-back` | Swarm replaces the tasks, or puts the old version back |
+| `running` | as many tasks run as are wanted. After a rollback too: look at `result` |
+| `degraded` | fewer do |
+| `stopped` | 0 are wanted |
+| `gone` | there is none in Swarm |
+| `ending` | it is removed or handed back, and the manager has not confirmed it |
+| `swarm-away` | no manager has called for 60 s. `lastState` is the state of before. The service most probably runs |
+
+- **`tasks`:** those that are wanted and the last ones that failed: node, state, error, image, container, and from the agent of the task's node health,
+  exit code and whether the memory ran out. There is no `docker inspect` of a task's container here.
+- **`inspect`** is `docker service inspect`. The values of `secrets` are `***`, also for an orphan, as a label has their names. Of a service without
+  that label, such as one just taken over, **every** value of the environment is `***`.
+
+### 16.4 Where it runs
+
+Swarm places the tasks. **A service with a volume or a bind mount stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
+or the one where it runs, or `node` of the request, or the only one that has all its volumes, or, when no node has one, the acting manager's. When several have
+them and nothing decides, it fails and says so. There is no check of the memory.
+
+**When a service disappears** that was `healthy` in its last definition, the agent creates it again. One whose last definition failed stays `gone`. What
+somebody changes with Docker by hand stays until the next generation.
+
+### 16.5 One writer: taking over and handing back
+
+**The agent touches only what has the label `qits.nodes.id`.** So nothing changes for the services of others until somebody takes them over, one by one:
+
+- `GET /nodes/api/swarms` has them in `unmanaged`: those with the label `qits.platform.deployments.application`, with its value, their name and image.
+- `takeover` with `{"consumer", "swarm", "application"}` and a new id: the agent adds its labels to the service, in an update that changes nothing else and
+  restarts nothing. It waits for an update that is running. The result is `healthy` then, and `name` is the service's.
+- **From then on only this service here changes it.** A definition comes with the first `PUT`, with the same `name`. Restart and scale need none.
+- `handback` takes the labels off again, which restarts nothing either, and the service is unknown here.
+- A request for a name that a service without the label has is `failed` with `refused`: take it over first.
+
+### 16.6 When something is away
+
+- **While the control service is away, the services run on.** A generation that has begun is finished, and its result reported later. So the control
+  service updates itself this way.
+- **The acting manager stays the same** while it calls. When it has been away for 60 s and another manager of the swarm is there, that one takes over. A manager that does not reach the control
+  service changes nothing, unless it is the only one of its swarm: two must not do the same work.
+- Secrets are sealed for each manager that is known when the request comes. One that joins later answers `secrets-lost` for a version that has not begun.
+- **A service with the label and without a request is an orphan** (section 14.7), of the kind `service`. It is never removed by itself. After a lost database the consumer requests it
+  again with its old id.
+
+## 17. Swarm services: what the agent calls
+
+The wanted list and the report of section 15 have these fields more. An agent from before does not send `swarm`, and gets no `services`.
+
+### 17.1 In the wanted list
+
+`services`, `[]` for every node but the acting manager:
+
+```json
+{ "id": "<uuid>", "generation": 4, "operation": "deploy", "wanted": "running", "consumer": "qits-deployments", "name": "dev-example",
+  "application": null, "replicas": 1, "settled": false, "begun": false, "recreate": false, "dataNodes": ["<swarm node id>"],
+  "definition": { }, "secretNames": ["TOKEN"], "sealed": "<base64>", "sealedFor": "<key>" }
+```
+
+- `operation` is `deploy`, `restart`, `scale` or `takeover`. `definition` is the request without its secrets, `node` as a swarm node id, or null before the first one. `application` is only for a takeover, and `name` is null
+  until that is done.
+- `settled`: the control service has the result. The agent never applies such a generation, but for `recreate`: the definition is a good one, and the service is made again when it is gone.
+- `begun`: some manager reported that it had begun. One that finds a lower generation then, and no update that runs, reports `rolled-back`.
+- `dataNodes` are the swarm nodes that have all the volumes of the definition.
+- `sealed` has `{"secrets": {}, "registryLogin": null, "files": {"<secret>": "<content>"}}`, for this node's key.
+- `removals` can have the kind `service`.
+
+**What the agent does** is one thing after the other for each service, and it finishes what it has begun:
+
+- **Labels of the service only, never of its tasks:** `qits.nodes.id`, `qits.nodes.generation`, `qits.nodes.consumer`, `qits.nodes.secrets`. The runner of containers would take a task with the
+  label for one of its own.
+- It notes on its disk that a generation begins, before it tells Docker, and the result.
+- `restart`, `scale` and `takeover` send Docker's own document back with nothing changed but what they are for.
+- A generation in Docker that is newer than the wanted one is left alone, with a `problem`.
+- Networks and secrets that it makes have `qits.nodes.id` too, a UUID made of the swarm's id and the name.
+
+### 17.2 In the report
+
+| Field | Meaning |
+|---|---|
+| `docker.swarmNodeId` | the id of this node in its swarm, or null |
+| `volumeNames` | the names of all volumes, without those that Docker named itself. `[]` outside of a swarm |
+| `taskContainers` | the containers of Swarm's tasks on this node: `id`, `task`, `state`, `health`, `exitCode`, `outOfMemory` |
+| `swarm` | null, but on a manager: see below |
+
+```json
+{ "id": "<swarm id>", "managers": 1, "nodes": [ { "id": "...", "hostname": "...", "role": "manager", "state": "ready", "availability": "active" } ],
+  "upstreamDns": ["192.0.2.53"], "revision": 12,
+  "unmanaged": [ { "name": "dev-other", "application": "<env>:other", "image": "..." } ],
+  "services": [ { "id": "<uuid>", "name": "dev-example", "consumer": "qits-deployments", "generation": 4, "state": "running", "problem": null,
+    "image": "...", "replicas": 1, "running": 1, "update": { "state": "completed", "startedAt": "...", "message": "..." }, "inspectHash": "<sha256>",
+    "tasks": [ { "id": "...", "slot": 1, "nodeId": "...", "wanted": "running", "state": "running", "since": "...", "error": null, "exitCode": null, "image": "...", "container": "..." } ],
+    "result": { "generation": 4, "outcome": "healthy", "kept": false, "reason": null, "problem": null, "failedTasks": [], "imageDigest": null, "at": "..." } } ] }
+```
+
+- `services` are all with the label, also orphans, and those of the wanted list that are not there, as `gone`. `generation` is the one that the report is about: the wanted one once the agent has taken it over.
+- `result` is there from the beginning of a generation, `pending` first, until the list has it as `settled`.
+- `revision` is the applied one for services: `ended`, `released` and the removals of services are carried out. It works as that of section 15.2, on its own.
+- When Swarm does not answer on a manager, `swarm` is null, and nothing counts as gone.
+- The answer has `inspectServices` beside `inspect`: `PUT /nodes/api/agent/services/<id>/inspect`, as in section 15.3, up to 512 KiB.
