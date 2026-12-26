@@ -328,7 +328,7 @@ func (n *Nodes) define(ctx context.Context, w *work, s store.Service, r apigen.S
 		return err
 	}
 	return w.DefineService(ctx, store.DefineServiceParams{ID: s.ID, Spec: spec, Consumer: r.Consumer, VolumeNames: volumesOf(d),
-		SecretNames: secretNames(apigen.ContainerRequest{Secrets: r.Secrets}), AskedSwarm: r.Swarm, AskedNode: r.Node, Salt: salt, RequestMac: sum, Replicas: *r.Replicas})
+		SecretNames: secretNames(r.Secrets), AskedSwarm: r.Swarm, AskedNode: r.Node, Salt: salt, RequestMac: sum, Replicas: *r.Replicas})
 }
 
 // definitionOf is the last definition of a service, nil before the first one. The replicas are those that are wanted now.

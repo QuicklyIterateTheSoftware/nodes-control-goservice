@@ -66,8 +66,8 @@ func sealService(random io.Reader, key string, r apigen.ServiceRequest) (sealed,
 }
 
 // secretNames are the names of the secret variables, sorted.
-func secretNames(r apigen.ContainerRequest) []string {
-	return append([]string{}, slices.Sorted(maps.Keys(r.Secrets))...)
+func secretNames(secrets map[string]string) []string {
+	return append([]string{}, slices.Sorted(maps.Keys(secrets))...)
 }
 
 // mark is how a request is known again without its secrets being kept: an HMAC of all of it, with a random key of its own.
