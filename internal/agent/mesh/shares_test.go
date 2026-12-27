@@ -294,3 +294,49 @@ func TestAlive(t *testing.T) {
 		}
 	}
 }
+
+// The node that shares checks itself who may get in: the others are not asked, and one of them may be in wrong hands.
+func TestOnlyUsersGetIn(t *testing.T) {
+	t.Parallel()
+	w, a, b, _, _ := home(t, 0)
+	c := w.add(5, "c", "", "nat", false)
+	b.share(t)
+	let := func(users ...*node) {
+		b.shares = []control.Share{{Subnet: apps, Users: []netip.Addr{}}}
+		for _, u := range users {
+			b.shares[0].Users = append(b.shares[0].Users, u.Addr)
+		}
+	}
+	let(c)
+	a.uses, b.uses, c.uses = []netip.Prefix{apps}, []netip.Prefix{apps}, []netip.Prefix{apps}
+	w.start()
+	both(t, a, b, "direct", 25*time.Second)
+	both(t, c, b, "gateway g1", 20*time.Second)
+	busy := b.mesh.Counts().Busy // here is what gets in, as long as there is no relay
+	closed(t, "a node that uses it by itself", a.host, &agenttest.Host{Addr: service}, 443)
+	if now := b.mesh.Counts().Busy; now != busy {
+		t.Errorf("%d of its packets were for the relay", now-busy)
+	}
+	vip, _ := agenttest.NewRelay(t, b.relay, service)
+	vip.Listen(t, 443)
+	refused := b.mesh.Counts().Refused
+	closed(t, "a node that uses it by itself", a.host, vip, 443)
+	if b.mesh.Counts().Refused == refused {
+		t.Error("nothing was refused")
+	}
+	for _, from := range []*node{b, c} {
+		if err := from.host.Dial(vip, 443, 5*time.Second); err != nil {
+			t.Errorf("%s: %v", from.Name, err)
+		}
+	}
+	let(a, c)
+	w.apply()
+	eventually(t, "the next user", 5*time.Second, func() bool { return a.host.Dial(vip, 443, time.Second) == nil })
+	let()
+	w.apply()
+	closed(t, "a share without users", c.host, vip, 443)
+	// An answer to one who is no user any more stays here.
+	refused = b.mesh.Counts().Refused
+	vip.TUN.Inject(raw(1, service, c.Addr, []byte{0, 0, 0xff, 0xff, 0, 0, 0, 0}))
+	eventually(t, "it is refused", 2*time.Second, func() bool { return b.mesh.Counts().Refused == refused+1 })
+}

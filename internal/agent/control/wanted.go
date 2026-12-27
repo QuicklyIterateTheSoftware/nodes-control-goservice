@@ -49,6 +49,8 @@ type WantedList struct {
 	Logs     []LogQuestion   `json:"logs"`
 	// NewSwarm is nil unless this node is to become the only manager of a new swarm, and from a control service that knows none.
 	NewSwarm *WantedSwarm `json:"newSwarm"`
+	// Shares are the networks of its swarm that this node shares, one for now. One that cannot be is left out.
+	Shares []SharedNetwork `json:"-"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -169,6 +171,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Removals   *[]Removal         `json:"removals"`
 		Logs       *[]LogQuestion     `json:"logs"`
 		NewSwarm   *WantedSwarm       `json:"newSwarm"`
+		Shares     []json.RawMessage  `json:"shares"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -179,7 +182,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm}
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares)}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}

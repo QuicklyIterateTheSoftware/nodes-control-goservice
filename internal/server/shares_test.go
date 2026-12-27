@@ -39,10 +39,15 @@ type wantedShare struct {
 	Dns             *string
 }
 
+type ownShare struct {
+	wantedShare
+	Users []string
+}
+
 type peersWithShares struct {
 	Revision int64
 	Self     struct {
-		Shares []wantedShare
+		Shares []ownShare
 		Uses   []struct {
 			Subnet, State, ID string
 			Seconds           int
@@ -152,16 +157,19 @@ func TestAShareReachesTheListsAndNobodyUsesIt(t *testing.T) {
 	}
 	putShare(t, e, map[string]any{"ports": []int{8443, 443, 443}, "dns": "dns-of-apps:5300"})
 	want := wantedShare{Network: "apps", Subnet: appsNet, Ports: []int{443, 8443}}
-	check := func(what string, got []wantedShare) {
+	check := func(what string, got ...wantedShare) {
 		if len(got) != 1 || str(got[0].Dns) != "dns-of-apps:5300" || !slices.Equal(got[0].Ports, want.Ports) || got[0].Network != want.Network || got[0].Subnet != want.Subnet {
 			t.Errorf("%s: %+v", what, got)
 		}
 	}
 	mine, _ := alpha.peers(t)
-	check("the peer list", mine.Self.Shares)
+	if len(mine.Self.Shares) != 1 || mine.Self.Shares[0].Users == nil || len(mine.Self.Shares[0].Users) != 0 {
+		t.Fatalf("a share that nobody uses: %+v", mine.Self)
+	}
+	check("the peer list", mine.Self.Shares[0].wantedShare)
 	var wanted struct{ Shares []wantedShare }
 	alpha.Must(t, "", "GET", wantedPath, nil, &wanted, alpha.headers(t)...)
-	check("the wanted list", wanted.Shares)
+	check("the wanted list", wanted.Shares...)
 
 	theirs, _ := beta.peers(t)
 	if theirs.Self.Shares != nil || theirs.Self.Uses != nil {
@@ -435,6 +443,46 @@ func TestAnOldTrialLeavesTheList(t *testing.T) {
 	if u := listShares(t, e)[0].Uses; len(u) != 1 || str(u[0].State) != "expired" {
 		t.Errorf("%+v", u)
 	}
+}
+
+// The node that shares lets in who is to use it, and hears at once of another one.
+func TestTheSharerKnowsItsUsers(t *testing.T) {
+	e, alpha, beta, gamma := sharing(t)
+	putShare(t, e, nil)
+	is := func(when string, want ...string) {
+		t.Helper()
+		if list, _ := alpha.peers(t); !slices.Equal(list.Self.Shares[0].Users, want) {
+			t.Errorf("%s: %q, not %q", when, list.Self.Shares[0].Users, want)
+		}
+	}
+	const a, b, g = "100.97.0.1", "100.97.0.2", "100.97.0.3"
+	_, header, _ := alpha.Call(t, "", "GET", "/nodes/api/agent/peers", nil, alpha.headers(t)...)
+	headers, woken := alpha.headers(t, "If-None-Match", header.Get("ETag"), "Prefer", "wait=20"), make(chan int, 1)
+	go func() {
+		status, _, _ := alpha.Call(t, "", "GET", "/nodes/api/agent/peers", nil, headers...)
+		woken <- status
+	}()
+	time.Sleep(100 * time.Millisecond)
+	id := use(t, e, "gamma", "trial").Uses[0].Trial
+	select {
+	case status := <-woken:
+		if status != 200 {
+			t.Error(status)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent of alpha still waits")
+	}
+	is("a trial", g)
+	use(t, e, "beta", "trial")
+	use(t, e, "alpha", "trial")
+	is("three trials", a, b, g)
+	gamma.tells(t, using(id, "passed", nil))
+	use(t, e, "gamma", "on")
+	e.Clock.Add(16 * time.Minute)
+	is("two that ended long ago", g)
+	beta.peers(t)
+	use(t, e, "gamma", "off")
+	is("nobody")
 }
 
 // The machine that shares is outside of its swarm's network itself, and needs its own share once the old VPN is off.

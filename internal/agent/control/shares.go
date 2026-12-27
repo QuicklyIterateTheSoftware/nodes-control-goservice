@@ -31,9 +31,10 @@ func (l *List) share(self wireNode, peers []wireNode) {
 	read := func(entries []json.RawMessage) (out []Share) {
 		for _, raw := range entries {
 			var w struct {
-				Network string  `json:"network"`
-				Subnet  string  `json:"subnet"`
-				Check   *string `json:"check"`
+				Network string       `json:"network"`
+				Subnet  string       `json:"subnet"`
+				Check   *string      `json:"check"`
+				Users   []netip.Addr `json:"users"`
 			}
 			if json.Unmarshal(raw, &w) != nil {
 				continue
@@ -42,7 +43,7 @@ func (l *List) share(self wireNode, peers []wireNode) {
 			if err != nil || !Shareable(p) || slices.ContainsFunc(all, p.Overlaps) {
 				continue
 			}
-			s := Share{Network: w.Network, Subnet: p}
+			s := Share{Network: w.Network, Subnet: p, Users: w.Users}
 			if w.Check != nil {
 				if at, err := netip.ParseAddrPort(*w.Check); err == nil && p.Contains(at.Addr()) && at.Port() != 0 {
 					s.Check = at
@@ -77,6 +78,37 @@ func (l *List) share(self wireNode, peers []wireNode) {
 		}
 		l.Self.Uses = append(l.Self.Uses, u)
 	}
+}
+
+// SharedNetwork is a network of the swarm that this node shares, for the process that makes its relay.
+type SharedNetwork struct {
+	Network string
+	Subnet  netip.Prefix
+	Ports   []uint16 // at least one
+	DNS     string   // a service with its port, or ""
+}
+
+func sharedNetworks(entries []json.RawMessage) (out []SharedNetwork) {
+	for _, raw := range entries {
+		var w struct {
+			Network string   `json:"network"`
+			Subnet  string   `json:"subnet"`
+			Ports   []uint16 `json:"ports"`
+			DNS     *string  `json:"dns"`
+		}
+		if json.Unmarshal(raw, &w) != nil || !dockerNameForm.MatchString(w.Network) || hostNetwork(w.Network) || len(w.Ports) == 0 || slices.Contains(w.Ports, 0) {
+			continue
+		}
+		s := SharedNetwork{Network: w.Network, Ports: w.Ports}
+		if s.Subnet, _ = netip.ParsePrefix(w.Subnet); !Shareable(s.Subnet) {
+			continue
+		}
+		if w.DNS != nil {
+			s.DNS = *w.DNS
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // Sharer is the node that shares a subnet, and what it shares; nil when nobody does.

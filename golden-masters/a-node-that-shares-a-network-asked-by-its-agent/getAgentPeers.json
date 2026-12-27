@@ -26,7 +26,8 @@
         "ports": [
           443
         ],
-        "dns": "dev-dns:5300"
+        "dns": "dev-dns:5300",
+        "users": []
       }
     ]
   },

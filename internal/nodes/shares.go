@@ -444,7 +444,7 @@ func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now 
 		return err
 	}
 	if s := shareOf(shares, out.Self.ID); s != nil {
-		out.Self.Shares = wantedShares(*s)
+		out.Self.Shares = []apigen.OwnShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, Users: []string{}}}
 	}
 	for i := range out.Peers {
 		if s := shareOf(shares, out.Peers[i].ID); s != nil {
@@ -452,7 +452,8 @@ func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now 
 		}
 	}
 	for _, u := range uses {
-		if u.NodeID != out.Self.ID {
+		own := u.SharerID == out.Self.ID
+		if u.NodeID != out.Self.ID && !own {
 			continue
 		}
 		state, err := apigen.ParseShareUseSetting(u.State)
@@ -462,10 +463,32 @@ func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now 
 		if state == apigen.ShareUseSettingTrial && now.After(u.RequestedAt.Add(time.Duration(u.Seconds)*time.Second+trialGrace)) {
 			continue
 		}
+		if address := addressOf(out, u.NodeID); own && address != "" {
+			out.Self.Shares[0].Users = append(out.Self.Shares[0].Users, address)
+		}
+		if u.NodeID != out.Self.ID {
+			continue
+		}
 		out.Self.Uses = append(out.Self.Uses, apigen.WantedUse{Subnet: shareOf(shares, u.SharerID).Subnet.String(), State: state, ID: u.ID, Seconds: u.Seconds})
 	}
 	slices.SortFunc(out.Self.Uses, func(a, b apigen.WantedUse) int { return cmp.Compare(a.Subnet, b.Subnet) })
+	for _, s := range out.Self.Shares {
+		slices.Sort(s.Users)
+	}
 	return nil
+}
+
+// addressOf is that of a node in a peer list, "" of one that has not joined.
+func addressOf(l *apigen.PeerList, node string) string {
+	if node == l.Self.ID {
+		return l.Self.Address
+	}
+	for _, p := range l.Peers {
+		if p.ID == node {
+			return p.Address
+		}
+	}
+	return ""
 }
 
 func wantedShares(s store.NodeShare) []apigen.WantedShare {

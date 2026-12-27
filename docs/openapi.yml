@@ -1019,7 +1019,7 @@ components:
         shares:
           type: array
           description: "The networks that this node shares. Left out: none."
-          items: { $ref: "#/components/schemas/WantedShare" }
+          items: { $ref: "#/components/schemas/OwnShare" }
         uses:
           type: array
           description: "The shared networks that this node is to use. Left out: none."
@@ -2100,6 +2100,21 @@ components:
           description: TCP.
           items: { type: integer, format: int32 }
         dns: { type: [string, "null"] }
+    OwnShare:
+      type: object
+      required: [network, subnet, ports, dns, users]
+      properties:
+        network: { type: string }
+        subnet: { type: string }
+        ports:
+          type: array
+          description: TCP.
+          items: { type: integer, format: int32 }
+        dns: { type: [string, "null"] }
+        users:
+          type: array
+          description: "The addresses of the nodes that are to use it. The agent lets no other node in."
+          items: { type: string }
     WantedUse:
       type: object
       required: [subnet, state, id, seconds]

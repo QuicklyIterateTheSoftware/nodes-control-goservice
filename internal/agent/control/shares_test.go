@@ -43,6 +43,18 @@ func TestSharesInTheList(t *testing.T) {
 	if len(l.Self.Shares) != 1 || l.Self.Shares[0].Network != "test" || len(l.Self.Uses) != 2 || l.Self.Uses[0].On || !l.Self.Uses[1].On || by.ID != l.Peers[0].ID || s.Check.String() != "10.231.7.33:443" {
 		t.Errorf("%+v", l)
 	}
+	if l.Self.Shares[0].Users != nil {
+		t.Errorf("without users, of a service of before: %+v", l.Self.Shares[0])
+	}
+	if s := with(share(apps, `,"users":[]`), "", "").Self.Shares[0]; s.Users == nil || len(s.Users) != 0 {
+		t.Errorf("used by nobody: %+v", s)
+	}
+	if s := with(share(apps, `,"users":["100.97.0.2"]`), "", "").Self.Shares[0]; len(s.Users) != 1 || s.Users[0].String() != "100.97.0.2" {
+		t.Errorf("%+v", s)
+	}
+	if l := with(share(apps, `,"users":["x"]`), "", ""); len(l.Self.Shares) != 0 {
+		t.Errorf("users that cannot be read: %+v", l.Self.Shares)
+	}
 	for _, bad := range []string{
 		"0.0.0.0/0", "10.0.0.0/8", "10.230.0.0/15", "10.231.0.0/29", "8.8.0.0/20", "100.96.0.0/24", "100.97.0.0/24", "100.64.0.0/16", "10.231.0.1/20", "172.32.0.0/16", "192.169.0.0/24",
 		"127.0.0.0/16", "169.254.0.0/16", "224.0.0.0/16", "fd00::/20", "::ffff:10.231.0.0/112", "x", "",

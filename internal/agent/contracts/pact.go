@@ -222,7 +222,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		{
 			Trigger: loop, State: "a node that shares a network, asked by its agent", OperationID: "getAgentPeers", Variant: "(with a share)",
 			Client: call, ReadsHeaders: []string{"ETag"}, Exact: []string{"self.publicKey"},
-			Consumes: append([]string{"self.shares[].network", "self.shares[].subnet", "peers[].endpoints"}, list...),
+			Consumes: append([]string{"self.shares[].network", "self.shares[].subnet", "self.shares[].users", "peers[].endpoints"}, list...),
 			Call: peers(func(l *control.List) error {
 				if len(l.Self.Shares) != 1 || l.Self.Shares[0].Network == "" {
 					return fmt.Errorf("no share in %+v", l)

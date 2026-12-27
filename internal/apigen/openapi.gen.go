@@ -1974,7 +1974,7 @@ type PeerSelf struct {
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
 	// The networks that this node shares. Left out: none.
-	Shares []WantedShare `json:"shares,omitempty"`
+	Shares []OwnShare `json:"shares,omitempty"`
 	// The shared networks that this node is to use. Left out: none.
 	Uses []WantedUse `json:"uses,omitempty"`
 }
@@ -3798,6 +3798,17 @@ type WantedShare struct {
 	// TCP.
 	Ports []int32 `json:"ports"`
 	Dns   *string `json:"dns"`
+}
+
+// OwnShare is the document's schema.
+type OwnShare struct {
+	Network string `json:"network"`
+	Subnet  string `json:"subnet"`
+	// TCP.
+	Ports []int32 `json:"ports"`
+	Dns   *string `json:"dns"`
+	// The addresses of the nodes that are to use it. The agent lets no other node in.
+	Users []string `json:"users"`
 }
 
 // WantedUse is the document's schema.

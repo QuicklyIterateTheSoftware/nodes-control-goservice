@@ -26,7 +26,10 @@ type shared struct {
 	n      byte // the last number of the node that shares it
 	own    bool
 	used   bool
+	users  *[256]bool // of its own: by the last number, who may get in; nil is every node
 }
+
+func (s *shared) lets(n byte) bool { return s.users == nil || s.users[n] }
 
 func (m *Mesh) shared(a [4]byte) *shared {
 	all, at := m.shares.Load(), netip.AddrFrom4(a)
@@ -55,19 +58,28 @@ func sharedBy(l *control.List, p *control.Peer) (addrs string) {
 func (m *Mesh) setShares(l *control.List) {
 	now := []shared{}
 	for _, s := range l.Self.Shares {
-		now = append(now, shared{s.Subnet, m.n, true, l.Uses(s.Subnet)})
+		own := shared{subnet: s.Subnet, n: m.n, own: true, used: l.Uses(s.Subnet)}
+		if s.Users != nil {
+			own.users = &[256]bool{}
+			for _, a := range s.Users {
+				if l.Network.Contains(a) {
+					own.users[a.As4()[3]] = true
+				}
+			}
+		}
+		now = append(now, own)
 	}
 	for _, p := range l.Peers {
 		for _, s := range p.Shares {
 			if l.Uses(s.Subnet) {
-				now = append(now, shared{s.Subnet, p.N(), false, true})
+				now = append(now, shared{subnet: s.Subnet, n: p.N(), used: true})
 			}
 		}
 	}
 	before := m.shares.Swap(&now)
 	if before != nil {
 		for _, s := range *before {
-			if !slices.Contains(now, s) {
+			if !slices.ContainsFunc(now, func(o shared) bool { return o.subnet == s.subnet && o.n == s.n && o.own == s.own && o.used == s.used }) {
 				m.firewall.ForgetNetwork(s.subnet)
 			}
 		}
@@ -106,7 +118,7 @@ func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
 // toRelay takes a packet of another node for the network that this one shares.
 func (m *Mesh) toRelay(b []byte, now time.Time) bool {
 	s, p := m.shared([4]byte(b[16:20])), m.peers[b[15]].Load()
-	if s == nil || !s.own || p == nil || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
+	if s == nil || !s.own || p == nil || !s.lets(b[15]) || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
 		return false
 	}
 	p.traffic.Store(now.UnixNano())
@@ -150,7 +162,7 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 		return
 	}
 	// The other node lets in only what answers it.
-	if p := m.peers[to[3]].Load(); p != nil && p.addr == to {
+	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3]) {
 		m.send(p, b, now)
 		return
 	}

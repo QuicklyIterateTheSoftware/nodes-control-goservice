@@ -1645,11 +1645,11 @@ In the peer list, each field left out where there is nothing:
 
 | Field | Meaning |
 |---|---|
-| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null |
+| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node. Without the field, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off |
 | `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
 | `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself |
 
-- **The wanted list** (section 15.1) has the same `shares` for the second process, which makes the container.
+- **The wanted list** (section 15.1) has the same `shares` without `users` for the second process, which makes the container.
 - A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
 - `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.** For any other `id` the agent adds no route and reports `expired`.
 - **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way. Only after a new key of the sharing node (19.2) they wait for one.

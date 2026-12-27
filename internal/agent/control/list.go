@@ -76,6 +76,9 @@ type Share struct {
 	Subnet  netip.Prefix
 	// Check is a service in it that its node has reached, not valid while there is none.
 	Check netip.AddrPort
+	// Users are the addresses of the nodes that may get in; only of an own one. Nil is every node: a service of before does not say it,
+	// and going back to one must not cut everybody off.
+	Users []netip.Addr
 }
 
 // Use says that this node is to use a share.
