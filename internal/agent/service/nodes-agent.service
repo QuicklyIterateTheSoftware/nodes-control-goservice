@@ -10,6 +10,11 @@ ExecStartPre=+/usr/local/bin/nodes-agent limit
 ExecStart=/usr/local/bin/nodes-agent run
 Restart=always
 RestartSec=2
+# The program asks for a watchdog itself (WATCHDOG_USEC), and it may need five seconds to say where it hangs. No WatchdogSec here: a program of before
+# would be ended again and again.
+NotifyAccess=main
+TimeoutAbortSec=5
+TimeoutStopSec=10
 
 # A user of its own, with one right: to make a network interface.
 DynamicUser=yes

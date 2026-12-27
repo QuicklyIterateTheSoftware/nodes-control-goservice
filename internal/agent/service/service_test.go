@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func tree(t *testing.T, root string) (files []string) {
@@ -155,21 +156,56 @@ func TestUseOff(t *testing.T) {
 
 func TestNotify(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notify")
+	t.Setenv("NOTIFY_SOCKET", path)
+	if Notify() {
+		t.Error("nobody listens")
+	}
 	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	t.Setenv("NOTIFY_SOCKET", path)
-	Notify("a unit without a watchdog")
-	t.Setenv("WATCHDOG_USEC", "30000000")
-	Notify("WATCHDOG=1")
 	buf := make([]byte, 100)
-	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "WATCHDOG=1" {
+	if !Notify() {
+		t.Error("it was not told")
+	}
+	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "WATCHDOG_USEC=30000000\nWATCHDOG=1" {
 		t.Errorf("%q, %v", buf[:n], err)
 	}
-	t.Setenv("NOTIFY_SOCKET", "")
-	Notify("nobody")
+	t.Setenv("NOTIFY_SOCKET", "") // the unit of before
+	if Notify() {
+		t.Error("without a watchdog")
+	}
+}
+
+// A program that does not ask for the watchdog has none: after a way back, the old one may run in this unit.
+func TestTheUnitHasNoWatchdogOfItsOwn(t *testing.T) {
+	text := "\n" + string(unit)
+	if strings.Contains(text, "\nWatchdogSec") || !strings.Contains(text, "\nNotifyAccess=main\n") {
+		t.Error(text)
+	}
+}
+
+// TestTheProgramOfTheTrial is no test: docs/trials/watchdog-trial.sh runs it as a service.
+func TestTheProgramOfTheTrial(t *testing.T) {
+	mode := os.Getenv("NODES_WATCHDOG_TRIAL")
+	if mode == "" {
+		t.Skip("docs/trials/watchdog-trial.sh runs this under a real systemd")
+	}
+	if mode == "once" { // the first start asks for the watchdog, the later ones are a program of before
+		marker := filepath.Join(os.Getenv("STATE_DIRECTORY"), "started")
+		if _, err := os.Stat(marker); err == nil {
+			mode = "silent"
+		} else if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for {
+		if mode != "silent" {
+			Notify()
+		}
+		time.Sleep(Watchdog / 3)
+	}
 }
 
 // The rights of the service: more than these need a reason.
@@ -281,8 +317,9 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 }
 
 // The deployed runner of qits-system compares and replaces this file: a change of it restarts the tunnels of every node.
+// The last one: for the watchdog (nodes-15).
 func TestTheFirstUnitStays(t *testing.T) {
-	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "ad7b17993318e6ed2dafa273db15d0d47a63671a0909d2ff70080d4d65d8e8ad" {
+	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "fc11fc917937da66b912b4e4679085908750c98c19165a60959223051c144eba" {
 		t.Errorf("the unit of the tunnels is another one: %s", sum)
 	}
 }

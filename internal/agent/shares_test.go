@@ -251,12 +251,7 @@ func TestTheWatchdog(t *testing.T) {
 	b.more = func(o *agent.Options) {
 		pace(o)
 		o.Alive = 50 * time.Millisecond
-		o.Notify = func(s string) {
-			if s != "WATCHDOG=1" {
-				t.Error(s)
-			}
-			fed.Add(1)
-		}
+		o.Notify = func() bool { fed.Add(1); return true }
 	}
 	b.join()
 	b.on()

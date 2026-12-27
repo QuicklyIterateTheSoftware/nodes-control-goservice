@@ -180,7 +180,7 @@ func (b *box) on() *box {
 			Addresses: func(netip.Prefix) []control.ReportedAddress {
 				return []control.ReportedAddress{{Address: b.lan, Interface: "eth0", Kind: "lan"}}
 			},
-			Measure: b.measure, Routes: func(netip.Addr) uses.Machine { return b.kernel }, Through: b.kernel.through, Notify: func(string) {},
+			Measure: b.measure, Routes: func(netip.Addr) uses.Machine { return b.kernel }, Through: b.kernel.through, Notify: func() bool { return false },
 		}
 		if b.more != nil {
 			b.more(&o)

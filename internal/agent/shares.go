@@ -126,13 +126,17 @@ const hanging = 10 * time.Second
 // live tells systemd that the agent works, for as long as its packets move and every trial ends in time. A process that hangs keeps its
 // device, and with it the routes: systemd ends it, and then they are gone.
 func (a *agent) live(ctx context.Context) {
-	for ok := true; ctx.Err() == nil; {
+	for ok, watched := true, false; ctx.Err() == nil; {
 		works := a.works.Load()
 		now := works != nil && (*works)() // without a mesh it is between two of them, which takes no time
 		if now {
-			a.o.Notify("WATCHDOG=1")
+			watched = a.o.Notify()
 		} else if ok {
-			a.o.Log.Error("the agent does not work as it has to; if that stays so, systemd starts it again")
+			what := "the agent does not work as it has to"
+			if watched {
+				what += "; if that stays so, systemd starts it again"
+			}
+			a.o.Log.Error(what)
 		}
 		ok = now
 		if !wait(ctx, a.o.Alive) {

@@ -69,8 +69,8 @@ type Options struct {
 	Routes  func(addr netip.Addr) uses.Machine
 	Through func(ctx context.Context, network, address string) (net.Conn, error)
 	Pace    uses.Pace
-	// Notify tells systemd, every Alive.
-	Notify func(state string)
+	// Notify tells systemd that the agent works, every Alive, and says whether systemd ends one that does not.
+	Notify func() bool
 	Alive  time.Duration
 }
 
@@ -179,7 +179,7 @@ func Run(ctx context.Context, o Options) error {
 		o.Notify = service.Notify
 	}
 	if o.Alive <= 0 {
-		o.Alive = 10 * time.Second // a third of the unit's WatchdogSec
+		o.Alive = 10 * time.Second // a third of service.Watchdog
 	}
 	state, err := Load(o.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
