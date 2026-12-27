@@ -31,6 +31,14 @@ type Subnets interface {
 	Add(r *control.ContainersReport)
 }
 
+// Relays keeps the relay of the network that this node shares. It is called as a Loop is.
+type Relays interface {
+	Run(ctx context.Context) error
+	Take(l *control.WantedList)
+	// Line is how it does, for people; "" when nothing is shared. It never waits.
+	Line() string
+}
+
 // ServiceInspector gives the inspect documents of services, as Loop.Inspect does for containers, with at most control.MaxServiceInspect bytes.
 type ServiceInspector interface {
 	InspectService(ctx context.Context, id string) (document []byte, hash string, err error)
@@ -43,16 +51,16 @@ const (
 	partAgain = 10 * time.Second
 )
 
-// Join makes one Loop of the one for the containers, the one for the services and the one for the subnets: each gets every list, and there is one report. What goes wrong with one does not touch the
+// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets and the one for the relay: each gets every list, and there is one report. What goes wrong with one does not touch the
 // others, and only an end of the containers' loop ends the process.
-func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets) func(*Process) (Loop, error) {
+func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays) func(*Process) (Loop, error) {
 	return func(p *Process) (Loop, error) {
 		l, err := containers(p)
 		if err != nil {
 			return nil, err
 		}
 		s := services(p)
-		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), log: p.Log(), now: p.Now, changed: p.Changed}, nil
+		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), log: p.Log(), now: p.Now, changed: p.Changed}, nil
 	}
 }
 
@@ -60,6 +68,7 @@ type joint struct {
 	Loop     // for the containers
 	services Services
 	subnets  Subnets
+	relays   Relays
 	log      *slog.Logger
 	now      func() time.Time
 	changed  func()
@@ -78,6 +87,7 @@ func (j *joint) Run(ctx context.Context) error {
 	defer cancel()
 	wg.Go(func() { j.keep(ctx, "the loop for the services", j.services.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the subnets", j.subnets.Run) })
+	wg.Go(func() { j.keep(ctx, "the loop for the relay", j.relays.Run) })
 	wg.Go(func() {
 		if agent.Wait(ctx, servicesFirst) {
 			j.changed() // a report that waited for the services goes without them
@@ -115,7 +125,11 @@ func (j *joint) Take(l *control.WantedList) {
 	j.Loop.Take(l)
 	j.services.Take(l)
 	j.subnets.Take(l)
+	j.relays.Take(l)
 }
+
+// Relay is for the status of the process.
+func (j *joint) Relay() string { return j.relays.Line() }
 
 func (j *joint) Report() (control.ContainersReport, bool) {
 	r, ok := j.Loop.Report()

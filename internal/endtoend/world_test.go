@@ -24,6 +24,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/relays"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
@@ -351,7 +352,8 @@ func (n *node) start() {
 			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Tick: 5 * time.Millisecond}),
 				services.New(services.Options{Docker: engine.New(n.d.Socket), Servers: func() []string { return []string{"192.0.2.53"} },
 					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),
-				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}))})
+				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),
+				relays.New(relays.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}))})
 	}()
 	n.end = func() {
 		cancel()

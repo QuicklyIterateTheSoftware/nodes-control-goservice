@@ -25,6 +25,8 @@ type Status struct {
 	// while the swarm does not answer.
 	Services        int  `json:"services,omitempty"`
 	ServicesRunning *int `json:"servicesRunning,omitempty"`
+	// Relay is how the relay of the network that this node shares does, empty when it shares none.
+	Relay string `json:"relay,omitempty"`
 	// Service is how the last question for the list went: ok, or what is wrong.
 	Service     string    `json:"service"`
 	LastContact time.Time `json:"lastContact,omitzero"`

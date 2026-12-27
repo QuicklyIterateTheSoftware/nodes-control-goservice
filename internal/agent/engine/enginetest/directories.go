@@ -3,8 +3,10 @@ package enginetest
 import (
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -65,8 +67,11 @@ func (i info) ModTime() time.Time { return time.Time{} }
 func (i info) IsDir() bool        { return i.mode.IsDir() }
 func (i info) Sys() any           { return nil }
 
-// checkBind refuses a bind whose source is missing and is not to be made. The lock is held.
+// checkBind refuses a bind whose source is missing and is not to be made. What a test has in its own directory is there, too. The lock is held.
 func (e *Engine) checkBind(m Mount) error {
+	if _, err := os.Stat(m.Source); err == nil && strings.HasPrefix(m.Source, os.TempDir()+"/") {
+		return nil
+	}
 	if m.Type != "bind" || e.paths[m.Source] != 0 || m.BindOptions != nil && m.BindOptions.CreateMountpoint {
 		return nil
 	}

@@ -86,6 +86,9 @@ func (p *Process) Now() time.Time { return p.o.Now() }
 // StateDir is the process's own. The names that end with .key, .list and .addresses in it are taken.
 func (p *Process) StateDir() string { return p.o.StateDir }
 
+// AgentStateDir is that of the VPN agent, which is only read.
+func (p *Process) AgentStateDir() string { return p.o.AgentStateDir }
+
 // Changed says that Report has something new. The report leaves within a second or so, with everything that is new by then.
 // It never waits.
 func (p *Process) Changed() {
@@ -364,6 +367,9 @@ func (p *Process) writeStatus() {
 		if c.State == control.StateRunning && p.wanted[c.ID] {
 			st.Running++
 		}
+	}
+	if j, ok := p.loop.(interface{ Relay() string }); ok {
+		st.Relay = j.Relay()
 	}
 	st.Services = len(p.services)
 	if r.Swarm != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/relays"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
@@ -29,7 +30,7 @@ func dockerOptions(log *slog.Logger, s service.Service) containers.Options {
 		StateDir:      cmp.Or(os.Getenv("STATE_DIRECTORY"), s.DockerStateDir()),
 		RuntimeDir:    cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), s.DockerRuntimeDir()),
 		AgentStateDir: s.StateDir(), AgentRuntimeDir: s.RuntimeDir(),
-		Version: version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{})),
+		Version: version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{}), relays.New(relays.Options{})),
 	}
 }
 
@@ -69,6 +70,9 @@ func showContainers(out io.Writer, s service.Service, now time.Time) {
 		line("services", fmt.Sprintf("the swarm does not answer; %d are wanted", st.Services))
 	default:
 		line("services", fmt.Sprintf("%d of %d", *st.ServicesRunning, st.Services))
+	}
+	if st.Relay != "" {
+		line("relay", st.Relay)
 	}
 	line("control service", cmp.Or(st.Service, "not asked yet"))
 	if !st.LastContact.IsZero() {

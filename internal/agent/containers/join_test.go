@@ -95,6 +95,31 @@ func (l *subnetsLoop) Add(r *control.ContainersReport) {
 
 func (l *servicesLoop) set(f func()) { l.mu.Lock(); f(); l.mu.Unlock(); l.p.Changed() }
 
+// relaysLoop, too. Its first run ends in a fault.
+type relaysLoop struct {
+	mu    sync.Mutex
+	runs  int
+	taken []*control.WantedList
+}
+
+func (l *relaysLoop) Run(ctx context.Context) error {
+	l.mu.Lock()
+	l.runs++
+	first := l.runs == 1
+	l.mu.Unlock()
+	if first {
+		panic("a fault")
+	}
+	<-ctx.Done()
+	return nil
+}
+func (l *relaysLoop) Take(w *control.WantedList) {
+	l.mu.Lock()
+	l.taken = append(l.taken, w)
+	l.mu.Unlock()
+}
+func (l *relaysLoop) Line() string { return "works" }
+
 // joined is a machine with all loops.
 func joined(t *testing.T) (*machine, *servicesLoop) {
 	return joinedWith(t, &subnetsLoop{run: func(ctx context.Context, _ int) error { <-ctx.Done(); return nil }})
@@ -103,9 +128,35 @@ func joined(t *testing.T) (*machine, *servicesLoop) {
 func joinedWith(t *testing.T, subnets *subnetsLoop) (*machine, *servicesLoop) {
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
-	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets })
+	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets },
+		func(*Process) Relays { return &relaysLoop{} })
 	m.join(laptop)
 	return m, services
+}
+
+// The relay gets each list and is in the status, and a fault of its loop ends nothing else.
+func TestTheRelayInTheProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := joined(t)
+		relays, loop := &relaysLoop{}, m.o.Loop
+		m.o.Loop = func(p *Process) (Loop, error) {
+			l, err := loop(p)
+			l.(*joint).relays = relays
+			return l, err
+		}
+		stop := m.start()
+		defer func() { _ = stop() }()
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		relays.mu.Lock()
+		defer relays.mu.Unlock()
+		if relays.runs != 2 || len(relays.taken) != 1 {
+			t.Errorf("%d runs, %d lists", relays.runs, len(relays.taken))
+		}
+		if st, err := ReadStatus(m.o.RuntimeDir); err != nil || st.Relay != "works" {
+			t.Errorf("%+v, %v", st, err)
+		}
+	})
 }
 
 // One list and one report serve both loops.
