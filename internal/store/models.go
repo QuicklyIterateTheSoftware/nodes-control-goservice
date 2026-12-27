@@ -190,6 +190,21 @@ type NodeResource struct {
 	UnmeasurableMountPoints []string
 }
 
+type NodeShare struct {
+	NodeID     string
+	Network    string
+	Subnet     netip.Prefix
+	Ports      []int32
+	Dns        *string
+	SetAt      time.Time
+	SetBy      string
+	State      *string
+	Services   *int32
+	CheckAt    *string
+	Problem    *string
+	ReportedAt *time.Time
+}
+
 type NodeSubnet struct {
 	NodeID        string
 	SwarmState    *string
@@ -343,6 +358,19 @@ type ServiceSecret struct {
 	NodeID    string
 	Sealed    []byte
 	SealedFor string
+}
+
+type ShareUse struct {
+	NodeID      string
+	SharerID    string
+	State       string
+	ID          string
+	Seconds     int32
+	RequestedAt time.Time
+	RequestedBy string
+	SaidState   *string
+	SaidProblem *string
+	SaidAt      *time.Time
 }
 
 type SharedVolume struct {

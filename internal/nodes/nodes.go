@@ -380,7 +380,7 @@ func (n *Nodes) changeNode(ctx context.Context, target string, do func(*tx, stor
 }
 
 // Remove takes a node out of the network. Its public addresses stay: they are the machine's. So do its
-// direct connections, which work again when it is back.
+// direct connections and the network that it shares, which work again when it is back.
 func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
 		if err := t.lockWorkload(ctx); err != nil {
@@ -396,6 +396,9 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 			return err
 		}
 		if err := t.forget(ctx, node.ID); err != nil {
+			return err
+		}
+		if err := t.DeleteShareUsesOf(ctx, node.ID); err != nil { // another trial has to show that the machine that comes can do it
 			return err
 		}
 		if node.Address != nil {

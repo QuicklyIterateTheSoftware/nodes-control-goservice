@@ -88,6 +88,13 @@ func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedW
 	if list.NewSwarm, err = wantedSwarm(ctx, q, node); err != nil {
 		return out, err
 	}
+	shares, err := q.ListShares(ctx)
+	if err != nil {
+		return out, err
+	}
+	if s := shareOf(shares, node); s != nil {
+		list.Shares = wantedShares(*s)
+	}
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)
 	out.List, out.Tag = list, `"`+hex.EncodeToString(sum[:16])+`"`

@@ -1,0 +1,562 @@
+package nodes
+
+import (
+	"cmp"
+	"context"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
+)
+
+// The refusals of shared networks.
+var (
+	ErrNoShare    = refusal("no-share", "the node shares no network")
+	ErrShareInUse = refusal("share-in-use", "a node uses the shared network: switch all of them off first")
+	ErrNoTrial    = refusal("no-passed-trial", "on needs a trial that has passed and still runs: begin one, and wait until the node reports that it passed")
+	ErrAlreadyOn  = refusal("already-on", "the node uses the network already: a trial would end that. Switch it off first")
+	errOwnShare   = Invalid("a node does not use its own shared network")
+	errNoSetting  = Invalid("state is missing: off, trial or on")
+)
+
+const (
+	// The agents check these two again, so that a fault here cannot take all of a machine's traffic.
+	minShareBits = 16
+	maxShareBits = 28
+
+	maxSharePorts    = 16
+	defaultSharePort = 443
+
+	defaultTrial = 600
+	minTrial     = 60
+	maxTrial     = 3600
+	// trialGrace is for how long after its time a trial is still in the peer list. The agent counts from when it began, and ends
+	// it by itself. One that has lost what it knew of it must not begin it again much later.
+	trialGrace = 5 * time.Minute
+)
+
+var (
+	networkName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`) // Docker's own rule
+	dnsName     = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9_.-]{0,62})$`)
+)
+
+// shareable are the private ranges without that of the VPNs, 100.64.0.0/10.
+var shareable = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
+
+// wantedShare is what somebody asks for, checked.
+func wantedShare(r apigen.ShareRequest) (out store.PutShareParams, _ error) {
+	p, err := netip.ParsePrefix(r.Subnet)
+	switch {
+	case !networkName.MatchString(r.Network):
+		return out, Invalid("%.80q is no name of a Docker network", r.Network)
+	case err != nil || !p.Addr().Is4() || p.String() != r.Subnet:
+		return out, Invalid("%.80q is no IPv4 subnet such as 172.20.0.0/20", r.Subnet)
+	case p != p.Masked():
+		return out, Invalid("%s has bits of a host: the subnet is %s", p, p.Masked())
+	case !inside(p, shareable):
+		return out, Invalid("%s is not in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16", p)
+	case p.Bits() < minShareBits || p.Bits() > maxShareBits:
+		return out, Invalid("%s is not between /%d and /%d", p, minShareBits, maxShareBits)
+	case len(r.Ports) > maxSharePorts:
+		return out, Invalid("%d ports, more than %d", len(r.Ports), maxSharePorts)
+	}
+	ports := slices.Clone(r.Ports)
+	if ports == nil {
+		ports = []int32{defaultSharePort}
+	}
+	if len(ports) == 0 {
+		return out, Invalid("ports is empty: leave it out for %d", defaultSharePort)
+	}
+	for _, port := range ports {
+		if err := validPort(port); err != nil {
+			return out, err
+		}
+	}
+	slices.Sort(ports)
+	if r.Dns != nil {
+		at, err := splitService(*r.Dns)
+		if err != nil {
+			return out, err
+		}
+		r.Dns = &at
+	}
+	return store.PutShareParams{Network: r.Network, Subnet: p, Ports: slices.Compact(ports), Dns: r.Dns}, nil
+}
+
+func splitService(raw string) (string, error) {
+	name, text, _ := strings.Cut(raw, ":")
+	port, err := strconv.ParseUint(text, 10, 16)
+	if err != nil || port == 0 || !dnsName.MatchString(name) {
+		return "", Invalid("dns is %.80q, and not a service with its port such as dns:53", raw)
+	}
+	return name + ":" + strconv.FormatUint(port, 10), nil
+}
+
+// readShares are all shares and their uses.
+func readShares(ctx context.Context, q *store.Queries) (shares []store.NodeShare, uses []store.ShareUse, err error) {
+	if shares, err = q.ListShares(ctx); err != nil {
+		return nil, nil, err
+	}
+	uses, err = q.ListShareUses(ctx)
+	return shares, uses, err
+}
+
+func shareOf(shares []store.NodeShare, node string) *store.NodeShare {
+	for i := range shares {
+		if shares[i].NodeID == node {
+			return &shares[i]
+		}
+	}
+	return nil
+}
+
+// overlapping are the networks of the other nodes, and the other shares, that a share overlaps with. Its own network is none, which
+// every machine of the swarm has.
+func (m subnetMap) overlapping(s store.NodeShare, shares []store.NodeShare) []apigen.SubnetConflict {
+	first := func(s store.NodeShare) apigen.SubnetUse {
+		return apigen.SubnetUse{Kind: apigen.SubnetKindShare, Subnet: s.Subnet.String(), Name: &s.Network, Nodes: append([]apigen.NodeRef{}, m.ref(s.NodeID)...)}
+	}
+	out, swarm := []apigen.SubnetConflict{}, ""
+	for _, n := range m.nodes {
+		if n.ref.ID == s.NodeID {
+			swarm = n.swarm
+		}
+	}
+	add := func(n subnetNode, kind apigen.SubnetKind, name, text string) {
+		if p, err := netip.ParsePrefix(text); err == nil && p.Overlaps(s.Subnet) {
+			out = append(out, apigen.SubnetConflict{First: first(s), Second: apigen.SubnetUse{Kind: kind, Subnet: p.String(), Name: &name, Nodes: []apigen.NodeRef{n.ref}}})
+		}
+	}
+	for _, n := range m.nodes {
+		for _, network := range n.networks {
+			if network.Name == s.Network && network.Scope == swarmScope && (n.ref.ID == s.NodeID || swarm != "" && n.swarm == swarm) {
+				continue
+			}
+			for _, text := range network.Subnets {
+				add(n, apigen.SubnetKindNetwork, network.Name, text)
+			}
+		}
+		for _, l := range n.local {
+			add(n, apigen.SubnetKindLocalNetwork, l.Interface, l.Subnet)
+		}
+	}
+	for _, other := range shares {
+		if other.NodeID != s.NodeID && other.Subnet.Overlaps(s.Subnet) {
+			out = append(out, apigen.SubnetConflict{First: first(s), Second: first(other)})
+		}
+	}
+	return out
+}
+
+func (f *subnetFacts) viewShare(s store.NodeShare, shares []store.NodeShare, uses []store.ShareUse) (out apigen.Share, err error) {
+	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy,
+		State: nil, Services: s.Services, Check: s.CheckAt, Problem: s.Problem, ReportedAt: s.ReportedAt, Uses: []apigen.ShareUse{}, Conflicts: f.all.overlapping(s, shares)}
+	if s.State != nil {
+		state, err := apigen.ParseShareState(*s.State)
+		if err != nil {
+			return out, err
+		}
+		out.State = &state
+	}
+	for _, u := range uses {
+		if u.SharerID != s.NodeID {
+			continue
+		}
+		v := apigen.ShareUse{Node: f.all.ref(u.NodeID)[0], Setting: apigen.ShareUseSetting{}, Trial: u.ID, Seconds: u.Seconds, RequestedAt: u.RequestedAt, RequestedBy: u.RequestedBy,
+			State: nil, Problem: u.SaidProblem, StateSince: u.SaidAt}
+		if v.Setting, err = apigen.ParseShareUseSetting(u.State); err != nil {
+			return out, err
+		}
+		if u.SaidState != nil {
+			state, err := apigen.ParseShareUseState(*u.SaidState)
+			if err != nil {
+				return out, err
+			}
+			v.State = &state
+		}
+		out.Uses = append(out.Uses, v)
+	}
+	slices.SortFunc(out.Uses, func(a, b apigen.ShareUse) int { return byTarget(a.Node, b.Node) })
+	return out, nil
+}
+
+// Shares are all shared networks, with who uses them.
+func (n *Nodes) Shares(ctx context.Context) (apigen.ShareList, error) {
+	out := apigen.ShareList{Shares: []apigen.Share{}}
+	err := n.read(ctx, func(q *store.Queries) error {
+		f, err := n.readSubnets(ctx, q)
+		if err != nil {
+			return err
+		}
+		shares, uses, err := readShares(ctx, q)
+		if err != nil {
+			return err
+		}
+		for _, s := range shares {
+			v, err := f.viewShare(s, shares, uses)
+			if err != nil {
+				return err
+			}
+			out.Shares = append(out.Shares, v)
+		}
+		slices.SortFunc(out.Shares, func(a, b apigen.Share) int { return byTarget(a.Node, b.Node) })
+		return nil
+	})
+	return out, err
+}
+
+// changeShare is a write about what a node shares, which ends with that as it is then. It has both locks, as changeSubnets has.
+func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, store.Node, *subnetFacts, []store.NodeShare, []store.ShareUse) error) (out apigen.Share, err error) {
+	err = n.write(ctx, func(t *tx) error {
+		if err := t.lockWorkload(ctx); err != nil {
+			return err
+		}
+		node, err := find(ctx, t.Queries, sharer)
+		if err != nil {
+			return err
+		}
+		f, err := n.readSubnets(ctx, t.Queries)
+		if err != nil {
+			return err
+		}
+		shares, uses, err := readShares(ctx, t.Queries)
+		if err != nil {
+			return err
+		}
+		if err := do(t, node, f, shares, uses); err != nil {
+			return err
+		}
+		if shares, uses, err = readShares(ctx, t.Queries); err != nil {
+			return err
+		}
+		if s := shareOf(shares, node.ID); s != nil {
+			out, err = f.viewShare(*s, shares, uses)
+		}
+		return err
+	})
+	return out, err
+}
+
+func isUsed(uses []store.ShareUse, sharer string) bool {
+	return slices.ContainsFunc(uses, func(u store.ShareUse) bool { return u.SharerID == sharer })
+}
+
+// PutShare shares one network of a node. No other node uses it before UseShare.
+func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareRequest, by string) (none apigen.Share, _ error) {
+	row, err := wantedShare(r)
+	if err != nil {
+		return none, err
+	}
+	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+		row.NodeID, row.SetAt, row.SetBy = node.ID, n.now(), by
+		before := shareOf(shares, node.ID)
+		if before != nil && (before.Network != row.Network || before.Subnet != row.Subnet) {
+			if isUsed(uses, node.ID) {
+				return ErrShareInUse
+			}
+			before = nil
+		}
+		if err := f.mayShare(node, row); err != nil {
+			return err
+		}
+		if conflicts := f.all.overlapping(store.NodeShare{NodeID: node.ID, Network: row.Network, Subnet: row.Subnet}, shares); len(conflicts) > 0 {
+			return conflictRefusal(conflicts)
+		}
+		if before != nil && before.CheckAt != nil && isCheck(*before.CheckAt, row.Subnet, row.Ports) {
+			row.CheckAt = before.CheckAt
+		}
+		if before == nil {
+			if err := t.DeleteShare(ctx, node.ID); err != nil { // with what the agent said of another one
+				return err
+			}
+		}
+		n.Log.InfoContext(ctx, "a node shares a network", "node", node.ID, "target", node.TargetName, "network", row.Network, "subnet", row.Subnet, "ports", row.Ports,
+			"dns", orNone(row.Dns), "by", by)
+		if err := t.PutShare(ctx, row); err != nil {
+			return err
+		}
+		return n.shareChanged(ctx, t, node.ID)
+	})
+}
+
+// mayShare refuses a network that is not there as the admin says.
+func (f *subnetFacts) mayShare(node store.Node, row store.PutShareParams) error {
+	if f.swarms[node.ID].Role != apigen.SwarmRoleManager {
+		return refusal("no-manager", "%s manages no swarm, as far as is known here", node.TargetName)
+	}
+	for _, m := range f.all.nodes {
+		if m.ref.ID != node.ID {
+			continue
+		}
+		for _, network := range m.networks {
+			if network.Name == row.Network && network.Scope == swarmScope && slices.Contains(network.Subnets, row.Subnet.String()) {
+				return nil
+			}
+		}
+	}
+	return refusal("no-such-network", "%s reports no network %s of its swarm with the subnet %s", node.TargetName, row.Network, row.Subnet)
+}
+
+// shareChanged brings a share to both processes of its node, and to the other nodes.
+func (n *Nodes) shareChanged(ctx context.Context, t *tx, node string) error {
+	t.workload = true
+	if _, err := (&work{Queries: t.Queries}).change(ctx, node); err != nil {
+		return err
+	}
+	if err := t.touch(ctx, node); err != nil {
+		return err
+	}
+	return t.tell(ctx, changeSettings, node)
+}
+
+// DeleteShare ends a share that nobody uses.
+func (n *Nodes) DeleteShare(ctx context.Context, target, by string) error {
+	_, err := n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+		if shareOf(shares, node.ID) == nil {
+			return ErrNoShare
+		}
+		if isUsed(uses, node.ID) {
+			return ErrShareInUse
+		}
+		n.Log.InfoContext(ctx, "a node shares its network no longer", "node", node.ID, "target", node.TargetName, "by", by)
+		if err := t.DeleteShare(ctx, node.ID); err != nil {
+			return err
+		}
+		return n.shareChanged(ctx, t, node.ID)
+	})
+	return err
+}
+
+// UseShare says whether a node uses the shared network of another one.
+func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.ShareUseRequest, by string) (none apigen.Share, _ error) {
+	seconds := int32(defaultTrial)
+	if r.Seconds != nil {
+		seconds = *r.Seconds
+	}
+	switch {
+	case r.State.IsZero():
+		return none, errNoSetting
+	case seconds < minTrial || seconds > maxTrial:
+		return none, Invalid("seconds is %d, not between %d and %d", seconds, minTrial, maxTrial)
+	}
+	return n.changeShare(ctx, sharer, func(t *tx, from store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+		node, err := find(ctx, t.Queries, target)
+		if err != nil {
+			return err
+		}
+		if node.ID == from.ID {
+			return errOwnShare
+		}
+		share := shareOf(shares, from.ID)
+		if share == nil {
+			return ErrNoShare
+		}
+		var use *store.ShareUse
+		for i := range uses {
+			if uses[i].NodeID == node.ID && uses[i].SharerID == from.ID {
+				use = &uses[i]
+			}
+		}
+		switch r.State {
+		case apigen.ShareUseSettingOff:
+			if use == nil {
+				return nil
+			}
+			_, err = t.DeleteShareUse(ctx, store.DeleteShareUseParams{NodeID: node.ID, SharerID: from.ID})
+		case apigen.ShareUseSettingTrial:
+			err = n.tryShare(ctx, t, node, from, f, *share, shares, use, seconds, by)
+		default:
+			if use != nil && use.State == apigen.ShareUseSettingOn.String() {
+				return nil
+			}
+			if use == nil || !confirmable(*use, n.now()) {
+				return ErrNoTrial
+			}
+			err = t.ConfirmTrial(ctx, store.ConfirmTrialParams{NodeID: node.ID, SharerID: from.ID, RequestedAt: n.now(), RequestedBy: by})
+		}
+		if err != nil {
+			return err
+		}
+		n.Log.InfoContext(ctx, "the use of a shared network is set", "node", node.ID, "target", node.TargetName, "sharer", from.TargetName, "subnet", share.Subnet, "state", r.State, "by", by)
+		if _, err := t.change(ctx); err != nil { // the node's own part of its list
+			return err
+		}
+		return t.tell(ctx, changeSettings, node.ID, from.ID)
+	})
+}
+
+func (n *Nodes) tryShare(ctx context.Context, t *tx, node, from store.Node, f *subnetFacts, share store.NodeShare, shares []store.NodeShare, use *store.ShareUse, seconds int32, by string) error {
+	for _, one := range []store.Node{node, from} {
+		if one.Address == nil {
+			return refusal("not-joined", "%s has not joined the network", one.TargetName)
+		}
+	}
+	if use != nil && use.State == apigen.ShareUseSettingOn.String() && !notUsed(use.SaidState) {
+		return ErrAlreadyOn
+	}
+	own := slices.DeleteFunc(f.all.overlapping(share, shares), func(c apigen.SubnetConflict) bool { return c.Second.Nodes[0].ID != node.ID })
+	if len(own) > 0 {
+		return conflictRefusal(own)
+	}
+	id, err := n.newID()
+	if err != nil {
+		return err
+	}
+	return t.PutTrial(ctx, store.PutTrialParams{NodeID: node.ID, SharerID: from.ID, ID: id, Seconds: seconds, RequestedAt: n.now(), RequestedBy: by})
+}
+
+// notUsed reports whether the agent has no route any more, whatever is set: its time was over when on came, or somebody at the machine
+// ended it. Only another trial brings it back.
+func notUsed(said *string) bool {
+	switch deref(said) {
+	case apigen.ShareUseStateFailed.String(), apigen.ShareUseStateExpired.String(), apigen.ShareUseStateStopped.String():
+		return true
+	}
+	return false
+}
+
+// confirmable reports whether on may follow: the agent said of this very trial that it passed, and still runs it. The agent began it
+// later than it was requested, so its time ends later than here.
+func confirmable(u store.ShareUse, now time.Time) bool {
+	return deref(u.SaidState) == apigen.ShareUseStatePassed.String() && now.Before(u.RequestedAt.Add(time.Duration(u.Seconds)*time.Second))
+}
+
+// addShares puts the shared networks into the peer list of a node. Without any the list is what it was before there were shares.
+func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now time.Time) error {
+	shares, uses, err := readShares(ctx, q)
+	if err != nil {
+		return err
+	}
+	if s := shareOf(shares, out.Self.ID); s != nil {
+		out.Self.Shares = wantedShares(*s)
+	}
+	for i := range out.Peers {
+		if s := shareOf(shares, out.Peers[i].ID); s != nil {
+			out.Peers[i].Shares = []apigen.PeerShare{{Subnet: s.Subnet.String(), Check: s.CheckAt}}
+		}
+	}
+	for _, u := range uses {
+		if u.NodeID != out.Self.ID {
+			continue
+		}
+		state, err := apigen.ParseShareUseSetting(u.State)
+		if err != nil {
+			return err
+		}
+		if state == apigen.ShareUseSettingTrial && now.After(u.RequestedAt.Add(time.Duration(u.Seconds)*time.Second+trialGrace)) {
+			continue
+		}
+		out.Self.Uses = append(out.Self.Uses, apigen.WantedUse{Subnet: shareOf(shares, u.SharerID).Subnet.String(), State: state, ID: u.ID, Seconds: u.Seconds})
+	}
+	slices.SortFunc(out.Self.Uses, func(a, b apigen.WantedUse) int { return cmp.Compare(a.Subnet, b.Subnet) })
+	return nil
+}
+
+func wantedShares(s store.NodeShare) []apigen.WantedShare {
+	return []apigen.WantedShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns}}
+}
+
+// isCheck reports whether an address of an agent is one of its share, on a port that the others may call. Else a node could have
+// the others call anything.
+func isCheck(raw string, subnet netip.Prefix, ports []int32) bool {
+	at, err := netip.ParseAddrPort(raw)
+	return err == nil && at.String() == raw && subnet.Contains(at.Addr()) && slices.Contains(ports, int32(at.Port()))
+}
+
+const (
+	maxReportedShares = 16
+	maxReportedUses   = 253
+)
+
+// cleanShares checks what a report says of the shares.
+func cleanShares(r *apigen.AgentReport) error {
+	if len(r.Shares) > maxReportedShares || len(r.Uses) > maxReportedUses {
+		return Invalid("more than %d shares or %d uses", maxReportedShares, maxReportedUses)
+	}
+	for i := range r.Shares {
+		s := &r.Shares[i]
+		if s.State.IsZero() || s.Services < 0 {
+			return Invalid("a share has no state, or a negative number of services")
+		}
+		s.Problem = oneLine(s.Problem, maxProblem)
+	}
+	for i := range r.Uses {
+		u := &r.Uses[i]
+		if u.State.IsZero() {
+			return Invalid("a use has no state")
+		}
+		u.Problem = oneLine(u.Problem, maxProblem)
+	}
+	return nil
+}
+
+// takeShares takes over what the agent of a node says of its share and of its uses. It never makes or changes one.
+func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.AgentReport) error {
+	shares, uses, err := readShares(ctx, t.Queries)
+	if err != nil {
+		return err
+	}
+	news := false
+	if s := shareOf(shares, node); s != nil {
+		for _, said := range r.Shares {
+			if said.Subnet != s.Subnet.String() {
+				continue
+			}
+			check := s.CheckAt
+			if said.Check != nil && isCheck(*said.Check, s.Subnet, s.Ports) {
+				check = said.Check
+			}
+			state := said.State.String()
+			if !same(check, s.CheckAt) { // the users get it with their list
+				if err := t.touch(ctx, node); err != nil {
+					return err
+				}
+				news = true
+			}
+			news = news || deref(s.State) != state || s.Services == nil || *s.Services != said.Services || !same(s.Problem, said.Problem)
+			now := n.now()
+			if err := t.SetShareReport(ctx, store.SetShareReportParams{NodeID: node, State: &state, Services: &said.Services, CheckAt: check, Problem: said.Problem, ReportedAt: &now}); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	for _, u := range uses {
+		if u.NodeID != node {
+			continue
+		}
+		subnet := shareOf(shares, u.SharerID).Subnet.String()
+		for _, said := range r.Uses {
+			state := said.State.String()
+			if said.Subnet != subnet || said.ID != u.ID || deref(u.SaidState) == state && same(u.SaidProblem, said.Problem) {
+				continue
+			}
+			since := n.now()
+			if deref(u.SaidState) == state {
+				since = *u.SaidAt
+			}
+			if err := t.SetShareUseReport(ctx, store.SetShareUseReportParams{NodeID: node, SharerID: u.SharerID, SaidState: &state, SaidProblem: said.Problem, SaidAt: &since}); err != nil {
+				return err
+			}
+			news = true
+			break
+		}
+	}
+	if !news {
+		return nil
+	}
+	return t.tell(ctx, changeReport, node)
+}
+
+// forgetShares drops what a machine from before said. What is set stays.
+func (t *tx) forgetShares(ctx context.Context, node string) error {
+	if err := t.ForgetShareReport(ctx, node); err != nil {
+		return err
+	}
+	return t.ForgetShareUseReports(ctx, node)
+}

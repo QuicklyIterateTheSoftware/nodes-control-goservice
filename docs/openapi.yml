@@ -246,6 +246,16 @@ components:
           maxItems: 2048
           description: "The last result of every test it was asked for (docs/contract.md). One that is not asked for is ignored."
           items: { $ref: "#/components/schemas/ReportedTest" }
+        shares:
+          type: array
+          maxItems: 16
+          description: "How the networks that this node shares do. One that it does not share is ignored."
+          items: { $ref: "#/components/schemas/ReportedShare" }
+        uses:
+          type: array
+          maxItems: 253
+          description: "How its use of the shared networks of others does. One with another id than the wanted one is ignored."
+          items: { $ref: "#/components/schemas/ReportedUse" }
     AgentResources:
       type: object
       required: [memory, cpu, fileSystems, unmeasurableMountPoints]
@@ -967,6 +977,10 @@ components:
           items: { $ref: "#/components/schemas/Endpoint" }
         direct: { $ref: "#/components/schemas/DirectPeer" }
         test: { $ref: "#/components/schemas/PeerTest" }
+        shares:
+          type: array
+          description: "The networks that this peer shares. Left out: none."
+          items: { $ref: "#/components/schemas/PeerShare" }
         revision: { type: integer, format: int64, description: The revision at which this entry last changed. }
     PeerList:
       type: object
@@ -1002,6 +1016,20 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+        shares:
+          type: array
+          description: "The networks that this node shares. Left out: none."
+          items: { $ref: "#/components/schemas/WantedShare" }
+        uses:
+          type: array
+          description: "The shared networks of other nodes that this one is to use. Left out: none."
+          items: { $ref: "#/components/schemas/WantedUse" }
+    PeerShare:
+      type: object
+      required: [subnet, check]
+      properties:
+        subnet: { type: string }
+        check: { type: [string, "null"], description: "The address and port of a service in it, to test the way. Null: none is known." }
     PeerTest:
       type: object
       required: [addresses, port]
@@ -1149,6 +1177,15 @@ components:
       type: string
       enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
       description: "As in ServiceState."
+    ReportedShare:
+      type: object
+      required: [subnet, state, services, check, problem]
+      properties:
+        subnet: { type: string }
+        state: { $ref: "#/components/schemas/ShareState" }
+        services: { type: integer, format: int32, minimum: 0 }
+        check: { type: [string, "null"], description: "A service that was reached just now. Null: none, and the last one stays." }
+        problem: { type: [string, "null"] }
     ReportedSubnets:
       type: object
       required: [swarmState, swarmRange, networks, localNetworks, newSwarm]
@@ -1235,6 +1272,14 @@ components:
         port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
         roundTripMicros: { type: integer, format: int32, minimum: 1, description: "How long the answer took, in microseconds. Left out when none came, which is no error." }
         testedAt: { type: string, format: date-time }
+    ReportedUse:
+      type: object
+      required: [subnet, id, state, problem]
+      properties:
+        subnet: { type: string }
+        id: { type: string }
+        state: { $ref: "#/components/schemas/ShareUseState" }
+        problem: { type: [string, "null"] }
     ReportedVolume:
       type: object
       required: [id, name, dockerName, consumer, shared, sizeBytes]
@@ -1691,6 +1736,92 @@ components:
       type: string
       enum: [running, ended, released]
       description: "ended: it is removed. released: it is handed back."
+    Share:
+      type: object
+      required: [node, network, subnet, ports, dns, setAt, setBy, state, services, check, problem, reportedAt, uses, conflicts]
+      description: A Docker network whose services other nodes can reach through the network of the nodes.
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        network: { type: string }
+        subnet: { type: string }
+        ports:
+          type: array
+          description: TCP.
+          items: { type: integer, format: int32 }
+        dns: { type: [string, "null"] }
+        setAt: { type: string, format: date-time }
+        setBy: { type: string }
+        state:
+          description: "What the agent of the node last said. Null: nothing yet."
+          oneOf:
+          - $ref: "#/components/schemas/ShareState"
+          - type: "null"
+        services: { type: [integer, "null"], format: int32, description: "How many services can be reached." }
+        check: { type: [string, "null"], description: "The address and port of a service that the agent has reached. The users test their way with it." }
+        problem: { type: [string, "null"] }
+        reportedAt: { type: [string, "null"], format: date-time }
+        uses:
+          type: array
+          description: "The nodes that are to use it, by target."
+          items: { $ref: "#/components/schemas/ShareUse" }
+        conflicts:
+          type: array
+          description: "Networks of other nodes that overlap with it now, by the last known values. first is this one."
+          items: { $ref: "#/components/schemas/SubnetConflict" }
+    ShareList:
+      type: object
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items: { $ref: "#/components/schemas/Share" }
+    ShareRequest:
+      type: object
+      required: [network, subnet]
+      properties:
+        network: { type: string, minLength: 1, maxLength: 63, description: "The name of a network of the swarm that the node manages." }
+        subnet: { type: string, description: "The subnet of that network, to confirm it: private, and from /16 to /28." }
+        ports:
+          type: array
+          maxItems: 16
+          description: "The TCP ports of the services that can be reached. Left out: 443."
+          items: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        dns: { type: [string, "null"], description: "The service in the network that answers DNS, with its port, such as dns:53. It answers at port 53 of the first address of the subnet." }
+    ShareState:
+      type: string
+      enum: [waiting, working, failed]
+      description: "waiting: it is not ready yet. working: other nodes can reach the services. failed: see problem."
+    ShareUse:
+      type: object
+      required: [node, setting, trial, seconds, requestedAt, requestedBy, state, problem, stateSince]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        setting: { $ref: "#/components/schemas/ShareUseSetting" }
+        trial: { type: string, format: uuid, description: "The id of the last trial, also once it is on." }
+        seconds: { type: integer, format: int32 }
+        requestedAt: { type: string, format: date-time }
+        requestedBy: { type: string }
+        state:
+          description: "What the agent of the node says of this trial. Null: nothing yet."
+          oneOf:
+          - $ref: "#/components/schemas/ShareUseState"
+          - type: "null"
+        problem: { type: [string, "null"] }
+        stateSince: { type: [string, "null"], format: date-time }
+    ShareUseRequest:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/ShareUseSetting" }
+        seconds: { type: integer, format: int32, minimum: 60, maximum: 3600, description: "How long a trial takes. Left out: 600." }
+    ShareUseSetting:
+      type: string
+      enum: ["off", trial, "on"]
+      description: "off: the node does not use the network. trial: it does until the time is over, unless on comes before. on: it uses the network."
+    ShareUseState:
+      type: string
+      enum: [waiting, testing, passed, "on", withdrawn, failed, expired, stopped]
+      description: "waiting: there is no way to the other node yet, and no route. testing: the routes are there. passed: a service was reached, and on is waited for. on: it is used. withdrawn: it is on, but the way does not work now and another one is used. failed and expired: the trial is over and the routes are gone. stopped: somebody at the machine ended it."
     SubnetConflict:
       type: object
       required: [first, second]
@@ -1700,8 +1831,8 @@ components:
         second: { $ref: "#/components/schemas/SubnetUse" }
     SubnetKind:
       type: string
-      enum: [swarm, new-swarm, setting, network, local-network, vpn]
-      description: "swarm: the range of a swarm. new-swarm: that of a switch that has not ended. setting: that of putSwarmSubnet, only in settingConflicts and in the refusal of a switch. network: a Docker network. local-network: one that a machine is in. vpn: the network of this project, or the one before it."
+      enum: [swarm, new-swarm, setting, network, local-network, vpn, share]
+      description: "swarm: the range of a swarm. new-swarm: that of a switch that has not ended. setting: that of putSwarmSubnet, only in settingConflicts and in the refusal of a switch. network: a Docker network. local-network: one that a machine is in. vpn: the network of this project, or the one before it. share: the shared network of a node, only in the conflicts of shared networks."
     SubnetOverview:
       type: object
       required: [nodes, conflicts, suggested]
@@ -1887,6 +2018,10 @@ components:
           oneOf:
           - $ref: "#/components/schemas/NewSwarm"
           - type: "null"
+        shares:
+          type: array
+          description: "The networks of its swarm that this node shares. Left out: none."
+          items: { $ref: "#/components/schemas/WantedShare" }
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -1953,6 +2088,25 @@ components:
           items: { type: string }
         sealed: { type: [string, "null"], description: "{\"secrets\": {name: value}, \"registryLogin\": {\"username\", \"password\"} or null, \"files\": {secret: content}} as JSON, in an anonymous NaCl box for sealedFor, base64. Null when the request has none of them, or was not sealed for this node: secretNames and secretFiles say what is missing." }
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
+    WantedShare:
+      type: object
+      required: [network, subnet, ports, dns]
+      properties:
+        network: { type: string }
+        subnet: { type: string }
+        ports:
+          type: array
+          description: TCP.
+          items: { type: integer, format: int32 }
+        dns: { type: [string, "null"] }
+    WantedUse:
+      type: object
+      required: [subnet, state, id, seconds]
+      properties:
+        subnet: { type: string }
+        state: { $ref: "#/components/schemas/ShareUseSetting" }
+        id: { type: string, format: uuid, description: "Of the trial. It stays the same with on, which counts only for a trial that has passed at this node." }
+        seconds: { type: integer, format: int32, description: "How long the trial takes, from when the agent begins it." }
     WantedSpec:
       type: object
       required: [image, entrypoint, command, workingDirectory, user, groups, environment, network, devices, restart, init, sharedMemoryMb, stopTimeoutSeconds, dropCapabilities, noNewPrivileges, imageBuilds, volumes, sharedVolumes, directories]
@@ -2607,6 +2761,191 @@ paths:
               schema: { $ref: "#/components/schemas/SubnetOverview" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
+  /nodes/api/shares:
+    get:
+      summary: The networks that nodes share, and which nodes use them
+      description: docs/contract.md, section 19, says what a shared network is.
+      operationId: listShares
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes shares list
+        summary: "List the Docker networks whose services other nodes can reach through the network of the nodes, and which nodes use them."
+        notes:
+        - "-o json has the users of each network with the state of their trial, and every conflict."
+        examples:
+        - qits nodes shares list
+        - qits nodes shares list -o json
+        output:
+          rows: shares
+          columns: &shares [node.target, network, subnet, ports, dns, state, services, check, problem, uses, conflicts]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: The shared networks, by the target of their node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/share:
+    put:
+      summary: Share a Docker network of a node
+      description: >-
+        The services in that network can then be reached from the nodes that are switched to use it, each by putShareUse, and from no other. It changes nothing on any
+        other node. A node shares one network.
+      operationId: putShare
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes shares set
+        summary: "Share one Docker network of a swarm: its services can be reached from the nodes that are switched to use it."
+        notes:
+        - "Reads {\"network\":\"<name>\",\"subnet\":\"<its subnet>\",\"ports\":[443],\"dns\":\"<service>:<port>\"} on stdin. ports are TCP, and [443] when left out. dns can be left out."
+        - "No node uses it before `qits nodes shares use`."
+        examples:
+        - "echo '{\"network\":\"apps\",\"subnet\":\"172.20.0.0/20\"}' | qits nodes shares set --node buildbox"
+        args:
+          node: { option: --node, completes: nodes list }
+        stdin: body
+        output:
+          columns: *shares
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareRequest" }
+      responses:
+        "200":
+          description: The shared network
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-manager: the node manages no swarm; no-such-network: its swarm has no such network with this subnet; subnet-conflict: another node uses a part of the subnet; share-in-use: a node uses the present one, whose network and subnet cannot change then"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Share the network of a node no longer
+      operationId: deleteShare
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes shares remove
+        summary: "Share the network of a node no longer. No node may use it."
+        examples:
+        - qits nodes shares remove --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "204": { description: It is not shared any more }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; no-share: the node shares no network"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "share-in-use: a node uses it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/shares/{other}:
+    put:
+      summary: Say whether a node uses the shared network of another one
+      description: >-
+        off, then trial, then on. A trial undoes itself at its end, and on is only accepted while a trial of this node that has passed still runs.
+      operationId: putShareUse
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes shares use
+        summary: "Switch a node to the shared network of another one: first a trial, which undoes itself, then on. off ends it."
+        notes:
+        - "on is refused until the node has reported that its trial passed, and once the time of the trial is over. `qits nodes shares list -o json` shows it."
+        examples:
+        - qits nodes shares use --node laptop --share buildbox --state trial --seconds 600
+        - qits nodes shares use --node laptop --share buildbox --state on
+        - qits nodes shares use --node laptop --share buildbox --state off
+        args:
+          node: { option: --node, completes: nodes list }
+          other: { option: --share, completes: nodes list }
+          body.state: { option: --state }
+          body.seconds: { option: --seconds }
+        output:
+          columns: *shares
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: other
+        in: path
+        required: true
+        description: The target of the node that shares, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareUseRequest" }
+      responses:
+        "200":
+          description: The shared network with its users
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; no-share: the other node shares no network"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-joined: one of the two is not in the network; subnet-conflict: the node uses a part of the subnet itself; already-on: it is on, and has to be switched off before another trial; no-passed-trial: no trial of the node has passed and still runs"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/swarm-subnet:
     put:
       summary: Say which subnet a swarm of this node is to have

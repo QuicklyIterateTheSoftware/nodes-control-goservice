@@ -1,0 +1,41 @@
+-- name: ListShares :many
+SELECT * FROM node_share;
+
+-- name: PutShare :exec
+-- What the agent said stays, but for a check that the new ports do not allow.
+INSERT INTO node_share (node_id, network, subnet, ports, dns, set_at, set_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (node_id) DO UPDATE SET network = excluded.network, subnet = excluded.subnet, ports = excluded.ports, dns = excluded.dns, set_at = excluded.set_at,
+  set_by = excluded.set_by, check_at = sqlc.narg(check_at);
+
+-- name: DeleteShare :exec
+DELETE FROM node_share WHERE node_id = $1;
+
+-- name: SetShareReport :exec
+UPDATE node_share SET state = $2, services = $3, check_at = $4, problem = $5, reported_at = $6 WHERE node_id = $1;
+
+-- name: ForgetShareReport :exec
+UPDATE node_share SET state = NULL, services = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1;
+
+-- name: ListShareUses :many
+SELECT * FROM share_use;
+
+-- name: PutTrial :exec
+-- A new trial replaces what was there.
+INSERT INTO share_use (node_id, sharer_id, state, id, seconds, requested_at, requested_by) VALUES ($1, $2, 'trial', $3, $4, $5, $6)
+ON CONFLICT (node_id, sharer_id) DO UPDATE SET state = excluded.state, id = excluded.id, seconds = excluded.seconds, requested_at = excluded.requested_at,
+  requested_by = excluded.requested_by, said_state = NULL, said_problem = NULL, said_at = NULL;
+
+-- name: ConfirmTrial :exec
+UPDATE share_use SET state = 'on', requested_at = $3, requested_by = $4 WHERE node_id = $1 AND sharer_id = $2;
+
+-- name: DeleteShareUse :execrows
+DELETE FROM share_use WHERE node_id = $1 AND sharer_id = $2;
+
+-- name: DeleteShareUsesOf :exec
+DELETE FROM share_use WHERE node_id = $1;
+
+-- name: SetShareUseReport :exec
+UPDATE share_use SET said_state = $3, said_problem = $4, said_at = $5 WHERE node_id = $1 AND sharer_id = $2;
+
+-- name: ForgetShareUseReports :exec
+UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHERE node_id = $1;

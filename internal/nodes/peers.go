@@ -72,7 +72,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 		out.Peers = append(out.Peers, apigen.Peer{ID: node.ID, Name: node.Name, Address: node.Address.String(),
 			PublicKey: *node.PublicKey, Role: role, Endpoints: endpoints, Direct: directs[node.ID], Test: test[node.ID], Revision: node.Revision})
 	}
-	return out, nil
+	return out, addShares(ctx, q, &out, n.now())
 }
 
 // endpoints are where a gateway is dialled. Another node has none.
