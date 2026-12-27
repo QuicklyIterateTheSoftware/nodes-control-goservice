@@ -3,6 +3,7 @@ package uses
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -513,6 +514,28 @@ func TestOffAtTheMachine(t *testing.T) {
 	}
 }
 
+// Old trials are forgotten, and never one that is on.
+func TestWhatIsForgotten(t *testing.T) {
+	dir, all, day := t.TempDir(), map[string]kept{}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	all["the first"] = kept{Subnet: apps, State: control.UseOn, At: day}
+	for i := range maxKept + 10 {
+		all[fmt.Sprint(i)] = kept{Subnet: apps, State: control.UseExpired, At: day.Add(time.Duration(i+1) * time.Hour)}
+	}
+	if err := save(dir, all); err != nil {
+		t.Fatal(err)
+	}
+	got, err := load(dir)
+	if err != nil || len(got) != maxKept || got["the first"].State != control.UseOn {
+		t.Errorf("%d left, %+v, %v", len(got), got["the first"], err)
+	}
+	if _, old := got["10"]; old {
+		t.Error("the oldest is there")
+	}
+	if _, last := got[fmt.Sprint(maxKept+9)]; !last {
+		t.Error("the last one is gone")
+	}
+}
+
 // B2: routes that stay longer than they may are a reason to end the process.
 func TestARouteThatStays(t *testing.T) {
 	in(t, func(w *world) {
@@ -535,16 +558,14 @@ func TestARouteThatStays(t *testing.T) {
 		if w.u.Overdue() {
 			t.Error("a use that is on")
 		}
-		w.u.mu.Lock()
-		w.u.until[apps] = time.Now()
-		w.u.mu.Unlock()
+		w.u.due(apps, time.Now())
 		time.Sleep(11 * time.Second)
+		w.u.mu.Lock() // as while the file is written, on a disk that hangs
 		if !w.u.Overdue() {
 			t.Error("a trial whose end nobody noticed")
 		}
-		w.u.mu.Lock()
-		w.u.until[apps] = time.Time{}
 		w.u.mu.Unlock()
+		w.u.due(apps, time.Time{})
 	})
 }
 

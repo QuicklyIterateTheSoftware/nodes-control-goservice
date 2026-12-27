@@ -28,6 +28,8 @@ func (a *agent) use() {
 	a.mu.Lock()
 	a.uses = u
 	a.mu.Unlock()
+	works := func() bool { return m.Alive(time.Now(), hanging) && !u.Overdue() }
+	a.works.Store(&works)
 }
 
 // serviceInside reports whether the control service has its address in a subnet.
@@ -125,11 +127,8 @@ const hanging = 10 * time.Second
 // device, and with it the routes: systemd ends it, and then they are gone.
 func (a *agent) live(ctx context.Context) {
 	for ok := true; ctx.Err() == nil; {
-		a.mu.Lock()
-		m, u := a.mesh, a.uses
-		a.mu.Unlock()
-		// Without a mesh it is between two of them, which takes no time.
-		now := m != nil && u != nil && m.Alive(time.Now(), hanging) && !u.Overdue()
+		works := a.works.Load()
+		now := works != nil && (*works)() // without a mesh it is between two of them, which takes no time
 		if now {
 			a.o.Notify("WATCHDOG=1")
 		} else if ok {

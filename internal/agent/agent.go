@@ -22,6 +22,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -146,8 +147,9 @@ type agent struct {
 	line   *line
 	mesh   *mesh.Mesh
 	uses   *uses.Uses
-	poke   chan struct{} // report soon
-	found  chan struct{} // another node can be reached, after there was none
+	poke   chan struct{}               // report soon
+	found  chan struct{}               // another node can be reached, after there was none
+	works  atomic.Pointer[func() bool] // for live, which must wait for no lock that is held while a file is written; nil without a mesh
 
 	mu       sync.Mutex // the state and the status, with their files, and what was measured
 	state    *State
@@ -237,12 +239,15 @@ func Run(ctx context.Context, o Options) error {
 			measure := o.Measure.withDefaults()
 			wg.Go(func() { a.measure(ctx, measure) })
 			wg.Go(func() { a.sendMeasured(ctx, measure.Send) })
-			wg.Go(func() { a.live(ctx) })
 		}
 		closeUp := a.pass(ctx)
 		a.use()
+		if first { // before that nothing works yet
+			wg.Go(func() { a.live(ctx) })
+		}
 		err := a.serve(ctx, lists)
 		closeUp()
+		a.works.Store(nil)
 		a.uses.Close()
 		a.mu.Lock()
 		m := a.mesh
