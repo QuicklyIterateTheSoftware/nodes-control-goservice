@@ -478,6 +478,8 @@ reading keeps the list (2.4); the runner's put-back as the first risk (10); log 
 - **The agent goes back to its own way.** An agent whose first call after a start went through another node stayed with that for as long as the connection lasted. Now it tries its own way again every minute.
 - **A node with a problem stops the update,** also when its new agent has reported: one that starts again and again reports each time.
 - **The buffer from the relay to the agent** is what the machine allows, because the relay has given up its rights: it waits up to 2 s for room instead. The other direction has 4 MiB.
+- **A list takes effect as late as the disk is slow:** the agent saves it first, or a list that ends the program would end it again after each start. Where builders write as well, one write took up to 5.5 s.
+  A use that ends stays that much longer. The watchdog waits for no disk, and ends an agent whose trial is not over in time.
 - The agent has the relay of its own architecture in it and is about 2.6 MB larger.
 
 ### 13.1 What only a real node shows of R2
