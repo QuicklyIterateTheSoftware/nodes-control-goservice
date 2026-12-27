@@ -231,7 +231,7 @@ func TestSharesThatAreRefused(t *testing.T) {
 	// Another node cannot share a part of it.
 	beta.swarmed(t, "s2", "10.0.0.0/8", map[string]any{"networks": []any{network("more", "swarm", "10.231.8.0/24")}})
 	status, _, raw := e.Call(t, testkit.Admin, "PUT", sharePath("beta"), map[string]any{"network": "more", "subnet": "10.231.8.0/24"})
-	if status != 409 || !strings.Contains(string(raw), `"share"`) {
+	if status != 409 || !strings.Contains(string(raw), `"share"`) || !strings.Contains(string(raw), "the shared network apps of alpha") {
 		t.Errorf("%d %s", status, raw)
 	}
 	if got := listShares(t, e)[0].Conflicts; len(got) != 1 {
@@ -318,6 +318,7 @@ func TestATrialAndThenOn(t *testing.T) {
 
 	// Its time was over at the node when on came: only another trial helps.
 	beta.tells(t, using(third.Trial, "expired", nil))
+	refused(409, "no-passed-trial", "on")
 	use(t, e, "beta", "trial")
 	if s := use(t, e, "beta", "off"); len(s.Uses) != 0 {
 		t.Errorf("%+v", s)
@@ -328,6 +329,93 @@ func TestATrialAndThenOn(t *testing.T) {
 	}
 	e.Must(t, testkit.Admin, "PUT", sharePath("alpha"), map[string]any{"network": "new", "subnet": "10.232.0.0/20"}, nil)
 	e.Must(t, testkit.Admin, "DELETE", sharePath("alpha"), nil, nil)
+}
+
+// What is shared can be corrected whatever the agents report, and takes nothing away from those that use it.
+func TestAShareInUseIsCorrected(t *testing.T) {
+	e, alpha, _, gamma := sharing(t)
+	putShare(t, e, map[string]any{"ports": []int{443, 8443}, "dns": "dns:53"})
+	use(t, e, "beta", "trial")
+	gamma.uses(t, map[string]any{"localNetworks": []any{lan("10.231.9.0/24")}})
+	alpha.swarmed(t, "s1", "10.0.0.0/8", map[string]any{"networks": []any{}})
+	s := putShare(t, e, map[string]any{"ports": []int{443, 8443, 9443}, "dns": "other:5300"})
+	if !slices.Equal(s.Ports, []int{443, 8443, 9443}) || str(s.Dns) != "other:5300" || len(s.Conflicts) != 1 {
+		t.Errorf("%+v", s)
+	}
+	for name, less := range map[string]map[string]any{
+		"a port":       {"ports": []int{443, 8443}, "dns": "other:5300"},
+		"all but one":  {"dns": "other:5300"},
+		"one replaced": {"ports": []int{443, 8443, 9444}, "dns": "other:5300"},
+		"dns":          {"ports": []int{443, 8443, 9443}},
+	} {
+		if status, _, raw := e.Call(t, testkit.Admin, "PUT", sharePath("alpha"), apps(less)); status != 409 || !strings.Contains(string(raw), `"share-in-use"`) {
+			t.Errorf("%s: %d %s", name, status, raw)
+		}
+	}
+	use(t, e, "beta", "off")
+	if s := putShare(t, e, nil); !slices.Equal(s.Ports, []int{443}) || s.Dns != nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A trial that passed with one machine says nothing about the next one that shares in its place.
+func TestAnotherMachineShares(t *testing.T) {
+	for name, change := range map[string]func(*testing.T, *testkit.Env, *machine){
+		"it joins anew": func(t *testing.T, _ *testkit.Env, alpha *machine) { alpha.Join(t, "alpha", "alpha-again") },
+		"it is removed": func(t *testing.T, e *testkit.Env, _ *machine) {
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, alpha, beta, gamma := sharing(t)
+			putShare(t, e, nil)
+			alpha.tells(t, shared("working", appsCheck, nil))
+			on := use(t, e, "gamma", "trial").Uses[0].Trial
+			gamma.tells(t, using(on, "passed", nil))
+			use(t, e, "gamma", "on")
+			beta.tells(t, using(use(t, e, "beta", "trial").Uses[0].Trial, "passed", nil))
+			change(t, e, alpha)
+			e.Refused(t, 409, "no-passed-trial", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on"})
+			s := listShares(t, e)[0]
+			if s.Check != nil || len(s.Uses) != 2 {
+				t.Fatalf("%+v", s)
+			}
+			for _, u := range s.Uses {
+				if u.Node.Target == "beta" && u.State != nil || u.Node.Target == "gamma" && (u.Setting != "on" || str(u.State) != "passed") {
+					t.Errorf("%+v", u)
+				}
+			}
+		})
+	}
+}
+
+// Another machine that joins in the place of a user has no trial that passed, and can begin one without an off before.
+func TestAnotherMachineUses(t *testing.T) {
+	e, _, beta, _ := sharing(t)
+	putShare(t, e, nil)
+	beta.tells(t, using(use(t, e, "beta", "trial").Uses[0].Trial, "passed", nil))
+	use(t, e, "beta", "on")
+	beta.Join(t, "beta", "beta-again")
+	e.Refused(t, 409, "no-passed-trial", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on"})
+	if u := use(t, e, "beta", "trial").Uses[0]; u.Setting != "trial" || u.State != nil {
+		t.Errorf("%+v", u)
+	}
+}
+
+// Whoever confirms can say which trial was looked at.
+func TestOnNamesItsTrial(t *testing.T) {
+	e, _, beta, _ := sharing(t)
+	putShare(t, e, nil)
+	first, second := use(t, e, "beta", "trial").Uses[0].Trial, use(t, e, "beta", "trial").Uses[0].Trial
+	beta.tells(t, using(second, "passed", nil))
+	e.Refused(t, 409, "no-passed-trial", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on", "id": first})
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "trial", "id": second})
+	var out share
+	e.Must(t, testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on", "id": second}, &out)
+	if out.Uses[0].Setting != "on" {
+		t.Errorf("%+v", out)
+	}
+	e.Refused(t, 409, "no-passed-trial", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on", "id": first})
 }
 
 // An agent that has lost what it knew of a trial must not begin it again.

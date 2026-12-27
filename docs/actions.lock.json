@@ -426,6 +426,12 @@
           ],
           "type": "string",
           "required": true
+        },
+        {
+          "names": [
+            "--trial"
+          ],
+          "type": "string"
         }
       ]
     },

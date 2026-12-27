@@ -68,7 +68,7 @@ func (q *Queries) DeleteShareUsesOf(ctx context.Context, nodeID string) error {
 }
 
 const forgetShareReport = `-- name: ForgetShareReport :exec
-UPDATE node_share SET state = NULL, services = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1
+UPDATE node_share SET state = NULL, services = NULL, check_at = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1
 `
 
 func (q *Queries) ForgetShareReport(ctx context.Context, nodeID string) error {
@@ -82,6 +82,15 @@ UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHER
 
 func (q *Queries) ForgetShareUseReports(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, forgetShareUseReports, nodeID)
+	return err
+}
+
+const forgetTrialsWith = `-- name: ForgetTrialsWith :exec
+UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHERE sharer_id = $1 AND state = 'trial'
+`
+
+func (q *Queries) ForgetTrialsWith(ctx context.Context, sharerID string) error {
+	_, err := q.db.Exec(ctx, forgetTrialsWith, sharerID)
 	return err
 }
 

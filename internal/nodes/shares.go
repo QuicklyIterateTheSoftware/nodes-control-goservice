@@ -17,7 +17,7 @@ import (
 // The refusals of shared networks.
 var (
 	ErrNoShare    = refusal("no-share", "the node shares no network")
-	ErrShareInUse = refusal("share-in-use", "a node uses the shared network: switch all of them off first")
+	ErrShareInUse = refusal("share-in-use", "a node uses the shared network: switch all of them off first. Until then only ports can be added, and dns be set or replaced")
 	ErrNoTrial    = refusal("no-passed-trial", "on needs a trial that has passed and still runs: begin one, and wait until the node reports that it passed")
 	ErrAlreadyOn  = refusal("already-on", "the node uses the network already: a trial would end that. Switch it off first")
 	errNoSetting  = Invalid("state is missing: off, trial or on")
@@ -245,6 +245,12 @@ func isUsed(uses []store.ShareUse, sharer string) bool {
 	return slices.ContainsFunc(uses, func(u store.ShareUse) bool { return u.SharerID == sharer })
 }
 
+// takesAway reports whether something that a user of the share reaches now would be gone.
+func takesAway(before store.NodeShare, after store.PutShareParams) bool {
+	return before.Network != after.Network || before.Subnet != after.Subnet || before.Dns != nil && after.Dns == nil ||
+		slices.ContainsFunc(before.Ports, func(port int32) bool { return !slices.Contains(after.Ports, port) })
+}
+
 // PutShare shares one network of a node. No other node uses it before UseShare.
 func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareRequest, by string) (none apigen.Share, _ error) {
 	row, err := wantedShare(r)
@@ -254,17 +260,20 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
 		row.NodeID, row.SetAt, row.SetBy = node.ID, n.now(), by
 		before := shareOf(shares, node.ID)
+		if before != nil && takesAway(*before, row) && isUsed(uses, node.ID) {
+			return ErrShareInUse
+		}
 		if before != nil && (before.Network != row.Network || before.Subnet != row.Subnet) {
-			if isUsed(uses, node.ID) {
-				return ErrShareInUse
-			}
 			before = nil
 		}
-		if err := f.mayShare(node, row); err != nil {
-			return err
-		}
-		if conflicts := f.all.overlapping(store.NodeShare{NodeID: node.ID, Network: row.Network, Subnet: row.Subnet}, shares); len(conflicts) > 0 {
-			return conflictRefusal(conflicts)
+		// Whatever some agent reports since, the ports and the DNS of a network that is shared can be corrected. The list shows the conflict.
+		if before == nil {
+			if err := f.mayShare(node, row); err != nil {
+				return err
+			}
+			if conflicts := f.all.overlapping(store.NodeShare{NodeID: node.ID, Network: row.Network, Subnet: row.Subnet}, shares); len(conflicts) > 0 {
+				return conflictRefusal(conflicts)
+			}
 		}
 		if before != nil && before.CheckAt != nil && isCheck(*before.CheckAt, row.Subnet, row.Ports) {
 			row.CheckAt = before.CheckAt
@@ -343,6 +352,8 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 		return none, errNoSetting
 	case seconds < minTrial || seconds > maxTrial:
 		return none, Invalid("seconds is %d, not between %d and %d", seconds, minTrial, maxTrial)
+	case r.ID != "" && r.State != apigen.ShareUseSettingOn:
+		return none, Invalid("id is that of the trial that has passed, and goes with on only")
 	}
 	return n.changeShare(ctx, sharer, func(t *tx, from store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
 		node, err := find(ctx, t.Queries, target)
@@ -368,10 +379,13 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 		case apigen.ShareUseSettingTrial:
 			err = n.tryShare(ctx, t, node, from, f, *share, shares, use, seconds, by)
 		default:
-			if use != nil && use.State == apigen.ShareUseSettingOn.String() {
+			if use == nil || r.ID != "" && r.ID != use.ID {
+				return ErrNoTrial
+			}
+			if use.State == apigen.ShareUseSettingOn.String() && !notUsed(use.SaidState) {
 				return nil
 			}
-			if use == nil || !confirmable(*use, n.now()) {
+			if !confirmable(*use, n.now()) {
 				return ErrNoTrial
 			}
 			err = t.ConfirmTrial(ctx, store.ConfirmTrialParams{NodeID: node.ID, SharerID: from.ID, RequestedAt: n.now(), RequestedBy: by})
@@ -407,11 +421,11 @@ func (n *Nodes) tryShare(ctx context.Context, t *tx, node, from store.Node, f *s
 	return t.PutTrial(ctx, store.PutTrialParams{NodeID: node.ID, SharerID: from.ID, ID: id, Seconds: seconds, RequestedAt: n.now(), RequestedBy: by})
 }
 
-// notUsed reports whether the agent has no route any more, whatever is set: its time was over when on came, or somebody at the machine
-// ended it. Only another trial brings it back.
+// notUsed reports whether the agent has no route any more, whatever is set: its time was over when on came, somebody at the machine
+// ended it, or another machine has joined in its place and has said nothing yet. Only another trial brings it back.
 func notUsed(said *string) bool {
 	switch deref(said) {
-	case apigen.ShareUseStateFailed.String(), apigen.ShareUseStateExpired.String(), apigen.ShareUseStateStopped.String():
+	case "", apigen.ShareUseStateFailed.String(), apigen.ShareUseStateExpired.String(), apigen.ShareUseStateStopped.String():
 		return true
 	}
 	return false
@@ -550,9 +564,13 @@ func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.Age
 	return t.tell(ctx, changeReport, node)
 }
 
-// forgetShares drops what a machine from before said. What is set stays.
+// forgetShares drops what a machine from before said, and what others said of their trials with it: those passed with a machine that is
+// not there any more. What is set stays.
 func (t *tx) forgetShares(ctx context.Context, node string) error {
 	if err := t.ForgetShareReport(ctx, node); err != nil {
+		return err
+	}
+	if err := t.ForgetTrialsWith(ctx, node); err != nil {
 		return err
 	}
 	return t.ForgetShareUseReports(ctx, node)

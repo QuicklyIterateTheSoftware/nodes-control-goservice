@@ -1,6 +1,6 @@
 {
   "code": "subnet-conflict",
-  "message": "10.231.0.0/20, the VPN qits-private, conflicts with 10.231.1.0/24, the local network of laptop at eth0",
+  "message": "10.231.0.0/20, the shared network qits-private of platform, conflicts with 10.231.1.0/24, the local network of laptop at eth0",
   "conflicts": [
     {
       "first": {
