@@ -16,8 +16,9 @@ UPDATE node_share SET state = $2, services = $3, check_at = $4, problem = $5, re
 -- name: ForgetShareReport :exec
 UPDATE node_share SET state = NULL, services = NULL, check_at = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1;
 
--- name: ForgetTrialsWith :exec
-UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHERE sharer_id = $1 AND state = 'trial';
+-- name: DeleteTrialsWith :exec
+-- With its id kept, the next report would say again that it passed.
+DELETE FROM share_use WHERE sharer_id = $1 AND state = 'trial';
 
 -- name: ListShareUses :many
 SELECT * FROM share_use;

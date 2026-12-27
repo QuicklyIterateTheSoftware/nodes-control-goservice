@@ -564,13 +564,13 @@ func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.Age
 	return t.tell(ctx, changeReport, node)
 }
 
-// forgetShares drops what a machine from before said, and what others said of their trials with it: those passed with a machine that is
-// not there any more. What is set stays.
+// forgetShares drops what a machine from before said, and the trials of others with it: they say nothing about the machine that comes. What
+// is on, or shared, stays.
 func (t *tx) forgetShares(ctx context.Context, node string) error {
 	if err := t.ForgetShareReport(ctx, node); err != nil {
 		return err
 	}
-	if err := t.ForgetTrialsWith(ctx, node); err != nil {
+	if err := t.DeleteTrialsWith(ctx, node); err != nil {
 		return err
 	}
 	return t.ForgetShareUseReports(ctx, node)

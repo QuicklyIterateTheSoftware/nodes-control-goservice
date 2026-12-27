@@ -1635,8 +1635,8 @@ A mistake here cuts a machine off, so the use of a network begins with a trial t
 
 A removal of the node ends its uses. A new join does not, but the agent of another machine knows no trial that has passed, so `on` has no effect there.
 
-When the **sharing** node leaves, or another machine joins as it, a trial with it can not be confirmed any more, and the `check` is gone until the new machine has reached a service. An `on` stays set:
-the agent of the user looks itself whether the new machine leads to the services, before its routes come back.
+When the **sharing** node leaves, or another machine joins as it, the trials with it are deleted, and the `check` is gone until the new machine has reached a service. An `on` stays set:
+with a new key of the sharing node, the routes go until a check has passed. A `check` that is null alone changes nothing.
 
 ### 19.3 In the lists of the agent
 
@@ -1646,12 +1646,12 @@ In the peer list, each field left out where there is nothing:
 |---|---|
 | `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null |
 | `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
-| `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it |
+| `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself |
 
 - **The wanted list** (section 15.1) has the same `shares` for the second process, which makes the container.
 - A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
 - `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.** For any other `id` the agent adds no route and reports `expired`.
-- **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way.
+- **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way. Only after a new key of the sharing node (19.2) they wait for one.
 
 ### 19.4 In the report of section 4.5
 

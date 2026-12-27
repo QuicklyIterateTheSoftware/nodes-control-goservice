@@ -373,17 +373,17 @@ func TestAnotherMachineShares(t *testing.T) {
 			on := use(t, e, "gamma", "trial").Uses[0].Trial
 			gamma.tells(t, using(on, "passed", nil))
 			use(t, e, "gamma", "on")
-			beta.tells(t, using(use(t, e, "beta", "trial").Uses[0].Trial, "passed", nil))
+			trial := use(t, e, "beta", "trial").Uses[0].Trial
+			beta.tells(t, using(trial, "passed", nil))
 			change(t, e, alpha)
+			if list, _ := beta.peers(t); list.Self.Uses != nil {
+				t.Errorf("%+v", list.Self)
+			}
+			beta.tells(t, using(trial, "passed", nil)) // its next report, before it has the new list
 			e.Refused(t, 409, "no-passed-trial", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "on"})
 			s := listShares(t, e)[0]
-			if s.Check != nil || len(s.Uses) != 2 {
-				t.Fatalf("%+v", s)
-			}
-			for _, u := range s.Uses {
-				if u.Node.Target == "beta" && u.State != nil || u.Node.Target == "gamma" && (u.Setting != "on" || str(u.State) != "passed") {
-					t.Errorf("%+v", u)
-				}
+			if s.Check != nil || len(s.Uses) != 1 || s.Uses[0].Node.Target != "gamma" || s.Uses[0].Setting != "on" || str(s.Uses[0].State) != "passed" {
+				t.Errorf("%+v", s)
 			}
 		})
 	}
