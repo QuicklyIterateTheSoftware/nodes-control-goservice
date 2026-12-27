@@ -169,7 +169,10 @@ func (n *Nodes) readCleanups(ctx context.Context, q *store.Queries, node *string
 
 // view is a node with its sums, and the things that its agent found.
 func (c cleanups) view(node store.Node) (out apigen.NodeCleanup, found []apigen.CleanupThing, err error) {
-	out, found = apigen.NodeCleanup{Node: apigen.NodeRef{ID: node.ID, Target: node.TargetName}}, []apigen.CleanupThing{}
+	sums := c.sums[node.ID]
+	out = apigen.NodeCleanup{Node: apigen.NodeRef{ID: node.ID, Target: node.TargetName}, LookedAt: nil, DueCount: 0, DueBytes: 0, KeptBytes: 0, Others: nil,
+		Removed: sums.Removed, FreedBytes: sums.FreedBytes, Failed: sums.Failed, LastRemovedAt: nil}
+	found = []apigen.CleanupThing{}
 	if row, ok := c.last[node.ID]; ok {
 		out.LookedAt = row.LookedAt
 		if err := json.Unmarshal(row.Found, &found); err != nil {
@@ -191,8 +194,6 @@ func (c cleanups) view(node store.Node) (out apigen.NodeCleanup, found []apigen.
 			*sum += *f.OwnBytes
 		}
 	}
-	sums := c.sums[node.ID]
-	out.Removed, out.FreedBytes, out.Failed = sums.Removed, sums.FreedBytes, sums.Failed
 	if sums.Removed > 0 {
 		out.LastRemovedAt = &sums.LastRemovedAt
 	}
