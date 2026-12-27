@@ -15,13 +15,13 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20250521234502-f333402bd9cb
 	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
-	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261226.122213
+	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.23828
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
 	qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261226.175548
 	qits.wohlben.eu/qits-integrations-golib v0.20261226.213140
-	qits.wohlben.eu/qits-system-golden-masters v0.20261227.11533
+	qits.wohlben.eu/qits-system-golden-masters v0.20261227.23927
 )
 
 require (
