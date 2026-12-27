@@ -14,8 +14,7 @@
 //
 // A TCP SYN is accepted only after the relay's own dial succeeded; a failed
 // dial answers RST. The agents rely on that: their check of the way is a
-// connection. A UDP session closes after UDPIdle without a datagram, a DNS
-// session (port 53) DNSLinger after its queries were answered, or DNSIdle
+// connection. A DNS session closes DNSLinger after its queries were answered, or DNSIdle
 // after its last datagram while one was not. Limits bound the open flows.
 package forward
 
@@ -87,8 +86,6 @@ type Forwarder struct {
 	Flows *flowlog.Log
 	// DialTimeout bounds the relay's own dial; zero is 5 s.
 	DialTimeout time.Duration
-	// UDPIdle closes a quiet UDP session; zero is 60 s.
-	UDPIdle time.Duration
 	// DNSIdle closes a quiet UDP session to port 53 while a query of it waits
 	// for its answer; zero is 10 s.
 	DNSIdle time.Duration
@@ -457,16 +454,12 @@ func (f *Forwarder) UDP(req *udp.ForwarderRequest) {
 	}
 	flow := f.Flows.Start("udp", src, dst)
 	peer := gonet.NewUDPConn(&wq, ep)
-	var dns *dnsSession
-	if dst.Port() == 53 {
-		dns = f.dnsSession(req, &wq, ep, peer, sl)
-	}
-	go f.relayUDP(peer, ep, dst, flow, sl, dns)
+	// The rules take no other datagrams.
+	go f.relayDNS(peer, dst, flow, sl, f.dnsSession(req, &wq, ep, peer, sl))
 }
 
-// relayUDP dials the session's destination and relays until the session ends.
-// dns is set for a session to port 53.
-func (f *Forwarder) relayUDP(peer *gonet.UDPConn, ep tcpip.Endpoint, dst netip.AddrPort, flow *flowlog.Flow, sl *slot, dns *dnsSession) {
+// relayDNS dials the DNS and relays until the session ends.
+func (f *Forwarder) relayDNS(peer *gonet.UDPConn, dst netip.AddrPort, flow *flowlog.Flow, sl *slot, dns *dnsSession) {
 	defer f.release(sl)
 	defer peer.Close()
 	ctx := context.Background()
@@ -484,50 +477,7 @@ func (f *Forwarder) relayUDP(peer *gonet.UDPConn, ep tcpip.Endpoint, dst netip.A
 		return
 	}
 	defer upstream.Close()
-	if dns != nil {
-		dns.relay(upstream, flow.In, flow.Out)
-		flow.End(sl.result(flowlog.OK))
-		return
-	}
-	idle := f.UDPIdle
-	if idle <= 0 {
-		idle = 60 * time.Second
-	}
-	var last atomic.Int64
-	last.Store(time.Now().UnixNano())
-	var once sync.Once
-	stop := func() { once.Do(func() { peer.Close(); upstream.Close() }) }
-	sl.attach(stop, func() (int64, bool) {
-		n, _ := ep.GetSockOptInt(tcpip.ReceiveQueueSizeOption)
-		return int64(max(n, 0)), false
-	})
-	var wg sync.WaitGroup
-	pipe := func(from, to net.Conn, count func(int64)) {
-		defer wg.Done()
-		defer stop()
-		buf := make([]byte, 65535)
-		for {
-			_ = from.SetReadDeadline(time.Now().Add(idle))
-			n, err := from.Read(buf)
-			if err != nil {
-				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() && time.Since(time.Unix(0, last.Load())) < idle {
-					continue
-				}
-				return
-			}
-			last.Store(time.Now().UnixNano())
-			sl.touch()
-			count(int64(n))
-			if _, err := to.Write(buf[:n]); err != nil {
-				return
-			}
-		}
-	}
-	wg.Add(2)
-	go pipe(peer, upstream, flow.In)
-	go pipe(upstream, peer, flow.Out)
-	wg.Wait()
+	dns.relay(upstream, flow.In, flow.Out)
 	flow.End(sl.result(flowlog.OK))
 }
 
