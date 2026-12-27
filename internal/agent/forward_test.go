@@ -176,7 +176,107 @@ func TestANodeThatSwallowsEverything(t *testing.T) {
 	}
 }
 
-// swallowing passes a TLS handshake on, and nothing of what comes back later while on says so.
+// Calls that fail on one connection replace the transport once, and the client closes what is idle in the new one.
+func TestALostConnectionIsLeftOnce(t *testing.T) {
+	arrived := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			arrived <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("it"))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	var mu sync.Mutex
+	var dialled []*staying
+	conns := func() []*staying {
+		mu.Lock()
+		defer mu.Unlock()
+		return dialled
+	}
+	c := newLine(Outside{
+		Roots: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("10.231.0.5")}, nil
+		},
+		Dial: func(_ context.Context, network, _ string) (net.Conn, error) {
+			c, err := net.Dial(network, srv.Listener.Addr().String())
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			s := &staying{Conn: c}
+			mu.Lock()
+			defer mu.Unlock()
+			dialled = append(dialled, s)
+			return s, nil
+		},
+	}, nil, nil).client()
+	get := func(ctx context.Context, path string) error {
+		r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com"+path, nil)
+		res, err := c.Do(r)
+		if err != nil {
+			return err
+		}
+		_, err = io.ReadAll(res.Body)
+		return errors.Join(err, res.Body.Close()) // with HTTP/2, Close waits for the end of the stream
+	}
+	if err := get(t.Context(), "/"); err != nil {
+		t.Fatal(err)
+	}
+	a := c.Transport.(*answers)
+	first := a.current()
+	var fail [2]func() error
+	for i := range fail {
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- get(ctx, "/never") }()
+		<-arrived
+		fail[i] = func() error { stop(); return <-ended }
+	}
+	if n := len(conns()); n != 1 {
+		t.Fatalf("%d connections for calls at once", n)
+	}
+	if err := fail[0](); !errors.Is(err, context.Canceled) {
+		t.Errorf("the first call: %v", err)
+	}
+	second := a.current()
+	if second == first {
+		t.Error("the transport of a lost connection is kept")
+	}
+	if err := fail[1](); !errors.Is(err, context.Canceled) {
+		t.Errorf("the second call: %v", err)
+	}
+	if a.current() != second {
+		t.Error("one connection replaced the transport twice")
+	}
+	if err := get(t.Context(), "/"); err != nil {
+		t.Error(err)
+	}
+	all := conns()
+	if len(all) != 2 || all[0].closed.Load() == 0 || all[1].closed.Load() != 0 {
+		t.Fatalf("%d connections, or not the lost one is closed", len(all))
+	}
+	c.CloseIdleConnections()
+	if all[1].closed.Load() == 0 {
+		t.Error("an idle connection stays open")
+	}
+}
+
+// staying notes that it was closed and stays open, so that each call on it fails when the test says so.
+type staying struct {
+	net.Conn
+	closed atomic.Int32
+}
+
+func (s *staying) Close() error { s.closed.Add(1); return nil }
+
+// swallowing passes a TLS handshake on, and nothing of what comes back later while on says so. Its end is noticed late:
+// the reset of a stream goes out before Close, and the next call starts before the reader sees the error. So a pool that
+// still has the closed connection gives it away every time, and not once in a hundred.
 type swallowing struct {
 	net.Conn
 	on   *atomic.Bool
@@ -190,9 +290,19 @@ func (s *swallowing) Write(b []byte) (int, error) {
 	return s.Conn.Write(b)
 }
 
+func (s *swallowing) Close() error {
+	if s.on.Load() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return s.Conn.Close()
+}
+
 func (s *swallowing) Read(b []byte) (int, error) {
 	for {
 		n, err := s.Conn.Read(b)
+		if err != nil && s.on.Load() {
+			time.Sleep(50 * time.Millisecond)
+		}
 		if err != nil || !s.on.Load() || !s.wait.Load() {
 			return n, err
 		}

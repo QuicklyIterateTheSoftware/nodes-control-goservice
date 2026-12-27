@@ -79,21 +79,25 @@ func HTTPClient() *http.Client { return newLine(Outside{}, nil, nil).client() }
 func (l *line) client() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &answers{l, &http.Transport{
-			DialTLSContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-				select {
-				case l.one <- struct{}{}:
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-				defer func() { <-l.one }()
-				return l.dial(ctx, address)
-			},
-			IdleConnTimeout: 2 * time.Minute, MaxIdleConns: 4,
-			MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
-			// A node in between can be gone without a word.
-			HTTP2: &http.HTTP2Config{SendPingTimeout: 20 * time.Second, PingTimeout: 10 * time.Second},
-		}},
+		Transport:     &answers{l: l, now: l.transport()},
+	}
+}
+
+func (l *line) transport() *http.Transport {
+	return &http.Transport{
+		DialTLSContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			select {
+			case l.one <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			defer func() { <-l.one }()
+			return l.dial(ctx, address)
+		},
+		IdleConnTimeout: 2 * time.Minute, MaxIdleConns: 4,
+		MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true,
+		// A node in between can be gone without a word.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 20 * time.Second, PingTimeout: 10 * time.Second},
 	}
 }
 
@@ -106,21 +110,48 @@ type way struct {
 // answers learns which node leads to answers. A TLS connection alone does not say it: a node can pass on the beginning
 // of one, and nothing after that.
 type answers struct {
-	l *line
-	*http.Transport
+	l   *line
+	mu  sync.Mutex
+	now *http.Transport // for the next call
 }
 
+func (a *answers) current() *http.Transport {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.now
+}
+
+// leave gives the next calls another transport than old, and says whether it was old until now.
+func (a *answers) leave(old *http.Transport) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.now != old {
+		return false
+	}
+	a.now = a.l.transport()
+	return true
+}
+
+// CloseIdleConnections is for http.Client. What a transport that was left still has ends by its IdleConnTimeout.
+func (a *answers) CloseIdleConnections() { a.current().CloseIdleConnections() }
+
 func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	t := a.current()
 	var mu sync.Mutex
 	var on *way
 	lost := func() { // with mu
 		if on != nil {
 			a.l.broken(on.via)
-			_ = on.Close() // or the next call waits on it as well
+			// The pool of HTTP/2 learns of the end of a connection late, and would give it to the next call.
+			left := a.leave(t)
+			_ = on.Close() // or the calls beside this one wait on it as well
 			on = nil
+			if left {
+				t.CloseIdleConnections() // GotConn holds no lock of net/http
+			}
 		}
 	}
-	res, err := a.Transport.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+	res, err := t.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
 		conn, ok := got.Conn.(*tls.Conn)
 		if !ok {
 			return
