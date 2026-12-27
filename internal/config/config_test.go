@@ -20,7 +20,7 @@ func TestDefaults(t *testing.T) {
 	want := Config{
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
 		SystemURL: "https://system.qits.example.test/system", StoreURL: "https://registry.qits.example.test/artifacts",
-		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour,
+		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: false, UnusedImagesFor: 24 * time.Hour,
 	}
 	if c != want {
 		t.Fatalf("got %+v", c)
@@ -36,6 +36,33 @@ func TestSettings(t *testing.T) {
 	c, err := Load()
 	if err != nil || c.SyncEvery != time.Minute || c.OrphanVolumesFor != 24*time.Hour || c.Gate || c.SystemURL != "http://system:8080/system" {
 		t.Fatalf("got %+v, %v", c, err)
+	}
+}
+
+func TestTheCleanup(t *testing.T) {
+	required(t)
+	t.Setenv("QITS_NODES_CLEANUP", "remove")
+	t.Setenv("QITS_NODES_UNUSED_IMAGES_FOR", "1m")
+	c, err := Load()
+	if err != nil || !c.RemoveUnused || c.UnusedImagesFor != time.Minute {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	t.Setenv("QITS_NODES_CLEANUP", "report")
+	if c, err = Load(); err != nil || c.RemoveUnused {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	for _, wrong := range []string{"on", "true", "Remove", "remove,report"} {
+		t.Setenv("QITS_NODES_CLEANUP", wrong)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_CLEANUP") {
+			t.Errorf("%s: %v", wrong, err)
+		}
+	}
+	t.Setenv("QITS_NODES_CLEANUP", "")
+	for _, wrong := range []string{"59s", "0", "-24h", "1m0.5s", "1d"} {
+		t.Setenv("QITS_NODES_UNUSED_IMAGES_FOR", wrong)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_UNUSED_IMAGES_FOR") {
+			t.Errorf("%s: %v", wrong, err)
+		}
 	}
 }
 

@@ -133,6 +133,22 @@ func (c *Client) Inspect(ctx context.Context, id string) (Details, error) {
 	return d, nil
 }
 
+// WrittenBytes is what a container has written into its own layer, not into volumes; -1 when Docker does not know it. Docker may have to read the whole layer for it.
+func (c *Client) WrittenBytes(ctx context.Context, id string) (int64, error) {
+	const op = "measure container"
+	if err := checkName(op, id); err != nil {
+		return -1, err
+	}
+	var doc struct{ SizeRw *int64 }
+	if _, err := c.call(ctx, c.within(workTimeout), request{op: op, method: http.MethodGet, path: "/containers/" + id + "/json", query: url.Values{"size": {"1"}}}, maxInspect, &doc); err != nil {
+		return -1, err
+	}
+	if doc.SizeRw == nil || *doc.SizeRw < 0 {
+		return -1, nil
+	}
+	return *doc.SizeRw, nil
+}
+
 func parseDetails(raw json.RawMessage) (Details, error) {
 	var doc struct {
 		ID           string `json:"Id"`

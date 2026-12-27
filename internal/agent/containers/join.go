@@ -31,6 +31,14 @@ type Subnets interface {
 	Add(r *control.ContainersReport)
 }
 
+// Cleanup finds what nobody has used for some time, and removes it when that is wanted. It is called as a Loop is.
+type Cleanup interface {
+	Run(ctx context.Context) error
+	Take(l *control.WantedList)
+	// Add puts what was found and removed into a report, also before the first look. It never waits, and no report waits for it.
+	Add(r *control.ContainersReport)
+}
+
 // ServiceInspector gives the inspect documents of services, as Loop.Inspect does for containers, with at most control.MaxServiceInspect bytes.
 type ServiceInspector interface {
 	InspectService(ctx context.Context, id string) (document []byte, hash string, err error)
@@ -39,20 +47,20 @@ type ServiceInspector interface {
 const (
 	// servicesFirst is how long the first report waits for the look at the swarm. Without one it says that nothing is known of the swarm.
 	servicesFirst = time.Minute
-	// partAgain is the pause after the services' part or that of the subnets ended, which it should not.
+	// partAgain is the pause after a part beside the containers ended, which it should not.
 	partAgain = 10 * time.Second
 )
 
-// Join makes one Loop of the one for the containers, the one for the services and the one for the subnets: each gets every list, and there is one report. What goes wrong with one does not touch the
+// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets and the one for the cleanup: each gets every list, and there is one report. What goes wrong with one does not touch the
 // others, and only an end of the containers' loop ends the process.
-func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets) func(*Process) (Loop, error) {
+func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, cleanup func(*Process) Cleanup) func(*Process) (Loop, error) {
 	return func(p *Process) (Loop, error) {
 		l, err := containers(p)
 		if err != nil {
 			return nil, err
 		}
 		s := services(p)
-		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), log: p.Log(), now: p.Now, changed: p.Changed}, nil
+		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), cleanup: cleanup(p), log: p.Log(), now: p.Now, changed: p.Changed}, nil
 	}
 }
 
@@ -60,6 +68,7 @@ type joint struct {
 	Loop     // for the containers
 	services Services
 	subnets  Subnets
+	cleanup  Cleanup
 	log      *slog.Logger
 	now      func() time.Time
 	changed  func()
@@ -78,6 +87,7 @@ func (j *joint) Run(ctx context.Context) error {
 	defer cancel()
 	wg.Go(func() { j.keep(ctx, "the loop for the services", j.services.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the subnets", j.subnets.Run) })
+	wg.Go(func() { j.keep(ctx, "the loop for the cleanup", j.cleanup.Run) })
 	wg.Go(func() {
 		if agent.Wait(ctx, servicesFirst) {
 			j.changed() // a report that waited for the services goes without them
@@ -115,11 +125,13 @@ func (j *joint) Take(l *control.WantedList) {
 	j.Loop.Take(l)
 	j.services.Take(l)
 	j.subnets.Take(l)
+	j.cleanup.Take(l)
 }
 
 func (j *joint) Report() (control.ContainersReport, bool) {
 	r, ok := j.Loop.Report()
 	j.subnets.Add(&r)
+	j.cleanup.Add(&r)
 	if !j.services.Add(&r) {
 		j.mu.Lock()
 		waits := j.begun.IsZero() || j.now().Sub(j.begun) < servicesFirst

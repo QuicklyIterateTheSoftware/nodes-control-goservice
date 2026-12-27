@@ -135,3 +135,9 @@ func (e *Engine) HoldRemoval(name string) (release func()) {
 		}
 	}
 }
+
+// SetWritten is how much it has written into its own layer.
+func (e *Engine) SetWritten(name string, bytes int64) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.written = bytes })
+}

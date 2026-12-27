@@ -1,4 +1,4 @@
-// Package endtoend is a test of the two sides of the containers and swarm services together (docs/contract.md, sections 14 to 18): the control
+// Package endtoend is a test of the two sides of the containers and swarm services together (docs/contract.md, sections 14 to 19): the control
 // service with its database, and on each node the second process of the agent with a Docker of enginetest. A test does what a
 // consumer does, over HTTP, and looks at the answers and at Docker.
 package endtoend
@@ -24,12 +24,14 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/cleanup"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -83,6 +85,27 @@ func newWorld(t *testing.T, nodes ...string) *world {
 }
 
 func (w *world) now() time.Time { return w.Clock.Now().Add(time.Since(w.started)) }
+
+// redeploy puts a service with other settings in the place of the one that runs, as a new deployment does. The database stays.
+func (w *world) redeploy(set func(*nodes.Nodes)) {
+	w.t.Helper()
+	was := w.Nodes
+	next := &nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
+		Announce: was.Announce, Changed: was.Changed, EndKey: was.EndKey}
+	set(next)
+	w.Nodes = nodes.New(next)
+	w.URL = w.Serve(w.t, w.Nodes, server.NewLimits())
+	w.t.Cleanup(func() { // before the service ends, which waits for the calls that wait for a change
+		for _, n := range w.nodes {
+			n.stop()
+			n.line.cut()
+		}
+	})
+	for _, n := range w.nodes {
+		n.line.cut()
+		n.line.mend(strings.TrimPrefix(w.URL, "http://"))
+	}
+}
 
 // later moves the clock on. The first process of each agent goes on measuring.
 func (w *world) later(d time.Duration) {
@@ -351,7 +374,8 @@ func (n *node) start() {
 			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Tick: 5 * time.Millisecond}),
 				services.New(services.Options{Docker: engine.New(n.d.Socket), Servers: func() []string { return []string{"192.0.2.53"} },
 					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),
-				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}))})
+				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),
+				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}))})
 	}()
 	n.end = func() {
 		cancel()
@@ -452,12 +476,12 @@ func (n *node) same(before enginetest.Container) {
 
 // line is what stands between a node and the service. It can be cut, and keeps what went over it.
 type line struct {
-	to   string
 	l    net.Listener
 	said buffer
 	wg   sync.WaitGroup
 
 	mu    sync.Mutex
+	to    string
 	isCut bool
 	conns map[net.Conn]bool
 }
@@ -484,13 +508,16 @@ func newLine(t *testing.T, to string) *line {
 
 func (p *line) pass(c net.Conn) {
 	defer c.Close()
-	s, err := net.Dial("tcp", p.to)
+	p.mu.Lock()
+	to := p.to
+	p.mu.Unlock()
+	s, err := net.Dial("tcp", to)
 	if err != nil {
 		return
 	}
 	defer s.Close()
 	p.mu.Lock()
-	if p.isCut {
+	if p.isCut || p.to != to {
 		p.mu.Unlock()
 		return
 	}
@@ -517,10 +544,14 @@ func (p *line) cut() {
 	}
 }
 
-func (p *line) mend() {
+// mend lets everything through again, to another service when one is given.
+func (p *line) mend(to ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.isCut = false
+	if len(to) > 0 {
+		p.to = to[0]
+	}
 }
 
 // client reaches the service over the line, whatever the host in the URL. TLS is left out: the tests of the agent have it.

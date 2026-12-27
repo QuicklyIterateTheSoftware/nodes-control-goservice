@@ -48,6 +48,8 @@ type ContainersReport struct {
 	Directories bool `json:"directories"`
 	// Subnets are always there in what this agent sends, before the first look with nils. One from before does not send them.
 	Subnets *ReportedSubnets `json:"subnets,omitempty"`
+	// Cleanup is always there in what this agent sends, too.
+	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
 }
 
 // Docker is the engine of the node.

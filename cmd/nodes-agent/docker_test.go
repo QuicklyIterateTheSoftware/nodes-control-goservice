@@ -91,6 +91,17 @@ func TestTheStatusOfTheContainers(t *testing.T) {
 	if out := show(); !strings.Contains(out, "the swarm does not answer; 5 are wanted") {
 		t.Error(out)
 	}
+	if out := show(); strings.Contains(out, "cleanup") {
+		t.Errorf("an agent of before knows no cleanup: %s", out)
+	}
+	write(containers.Status{Version: "dev", WrittenAt: now, Docker: "29.1", Cleanup: &containers.CleanupStatus{}})
+	if out := show(); !strings.Contains(out, "has not looked yet; removed 0 things") {
+		t.Error(out)
+	}
+	write(containers.Status{Version: "dev", WrittenAt: now, Docker: "29.1", Cleanup: &containers.CleanupStatus{LookedAt: now, Removed: 3, FreedBytes: 3 << 29}})
+	if out := show(); !strings.Contains(out, "last looked "+now.Format(time.RFC3339)+"; removed 3 things in the last 30 days, which freed 1.5 GiB\n") {
+		t.Error(out)
+	}
 	write(containers.Status{Version: "dev", WrittenAt: now.Add(-time.Hour), Service: "no answer: x"})
 	if out := show(); !strings.Contains(out, "DOES NOT RUN") || !strings.Contains(out, "does not answer") || !strings.Contains(out, "no answer: x") {
 		t.Error(out)

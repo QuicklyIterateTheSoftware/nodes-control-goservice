@@ -128,6 +128,9 @@ type AgentContainerReport struct {
 	// Taken over also while docker is null. Left out by an agent from before nodes-12, whose node
 	// can not be switched to a swarm, and no other node beside it.
 	Subnets *ReportedSubnets `json:"subnets"`
+	// Taken over also while docker is null. Left out by an agent from before nodes-16, which
+	// removes nothing.
+	Cleanup *ReportedCleanup `json:"cleanup"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -517,6 +520,163 @@ type AllowedPort struct {
 type AllowedPorts struct {
 	// The whole list. Empty is ping only.
 	Ports []AllowedPort `json:"ports"`
+}
+
+// CleanupKind is the document's schema.
+type CleanupKind struct{ isCleanupKind string }
+
+// The values of CleanupKind. There are no others: the zero CleanupKind is no value, and is not written.
+var (
+	CleanupKindImage     = CleanupKind{"image"}
+	CleanupKindContainer = CleanupKind{"container"}
+)
+
+// ParseCleanupKind is the CleanupKind that s names, or an *apicall.EnumError.
+func ParseCleanupKind(s string) (CleanupKind, error) {
+	switch s {
+	case "image":
+		return CleanupKindImage, nil
+	case "container":
+		return CleanupKindContainer, nil
+	}
+	return CleanupKind{}, &apicall.EnumError{Enum: "CleanupKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero CleanupKind.
+func (e CleanupKind) String() string { return e.isCleanupKind }
+
+// IsZero reports whether e is no value.
+func (e CleanupKind) IsZero() bool { return e == CleanupKind{} }
+
+// MarshalText refuses the zero CleanupKind.
+func (e CleanupKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "CleanupKind"}
+	}
+	return []byte(e.isCleanupKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *CleanupKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseCleanupKind(string(text))
+	return err
+}
+
+// CleanupOthers: The images of the machine that the agent never removes. Only numbers: the
+// name of such an image never leaves the machine.
+type CleanupOthers struct {
+	// Those that came through the registry of this platform and are not its own: every name of
+	// theirs begins with registryPrefix.
+	Mirrored CleanupTotal `json:"mirrored"`
+	// All the rest.
+	Foreign CleanupTotal `json:"foreign"`
+}
+
+// CleanupOverview is the document's schema.
+type CleanupOverview struct {
+	// Whether the agents remove what is due. Else they only report it. It is a setting of the
+	// service.
+	Remove bool `json:"remove"`
+	// How long something has to be unused before it is due. The newest image of a repository:
+	// seven times as long.
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+	// Every node, in the order and with the nodes of listNodes.
+	Nodes []NodeCleanup `json:"nodes"`
+}
+
+// CleanupRemoval: Something that the agent has removed, or could not remove.
+type CleanupRemoval struct {
+	// A UUID that the agent makes, one for each removal. A thing that cannot be removed keeps it
+	// for all tries.
+	ID   string      `json:"id"`
+	Kind CleanupKind `json:"kind"`
+	// The first name of the image, or its Docker id when it had none. The name of the container.
+	Name string `json:"name"`
+	// When it was removed, or when the last try failed, by the clock of the machine.
+	At time.Time `json:"at"`
+	// How much space that freed. Null: not known, and of a failure.
+	FreedBytes *int64 `json:"freedBytes"`
+	// Why it could not be removed. The agent tries again with each look. Null: it is removed.
+	Problem *string `json:"problem"`
+}
+
+// CleanupState: in-use: a container or a service has it. previous: it stays for a way back,
+// however long nothing uses it: the newest unused image of a repository of which a service
+// uses another one here, or the one that a service had before. newest: the newest image of
+// its repository, which stays seven times as long. waiting: unused, and not for long enough
+// yet. due: unused for long enough. Only what is due is removed.
+type CleanupState struct{ isCleanupState string }
+
+// The values of CleanupState. There are no others: the zero CleanupState is no value, and is not written.
+var (
+	CleanupStateInUse    = CleanupState{"in-use"}
+	CleanupStatePrevious = CleanupState{"previous"}
+	CleanupStateNewest   = CleanupState{"newest"}
+	CleanupStateWaiting  = CleanupState{"waiting"}
+	CleanupStateDue      = CleanupState{"due"}
+)
+
+// ParseCleanupState is the CleanupState that s names, or an *apicall.EnumError.
+func ParseCleanupState(s string) (CleanupState, error) {
+	switch s {
+	case "in-use":
+		return CleanupStateInUse, nil
+	case "previous":
+		return CleanupStatePrevious, nil
+	case "newest":
+		return CleanupStateNewest, nil
+	case "waiting":
+		return CleanupStateWaiting, nil
+	case "due":
+		return CleanupStateDue, nil
+	}
+	return CleanupState{}, &apicall.EnumError{Enum: "CleanupState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero CleanupState.
+func (e CleanupState) String() string { return e.isCleanupState }
+
+// IsZero reports whether e is no value.
+func (e CleanupState) IsZero() bool { return e == CleanupState{} }
+
+// MarshalText refuses the zero CleanupState.
+func (e CleanupState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "CleanupState"}
+	}
+	return []byte(e.isCleanupState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *CleanupState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseCleanupState(string(text))
+	return err
+}
+
+// CleanupThing: An image of this platform, or a stopped container with a label of this
+// network that is in no list.
+type CleanupThing struct {
+	Kind CleanupKind `json:"kind"`
+	// Docker's.
+	ID string `json:"id"`
+	// The first name of the image, or its Docker id when it has none. The name of the container.
+	Name string `json:"name"`
+	// Of an image with the layers that it shares with others. Null: not known.
+	SizeBytes *int64 `json:"sizeBytes"`
+	// What a removal would free: without the shared layers. Of a container the same as sizeBytes.
+	// Null: not known.
+	OwnBytes *int64       `json:"ownBytes"`
+	State    CleanupState `json:"state"`
+	// How long the agent has watched it unused. Time that it did not watch does not count. 0 for
+	// in-use.
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+}
+
+// CleanupTotal is the document's schema.
+type CleanupTotal struct {
+	Count int64 `json:"count"`
+	// The sum of their sizes. Layers that several share count for each.
+	SizeBytes int64 `json:"sizeBytes"`
 }
 
 // Container: A placement with one container in it. What the agent reports counts only for the
@@ -1556,6 +1716,64 @@ type NodeCapabilities struct {
 	Architecture string `json:"architecture"`
 }
 
+// NodeCleanup is the document's schema.
+type NodeCleanup struct {
+	Node NodeRef `json:"node"`
+	// When the agent last looked through everything, by the clock of the machine. Null: it has
+	// reported no look since its last join, or it is from before nodes-16.
+	LookedAt *time.Time `json:"lookedAt"`
+	// How many of the found things are due.
+	DueCount int32 `json:"dueCount"`
+	// What removing those would free, as far as it is known.
+	DueBytes int64 `json:"dueBytes"`
+	// The same of the other found things.
+	KeptBytes int64 `json:"keptBytes"`
+	// The images that are never removed. Null: none were reported.
+	Others *CleanupOthers `json:"others"`
+	// How many things were removed in the last 30 days.
+	Removed int32 `json:"removed"`
+	// How much space that freed, as far as it is known.
+	FreedBytes int64 `json:"freedBytes"`
+	// How many things of the last 30 days could not be removed, and still were not at the last
+	// try.
+	Failed int32 `json:"failed"`
+	// When something was last removed. Null: nothing in the last 30 days.
+	LastRemovedAt *time.Time `json:"lastRemovedAt"`
+}
+
+// NodeCleanupDetails: NodeCleanup with the things themselves, and with remove and
+// unusedForSeconds of CleanupOverview.
+type NodeCleanupDetails struct {
+	Remove           bool    `json:"remove"`
+	UnusedForSeconds int64   `json:"unusedForSeconds"`
+	Node             NodeRef `json:"node"`
+	// When the agent last looked through everything, by the clock of the machine. Null: it has
+	// reported no look since its last join, or it is from before nodes-16.
+	LookedAt *time.Time `json:"lookedAt"`
+	// How many of the found things are due.
+	DueCount int32 `json:"dueCount"`
+	// What removing those would free, as far as it is known.
+	DueBytes int64 `json:"dueBytes"`
+	// The same of the other found things.
+	KeptBytes int64 `json:"keptBytes"`
+	// The images that are never removed. Null: none were reported.
+	Others *CleanupOthers `json:"others"`
+	// How many things were removed in the last 30 days.
+	Removed int32 `json:"removed"`
+	// How much space that freed, as far as it is known.
+	FreedBytes int64 `json:"freedBytes"`
+	// How many things of the last 30 days could not be removed, and still were not at the last
+	// try.
+	Failed int32 `json:"failed"`
+	// When something was last removed. Null: nothing in the last 30 days.
+	LastRemovedAt *time.Time `json:"lastRemovedAt"`
+	// What the last report has, in its order: by state, name and id. At most 1000, those that
+	// take most space.
+	Found []CleanupThing `json:"found"`
+	// Those of the last 30 days, the newest first.
+	Removals []CleanupRemoval `json:"removals"`
+}
+
 // NodePath: How a node's packets reach a peer, as its agent reported it.
 type NodePath struct {
 	Peer    NodeRef   `json:"peer"`
@@ -1754,7 +1972,9 @@ type Orphan struct {
 	Consumer *string `json:"consumer"`
 	// When its placement was given up. When that is not known: when it was first seen.
 	Since time.Time `json:"since"`
-	// When it is removed by itself. Null: never, because nobody is known to have given it up.
+	// When it is removed by itself. Null: a volume or a service never, because nobody is known to
+	// have given it up. A container that is stopped can go with the cleanup of its node, see
+	// getNodeCleanup.
 	DeleteAt *time.Time  `json:"deleteAt"`
 	State    OrphanState `json:"state"`
 }
@@ -2066,6 +2286,20 @@ type ReportedAddress struct {
 	// The name of its network interface, 1 to 64 characters.
 	Interface string      `json:"interface"`
 	Kind      AddressKind `json:"kind"`
+}
+
+// ReportedCleanup: What the agent finds unused on the machine, and what it has removed. It
+// changes with a look, every 10 minutes, and with a removal.
+type ReportedCleanup struct {
+	// When it last looked through everything. Null: not yet.
+	LookedAt *time.Time `json:"lookedAt"`
+	// By state, name and id, each thing once. Of more than 1000, those with the largest ownBytes.
+	Found []CleanupThing `json:"found"`
+	// Null: not known yet.
+	Others *CleanupOthers `json:"others"`
+	// The newest first, each id once, from the notes of the agent. One that is older than 30
+	// days, or more than 5 minutes ahead of the clock of the service, is not taken over.
+	Removals []CleanupRemoval `json:"removals"`
 }
 
 // ReportedContainer is the document's schema.
@@ -3694,8 +3928,8 @@ type WantedContainer struct {
 	SealedFor *string `json:"sealedFor"`
 }
 
-// WantedList: What the node's Docker is to run. Whatever is not in it is left alone: only
-// wanted ended and removals remove something.
+// WantedList: What the node's Docker is to run. Whatever is not in it is left alone, except
+// for what cleanup says: else only wanted ended and removals remove something.
 type WantedList struct {
 	Version int32 `json:"version"`
 	// Rises with each change of this node's list. It is not that of the peer list.
@@ -3710,6 +3944,20 @@ type WantedList struct {
 	NewSwarm *NewSwarm `json:"newSwarm"`
 	// The networks of its swarm that this node shares. Left out: none.
 	Shares []WantedShare `json:"shares,omitempty"`
+	// What the agent looks for by itself. Left out by a control service from before nodes-16: the
+	// agent removes nothing then.
+	Cleanup WantedCleanup `json:"cleanup"`
+}
+
+// WantedCleanup is the document's schema.
+type WantedCleanup struct {
+	// The agent removes what is due. Else it only looks and reports.
+	Remove           bool  `json:"remove"`
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+	// An image is one of this platform when all its names begin with one of these.
+	ImagePrefixes []string `json:"imagePrefixes"`
+	// How the names of all images begin that came through the registry of this platform.
+	RegistryPrefix string `json:"registryPrefix"`
 }
 
 // WantedDirectory is the document's schema.
@@ -4531,6 +4779,64 @@ func PutShareUse404(body Problem) PutShareUseAnswer {
 // and still runs
 func PutShareUse409(body Problem) PutShareUseAnswer {
 	return PutShareUseAnswer{apicall.JSON(409, body)}
+}
+
+// OpListCleanups is the operation listCleanups.
+var OpListCleanups = apicall.Operation{ID: "listCleanups", Pattern: "GET /nodes/api/cleanups"}
+
+// ListCleanupsCall is a call of listCleanups.
+type ListCleanupsCall struct{ isListCleanupsCall apicall.Call }
+
+// ListCleanupsAnswer is an answer of listCleanups. Only the functions below make one.
+type ListCleanupsAnswer struct{ isListCleanupsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListCleanupsAnswer) With(name, value string) ListCleanupsAnswer {
+	return ListCleanupsAnswer{a.isListCleanupsAnswer.With(name, value)}
+}
+
+// ListCleanups200 answers 200. Every node with its sums
+func ListCleanups200(body CleanupOverview) ListCleanupsAnswer {
+	return ListCleanupsAnswer{apicall.JSON(200, body)}
+}
+
+// ListCleanups401 answers 401. Not signed in
+func ListCleanups401() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Empty(401)} }
+
+// ListCleanups403 answers 403. The caller has none of the roles
+func ListCleanups403() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Empty(403)} }
+
+// OpGetNodeCleanup is the operation getNodeCleanup.
+var OpGetNodeCleanup = apicall.Operation{ID: "getNodeCleanup", Pattern: "GET /nodes/api/nodes/{node}/cleanup"}
+
+// GetNodeCleanupCall is a call of getNodeCleanup.
+type GetNodeCleanupCall struct{ isGetNodeCleanupCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c GetNodeCleanupCall) Node() string { return c.isGetNodeCleanupCall.Text("path", "node") }
+
+// GetNodeCleanupAnswer is an answer of getNodeCleanup. Only the functions below make one.
+type GetNodeCleanupAnswer struct{ isGetNodeCleanupAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetNodeCleanupAnswer) With(name, value string) GetNodeCleanupAnswer {
+	return GetNodeCleanupAnswer{a.isGetNodeCleanupAnswer.With(name, value)}
+}
+
+// GetNodeCleanup200 answers 200. The node with its things
+func GetNodeCleanup200(body NodeCleanupDetails) GetNodeCleanupAnswer {
+	return GetNodeCleanupAnswer{apicall.JSON(200, body)}
+}
+
+// GetNodeCleanup401 answers 401. Not signed in
+func GetNodeCleanup401() GetNodeCleanupAnswer { return GetNodeCleanupAnswer{apicall.Empty(401)} }
+
+// GetNodeCleanup403 answers 403. The caller has none of the roles
+func GetNodeCleanup403() GetNodeCleanupAnswer { return GetNodeCleanupAnswer{apicall.Empty(403)} }
+
+// GetNodeCleanup404 answers 404. unknown-node: no such target
+func GetNodeCleanup404(body Problem) GetNodeCleanupAnswer {
+	return GetNodeCleanupAnswer{apicall.JSON(404, body)}
 }
 
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
@@ -6583,6 +6889,12 @@ type NodesEndpoints interface {
 	// PutShareUse answers PUT /nodes/api/nodes/{node}/shares/{other}.
 	// Say whether a node uses a shared network
 	PutShareUse(ctx context.Context, call PutShareUseCall) (PutShareUseAnswer, error)
+	// ListCleanups answers GET /nodes/api/cleanups.
+	// What is unused on all nodes, and what the agents have removed
+	ListCleanups(ctx context.Context, call ListCleanupsCall) (ListCleanupsAnswer, error)
+	// GetNodeCleanup answers GET /nodes/api/nodes/{node}/cleanup.
+	// What is unused on a node, and what its agent has removed
+	GetNodeCleanup(ctx context.Context, call GetNodeCleanupCall) (GetNodeCleanupAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -6667,6 +6979,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutShareUse.Pattern, gate(OpPutShareUse, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutShareUse(ctx, PutShareUseCall{c})
 		return a.isPutShareUseAnswer, err
+	}, options...)))
+	mux.Handle(OpListCleanups.Pattern, gate(OpListCleanups, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListCleanups(ctx, ListCleanupsCall{c})
+		return a.isListCleanupsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetNodeCleanup.Pattern, gate(OpGetNodeCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetNodeCleanup(ctx, GetNodeCleanupCall{c})
+		return a.isGetNodeCleanupAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})
