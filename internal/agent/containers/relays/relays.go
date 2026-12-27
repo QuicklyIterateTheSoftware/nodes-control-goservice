@@ -252,7 +252,9 @@ func (l *Loop) with(ctx context.Context, w *control.SharedNetwork) (line string,
 		// Docker gives up where the network of the swarm is not there yet, as after a restart of the machine.
 		l.nextLook = now.Add(lookSoon)
 		if _, err := l.docker.Start(ctx, c.ID); err != nil {
-			return "", err
+			// One that Docker cannot start has as long as one that reaches nothing.
+			_, wrong := l.judge(ctx, want, *c, wire.Status{}, socket, services, now)
+			return "", errors.Join(err, wrong)
 		}
 		return "it begins", nil
 	}

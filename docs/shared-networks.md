@@ -138,15 +138,17 @@ layer (`tun.Device`), and a socket takes that place. The code *moves* here, and 
 - **Program:** `cmd/nodes-relay`, a binary of its own, embedded in `nodes-agent`. It imports no qits library, so only a real change of the relay replaces the container. A release that
   only changes the agent keeps it, and with it all connections on this side.
 - **Image:** made on the machine from the embedded binary (`POST /images/create?fromSrc=-`). **It needs no registry.** The registry is behind the relay, and that would be a circle. The container is made by the image's ID, never by its name.
-- **A new relay has to prove itself:** when no TCP connection through it reaches a service within 30 s, the docker process puts the last one back. It keeps that image, and does not try the same new one again.
-- **Container:** `nodes-relay-<network>`, made and kept by `nodes-agent docker`. Network: the shared one. Restart `unless-stopped`, read-only, all capabilities dropped but `NET_ADMIN` and
-  `MKNOD` (both given up before the first packet, as today), no published port, 512 MB. Label `qits.nodes.relay`, not `qits.nodes.id`, so that nothing takes it for an orphan.
+- **A new relay has to prove itself:** when no TCP connection through it reaches a service within 30 s, the docker process puts the last one back. It keeps that program and how its container was made, so a clean-up of images takes nothing away, and does not try the same new one again.
+  The new container is made before the old one goes. Only one that takes the place of a relay that worked in the last 90 s is judged, and only while the agent beside it is there.
+- **The proof is the relay's own:** its tester opens a TCP connection through the whole path of the packets to a service every 30 s. The answer goes to the agent over the socket and to the docker process in a file.
+- **Container:** `nodes-relay-<network>`, made and kept by `nodes-agent docker`. Network: the shared one. Restart `unless-stopped`, read-only, all capabilities dropped but `NET_ADMIN`, which is
+  given up before the first packet. Docker hands `/dev/net/tun` in, so it needs no `MKNOD`. No published port, 512 MB. Label `qits.nodes.relay`, not `qits.nodes.id`, so that nothing takes it for an orphan.
 - **Attachable:** a plain container can join `qits-private`: the runner's container on the platform host does [code]. The docker process checks `Attachable` and reports a problem otherwise.
-- **The services it may reach:** the docker process reads the VIPs of that network from the swarm, on each service event and every 10 s, and writes them to a file that the relay
+- **The services it may reach:** the docker process reads the VIPs of that network from the swarm every 10 s, and writes them to a file that the relay
   reads. **When the docker process is dead, or its reading fails or is empty, the last list stays.** An update of a service keeps its VIP; only a new service has to wait.
 
 **It dials only through its interface in the shared network** (`SO_BINDTODEVICE`), and refuses when that is not there. Else a relay that has lost it would call by its default route: to the host, whose own
-route leads through `nodes0` back into the relay, round and round. This gets a test in release 3, and has to pass before T6.
+route leads through `nodes0` back into the relay, round and round. Two tests: `TestThrough` with the loopback device, in every build, and one with the relay's real rights (13.2).
 
 Rules of the relay, in this order:
 
@@ -281,8 +283,9 @@ Contract, section 1, says that the first try may not depend on the tunnels. The 
   (the test network) cannot be asked that way: there any fresh answer of the service confirms, as nothing real depends on that route.
 - A trial that ended is never tried again, also after a restart. During a trial, a restart ends it.
 
-**When the agent dies,** `nodes0` goes, and the routes with it. **When it hangs,** both stay, and its clock hangs too. So the unit gets `WatchdogSec=30`: the agent feeds it only while its packet loops
-and the clock of its trials move, and systemd ends it otherwise.
+**When the agent dies,** `nodes0` goes, and the routes with it. **When it hangs,** both stay, and its clock hangs too. So there is a watchdog of 30 s: the agent feeds it only while its packet loops
+and the clock of its trials move, and systemd ends it otherwise. **The program asks for it itself** (`WATCHDOG_USEC` with sd_notify), and the unit has no `WatchdogSec`. So neither mix is a loop: an old program in the
+new unit never asks and is never ended, and a new program in the old unit has nobody to ask.
 
 What this does not cover: an agent that lives, passes the checks and still loses part of the traffic, such as large packets. So the person who confirms runs the test list of 5.4 first.
 
@@ -468,6 +471,15 @@ reading keeps the list (2.4); the runner's put-back as the first risk (10); log 
   real systemd: an old program with a new unit would be ended every 30 seconds.
 - The relay answers a connection only after the service behind it has taken it: the test of the way relies on that (R3, with a test).
 
+**What building R3 changed:**
+
+- **Only the users get in.** The control service gives the sharing node the list of the nodes that have a use (`self.shares[].users`), and its agent lets no other in and sends no answer to one. A service of before
+  sends no such list: then every node gets in, so a way back of the service cuts nobody off.
+- **The agent goes back to its own way.** An agent whose first call after a start went through another node stayed with that for as long as the connection lasted. Now it tries its own way again every minute.
+- **A node with a problem stops the update,** also when its new agent has reported: one that starts again and again reports each time.
+- **The buffer from the relay to the agent** is what the machine allows, because the relay has given up its rights: it waits up to 2 s for room instead. The other direction has 4 MiB.
+- The agent has the relay of its own architecture in it and is about 2.6 MB larger.
+
 ### 13.1 What only a real node shows of R2
 
 Without a relay nobody can use a share, so no command here changes a route. They cost the nodes' network of that one machine up to 40 seconds.
@@ -478,3 +490,19 @@ Without a relay nobody can use a share, so no command here changes a route. They
 | Answers are not dropped by the reverse path filter while a use is withdrawn | `sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.nodes0.rp_filter net.ipv4.conf.qits0.rp_filter`: for each device the larger of `all` and its own counts, and must not be `1` (`qits0` is the old VPN) | reads only |
 | The socket is where Docker can mount it | an admin: `echo '{"network":"<test network>","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`, then at the machine `sudo ls -l /var/lib/private/nodes-agent/relay` and `sudo nodes-agent status` (`waiting`) | `qits nodes shares remove --node workstation` |
 | By hand | `sudo nodes-agent use off`: says 0, and the agent works again after some seconds | none is needed |
+
+### 13.2 What only a real node shows of R3
+
+`T` is a clone of this repository at the released commit, on the machine named. Nothing in the first three rows touches a service, a route or a container of the machine.
+
+| What | Command, at the machine | Undo |
+|---|---|---|
+| **Before the release: the watchdog** on `qits-laptop`, about two minutes | `T/docs/trials/watchdog-trial.sh`; it says `RESULT: PASS` or `FAIL` itself | it takes away everything itself. After a `kill -9` of the script: `sudo systemctl stop 'nodes-watchdog-trial-*'; sudo rm -f /usr/local/bin/nodes-watchdog-trial /run/systemd/system/nodes-watchdog-trial-*.service; sudo systemctl daemon-reload` |
+| **Before T1: the kernel's part of the relay**: its device, its TCP with BBR, that all rights are gone afterwards, and that a socket is bound to an interface without them | in `T`: `CGO_ENABLED=0 go test -c -o /tmp/kerneltcp.test ./internal/relay/kerneltcp`, then `sudo /tmp/kerneltcp.test -test.run Kernel -test.v`; it has to say `PASS`, and not `SKIP` | none: it has a network namespace of its own. `rm /tmp/kerneltcp.test` |
+| How the agent does with the watchdog | `systemctl show nodes-agent -p WatchdogUSec -p NRestarts`: `30s`, and the second number stays the same | reads only |
+| **T1, the relay on an overlay** (`workstation`) | an admin: `echo '{"network":"<test network>","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`; then `sudo nodes-agent status`: `relay  works: …` within a minute, and `docker logs` of `docker ps -q --filter label=qits.nodes.relay` says `the kernel carries the connections` | `qits nodes shares remove --node workstation`; the container goes within 10 s |
+| T1, the rights of the relay | `docker exec` finds no program in it. `grep Cap /proc/$(docker inspect -f '{{.State.Pid}}' <container>)/status`: `CapEff` and `CapPrm` are 0 | reads only |
+| T1, the way back of the relay | `docker rm -f <container>`: another one works within a minute | none is needed |
+| T1, an agent update during a download | a download over the way, and `sudo systemctl restart nodes-agent` meanwhile: does it go on, and how long does it pause? | none is needed |
+| T1, the socket memory | during ten downloads at once: `docker stats --no-stream <container>`, well below 512 MB | reads only |
+| After a restart of the sharing machine | `docker ps --filter label=qits.nodes.relay`: it runs, within a minute | none is needed |

@@ -247,11 +247,19 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **A use that is on** is tested every 30 s. When it fails three times and another route works, the routes go until this way works again. Without another way they stay: a service that is
   down is no reason to give up the way to all others. After a start they come back as soon as there is a path, and nobody is asked.
 - **Only answers come back.** A shared network opens no connection to a node, not even at an allowed port.
-- **An agent that hangs** keeps its device and its routes, and nothing ends it yet: the watchdog comes with the relay, before anything can be used. Until then `sudo systemctl kill -s KILL nodes-agent`.
+- **An agent that hangs** keeps its device and its routes, so systemd ends it after 30 s and starts it again: the routes go with the process. The program asks for that watchdog itself
+  (`service.Notify`), and the unit has no `WatchdogSec`: a program of before in this unit would be ended again and again. `docs/trials/watchdog-trial.sh` shows it on a real systemd.
 - **When traffic goes wrong:** `sudo nodes-agent use off` at the machine. It holds until an admin begins a new trial, and leaves an agent that was stopped as it is. `sudo systemctl stop nodes-agent` takes the whole network away.
 - **Where the packets go then:** to the old tunnel. On a machine without it they go to the default gateway like every address that no route is known for, so to the router of the LAN or to the provider, unencrypted
   where the program does not encrypt.
-- **To share,** the agent hands packets to a relay, a container, at `relay/relay.sock` in its state directory. There is no relay yet, so every share says `waiting`, and nothing can be used.
+- **To share,** the agent hands the packets to a relay (`cmd/nodes-relay`, `internal/relay`) at `relay/relay.sock` in its state directory. The relay ends each TCP connection and opens its
+  own to the service: only to addresses of services in that network, only at the ports of the share, only through its interface there, and it takes a connection only after the service has.
+  At the first address of the subnet it answers DNS.
+- **The relay is a container** `nodes-relay-<network>-<12 digits>` with the label `qits.nodes.relay`, made and kept by the second process (`internal/agent/containers/relays`). Its image is
+  made from the program inside `nodes-agent`, so it needs no registry. Another relay has 30 s to reach a service; else the last one that did comes back, and this one is not tried again.
+- **To look at it:** `sudo nodes-agent status` (line `relay`), `docker ps --filter label=qits.nodes.relay`, and `docker logs` of that container: who called what, on this machine only.
+- **A build without the relay** (`go build ./cmd/nodes-agent`) says so in the status. For one with it, first
+  `CGO_ENABLED=0 go build -trimpath -o /tmp/nodes-relay ./cmd/nodes-relay && gzip -n9 < /tmp/nodes-relay > internal/agent/containers/relays/program/nodes-relay.gz`, as `docker/Dockerfile` does.
 
 The test of the kernel's part needs a network namespace and `/dev/net/tun`, and is skipped where a container has neither. On a machine:
 `go test -c ./internal/agent/machine && sudo ./machine.test -test.run Kernel -test.v`.
@@ -274,7 +282,7 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It never touches what has no label `qits.nodes.id`.** A container of the machine's owner is safe from it.
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.
-- **`uninstall`** removes the service, its state and that key. The containers run on.
+- **`uninstall`** removes the service, its state and that key. The containers run on, a relay too: `docker rm -f $(docker ps -aq --filter label=qits.nodes.relay)`.
 - **It runs as root,** as Docker's socket is as good as root, but with only one capability, to read the first one's state,
   and with at most 128 MiB.
 

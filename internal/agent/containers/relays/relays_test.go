@@ -278,7 +278,7 @@ func TestTheLastRelayComesBack(t *testing.T) {
 	w.runs("two")
 	w.quiet(prove)
 	back := w.runs("one")
-	if back.ID == c.ID || w.l.notes.Good == nil {
+	if back.ID == c.ID {
 		t.Error("not the last one")
 	}
 	w.works(back)
@@ -294,6 +294,21 @@ func TestTheLastRelayComesBack(t *testing.T) {
 		t.Errorf("%d programs are kept", len(files))
 	}
 	w.eventually("the old images are gone", func() bool { return len(w.d.Imported()) <= 2 })
+}
+
+// Docker takes the new one and cannot start it.
+func TestANewRelayThatDoesNotStart(t *testing.T) {
+	w := newWorld(t)
+	w.works(w.runs("one"))
+	bad := func() bool { n, err := loadNotes(w.l.dir); return err == nil && n.Bad != "" }
+	w.d.SetDevices()
+	w.update("two")
+	w.eventually("the last one is made again", func() bool {
+		all := w.relays()
+		return len(all) == 1 && w.d.Files(all[0].Config.Image)[programName] == "one" && bad()
+	})
+	w.d.SetDevices("/dev/net/tun")
+	w.works(w.runs("one"))
 }
 
 // Somebody cleans up the images: the last program is still there.

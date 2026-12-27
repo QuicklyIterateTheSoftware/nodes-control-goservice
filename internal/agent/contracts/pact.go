@@ -373,6 +373,22 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 			},
 		},
 		{
+			State: "a node that shares a network, asked by its agent", OperationID: "getAgentContainers", Variant: "(with a share)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs", "shares[].network", "shares[].subnet", "shares[].ports", "shares[].dns"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err == nil && (len(l.Shares) != 1 || l.Shares[0].Network == "" || len(l.Shares[0].Ports) == 0 || l.Shares[0].DNS == "") {
+					err = fmt.Errorf("read as %+v", l)
+				}
+				return err
+			},
+		},
+		{
 			State: theirs + " that has the list already", OperationID: "getAgentContainers", Variant: "(unchanged)", ReadsHeaders: []string{"ETag"},
 			RequestHeaders: map[string]string{"If-None-Match": "{etag}"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
