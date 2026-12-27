@@ -564,6 +564,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/getNodeCleanup.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -995,6 +1011,42 @@
           "file": "nodes-asked-by-an-admin/retryAgentRollout.json",
           "frozen": {
             "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listCleanups.json",
+          "frozen": {
+            "ids": [
+              "$.nodes[*].node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/getNodeCleanup.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -1750,6 +1802,32 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/listCleanups.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/getNodeCleanup.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2242,6 +2320,38 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2620,6 +2730,22 @@
           },
           "status": 200,
           "file": "no-nodes-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "no-nodes-asked-by-an-admin/listCleanups.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -7071,7 +7197,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"7907b43a8f1627ea1f75aea438bc75d4\""
+            "ETag": "\"6819f0613165171574d3cf261480172b\""
           },
           "file": "containers-asked-by-the-agent-of-their-node/getAgentContainers.json",
           "frozen": {
@@ -7226,7 +7352,7 @@
       "slug": "containers-asked-by-the-agent-of-their-node-that-has-the-list-already",
       "params": {
         "agentToken": "contract-agent-of-laptop",
-        "etag": "\"5b8bffd13996a24f416eb27b6e47caa6\""
+        "etag": "\"ab260821499b8fa61f1ebaf43f80c9ba\""
       },
       "dependsOn": [],
       "operations": [
@@ -7240,7 +7366,7 @@
           },
           "status": 304,
           "responseHeaders": {
-            "ETag": "\"5b8bffd13996a24f416eb27b6e47caa6\""
+            "ETag": "\"ab260821499b8fa61f1ebaf43f80c9ba\""
           },
           "file": null,
           "frozen": {
@@ -13456,7 +13582,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"cda719c83a028266442430792194937c\""
+            "ETag": "\"8f9e1398f2bb6185e5729d37ce21613c\""
           },
           "file": "services-asked-by-the-agent-of-their-manager/getAgentContainers.json",
           "frozen": {
@@ -14871,7 +14997,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"e9659b2c228603015ce38495cde5c5bd\""
+            "ETag": "\"15e025a3df8955905577c25c4d10bc59\""
           },
           "file": "a-switch-to-a-swarm-asked-by-the-agent-of-the-node/getAgentContainers.json",
           "frozen": {
@@ -15788,7 +15914,7 @@
             "listFilteredTo": null
           },
           "responseHeaders": {
-            "ETag": "\"b83b0fe8d0b6dcbe6164451459ad5269\""
+            "ETag": "\"7bb3a9145fe9d8a054ef56c37540c8d6\""
           }
         },
         {
@@ -15844,6 +15970,232 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "a node with unused images, asked by an admin",
+      "slug": "a-node-with-unused-images-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-unused-images-asked-by-an-admin/listCleanups.json",
+          "frozen": {
+            "ids": [
+              "$.nodes[*].node.id"
+            ],
+            "instants": [
+              "$.nodes[*].lastRemovedAt",
+              "$.nodes[*].lookedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-unused-images-asked-by-an-admin/getNodeCleanup.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.removals[*].id"
+            ],
+            "instants": [
+              "$.lastRemovedAt",
+              "$.lookedAt",
+              "$.removals[*].at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node with unused images, asked by its agent",
+      "slug": "a-node-with-unused-images-asked-by-its-agent",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "node": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "ETag": "\"141a1c4ece305f661194606c9d79a9de\""
+          },
+          "file": "a-node-with-unused-images-asked-by-its-agent/getAgentContainers.json",
+          "frozen": {
+            "ids": [
+              "$.network.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentContainers",
+          "method": "PUT",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "revision": 0,
+            "docker": {
+              "version": "29.1",
+              "swarm": "none",
+              "kvm": false,
+              "architecture": "amd64",
+              "swarmNodeId": null
+            },
+            "containers": [],
+            "volumes": [],
+            "directories": true,
+            "volumeNames": [],
+            "taskContainers": [],
+            "swarm": null,
+            "subnets": {
+              "swarmState": "inactive",
+              "swarmRange": null,
+              "networks": [
+                {
+                  "name": "bridge",
+                  "driver": "bridge",
+                  "scope": "local",
+                  "subnets": [
+                    "172.17.0.0/16"
+                  ]
+                },
+                {
+                  "name": "host",
+                  "driver": "host",
+                  "scope": "local",
+                  "subnets": []
+                }
+              ],
+              "localNetworks": [
+                {
+                  "interface": "eth0",
+                  "subnet": "192.168.1.0/24"
+                }
+              ],
+              "newSwarm": null
+            },
+            "cleanup": {
+              "lookedAt": "2026-01-05T08:00:00Z",
+              "found": [
+                {
+                  "kind": "image",
+                  "id": "sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "name": "registry.qits.example.org/qits/example:1",
+                  "sizeBytes": 734003200,
+                  "ownBytes": 209715200,
+                  "state": "due",
+                  "unusedForSeconds": 90600
+                },
+                {
+                  "kind": "image",
+                  "id": "sha256:1f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "name": "registry.qits.example.org/qits/example:3",
+                  "sizeBytes": 734003200,
+                  "ownBytes": 209715200,
+                  "state": "in-use",
+                  "unusedForSeconds": 0
+                },
+                {
+                  "kind": "image",
+                  "id": "sha256:2f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "name": "registry.qits.example.org/qits/other:7",
+                  "sizeBytes": 104857600,
+                  "ownBytes": null,
+                  "state": "newest",
+                  "unusedForSeconds": 90600
+                },
+                {
+                  "kind": "image",
+                  "id": "sha256:3f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "name": "registry.qits.example.org/qits/example:2",
+                  "sizeBytes": 734003200,
+                  "ownBytes": 209715200,
+                  "state": "previous",
+                  "unusedForSeconds": 605400
+                },
+                {
+                  "kind": "container",
+                  "id": "4f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "name": "nodes-0c000000-0000-4000-8000-000000000002",
+                  "sizeBytes": 4096,
+                  "ownBytes": 4096,
+                  "state": "waiting",
+                  "unusedForSeconds": 1800
+                }
+              ],
+              "others": {
+                "mirrored": {
+                  "count": 4,
+                  "sizeBytes": 1073741824
+                },
+                "foreign": {
+                  "count": 2,
+                  "sizeBytes": 536870912
+                }
+              },
+              "removals": [
+                {
+                  "id": "0f000000-0000-4000-8000-000000000004",
+                  "kind": "container",
+                  "name": "nodes-0c000000-0000-4000-8000-000000000001",
+                  "at": "2026-01-05T07:59:00Z",
+                  "freedBytes": 4096,
+                  "problem": null
+                },
+                {
+                  "id": "0f000000-0000-4000-8000-000000000001",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/another:1",
+                  "at": "2026-01-05T07:50:00Z",
+                  "freedBytes": null,
+                  "problem": "conflict: unable to delete the image, as another one is made from it"
+                }
+              ]
+            }
+          },
+          "status": 200,
+          "file": "a-node-with-unused-images-asked-by-its-agent/putAgentContainers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     }

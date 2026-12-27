@@ -122,6 +122,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err := cleanSubnets(r.Subnets); err != nil {
 		return missing, err
 	}
+	if err := cleanCleanup(r.Cleanup); err != nil {
+		return missing, err
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return missing, err
@@ -171,6 +174,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 			return err
 		}
 		if err := n.takeReport(ctx, w, agent.id, r, sum[:]); err != nil {
+			return err
+		}
+		if err := n.takeCleanup(ctx, w, agent.id, r.Cleanup); err != nil { // also while Docker is silent
 			return err
 		}
 		return inspects(w.Queries)

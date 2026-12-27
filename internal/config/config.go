@@ -23,6 +23,10 @@ type Config struct {
 	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
 	OrphanVolumesFor time.Duration
+	// RemoveUnused has the agents remove what is unused, and not only report it: QITS_NODES_CLEANUP is remove, not report
+	RemoveUnused bool
+	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
+	UnusedImagesFor time.Duration
 }
 
 // Load reads the environment. QITS_DOMAIN and QITS_ENVIRONMENT have no default.
@@ -56,6 +60,16 @@ func Load() (Config, error) {
 	}
 	if c.OrphanVolumesFor, err = time.ParseDuration(text("QITS_NODES_ORPHAN_VOLUMES_FOR", "168h")); err != nil || c.OrphanVolumesFor <= 0 {
 		return Config{}, fmt.Errorf("QITS_NODES_ORPHAN_VOLUMES_FOR: want a positive duration such as 168h")
+	}
+	switch cleanup := text("QITS_NODES_CLEANUP", "report"); cleanup {
+	case "report", "remove":
+		c.RemoveUnused = cleanup == "remove"
+	default:
+		return Config{}, fmt.Errorf("QITS_NODES_CLEANUP: want report or remove")
+	}
+	if c.UnusedImagesFor, err = time.ParseDuration(text("QITS_NODES_UNUSED_IMAGES_FOR", "24h")); err != nil ||
+		c.UnusedImagesFor < time.Minute || c.UnusedImagesFor%time.Second != 0 {
+		return Config{}, fmt.Errorf("QITS_NODES_UNUSED_IMAGES_FOR: want whole seconds and at least 1m, such as 24h")
 	}
 	return c, nil
 }

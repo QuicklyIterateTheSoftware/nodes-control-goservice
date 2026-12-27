@@ -13,6 +13,18 @@
       ],
       "stdin": "json"
     },
+    "nodes cleanups list": {},
+    "nodes cleanups show": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes containers give-up": {
       "args": [
         {

@@ -29,6 +29,10 @@ x-qits-action-groups:
     - "A container is requested by its consumer, with an id that the consumer chooses, so there is no command to make one."
   nodes orphans:
     summary: "Containers, volumes and swarm services on the nodes that nobody has a place for."
+  nodes cleanups:
+    summary: "What the agents find unused on their nodes, images of this platform and stopped containers, and what they have removed of it."
+    notes:
+    - "Reading is open to qits:agent and qits:desk. Nothing here removes anything: the service says with its settings whether the agents remove, or only report."
   nodes services:
     summary: "The Docker Swarm services that the agents run for consumers such as qits-deployments: list them, see what became of each version, restart, scale, remove, take over or hand back one."
     notes:
@@ -101,6 +105,11 @@ components:
           description: "Taken over also while docker is null. Left out by an agent from before nodes-12, whose node can not be switched to a swarm, and no other node beside it."
           oneOf:
           - $ref: "#/components/schemas/ReportedSubnets"
+          - type: "null"
+        cleanup:
+          description: "Taken over also while docker is null. Left out by an agent from before nodes-16, which removes nothing."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedCleanup"
           - type: "null"
     AgentContainerReportAnswer:
       type: object
@@ -289,6 +298,63 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    CleanupKind:
+      type: string
+      enum: [image, container]
+    CleanupOthers:
+      type: object
+      required: [mirrored, foreign]
+      description: "The images of the machine that the agent never removes. Only numbers: the name of such an image never leaves the machine."
+      properties:
+        mirrored:
+          description: "Those that came through the registry of this platform and are not its own: every name of theirs begins with registryPrefix."
+          $ref: "#/components/schemas/CleanupTotal"
+        foreign:
+          description: "All the rest."
+          $ref: "#/components/schemas/CleanupTotal"
+    CleanupOverview:
+      type: object
+      required: [remove, unusedForSeconds, nodes]
+      properties:
+        remove: { type: boolean, description: "Whether the agents remove what is due. Else they only report it. It is a setting of the service." }
+        unusedForSeconds: { type: integer, format: int64, description: "How long something has to be unused before it is due. The newest image of a repository: seven times as long." }
+        nodes:
+          type: array
+          description: "Every node, in the order and with the nodes of listNodes."
+          items: { $ref: "#/components/schemas/NodeCleanup" }
+    CleanupRemoval:
+      type: object
+      required: [id, kind, name, at, freedBytes, problem]
+      description: "Something that the agent has removed, or could not remove."
+      properties:
+        id: { type: string, description: "A UUID that the agent makes, one for each removal. A thing that cannot be removed keeps it for all tries." }
+        kind: { $ref: "#/components/schemas/CleanupKind" }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it had none. The name of the container." }
+        at: { type: string, format: date-time, description: "When it was removed, or when the last try failed, by the clock of the machine." }
+        freedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "How much space that freed. Null: not known, and of a failure." }
+        problem: { type: [string, "null"], maxLength: 1000, description: "Why it could not be removed. The agent tries again with each look. Null: it is removed." }
+    CleanupState:
+      type: string
+      enum: [in-use, previous, newest, waiting, due]
+      description: "in-use: a container or a service has it. previous: it stays for a way back, however long nothing uses it: the newest unused image of a repository of which a service uses another one here, or the one that a service had before. newest: the newest image of its repository, which stays seven times as long. waiting: unused, and not for long enough yet. due: unused for long enough. Only what is due is removed."
+    CleanupThing:
+      type: object
+      required: [kind, id, name, sizeBytes, ownBytes, state, unusedForSeconds]
+      description: "An image of this platform, or a stopped container with a label of this network that is in no list."
+      properties:
+        kind: { $ref: "#/components/schemas/CleanupKind" }
+        id: { type: string, minLength: 1, maxLength: 128, description: "Docker's." }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it has none. The name of the container." }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of an image with the layers that it shares with others. Null: not known." }
+        ownBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What a removal would free: without the shared layers. Of a container the same as sizeBytes. Null: not known." }
+        state: { $ref: "#/components/schemas/CleanupState" }
+        unusedForSeconds: { type: integer, format: int64, minimum: 0, description: "How long the agent has watched it unused. Time that it did not watch does not count. 0 for in-use." }
+    CleanupTotal:
+      type: object
+      required: [count, sizeBytes]
+      properties:
+        count: { type: integer, format: int64, minimum: 0 }
+        sizeBytes: { type: integer, format: int64, minimum: 0, description: "The sum of their sizes. Layers that several share count for each." }
     Container:
       type: object
       required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt]
@@ -824,6 +890,53 @@ components:
         dockerReportedAt: { type: [string, "null"], format: date-time, description: "When the second process of the agent, which looks after Docker, last reported. Null when it never did." }
         kvm: { type: boolean, description: "The machine has /dev/kvm, as the second process of the agent last reported. false until it reported." }
         architecture: { type: string, maxLength: 64, description: "The architecture of its Docker, as the second process of the agent last reported, for example amd64. Empty until it reported." }
+    NodeCleanup:
+      type: object
+      required: [node, lookedAt, dueCount, dueBytes, keptBytes, others, removed, freedBytes, failed, lastRemovedAt]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent last looked through everything, by the clock of the machine. Null: it has reported no look since its last join, or it is from before nodes-16." }
+        dueCount: { type: integer, format: int32, description: "How many of the found things are due." }
+        dueBytes: { type: integer, format: int64, description: "What removing those would free, as far as it is known." }
+        keptBytes: { type: integer, format: int64, description: "The same of the other found things." }
+        others:
+          description: "The images that are never removed. Null: none were reported."
+          oneOf:
+          - $ref: "#/components/schemas/CleanupOthers"
+          - type: "null"
+        removed: { type: integer, format: int32, description: "How many things were removed in the last 30 days." }
+        freedBytes: { type: integer, format: int64, description: "How much space that freed, as far as it is known." }
+        failed: { type: integer, format: int32, description: "How many things of the last 30 days could not be removed, and still were not at the last try." }
+        lastRemovedAt: { type: [string, "null"], format: date-time, description: "When something was last removed. Null: nothing in the last 30 days." }
+    NodeCleanupDetails:
+      type: object
+      required: [remove, unusedForSeconds, node, lookedAt, dueCount, dueBytes, keptBytes, others, removed, freedBytes, failed, lastRemovedAt, found, removals]
+      description: "NodeCleanup with the things themselves, and with remove and unusedForSeconds of CleanupOverview."
+      properties:
+        remove: { type: boolean }
+        unusedForSeconds: { type: integer, format: int64 }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent last looked through everything, by the clock of the machine. Null: it has reported no look since its last join, or it is from before nodes-16." }
+        dueCount: { type: integer, format: int32, description: "How many of the found things are due." }
+        dueBytes: { type: integer, format: int64, description: "What removing those would free, as far as it is known." }
+        keptBytes: { type: integer, format: int64, description: "The same of the other found things." }
+        others:
+          description: "The images that are never removed. Null: none were reported."
+          oneOf:
+          - $ref: "#/components/schemas/CleanupOthers"
+          - type: "null"
+        removed: { type: integer, format: int32, description: "How many things were removed in the last 30 days." }
+        freedBytes: { type: integer, format: int64, description: "How much space that freed, as far as it is known." }
+        failed: { type: integer, format: int32, description: "How many things of the last 30 days could not be removed, and still were not at the last try." }
+        lastRemovedAt: { type: [string, "null"], format: date-time, description: "When something was last removed. Null: nothing in the last 30 days." }
+        found:
+          type: array
+          description: "What the last report has, in its order: by state, name and id. At most 1000, those that take most space."
+          items: { $ref: "#/components/schemas/CleanupThing" }
+        removals:
+          type: array
+          description: "Those of the last 30 days, the newest first."
+          items: { $ref: "#/components/schemas/CleanupRemoval" }
     NodePath:
       type: object
       required: [peer, way, gateway, since, problem, seenAt]
@@ -950,7 +1063,7 @@ components:
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of a volume, once it was measured." }
         consumer: { type: [string, "null"], description: "Who had it last." }
         since: { type: string, format: date-time, description: "When its placement was given up. When that is not known: when it was first seen." }
-        deleteAt: { type: [string, "null"], format: date-time, description: "When it is removed by itself. Null: never, because nobody is known to have given it up." }
+        deleteAt: { type: [string, "null"], format: date-time, description: "When it is removed by itself. Null: a volume or a service never, because nobody is known to have given it up. A container that is stopped can go with the cleanup of its node, see getNodeCleanup." }
         state: { $ref: "#/components/schemas/OrphanState" }
     OrphanKind:
       type: string
@@ -1076,6 +1189,27 @@ components:
         address: { type: string, description: An IPv4 or IPv6 literal. }
         interface: { type: string, description: "The name of its network interface, 1 to 64 characters." }
         kind: { $ref: "#/components/schemas/AddressKind" }
+    ReportedCleanup:
+      type: object
+      required: [lookedAt, found, others, removals]
+      description: "What the agent finds unused on the machine, and what it has removed. It changes with a look, every 10 minutes, and with a removal."
+      properties:
+        lookedAt: { type: [string, "null"], format: date-time, description: "When it last looked through everything. Null: not yet." }
+        found:
+          type: array
+          maxItems: 1000
+          description: "By state, name and id, each thing once. Of more than 1000, those with the largest ownBytes."
+          items: { $ref: "#/components/schemas/CleanupThing" }
+        others:
+          description: "Null: not known yet."
+          oneOf:
+          - $ref: "#/components/schemas/CleanupOthers"
+          - type: "null"
+        removals:
+          type: array
+          maxItems: 200
+          description: "The newest first, each id once, from the notes of the agent. One that is older than 30 days, or more than 5 minutes ahead of the clock of the service, is not taken over."
+          items: { $ref: "#/components/schemas/CleanupRemoval" }
     ReportedContainer:
       type: object
       required: [id, generation, consumer, state, health, startedAt, finishedAt, exitCode, outOfMemory, image, imageDigest, memoryUsedBytes, problem, pull, inspectHash]
@@ -1995,8 +2129,8 @@ components:
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
     WantedList:
       type: object
-      required: [version, revision, network, containers, services, removals, logs, newSwarm]
-      description: "What the node's Docker is to run. Whatever is not in it is left alone: only wanted ended and removals remove something."
+      required: [version, revision, network, containers, services, removals, logs, newSwarm, cleanup]
+      description: "What the node's Docker is to run. Whatever is not in it is left alone, except for what cleanup says: else only wanted ended and removals remove something."
       properties:
         version: { type: integer, format: int32 }
         revision: { type: integer, format: int64, minimum: 0, description: "Rises with each change of this node's list. It is not that of the peer list." }
@@ -2023,6 +2157,20 @@ components:
           type: array
           description: "The networks of its swarm that this node shares. Left out: none."
           items: { $ref: "#/components/schemas/WantedShare" }
+        cleanup:
+          description: "What the agent looks for by itself. Left out by a control service from before nodes-16: the agent removes nothing then."
+          $ref: "#/components/schemas/WantedCleanup"
+    WantedCleanup:
+      type: object
+      required: [remove, unusedForSeconds, imagePrefixes, registryPrefix]
+      properties:
+        remove: { type: boolean, description: "The agent removes what is due. Else it only looks and reports." }
+        unusedForSeconds: { type: integer, format: int64, minimum: 60 }
+        imagePrefixes:
+          type: array
+          description: "An image is one of this platform when all its names begin with one of these."
+          items: { type: string }
+        registryPrefix: { type: string, description: "How the names of all images begin that came through the registry of this platform." }
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -2948,6 +3096,79 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/cleanups:
+    get:
+      summary: What is unused on all nodes, and what the agents have removed
+      description: >-
+        Images of this platform, and stopped containers with a label of this network that nobody knows. docs/contract.md, section 20, says what
+        is due and what never goes.
+      operationId: listCleanups
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups list
+        summary: "List for each node how much is unused and due to go, and what its agent has removed in the last 30 days."
+        notes:
+        - "In -o json, remove says whether the agents remove what is due or only report it, and others has the images that are never removed, as numbers."
+        - "A node without lookedAt has reported nothing yet."
+        examples:
+        - qits nodes cleanups list
+        - qits nodes cleanups list -o json
+        output:
+          rows: nodes
+          columns: [node.target, lookedAt, dueCount, dueBytes, removed, freedBytes, failed, lastRemovedAt]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every node with its sums
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CleanupOverview" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/cleanup:
+    get:
+      summary: What is unused on a node, and what its agent has removed
+      description: >-
+        found is what the last report has. removals are those of the last 30 days, also of a machine that was the node before.
+      operationId: getNodeCleanup
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups show
+        summary: "Show the images of this platform and the stopped containers on a node, with what keeps each of them or that it is due to go."
+        notes:
+        - "-o json has what was removed in the last 30 days too, in removals, with the reason of each failure."
+        examples:
+        - qits nodes cleanups show --node buildbox
+        - qits nodes cleanups show --node buildbox -o json
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: found
+          columns: [state, kind, name, ownBytes, sizeBytes, unusedForSeconds, id]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node with its things
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeCleanupDetails" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/swarm-subnet:
     put:
       summary: Say which subnet a swarm of this node is to have
@@ -3832,7 +4053,7 @@ paths:
     get:
       summary: "Containers, volumes and services that nobody has a place for"
       description: >-
-        Only what has a label of this network. Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself.
+        Only what has a label of this network. Volumes of a container that was given up are removed after a week, at deleteAt. Where the agents remove what is unused (listCleanups), a container that is stopped goes too. Any other volume, a service and a running container are never removed by themselves.
       operationId: listOrphans
       tags: [Containers]
       x-qits-action:
@@ -3840,7 +4061,7 @@ paths:
         command: nodes orphans list
         summary: "List the containers, volumes and swarm services with a label of this network that nobody has a place for, by node."
         notes:
-        - "Volumes of a container that was given up are removed after a week, at deleteAt. Nothing else is ever removed by itself."
+        - "Volumes of a container that was given up are removed after a week, at deleteAt. Where the agents remove what is unused (listCleanups), a container that is stopped goes too. Any other volume, a service and a running container are never removed by themselves."
         examples:
         - qits nodes orphans list
         output:

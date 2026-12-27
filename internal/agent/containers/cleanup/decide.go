@@ -1,0 +1,334 @@
+package cleanup
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
+)
+
+const (
+	// newestLonger is how many times as long the newest image of a repository stays: the next start most likely needs it.
+	newestLonger = 7
+	// labelID is on everything that this agent makes.
+	labelID = "qits.nodes.id"
+)
+
+// view is what Docker has at one moment.
+type view struct {
+	images     []engine.ListedImage
+	containers []engine.Container
+	// services are the images of all services of the swarm as they are, before those that they had until their last update. Only a manager knows them.
+	services, before []string
+}
+
+// counters are what the notes have of each thing. Nothing here changes one that is there.
+type counters struct {
+	// Ours are the images that were the platform's when they last had a name.
+	Ours map[string]bool `json:"ours"`
+	// Unused are the seconds for which each thing was watched and not used. One that is used is not in it.
+	Unused map[string]int64 `json:"unused"`
+}
+
+// thing is a FoundThing, and what is needed to remove it.
+type thing struct {
+	control.FoundThing
+	image engine.ListedImage
+}
+
+func key(kind, id string) string { return kind + " " + id }
+
+func (t thing) key() string { return key(t.Kind, t.ID) }
+
+// after is what the counters are with a view, so many seconds after the last one. A thing that was in use then, or was not there, begins at 0. Whether a container is unknown can only be said
+// while the list is confirmed: else its counter stands still.
+func (c counters) after(v view, l *control.WantedList, passed int64, confirmed bool) counters {
+	next := counters{Ours: marked(v.images, l.Cleanup.ImagePrefixes, c.Ours), Unused: map[string]int64{}}
+	count := func(k string, by int64) {
+		if n, known := c.Unused[k]; known {
+			next.Unused[k] = n + max(by, 0)
+		} else {
+			next.Unused[k] = 0
+		}
+	}
+	used, before := inUse(v, l)
+	for _, i := range v.images {
+		if next.Ours[i.ID] && !used[i.ID] && !before[i.ID] {
+			count(key(control.CleanupImage, i.ID), passed)
+		}
+	}
+	for _, one := range v.containers {
+		k := key(control.CleanupContainer, one.ID)
+		if !unknown(one, l) {
+			continue
+		}
+		if confirmed {
+			count(k, passed)
+		} else if _, known := c.Unused[k]; known {
+			count(k, 0)
+		}
+	}
+	return next
+}
+
+// marked are the images that are ours: every name begins with a prefix, or there is no name any more and the image was ours before.
+func marked(images []engine.ListedImage, prefixes []string, before map[string]bool) map[string]bool {
+	ours := map[string]bool{}
+	for _, i := range images {
+		names := i.Names()
+		if len(names) == 0 && before[i.ID] || len(names) > 0 && allBegin(names, prefixes...) {
+			ours[i.ID] = true
+		}
+	}
+	return ours
+}
+
+func allBegin(names []string, prefixes ...string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool {
+		return !slices.ContainsFunc(prefixes, func(p string) bool { return p != "" && strings.HasPrefix(name, p) })
+	})
+}
+
+// unknown is a container of this agent that does not run and that no list has. What the list wants removed is for the loop of the containers.
+func unknown(c engine.Container, l *control.WantedList) bool {
+	id, labelled := c.Labels[labelID]
+	_, task := c.Labels[engine.LabelTaskID]
+	if !labelled || task || !slices.Contains([]string{engine.StateExited, engine.StateCreated, engine.StateDead}, c.State) {
+		return false
+	}
+	return !slices.ContainsFunc(l.Containers, func(w control.WantedContainer) bool { return w.ID == id }) &&
+		!slices.ContainsFunc(l.Removals, func(r control.Removal) bool { return r.Kind == control.RemoveContainer && r.ID == id })
+}
+
+// inUse are the images that something has: a container of anybody, also one that does not run, a container that is wanted, or a service. before are those that a service had until its last
+// update: a rollback needs them.
+func inUse(v view, l *control.WantedList) (used, before map[string]bool) {
+	used, before = map[string]bool{}, map[string]bool{}
+	var now, then []reference
+	for _, c := range v.containers {
+		used[c.ImageID] = true
+		now = append(now, refer(c.Image))
+	}
+	for _, w := range l.Containers {
+		if w.Wanted != control.WantedEnded {
+			now = append(now, refer(w.Spec.Image))
+		}
+	}
+	for _, name := range v.services {
+		now = append(now, refer(name))
+	}
+	for _, name := range v.before {
+		then = append(then, refer(name))
+	}
+	for _, i := range v.images {
+		var names []reference
+		for _, name := range i.Names() {
+			names = append(names, refer(name))
+		}
+		means := func(r reference) bool { return r.means(i.ID, names) }
+		if slices.ContainsFunc(now, means) {
+			used[i.ID] = true
+		}
+		if slices.ContainsFunc(then, means) {
+			before[i.ID] = true
+		}
+	}
+	return used, before
+}
+
+// reference is a name of an image, taken apart as far as it is one.
+type reference struct {
+	raw, repository, tag, digest string
+}
+
+func refer(name string) reference {
+	r := reference{raw: name}
+	if p, err := engine.ParseReference(name); err == nil && !engine.IsImageID(name) {
+		r.repository, r.tag, r.digest = p.Familiar(), p.Tag, p.Digest
+	}
+	return r
+}
+
+// means reports whether a name can stand for the image with this ID and these names. When in doubt it does: with a tag and a digest one of them is enough, and a digest is the same content in
+// every repository. With the containerd store the ID is the digest.
+func (r reference) means(id string, names []reference) bool {
+	if r.raw == "" {
+		return false
+	}
+	hex := strings.TrimPrefix(id, "sha256:")
+	if r.digest != "" && r.digest == id || strings.HasPrefix(hex, strings.TrimPrefix(r.raw, "sha256:")) {
+		return true
+	}
+	return slices.ContainsFunc(names, func(n reference) bool {
+		return r.raw == n.raw || r.digest != "" && r.digest == n.digest || r.tag != "" && r.tag == n.tag && r.repository == n.repository
+	})
+}
+
+func repositories(names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range names {
+		if r := refer(name); r.repository != "" {
+			out[r.repository] = true
+		}
+	}
+	return out
+}
+
+// newest are the newest images of each repository, of those that pass.
+func newest(images []engine.ListedImage, pass func(engine.ListedImage) bool) map[string]string {
+	best := map[string]engine.ListedImage{}
+	for _, i := range images {
+		if !pass(i) {
+			continue
+		}
+		for repository := range repositories(i.Names()) {
+			b, ok := best[repository]
+			if !ok || cmp.Or(i.Created.Compare(b.Created), strings.Compare(i.ID, b.ID)) > 0 {
+				best[repository] = i
+			}
+		}
+	}
+	out := map[string]string{}
+	for repository, i := range best {
+		out[repository] = i.ID
+	}
+	return out
+}
+
+// served are the repositories of which a service of the swarm has an image here.
+func served(v view) map[string]bool {
+	names := slices.Clone(v.services)
+	for _, c := range v.containers {
+		_, task := c.Labels[engine.LabelTaskID]
+		_, service := c.Labels[engine.LabelServiceName]
+		if !task && !service {
+			continue
+		}
+		names = append(names, c.Image)
+		for _, i := range v.images {
+			if i.ID == c.ImageID { // Docker gives the ID for the name once another image has that
+				names = append(names, i.Names()...)
+			}
+		}
+	}
+	return repositories(names)
+}
+
+// judge says of everything that is ours what becomes of it. c are the counters after the view.
+func judge(v view, l *control.WantedList, c counters) []thing {
+	used, before := inUse(v, l)
+	ours := func(i engine.ListedImage) bool { return c.Ours[i.ID] }
+	stays, late := maps.Clone(before), map[string]bool{}
+	has := served(v)
+	for repository, id := range newest(v.images, func(i engine.ListedImage) bool { return ours(i) && !used[i.ID] }) {
+		if has[repository] {
+			stays[id] = true
+		}
+	}
+	for _, id := range newest(v.images, ours) {
+		late[id] = true
+	}
+
+	limit := l.Cleanup.UnusedForSeconds
+	var out []thing
+	for _, i := range v.images {
+		if !ours(i) {
+			continue
+		}
+		t := thing{image: i, FoundThing: control.FoundThing{Kind: control.CleanupImage, ID: i.ID, Name: i.ID, State: control.CleanupWaiting, SizeBytes: known(i.Size)}}
+		if names := i.Names(); len(names) > 0 {
+			t.Name = names[0]
+		}
+		if i.SharedSize >= 0 {
+			t.OwnBytes = known(i.Size - i.SharedSize)
+		}
+		t.UnusedForSeconds = c.Unused[t.key()]
+		switch {
+		case used[i.ID]:
+			t.State, t.UnusedForSeconds = control.CleanupInUse, 0
+		case stays[i.ID]:
+			t.State = control.CleanupPrevious
+		case late[i.ID] && t.UnusedForSeconds < newestLonger*limit:
+			t.State = control.CleanupNewest
+		case t.UnusedForSeconds >= limit:
+			t.State = control.CleanupDue
+		}
+		out = append(out, t)
+	}
+	for _, one := range v.containers {
+		if !unknown(one, l) {
+			continue
+		}
+		t := thing{FoundThing: control.FoundThing{Kind: control.CleanupContainer, ID: one.ID, Name: one.ID, State: control.CleanupWaiting}}
+		if len(one.Names) > 0 {
+			t.Name = one.Names[0]
+		}
+		if t.UnusedForSeconds = c.Unused[t.key()]; t.UnusedForSeconds >= limit {
+			t.State = control.CleanupDue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func known(bytes int64) *int64 {
+	if bytes < 0 {
+		return nil
+	}
+	return &bytes
+}
+
+// others counts the images that are not ours.
+func others(images []engine.ListedImage, ours map[string]bool, registry string) *control.OtherImages {
+	out := &control.OtherImages{}
+	for _, i := range images {
+		if ours[i.ID] {
+			continue
+		}
+		total := &out.Foreign
+		if names := i.Names(); len(names) > 0 && allBegin(names, registry) {
+			total = &out.Mirrored
+		}
+		total.Count++
+		total.SizeBytes += max(i.Size, 0)
+	}
+	return out
+}
+
+// found are the things for a report.
+func found(things []thing) []control.FoundThing {
+	out := []control.FoundThing{}
+	for _, t := range things {
+		one := t.FoundThing
+		one.Name = cut(one.Name, control.MaxCleanupName)
+		out = append(out, one)
+	}
+	if len(out) > control.MaxCleanupFound {
+		own := func(t control.FoundThing) int64 {
+			if t.OwnBytes == nil {
+				return -1
+			}
+			return *t.OwnBytes
+		}
+		slices.SortFunc(out, func(a, b control.FoundThing) int {
+			return cmp.Or(cmp.Compare(own(b), own(a)), strings.Compare(a.ID, b.ID))
+		})
+		out = out[:control.MaxCleanupFound]
+	}
+	slices.SortFunc(out, func(a, b control.FoundThing) int {
+		return cmp.Or(strings.Compare(a.State, b.State), strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
+// cut leaves at most so many characters.
+func cut(text string, most int) string {
+	all := []rune(text)
+	if len(all) <= most {
+		return text
+	}
+	return string(all[:most-1]) + "…"
+}

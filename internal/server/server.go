@@ -79,6 +79,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutMemoryLimit:     writers,
 		apigen.OpCreateJoinToken:    writers,
 		apigen.OpListSubnets:        readers,
+		apigen.OpListCleanups:       readers,
+		apigen.OpGetNodeCleanup:     readers,
 		apigen.OpPutSwarmSubnet:     writers,
 		apigen.OpCreateNodeSwarm:    writers,
 		apigen.OpListShares:         readers,

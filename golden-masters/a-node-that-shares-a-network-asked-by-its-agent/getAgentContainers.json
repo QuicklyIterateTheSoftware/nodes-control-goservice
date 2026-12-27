@@ -19,5 +19,13 @@
       ],
       "dns": "dev-dns:5300"
     }
-  ]
+  ],
+  "cleanup": {
+    "remove": false,
+    "unusedForSeconds": 86400,
+    "imagePrefixes": [
+      "registry.qits.example.org/qits/"
+    ],
+    "registryPrefix": "registry.qits.example.org/"
+  }
 }

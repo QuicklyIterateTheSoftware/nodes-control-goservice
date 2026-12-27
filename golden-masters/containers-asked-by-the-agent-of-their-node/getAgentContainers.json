@@ -93,5 +93,13 @@
       "limit": 200
     }
   ],
-  "newSwarm": null
+  "newSwarm": null,
+  "cleanup": {
+    "remove": false,
+    "unusedForSeconds": 86400,
+    "imagePrefixes": [
+      "registry.qits.example.org/qits/"
+    ],
+    "registryPrefix": "registry.qits.example.org/"
+  }
 }

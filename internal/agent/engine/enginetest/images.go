@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Image is one in a registry.
@@ -23,6 +25,8 @@ type Image struct {
 	Volumes []string
 	// Content is a name for what is in it: images with the same one have the same layers, though not the same digest. Without it each has its own.
 	Content string
+	// Created is when it was built; without it, it is a day in 2025.
+	Created time.Time
 	// Login is what the registry wants for it; nil is nothing.
 	Login *Login
 }
@@ -116,6 +120,7 @@ func (e *Engine) Load(name string, i Image) (digest string) {
 
 // take puts an image onto the machine as a pull of that name does: by a digest it gets no tag.
 func (e *Engine) take(im *image, name string) {
+	delete(e.nameless, im)
 	e.images[name] = im
 	e.images[im.repository+"@"+im.digest] = im
 }
@@ -124,7 +129,8 @@ func (e *Engine) take(im *image, name string) {
 func (e *Engine) RemoveImage(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	im := e.images[key(name)]
+	im := e.findImage(name)
+	delete(e.nameless, im)
 	for k, other := range e.images {
 		if other == im {
 			delete(e.images, k)
@@ -176,7 +182,7 @@ func (e *Engine) findImage(name string) *image {
 		return im
 	}
 	id := strings.TrimPrefix(name, "sha256:")
-	for _, im := range e.images {
+	for _, im := range e.onMachine() {
 		if len(id) >= 4 && strings.HasPrefix(strings.TrimPrefix(im.id, "sha256:"), id) {
 			return im
 		}
@@ -202,26 +208,224 @@ func (e *Engine) inspectImage(c call, name string) error {
 		e.mu.Unlock()
 		return noImage(name)
 	}
-	repoTags := []string{}
-	if im.tag != "" && e.images[im.repository+":"+im.tag] == im {
-		repoTags = append(repoTags, short(im.repository)+":"+im.tag)
+	repoTags, repoDigests := e.names(im)
+	layers := im.layers()
+	doc := map[string]any{"RootFS": map[string]any{"Type": "layers", "Layers": layers}, "Id": im.id, "RepoTags": repoTags, "RepoDigests": repoDigests, "Architecture": "amd64", "Os": "linux",
+		"Size": im.size(), "Created": stamp(im.created()), "Config": map[string]any{"Cmd": im.Cmd, "Entrypoint": im.Entrypoint, "Env": []string{"PATH=/usr/bin:/bin"}}}
+	e.mu.Unlock()
+	answer(c.w, 200, doc)
+	return nil
+}
+
+func (im *image) created() time.Time {
+	if im.Created.IsZero() {
+		return time.Date(2025, 10, 8, 11, 4, 56, 0, time.UTC)
 	}
-	var size int64
+	return im.Created
+}
+
+func (im *image) size() (sum int64) {
 	for _, l := range im.Layers {
-		size += l
+		sum += l
 	}
+	return sum
+}
+
+// layers are the IDs of its layers. Images with the same Content share those that both have.
+func (im *image) layers() []string {
 	content := im.Content
 	if content == "" {
 		content = im.digest
 	}
-	layers := []string{}
+	ids := []string{}
 	for i := range im.Layers {
-		layers = append(layers, hash(fmt.Sprint("layer ", content, i)))
+		ids = append(ids, hash(fmt.Sprint("layer ", content, i)))
 	}
-	doc := map[string]any{"RootFS": map[string]any{"Type": "layers", "Layers": layers}, "Id": im.id, "RepoTags": repoTags, "RepoDigests": []string{short(im.repository) + "@" + im.digest}, "Architecture": "amd64", "Os": "linux",
-		"Size": size, "Created": "2025-10-08T11:04:56Z", "Config": map[string]any{"Cmd": im.Cmd, "Entrypoint": im.Entrypoint, "Env": []string{"PATH=/usr/bin:/bin"}}}
+	return ids
+}
+
+// names are those of an image on the machine, as Docker shows them.
+func (e *Engine) names(im *image) (tags, digests []string) {
+	tags, digests = []string{}, []string{}
+	for k, other := range e.images {
+		if other != im {
+			continue
+		}
+		if repository, digest, ok := strings.Cut(k, "@"); ok {
+			digests = append(digests, short(repository)+"@"+digest)
+		} else {
+			tags = append(tags, short(k))
+		}
+	}
+	slices.Sort(tags)
+	slices.Sort(digests)
+	return tags, digests
+}
+
+// onMachine are the images on the machine, also those without a name.
+func (e *Engine) onMachine() []*image {
+	var all []*image
+	add := func(im *image) {
+		if !slices.Contains(all, im) {
+			all = append(all, im)
+		}
+	}
+	for _, im := range e.images {
+		add(im)
+	}
+	for im := range e.nameless {
+		add(im)
+	}
+	slices.SortFunc(all, func(a, b *image) int {
+		if n := b.created().Compare(a.created()); n != 0 {
+			return n
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return all
+}
+
+// Tag gives an image on the machine another name, as docker tag does.
+func (e *Engine) Tag(name, another string) {
+	e.t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	im := e.findImage(name)
+	if im == nil {
+		e.t.Errorf("the fake Docker: %v", noImage(name))
+		return
+	}
+	e.images[key(another)] = im
+	delete(e.nameless, im)
+}
+
+// Untag takes all names from an image, which stays: as when another one was built or loaded under its only name.
+func (e *Engine) Untag(name string) {
+	e.t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	im := e.findImage(name)
+	if im == nil {
+		e.t.Errorf("the fake Docker: %v", noImage(name))
+		return
+	}
+	for k, other := range e.images {
+		if other == im {
+			delete(e.images, k)
+		}
+	}
+	e.nameless[im] = true
+}
+
+// ImageID is the ID of an image on the machine; "" when it is not there.
+func (e *Engine) ImageID(name string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if im := e.findImage(name); im != nil {
+		return im.id
+	}
+	return ""
+}
+
+func (e *Engine) listImages(c call) error {
+	e.mu.Lock()
+	all := e.onMachine()
+	count := map[string]int{}
+	for _, im := range all {
+		for _, l := range im.layers() {
+			count[l]++
+		}
+	}
+	list := []map[string]any{}
+	for _, im := range all {
+		tags, digests := e.names(im)
+		shared := int64(-1)
+		if c.flag("shared-size") {
+			shared = 0
+			for i, l := range im.layers() {
+				if count[l] > 1 {
+					shared += im.Layers[i]
+				}
+			}
+		}
+		list = append(list, map[string]any{"Id": im.id, "ParentId": "", "RepoTags": tags, "RepoDigests": digests, "Created": im.created().Unix(), "Size": im.size(), "SharedSize": shared, "Containers": -1, "Labels": nil})
+	}
 	e.mu.Unlock()
-	answer(c.w, 200, doc)
+	answer(c.w, 200, list)
+	return nil
+}
+
+// single says whether all names are of one repository, with at most one tag.
+func single(tags, digests []string) bool {
+	repositories := map[string]bool{}
+	for _, t := range tags {
+		repositories[t[:strings.LastIndex(t, ":")]] = true
+	}
+	for _, d := range digests {
+		repository, _, _ := strings.Cut(d, "@")
+		repositories[repository] = true
+	}
+	return len(tags) <= 1 && len(repositories) == 1
+}
+
+func (e *Engine) deleteImage(c call, name string) error {
+	if c.flag("force") || !c.flag("noprune") {
+		return refuse(501, "the fake removes no image by force, and none that others were built on")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	im := e.findImage(name)
+	if im == nil {
+		return noImage(name)
+	}
+	cut := func(id string) string { return strings.TrimPrefix(id, "sha256:")[:12] }
+	var user *container
+	for _, one := range e.sorted() {
+		if one.image == im && (user == nil || one.state.Running) {
+			user = one
+		}
+	}
+	tags, digests := e.names(im)
+	byID := strings.HasPrefix(im.id, name) || strings.HasPrefix(strings.TrimPrefix(im.id, "sha256:"), name)
+	records := []map[string]string{}
+	untag := func(k string) {
+		delete(e.images, k)
+		records = append(records, map[string]string{"Untagged": short(k)})
+	}
+	switch {
+	case byID && len(tags)+len(digests) > 0 && !single(tags, digests):
+		return refuse(409, "conflict: unable to delete %s (must be forced) - image is referenced in multiple repositories", cut(im.id))
+	case byID && user != nil && user.state.Running:
+		return refuse(409, "conflict: unable to delete %s (cannot be forced) - image is being used by running container %s", cut(im.id), user.id[:12])
+	case byID && user != nil:
+		return refuse(409, "conflict: unable to delete %s (must be forced) - image is being used by stopped container %s", cut(im.id), user.id[:12])
+	case !byID && single(tags, digests) && user != nil:
+		return refuse(409, "conflict: unable to remove repository reference %q (must force) - container %s is using its referenced image %s", name, user.id[:12], cut(im.id))
+	case byID:
+		for k, other := range e.images {
+			if other == im {
+				untag(k)
+			}
+		}
+	default:
+		k := key(name)
+		untag(k)
+		if strings.Contains(k, "@") {
+			break
+		}
+		repository := k[:strings.LastIndex(k, ":")]
+		more := slices.ContainsFunc(tags, func(t string) bool { return key(t) != k && strings.HasPrefix(key(t), repository+":") })
+		for other, of := range e.images {
+			if of == im && !more && strings.HasPrefix(other, repository+"@") {
+				untag(other)
+			}
+		}
+	}
+	if tags, digests = e.names(im); len(tags)+len(digests) == 0 {
+		delete(e.nameless, im)
+		records = append(records, map[string]string{"Deleted": im.id})
+	}
+	answer(c.w, 200, records)
 	return nil
 }
 

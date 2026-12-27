@@ -104,6 +104,10 @@ type Nodes struct {
 
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept. 0 is DefaultOrphanVolumesFor.
 	OrphanVolumesFor time.Duration
+	// RemoveUnused has the agents remove what is unused. Else they only report it.
+	RemoveUnused bool
+	// UnusedImagesFor is how long something has to be unused before it is due, in whole seconds. 0 is DefaultUnusedImagesFor.
+	UnusedImagesFor time.Duration
 	// LogWait is how long a question about logs waits for its answer. 0 is 20 s.
 	LogWait time.Duration
 

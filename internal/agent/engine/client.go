@@ -36,6 +36,8 @@ const (
 	initTimeout = time.Minute
 	// sizesTimeout is that of the volumes' sizes: Docker walks through every file.
 	sizesTimeout = 10 * time.Minute
+	// imagesTimeout is that of the images with their shared sizes: Docker asks its store for every layer of every image.
+	imagesTimeout = 5 * time.Minute
 	// stopExtra comes on top of a stop's own timeout: after it Docker kills, and waits up to 12 s for that.
 	stopExtra = 15 * time.Second
 	// pullSilence ends a pull in which nothing comes any more.

@@ -449,6 +449,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, serviceStates(t, e, laptop))
 	maps.Copy(out, subnetStates(t, e, network))
 	maps.Copy(out, shareStates(t, e, network))
+	maps.Copy(out, cleanupStates(t, laptop))
 	return out
 }
 
@@ -660,7 +661,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":            entitydocs.Domain("getAgentPeers", "join"),
-			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets"),
+			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup"),
 			"reported_address":   view,
 			"path":               entitydocs.Domain("listNodePaths"),
 			"direct_connection":  entitydocs.Domain("listDirectConnections", "putDirectConnection"),
@@ -703,6 +704,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"unmanaged_service": entitydocs.Domain("listSwarms"),
 			"task_container":    entitydocs.Domain("getService"),
 			"node_subnets":      entitydocs.Domain("listSubnets"),
+			"node_cleanup":      entitydocs.Domain("listCleanups", "getNodeCleanup"),
+			"cleanup_removal":   entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"swarm_switch":      entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":        entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
 			"share_use":         entitydocs.Domain("listShares", "getAgentPeers"),
