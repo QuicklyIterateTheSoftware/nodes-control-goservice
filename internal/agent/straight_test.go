@@ -163,7 +163,14 @@ func TestHowLongTheNodesGoFirst(t *testing.T) {
 		if ways := l.ways(); len(ways) != 2 || ways[0] != node || l.shy != want {
 			t.Errorf("%d: %v, for %s", i, ways, l.shy)
 		}
+		l.aside = time.Now().Add(-time.Minute)
+		if l.answered(node) {
+			t.Errorf("%d: the straight way is tried although the nodes go first", i)
+		}
 		l.until = time.Now()
+		if !l.answered(node) {
+			t.Errorf("%d: the straight way is not tried again", i)
+		}
 	}
 	l.until = time.Now().Add(-3 * time.Hour)
 	if l.lost(); l.shy != 5*time.Minute {
