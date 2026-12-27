@@ -495,7 +495,7 @@ about two minutes, asks for `sudo` once, says `RESULT: PASS` or `RESULT: FAIL` i
 | `qits-laptop` | before the first use of a share | `docs/trials/node-trial.sh --way-back` | the watchdog on its systemd; the routes, halves, device and connections of the agent on its kernel; the relay's device, its TCP, its rights and its bound sockets; `rp_filter` (not `1` on `nodes0` and `qits0`); and that `nodes-agent use off` works, which costs its nodes' network some seconds |
 | `workstation` | after the share of the test network is set (13.2) | `docs/trials/node-trial.sh` | the same without the way back, and of the relay that runs there: that the kernel carries its connections, and that `CapEff` and `CapPrm` are 0 |
 
-There is nothing to undo but the clone.
+There is nothing to undo but the clone. `--way-back` ends every use of that node, so it comes before the first one.
 
 ### 13.2 What needs no person at a machine
 
@@ -504,7 +504,8 @@ reaches only the containers of its own runner on a target, and the logs of the c
 
 | What | How | Undo |
 |---|---|---|
-| **T1, the relay on an overlay** (`workstation`) | `echo '{"network":"<test network>","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`; within a minute `qits nodes shares list -o json` says `working` with a `check`: a TCP connection through the relay has reached a service | `qits nodes shares remove --node workstation`; the container goes within 10 s |
+| **T1, the test network and its service** (`workstation`) | `PUT /nodes/api/services/<new uuid>` with the same three roles (there is no command for it): `swarm` `workstation`, one replica of an image that listens on port 443, and `networks` `[{"name":"nodes15-test","create":{"subnet":"172.16.32.0/24"}}]`. The agent makes both | `qits nodes services remove <uuid>`. The network stays, empty, until somebody at the machine says `docker network rm nodes15-test` |
+| **T1, the relay on an overlay** (`workstation`) | `echo '{"network":"nodes15-test","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`; within a minute `qits nodes shares list -o json` says `working` with a `check`: a TCP connection through the relay has reached a service | `qits nodes shares remove --node workstation`; the container goes within 10 s |
 | T1, the way through the tunnel | `qits nodes shares use --node qits-laptop --share workstation --state trial --seconds 600`; the list says `passed`. It proves a connection from the laptop to a service | it undoes itself, or `--state off` |
 | T1, an agent update during a download | with the next release of the agent, from a container on the laptop while its use is on: does the download go on, and how long does it pause? | none is needed |
 | T1, many downloads at once | from the same container, ten at once: they end, and the share stays `working`. Docker holds the relay to 512 MB, and one that is over it ends | none is needed |
