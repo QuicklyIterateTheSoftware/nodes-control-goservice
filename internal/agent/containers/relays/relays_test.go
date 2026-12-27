@@ -197,6 +197,17 @@ func (w *world) quiet(d time.Duration) {
 	}
 }
 
+// looks is time in which the loop looks at least twice, however slow the machine is.
+func (w *world) looks(d time.Duration) {
+	w.t.Helper()
+	for range 2 {
+		before := len(w.d.Calls())
+		w.later(d / 2)
+		w.eventually("a look", func() bool { return len(w.d.Calls()) > before })
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestTheContainer(t *testing.T) {
 	w := newWorld(t)
 	c := w.runs("one")
@@ -289,7 +300,10 @@ func TestTheLastRelayComesBack(t *testing.T) {
 	w.runs("two")
 	// The agent beside it starts again: that time does not count.
 	w.socket()
-	w.quiet(prove - 5*time.Second)
+	w.looks(prove - 5*time.Second)
+	if n, err := loadNotes(w.l.dir); err != nil || n.Bad != "" {
+		t.Errorf("%+v, %v", n, err)
+	}
 	w.runs("two")
 	w.quiet(prove)
 	back := w.runs("one")

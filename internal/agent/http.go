@@ -443,7 +443,8 @@ func (l *line) reached(addrs []netip.Addr) {
 	news := !slices.Equal(addrs, l.last)
 	l.last = addrs
 	l.mu.Unlock()
-	// Without the lock: keep waits for the agent, and that may wait for by. Only one connection is made at a time, so the last is kept last.
+	// Without the lock: keep waits for the agent, and that may wait for by. line.one lets only one connection be made at a time, so the
+	// last addresses are kept last.
 	if news && l.keep != nil {
 		l.keep(addrs)
 	}

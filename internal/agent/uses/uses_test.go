@@ -47,6 +47,12 @@ type world struct {
 }
 
 func (w *world) set(f func()) { w.mu.Lock(); defer w.mu.Unlock(); f() }
+func (w *world) count(n *int) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return *n
+}
+func (w *world) isRouted() (is bool) { w.set(func() { is = w.routed }); return is }
 
 func (w *world) Obstacle(netip.Prefix) error { w.mu.Lock(); defer w.mu.Unlock(); return w.obstacle }
 func (w *world) Add(p netip.Prefix) error    { return w.change(p, true) }
@@ -130,7 +136,7 @@ func in(t *testing.T, f func(w *world)) {
 		f(w)
 		if w.u != nil {
 			w.u.Close()
-			if w.routed && !w.stuck {
+			if w.isRouted() && !w.stuck {
 				t.Error("a route is left behind")
 			}
 		}
@@ -189,12 +195,12 @@ func TestATrialThatIsConfirmed(t *testing.T) {
 		w.confirmed()
 		w.u.Apply(using("one"))
 		w.after(24*time.Hour, control.UseOn, true)
-		if w.changes != 1 {
-			t.Errorf("%d changes of the routes", w.changes)
+		if w.count(&w.changes) != 1 {
+			t.Errorf("%d changes of the routes", w.count(&w.changes))
 		}
 		w.u.Apply(list()) // off
 		time.Sleep(time.Second)
-		if w.routed || len(w.u.Report()) != 0 {
+		if w.isRouted() || len(w.u.Report()) != 0 {
 			t.Error("off changes nothing")
 		}
 		w.u.Apply(using("one")) // as when the service was away with an older release
@@ -261,7 +267,7 @@ func TestATrialThatFails(t *testing.T) {
 			l.Peers[0].Shares[0].Check = netip.AddrPort{}
 			w.u.Apply(l)
 			w.after(time.Second, control.UseFailed, false)
-			if w.changes != 0 {
+			if w.count(&w.changes) != 0 {
 				t.Error("a route was made")
 			}
 		})
@@ -282,7 +288,7 @@ func TestATrialThatFails(t *testing.T) {
 			l.Peers[0].Endpoints = []control.Endpoint{{AddrPort: netip.MustParseAddrPort("10.231.9.9:27812")}}
 			w.u.Apply(l)
 			w.after(time.Second, control.UseFailed, false)
-			if w.changes != 0 {
+			if w.count(&w.changes) != 0 {
 				t.Error("a route was made")
 			}
 		})
@@ -303,8 +309,8 @@ func TestAListFromTheDiskConfirmsNothing(t *testing.T) {
 		w.crash()
 		w.start(using("one"))
 		w.after(time.Minute, control.UseExpired, false)
-		if w.changes != 2 {
-			t.Errorf("%d changes of the routes: the saved list made one", w.changes)
+		if w.count(&w.changes) != 2 {
+			t.Errorf("%d changes of the routes: the saved list made one", w.count(&w.changes))
 		}
 	})
 	in(t, func(w *world) { // and when it stays so, the trial ends as any other
@@ -367,7 +373,7 @@ func TestTheFileIsFirst(t *testing.T) {
 		if all, _ := load(w.dir); all["one"].State != control.UseOn || all["one"].Key != "key one" {
 			t.Errorf("%+v", all)
 		}
-		w.before = nil
+		w.set(func() { w.before = nil })
 	})
 	in(t, func(w *world) { // no file, no route
 		w.start(list())
@@ -377,7 +383,7 @@ func TestTheFileIsFirst(t *testing.T) {
 		_ = os.WriteFile(File(w.dir)+".tmp/x", nil, 0o600) // nothing can replace it
 		w.u.Apply(trying("one"))
 		w.after(time.Minute, control.UseFailed, false)
-		if w.changes != 0 {
+		if w.count(&w.changes) != 0 {
 			t.Error("a route was made")
 		}
 	})
@@ -389,12 +395,12 @@ func TestAStartWithoutTheService(t *testing.T) {
 		w.confirmed()
 		w.crash()
 		w.set(func() { w.service, w.path, w.tunnel, w.old = nil, false, false, false })
-		asked := w.asked
+		asked := w.count(&w.asked)
 		w.start(using("one"))
 		w.after(time.Hour, control.UseWaiting, false)
 		w.set(func() { w.path = true })
 		w.after(2*time.Second, control.UseOn, true)
-		if w.asked != asked {
+		if w.count(&w.asked) != asked {
 			t.Error("the service was asked")
 		}
 	})
@@ -419,8 +425,8 @@ func TestTheRoutesGoOnlyForAnotherWay(t *testing.T) {
 		w.confirmed()
 		w.set(func() { w.tunnel, w.old = false, false }) // the platform is down
 		w.after(3*time.Hour, control.UseOn, true)
-		if w.changes != 1 {
-			t.Errorf("%d changes of the routes", w.changes)
+		if w.count(&w.changes) != 1 {
+			t.Errorf("%d changes of the routes", w.count(&w.changes))
 		}
 		w.set(func() { w.old = true })
 		w.after(time.Minute, control.UseWithdrawn, false)
@@ -463,8 +469,8 @@ func TestAWayThatComesAndGoes(t *testing.T) {
 			time.Sleep(5 * time.Minute)
 		}
 		synctest.Wait()
-		if w.changes > 24*7 { // without Hold it would be every one of the 288
-			t.Errorf("%d changes in a day", w.changes)
+		if w.count(&w.changes) > 24*7 { // without Hold it would be every one of the 288
+			t.Errorf("%d changes in a day", w.count(&w.changes))
 		}
 	})
 }
@@ -596,8 +602,8 @@ func TestOneAfterTheOther(t *testing.T) {
 		w.set(func() { w.service = using("two") })
 		w.u.Apply(trying("two"))
 		w.after(2*time.Second, control.UsePassed, true)
-		if w.changes != 3 {
-			t.Errorf("%d changes", w.changes)
+		if w.count(&w.changes) != 3 {
+			t.Errorf("%d changes", w.count(&w.changes))
 		}
 		w.after(6*time.Second, control.UseOn, true)
 	})

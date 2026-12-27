@@ -85,6 +85,7 @@ type relayed struct {
 	mu     sync.Mutex
 	status []wire.Status // what the agent was told
 	leave  func()        // ends the agent
+	send   func([]byte)  // a packet of a node, as it is
 }
 
 func (g *relayed) write(t *testing.T, s wire.Share) {
@@ -217,6 +218,11 @@ func (g *relayed) agent(t *testing.T) *peer {
 			}
 		}
 	}()
+	g.send = func(p []byte) {
+		if c := conn.Load(); c != nil {
+			_, _ = c.Write(p)
+		}
+	}
 	g.leave = sync.OnceFunc(func() {
 		_ = ln.Close()
 		if c := conn.Load(); c != nil {

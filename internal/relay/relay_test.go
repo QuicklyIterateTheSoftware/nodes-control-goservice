@@ -1,11 +1,14 @@
 package relay
 
 import (
+	"context"
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,4 +121,63 @@ func TestTheStatus(t *testing.T) {
 	s.Services = nil
 	g.write(t, s)
 	waitUntil(t, "no service is left", func() bool { s := g.told(); return !s.Check.IsValid() && s.Services == 0 && s.Problem != "" })
+}
+
+// Nobody else is the tester: what a node sends with that address goes nowhere, and neither the log nor the status has it.
+func TestNobodyElseIsTheTester(t *testing.T) {
+	w, rec := newWorld(t), &flows{}
+	w.set("tcp 10.231.0.9:443", w.targets["tcp 10.231.0.5:443"])
+	var mu sync.Mutex
+	dialled := 0
+	s := share()
+	s.Services = append(s.Services, netip.MustParseAddr("10.231.0.9")) // the test of the relay itself is content with the first
+	g, _ := startRelay(t, w, rec, func(o *Options) {
+		dial := o.Dial
+		o.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr == "10.231.0.9:443" {
+				mu.Lock()
+				dialled++
+				mu.Unlock()
+			}
+			return dial(ctx, network, addr)
+		}
+	})
+	g.write(t, s)
+	waitUntil(t, "the fourth service", func() bool { return g.told().Services == 4 })
+	count := func() int { mu.Lock(); defer mu.Unlock(); return dialled }
+	g.send(syn(tester, "10.231.0.9", 443))
+	time.Sleep(200 * time.Millisecond)
+	if n := count(); n != 0 {
+		t.Errorf("a node that says it is the tester got %d connections", n)
+	}
+	g.send(syn(peerAddr, "10.231.0.9", 443)) // the same packet of a node
+	waitUntil(t, "a node gets one", func() bool { return count() == 1 })
+}
+
+// syn is the first packet of a TCP connection.
+func syn(from, to string, port uint16) []byte {
+	b := make([]byte, 40)
+	b[0], b[3], b[8], b[9] = 0x45, 40, 64, 6
+	src, dst := netip.MustParseAddr(from).As4(), netip.MustParseAddr(to).As4()
+	copy(b[12:], src[:])
+	copy(b[16:], dst[:])
+	binary.BigEndian.PutUint16(b[20:], 40000)
+	binary.BigEndian.PutUint16(b[22:], port)
+	b[32], b[33] = 0x50, 2
+	binary.BigEndian.PutUint16(b[34:], 65535)
+	sum := func(parts ...[]byte) uint16 {
+		n := uint32(0)
+		for _, p := range parts {
+			for i := 0; i < len(p); i += 2 {
+				n += uint32(p[i])<<8 | uint32(p[i+1])
+			}
+		}
+		for n > 0xffff {
+			n = n>>16 + n&0xffff
+		}
+		return ^uint16(n)
+	}
+	binary.BigEndian.PutUint16(b[10:], sum(b[:20]))
+	binary.BigEndian.PutUint16(b[36:], sum(b[12:20], []byte{0, 6, 0, 20}, b[20:]))
+	return b
 }
