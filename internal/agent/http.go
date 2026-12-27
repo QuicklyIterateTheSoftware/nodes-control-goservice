@@ -61,6 +61,9 @@ type line struct {
 	via  netip.Addr // the node that the last complete answer came through; not valid for a straight one
 	// aside is since when answers come through other nodes, or when the straight way was last tried again.
 	aside time.Time
+	// shy is how long the nodes go first after a call was lost on the straight way, and until says when that ends.
+	shy   time.Duration
+	until time.Time
 	// failed are the nodes that led to no answer since their last one, by when: the lowest number is the longest ago.
 	failed map[netip.Addr]int
 	fails  int
@@ -142,10 +145,10 @@ func (a *answers) leave(old *http.Transport) bool {
 	return true
 }
 
-// back tries the straight way with a whole call, while the others go on through a node. When it is answered, the next calls get a new
-// connection, and that is a straight one.
+// back tries the straight way with a whole call, while the others go on through a node. When the service itself answers it, and as soon
+// as dial wants it, the next calls get a new connection, and that is a straight one.
 func (a *answers) back(old *http.Transport, to url.URL) {
-	ctx, cancel := context.WithTimeout(context.Background(), connecting)
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 	t := newLine(a.l.Outside, a.l.known(), nil).transport()
 	defer t.CloseIdleConnections()
@@ -159,6 +162,9 @@ func (a *answers) back(old *http.Transport, to url.URL) {
 		return
 	}
 	_ = res.Body.Close()
+	if res.StatusCode >= 500 { // of somebody in front of the service, which is not there
+		return
+	}
 	if a.leave(old) {
 		old.CloseIdleConnections()
 	}
@@ -173,7 +179,11 @@ func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	var on *way
 	lost := func() { // with mu
 		if on != nil {
-			a.l.broken(on.via)
+			if on.via.IsValid() {
+				a.l.broken(on.via)
+			} else if r.Context().Err() != context.Canceled { // then nobody waits for it any more
+				a.l.lost()
+			}
 			// The pool of HTTP/2 learns of the end of a connection late, and would give it to the next call.
 			left := a.leave(t)
 			_ = on.Close() // or the calls beside this one wait on it as well
@@ -287,7 +297,7 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 		addrs []netip.Addr
 		err   error
 	}
-	ways := append([]netip.Addr{{}}, l.nodes()...)
+	ways := l.ways()
 	results := make(chan result, len(ways)) // nobody waits to give its own
 	try := func(via netip.Addr) {
 		r := result{via: via}
@@ -338,6 +348,33 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 	return nil, errors.Join(errs...)
 }
 
+// ways are those to try for this connection. The zero one is straight, and is the first, but for some time after it has lost a call.
+func (l *line) ways() []netip.Addr {
+	nodes, first := l.nodes(), 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if time.Now().Before(l.until) {
+		first = min(2, len(nodes))
+	}
+	return slices.Insert(nodes, first, netip.Addr{})
+}
+
+// lost notes a call that began on the straight way, and got no whole answer: there may be ways that lose only what is large, and a small
+// question does not show it. Each time in a row the nodes go first for longer.
+func (l *line) lost() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if now.Before(l.until) { // it was the last that was left
+		return
+	}
+	if l.shy *= 2; l.shy == 0 || now.Sub(l.until) > l.shy { // it had worked for long
+		l.shy = 5 * l.Again
+	}
+	l.shy = min(l.shy, 60*l.Again)
+	l.until = now.Add(l.shy)
+}
+
 // nodes are those to try for this connection: the one that the last answer came through, the best of those that have not
 // failed, and then those that have, the one longest ago first.
 func (l *line) nodes() []netip.Addr {
@@ -369,7 +406,7 @@ func (l *line) answered(via netip.Addr) (again bool) {
 		l.aside = time.Time{}
 	case l.aside.IsZero():
 		l.aside = now
-	case now.Sub(l.aside) >= l.Again:
+	case now.Sub(l.aside) >= l.Again && !now.Before(l.until):
 		l.aside = now
 		return true
 	}

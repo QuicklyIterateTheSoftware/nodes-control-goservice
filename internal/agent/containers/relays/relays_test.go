@@ -264,6 +264,21 @@ func TestTheServicesStay(t *testing.T) {
 	w.eventually("a new one counts alone", func() bool { w.later(lookEvery); return len(w.list().Services) == 1 })
 }
 
+// The services of before are none of another subnet.
+func TestAnotherSubnetWithoutServices(t *testing.T) {
+	w := newWorld(t)
+	w.works(w.runs("one"))
+	_, err := w.c.CreateNetwork(t.Context(), engine.NetworkSpec{Name: "other", Driver: "overlay", Attachable: true, Subnet: "10.232.0.0/20"})
+	w.must(err)
+	other := share()
+	other[0].Network, other[0].Subnet = "other", netip.MustParsePrefix("10.232.0.0/20")
+	w.want(other)
+	w.eventually("the new subnet", func() bool { w.later(lookEvery); return w.list().Subnet.String() == "10.232.0.0/20" })
+	if got := w.list().Services; len(got) != 0 {
+		t.Errorf("%v", got)
+	}
+}
+
 func TestTheLastRelayComesBack(t *testing.T) {
 	w := newWorld(t)
 	w.works(w.runs("one"))

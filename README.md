@@ -216,6 +216,8 @@ port 27813 of its address in the network (`internal/agent/forward.go`, `http.go`
   So when the platform moves while a node is away, one node that is where it was is enough.
 - **Back to its own way:** while the calls go through another node, the private address is tried again every minute with a whole call. Once it
   answers, the next calls go straight. After a start the routes may come a moment after the first call.
+  Only an answer of the service itself within 2 s counts. A call that is lost on the straight way puts the other nodes first for 5 minutes, and for longer each time, up to an
+  hour: a way can lose only what is large.
 - **The one in between copies bytes.** The TLS goes from the agent to the service, with the certificate of `nodes.<domain>`.
 - **It passes on to the service's own address only,** never to one of this network, of its own machine or its link, and never through a third node. So
   nothing goes round in circles.
