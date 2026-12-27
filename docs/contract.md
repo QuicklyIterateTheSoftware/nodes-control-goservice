@@ -1584,7 +1584,7 @@ next report says so, and then a subnet can be set and a switch requested again.
 ## 19. Shared networks
 
 Containers and services of one node reach the **services** of another one through this network (nodes-15). A node **shares** one Docker network of its swarm, and each
-other node is switched by itself to **use** it. Both are settings of an admin. What an agent reports never makes a route: a node in wrong hands could else claim any
+node, the sharing one included, is switched by itself to **use** it. Both are settings of an admin. What an agent reports never makes a route: a node in wrong hands could else claim any
 subnet. Without a setting the lists of the agents are what they were before.
 
 | Call | What it does |
@@ -1642,7 +1642,7 @@ In the peer list, each field left out where there is nothing:
 | Field | Meaning |
 |---|---|
 | `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null |
-| `self.uses` | the networks of others that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
+| `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
 | `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it |
 
 - **The wanted list** (section 15.1) has the same `shares` for the second process, which makes the container.

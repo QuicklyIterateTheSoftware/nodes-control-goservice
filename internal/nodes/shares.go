@@ -20,7 +20,6 @@ var (
 	ErrShareInUse = refusal("share-in-use", "a node uses the shared network: switch all of them off first")
 	ErrNoTrial    = refusal("no-passed-trial", "on needs a trial that has passed and still runs: begin one, and wait until the node reports that it passed")
 	ErrAlreadyOn  = refusal("already-on", "the node uses the network already: a trial would end that. Switch it off first")
-	errOwnShare   = Invalid("a node does not use its own shared network")
 	errNoSetting  = Invalid("state is missing: off, trial or on")
 )
 
@@ -332,7 +331,8 @@ func (n *Nodes) DeleteShare(ctx context.Context, target, by string) error {
 	return err
 }
 
-// UseShare says whether a node uses the shared network of another one.
+// UseShare says whether a node uses a shared network: that of another one, or its own. The machine that shares is itself outside of its
+// swarm's network, as all others are.
 func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.ShareUseRequest, by string) (none apigen.Share, _ error) {
 	seconds := int32(defaultTrial)
 	if r.Seconds != nil {
@@ -348,9 +348,6 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
 			return err
-		}
-		if node.ID == from.ID {
-			return errOwnShare
 		}
 		share := shareOf(shares, from.ID)
 		if share == nil {

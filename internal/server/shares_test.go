@@ -258,7 +258,6 @@ func TestATrialAndThenOn(t *testing.T) {
 	}
 	refused(404, "no-share", "trial")
 	putShare(t, e, nil)
-	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", usePath("alpha", "alpha"), map[string]any{"state": "trial"})
 	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"state": "trial", "seconds": 59})
 	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", usePath("beta", "alpha"), map[string]any{"seconds": 60})
 	e.Refused(t, 404, "unknown-node", testkit.Admin, "PUT", usePath("nowhere", "alpha"), map[string]any{"state": "trial"})
@@ -346,6 +345,20 @@ func TestAnOldTrialLeavesTheList(t *testing.T) {
 	}
 	beta.tells(t, using(id, "expired", nil)) // the admin still sees how it ended
 	if u := listShares(t, e)[0].Uses; len(u) != 1 || str(u[0].State) != "expired" {
+		t.Errorf("%+v", u)
+	}
+}
+
+// The machine that shares is outside of its swarm's network itself, and needs its own share once the old VPN is off.
+func TestANodeUsesItsOwnShare(t *testing.T) {
+	e, alpha, _, _ := sharing(t)
+	putShare(t, e, nil)
+	id := use(t, e, "alpha", "trial").Uses[0].Trial
+	if list, _ := alpha.peers(t); len(list.Self.Shares) != 1 || len(list.Self.Uses) != 1 || list.Self.Uses[0].ID != id {
+		t.Errorf("%+v", list.Self)
+	}
+	alpha.tells(t, using(id, "passed", nil))
+	if u := use(t, e, "alpha", "on").Uses[0]; u.Setting != "on" || u.Node.Target != "alpha" {
 		t.Errorf("%+v", u)
 	}
 }
