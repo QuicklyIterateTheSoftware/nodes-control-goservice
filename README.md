@@ -284,6 +284,7 @@ The tests run it against a fake Docker with a fake swarm (`internal/agent/engine
 tried on 2026-12-26 (nodes-14).
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
+[docs/shared-networks.md](docs/shared-networks.md) is the design of the shared networks, with the trials on the first machines.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which installs both systemd services, says whether the node works, and compares the machine before and
