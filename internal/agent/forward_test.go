@@ -455,14 +455,15 @@ func TestTheBoundsOfPassingOn(t *testing.T) {
 
 // The addresses that the agent makes of the one it was given.
 func TestTheAddressOfTheService(t *testing.T) {
-	for base, want := range map[string]string{"https://nodes.example.org": "nodes.example.org:443", "https://nodes.example.org:8443/": "nodes.example.org:8443"} {
+	for base, want := range map[string]string{"https://nodes.example.org": "nodes.example.org:443", "https://nodes.public.example.org": "nodes.public.example.org:443", "https://nodes.example.org:8443/": "nodes.example.org:8443"} {
 		if got := address(base); got != want {
 			t.Errorf("%s: %s", base, got)
 		}
 	}
 	for raw, want := range map[string]string{
-		"https://nodes.public.example.org:8443": "https://nodes.example.org", "https://Nodes.PUBLIC.Example.org.:8443/": "https://nodes.example.org",
-		"https://nodes.example.org": "https://nodes.example.org", "https://127.0.0.1:1": "https://127.0.0.1:1",
+		"https://nodes.public.example.org:8443": "https://nodes.example.org", "https://nodes.public.example.org": "https://nodes.example.org",
+		"https://Nodes.PUBLIC.Example.org.:8443/": "https://nodes.example.org",
+		"https://nodes.example.org":               "https://nodes.example.org", "https://127.0.0.1:1": "https://127.0.0.1:1",
 	} {
 		if got := home(raw); got != want {
 			t.Errorf("%s: %s", raw, got)

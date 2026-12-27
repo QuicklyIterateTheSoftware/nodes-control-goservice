@@ -37,7 +37,7 @@ How the agents build and choose the paths between them is in section 10. The con
 - The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the
   name for each new connection and checks the certificate against it. Neither the DNS question nor the first try may
   depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
-- **`POST /join` is public too**, at `https://nodes.public.<domain>:8443`, through the public ingress, and so are
+- **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
   `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
   and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
   address that it was started with.
@@ -433,7 +433,10 @@ it, so nobody else builds or takes apart such a line:
 **For a machine without a way to the private network** the request has `"outside": true` (default `false`). Then the line takes
 the script and the agent from the public address of section 1, with the token's download key, and joins there:
 
-    curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>:8443/join/sh | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
+    curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+
+The public address has a port only when it is not 443: with the ingress on 8443 it is `https://nodes.public.<domain>:8443`
+in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.
 
 A token of before has no download key, and its line no `-H`. The token itself is the same and works at both addresses. The
 control service makes a join without a token at the public address first, and answers `409` `outside-unavailable` when that

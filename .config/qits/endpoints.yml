@@ -1,4 +1,4 @@
-# What is public of this application, on its project's public host https://nodes.public.<domain>:8443
+# What is public of this application, on its project's public host https://nodes.public.<domain>
 # (qits-5016). qits-deployments reads it at the release tag. The service registers it itself (public.go).
 #
 # POST /join: the join of a machine, whose proof is its token; GET /join/sh and GET /join/nodes-agent/<platform>: the

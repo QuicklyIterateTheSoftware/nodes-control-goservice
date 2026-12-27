@@ -3,6 +3,7 @@ package testkit
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -132,8 +133,9 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	client := &auth.ClientCredentials{TokenURL: e.Idp.URL + "/token", ClientID: "dev-nodes-control", ClientSecret: "secret"}
 	var probes health.Registry
 	probes.AddReadiness("database", network.Pool.Ping)
-	outside := server.NewOutside("nodes.public."+Domain, "8443")
+	outside := server.NewOutside("nodes.public."+Domain, cmp.Or(e.Outside.Port, "8443"))
 	outside.HTTP.Transport = e.Outside
+	e.Outside.at(outside.Join)
 	if e.Outside.None {
 		outside.Join = ""
 	}
@@ -448,10 +450,19 @@ func (s *Store) Get(platform string) (programs.Program, bool) {
 type Outside struct {
 	// None is a deployment without a public host. It is read by Env.Serve.
 	None bool
+	// Port is that of the public ingress, "" for 8443. It is read by Env.Serve.
+	Port string
 
 	service string
 	mu      sync.Mutex
+	join    string
 	fail    map[string]int
+}
+
+func (o *Outside) at(join string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.join = join
 }
 
 // Fail has everything at the public host answer with status, 0 with none at all, and http.StatusOK as usual.
@@ -470,6 +481,7 @@ func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	o.mu.Lock()
 	status, failing := o.fail[r.URL.Host]
+	join := o.join
 	o.mu.Unlock()
 	if failing && status == 0 {
 		return nil, errors.New("connection refused")
@@ -478,7 +490,7 @@ func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	}
 	switch r.Method + " " + r.URL.String() {
-	case "POST https://nodes.public." + Domain + ":8443/join":
+	case "POST " + join + "/join":
 		to, err := http.NewRequestWithContext(r.Context(), r.Method, o.service+"/join", r.Body)
 		if err != nil {
 			return nil, err

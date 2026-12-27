@@ -29,13 +29,20 @@ func TestTheLine(t *testing.T) {
 			t.Error(out.Line)
 		}
 	}
-	out := invite(e.URL, `,"outside":true`)
-	key, _ := downloadkey.FromToken(out.Token, nodes.TokenPrefix)
-	if len(key) != downloadkey.KeyLen || out.Line != "curl --proto '=https' -fsSL -H 'Qits-Key: "+key+"' https://nodes.public.example.org:8443/join/sh"+
-		" | sudo env QITS_NODES_TOKEN='"+out.Token+"' QITS_NODES_URL='https://nodes.public.example.org:8443'"+
-		" QITS_NODES_AUDIENCE='nodes-control.example.org' QITS_NODES_FILES='https://nodes.public.example.org:8443/join' sh" {
-		t.Error(out.Line)
+	// The port 443 is left out everywhere, and the check before the invitation goes to the address without it.
+	for _, port := range []struct{ of, named string }{{"443", ""}, {"8443", ":8443"}} {
+		e.Outside.Port = port.of
+		at := "https://nodes.public.example.org" + port.named
+		out := invite(e.Serve(t, e.Nodes, nil), `,"outside":true`)
+		key, _ := downloadkey.FromToken(out.Token, nodes.TokenPrefix)
+		if len(key) != downloadkey.KeyLen || out.Line != "curl --proto '=https' -fsSL -H 'Qits-Key: "+key+"' "+at+"/join/sh"+
+			" | sudo env QITS_NODES_TOKEN='"+out.Token+"' QITS_NODES_URL='"+at+"'"+
+			" QITS_NODES_AUDIENCE='nodes-control.example.org' QITS_NODES_FILES='"+at+"/join' sh" {
+			t.Error(port.of, out.Line)
+		}
 	}
+	e.Outside.Port = ""
+	e.Serve(t, e.Nodes, nil) // the public host is at 8443 again, as e.URL has it
 
 	refused := func(at, says string) {
 		t.Helper()

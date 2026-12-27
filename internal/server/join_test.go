@@ -118,13 +118,14 @@ printf '%s' '`+fetched+`' > "$1"`)
 	// to curl on its input, and not in its command line.
 	const key = "qk1.a-kid.a-payload.a-signature"
 	keyed := "QITS_NODES_TOKEN=qits_node_" + key + "~" + strings.TrimPrefix(secret, "qits_node_")
-	public := "https://nodes.public.example.net:8443"
-	for name, s := range map[string]string{"plain": plain, "served": script} {
-		out, err := run(name, s, program, keyed, "QITS_NODES_URL="+public, "QITS_NODES_FILES="+public+"/join")
-		if err != nil || !strings.Contains(out, "started: join --url "+public+" --audience ") || !strings.Contains(out, "with the token") ||
-			!strings.Contains(out, " -H @- "+public+"/join/nodes-agent/linux-amd64 -o ") || !strings.Contains(out, "header: Qits-Key: "+key+"\n") ||
-			strings.Contains(out, "-H @- "+key) {
-			t.Errorf("%s with a download key: %v %s", name, err, out)
+	for _, public := range []string{"https://nodes.public.example.net", "https://nodes.public.example.net:8443"} {
+		for name, s := range map[string]string{"plain": plain, "served": script} {
+			out, err := run(name, s, program, keyed, "QITS_NODES_URL="+public, "QITS_NODES_FILES="+public+"/join")
+			if err != nil || !strings.Contains(out, "started: join --url "+public+" --audience ") || !strings.Contains(out, "with the token") ||
+				!strings.Contains(out, " -H @- "+public+"/join/nodes-agent/linux-amd64 -o ") || !strings.Contains(out, "header: Qits-Key: "+key+"\n") ||
+				strings.Contains(out, "-H @- "+key) {
+				t.Errorf("%s with a download key at %s: %v %s", name, public, err, out)
+			}
 		}
 	}
 	if out, err := run("a key without its secret", script, program, "QITS_NODES_TOKEN=qits_node_"+key); err != nil || strings.Contains(out, "header") {

@@ -114,7 +114,7 @@ func (s *State) list() (*control.List, error) {
 func checkURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("the control service is given as https://nodes.<domain>, or for a join from outside as https://nodes.public.<domain>:8443")
+		return errors.New("the control service is given as https://nodes.<domain>, or for a join from outside as https://nodes.public.<domain>, with :8443 when the join line has it")
 	}
 	return nil
 }

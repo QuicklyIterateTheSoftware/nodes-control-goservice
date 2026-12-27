@@ -41,8 +41,11 @@ func TestMain(m *testing.M) {
 
 const service = "https://nodes." + testkit.Domain
 
-// outside is the service's public address, for a join.
-const outside = "https://nodes.public." + testkit.Domain + ":8443"
+// outside is the service's public address, for a join, with the ingress on 8443; outside443 with it on 443.
+const (
+	outside443 = "https://nodes.public." + testkit.Domain
+	outside    = outside443 + ":8443"
+)
 
 // wrongToken has the form of a join token.
 var wrongToken = "qits_node_" + strings.Repeat("x", 43) + "." + strings.Repeat("A", 43)
@@ -68,7 +71,7 @@ func (p *place) RoundTrip(r *http.Request) (*http.Response, error) {
 	at := p.URL
 	switch {
 	case strings.HasPrefix(r.URL.String(), service+"/"):
-	case strings.HasPrefix(r.URL.String(), outside+"/"):
+	case strings.HasPrefix(r.URL.String(), outside+"/"), strings.HasPrefix(r.URL.String(), outside443+"/"):
 		at = p.public
 	default:
 		return nil, fmt.Errorf("a call to %s", r.URL)

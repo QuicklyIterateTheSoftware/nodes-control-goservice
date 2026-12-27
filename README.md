@@ -65,7 +65,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 
 ## What is public
 
-Three calls, through the public ingress at `https://nodes.public.<domain>:8443` (qits-5016): `POST /join`, and the script and
+Three calls, through the public ingress at `https://nodes.public.<domain>` (qits-5016): `POST /join`, and the script and
 the agent for it, `GET /join/sh` and `GET /join/nodes-agent/<platform>`. So a machine without any tunnel joins; everything
 after that comes over the inside ([Without the old tunnel](#without-the-old-tunnel)).
 
@@ -184,8 +184,11 @@ A machine becomes a node, or gets the newest agent, with one line:
 `qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`). It names the
 private address. With `outside` in the request (`qits nodes invite --outside`) the line is for a machine that has no way there:
 
-    curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>:8443/join/sh | sudo env QITS_NODES_TOKEN='<token>' \
-      QITS_NODES_URL='https://nodes.public.<domain>:8443' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
+    curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' \
+      QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+
+The public address has the port that the deployer names (`QITS_PUBLIC_ENDPOINT_PORT`): none for 443, `:8443` for 8443.
+The public ingress keeps 8443 open, so earlier lines and installed agents that name it go on working.
 
 It takes the script and the agent from the public address of this service, with the download key of the token, and joins
 there. The script sends the key to curl on its input, never in a command line. Before such an invite the service makes a join

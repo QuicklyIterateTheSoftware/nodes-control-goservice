@@ -7,8 +7,10 @@
 # or, for a machine outside, at the public host, which gives out the script and the agent only with the download key
 # that is in the token:
 #
-#   curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>:8443/join/sh | sudo env \
-#     QITS_NODES_TOKEN='<token>' QITS_NODES_URL='...' QITS_NODES_AUDIENCE='...' QITS_NODES_FILES='https://nodes.public.<domain>:8443/join' sh
+#   curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh | sudo env \
+#     QITS_NODES_TOKEN='<token>' QITS_NODES_URL='...' QITS_NODES_AUDIENCE='...' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+#
+# The public host is named with :8443 where the public ingress has that port, and without a port on 443.
 #
 # It downloads the agent, checks it, and starts `nodes-agent join`, which installs the systemd service, says at the end
 # whether the node works and whether anything else on the machine changed. Without a token it asks for one here.

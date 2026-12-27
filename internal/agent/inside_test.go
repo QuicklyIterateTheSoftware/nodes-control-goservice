@@ -295,3 +295,17 @@ func TestAHostileIngress(t *testing.T) {
 		}
 	}
 }
+
+// The join line has no port with the public ingress on 443, and :8443 with it there. The machine keeps neither.
+func TestAJoinFromOutsideWithAndWithoutThePort(t *testing.T) {
+	p := newPlace(t, "laptop")
+	for _, at := range []string{outside443, outside} {
+		dir := t.TempDir()
+		if _, err := agent.Join(t.Context(), agent.Joining{StateDir: dir, URL: at, Token: p.Token(t, "laptop"), HTTP: p.http()}); err != nil {
+			t.Fatalf("%s: %v", at, err)
+		}
+		if s, err := agent.Load(dir); err != nil || s.URL != service {
+			t.Errorf("%s: %v %+v", at, err, s)
+		}
+	}
+}

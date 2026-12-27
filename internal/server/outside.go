@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -35,7 +36,8 @@ func NewOutside(host, port string) Outside {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	if host != "" && port != "" {
-		o.Join = "https://" + net.JoinHostPort(host, port)
+		// 443 is left out: https says it, and people read and paste this address.
+		o.Join = "https://" + strings.TrimSuffix(net.JoinHostPort(host, port), ":443")
 		o.Files = o.Join + PublicPrefix
 	}
 	return o
