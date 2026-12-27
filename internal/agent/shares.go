@@ -1,0 +1,154 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/uses"
+)
+
+// RelaySocket is where the relay of the network that this node shares gets its packets. It is in the state directory because the
+// container has that place mounted, and the runtime directory is another one after each start.
+func RelaySocket(stateDir string) string { return filepath.Join(stateDir, "relay", "relay.sock") }
+
+// use goes on with the shared networks that this node uses. The mesh is there.
+func (a *agent) use() {
+	m := a.mesh
+	u := uses.Start(uses.Options{
+		Dir: a.o.StateDir, Machine: a.o.Routes(a.list.Self.Addr), Log: a.o.Log, Now: a.o.Now, Pace: a.o.Pace,
+		Reaches: m.Reaches, Check: func() netip.AddrPort { return a.o.Shared().Check },
+		Inside: a.serviceInside, Ask: a.ask, Changed: a.soon,
+	}, a.list)
+	a.mu.Lock()
+	a.uses = u
+	a.mu.Unlock()
+}
+
+// serviceInside reports whether the control service has its address in a subnet.
+func (a *agent) serviceInside(ctx context.Context, subnet netip.Prefix) (bool, error) {
+	u, err := url.Parse(a.client.Base)
+	if err != nil {
+		return false, err
+	}
+	asking, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := a.line.Lookup(asking, "ip", u.Hostname())
+	if err != nil || len(addrs) == 0 {
+		a.mu.Lock()
+		addrs = append(addrs[:0:0], a.state.Addresses...)
+		a.mu.Unlock()
+		if len(addrs) == 0 {
+			return false, errors.Join(err, errors.New("it was never reached at its own address"))
+		}
+	}
+	for _, at := range addrs {
+		if subnet.Contains(at.Unmap()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ask gets a whole list from the control service as it is now. When that is behind the routes on trial, it is asked on a new connection
+// that can only go into the tunnel, and through no other node: any other answer says nothing of them.
+func (a *agent) ask(ctx context.Context, inside bool) (*control.List, error) {
+	c := a.client
+	if inside {
+		l := newLine(Outside{Lookup: a.line.Lookup, Dial: a.o.Through, Roots: a.line.Roots}, a.line.known(), nil)
+		client := l.client()
+		defer client.CloseIdleConnections()
+		c = c.With(&http.Client{Transport: client.Transport, CheckRedirect: client.CheckRedirect})
+	}
+	raw, _, err := c.Peers(ctx, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	key, _, err := a.state.publicKeys()
+	if err != nil {
+		return nil, err
+	}
+	l, err := control.ParseList(raw, key)
+	if err == nil && l.Self.ID != c.ID {
+		err = errors.New("the list is for another node")
+	}
+	return l, err
+}
+
+// shares and used are for the report and the status. They have a.mu.
+func (a *agent) shares() (out []control.ReportedShare) {
+	l, err := a.state.list()
+	if err != nil || a.mesh == nil {
+		return nil
+	}
+	for _, s := range l.Self.Shares {
+		r, now := control.ReportedShare{Subnet: s.Subnet.String(), State: control.ShareWaiting}, a.o.Shared()
+		up, problem := a.mesh.Relay()
+		switch {
+		case problem != "":
+			r.State, problem = control.ShareFailed, "the socket for the relay cannot be opened: "+problem
+		case !up:
+			problem = "the relay does not run yet"
+		default:
+			r.Services, problem = now.Services, now.Problem
+			if s.Subnet.Contains(now.Check.Addr()) {
+				check := now.Check.String()
+				r.State, r.Check = control.ShareWorking, &check
+			} else if problem == "" {
+				problem = "no service was reached yet"
+			}
+		}
+		if problem != "" {
+			r.Problem = &problem
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (a *agent) used() []control.ReportedUse {
+	if a.uses == nil {
+		return nil
+	}
+	return a.uses.Report()
+}
+
+// hanging is how long a packet may take on its way through the agent.
+const hanging = 10 * time.Second
+
+// live tells systemd that the agent works, for as long as its packets move and every trial ends in time. A process that hangs keeps its
+// device, and with it the routes: systemd ends it, and then they are gone.
+func (a *agent) live(ctx context.Context) {
+	for ok := true; ctx.Err() == nil; {
+		a.mu.Lock()
+		m, u := a.mesh, a.uses
+		a.mu.Unlock()
+		// Without a mesh it is between two of them, which takes no time.
+		now := m != nil && u != nil && m.Alive(time.Now(), hanging) && !u.Overdue()
+		if now {
+			a.o.Notify("WATCHDOG=1")
+		} else if ok {
+			a.o.Log.Error("the agent does not work as it has to; if that stays so, systemd starts it again")
+		}
+		ok = now
+		if !wait(ctx, a.o.Alive) {
+			return
+		}
+	}
+}
+
+// UsesOff ends the use of every shared network in the files of an agent that does not run, and says of how many.
+func UsesOff(stateDir string, now time.Time) (int, error) {
+	var listed []control.Use
+	if s, err := Load(stateDir); err == nil {
+		if l, err := s.list(); err == nil {
+			listed = l.Self.Uses
+		}
+	}
+	return uses.Off(stateDir, listed, now)
+}

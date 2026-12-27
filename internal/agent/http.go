@@ -367,6 +367,13 @@ func (l *line) reached(addrs []netip.Addr) {
 	l.last = addrs
 }
 
+// known are the last addresses of the control service.
+func (l *line) known() []netip.Addr {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.last)
+}
+
 // by is the node that the last answer came through.
 func (l *line) by() netip.Addr {
 	l.mu.Lock()

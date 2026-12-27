@@ -44,6 +44,9 @@ const usage = `nodes-agent makes this machine a node of the network.
   nodes-agent status
         shows how this node reaches the others, and how it gets along with the machine. It ends with 1 when something is wrong.
         What it says about containers does not count for that.
+  nodes-agent use off
+        ends the use of the shared networks of other nodes at once, when traffic goes wrong. The packets go the way that they went before.
+        It stays so until an admin begins a new trial.
   nodes-agent install
         puts this version of the program in the place of the one that runs.
   nodes-agent uninstall
@@ -83,7 +86,8 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	}
 	err := flags.Parse(args)
 	second := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "docker"
-	if err != nil || flags.NArg() > 0 && !second {
+	useOff := command == "use" && flags.NArg() == 1 && flags.Arg(0) == "off"
+	if err != nil || flags.NArg() > 0 && !second && !useOff || command == "use" && !useOff {
 		if err == nil {
 			fmt.Fprint(errs, usage)
 		}
@@ -110,6 +114,14 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		return status(out, errs, s)
 	case "limit":
 		err = limit(s)
+	case "use":
+		err = s.UseOff(func(dir string) error {
+			n, err := agent.UsesOff(dir, time.Now())
+			if err == nil {
+				fmt.Fprintf(out, "Shared networks that this node used, and does not any more: %d. The agent starts again.\n", n)
+			}
+			return err
+		})
 	case "install":
 		err = install(ctx, out, s)
 	case "uninstall":
@@ -467,9 +479,22 @@ func show(out io.Writer, st *agent.Status) {
 		}
 		fmt.Fprintln(out)
 	}
+	for _, s := range st.Shares {
+		fmt.Fprintf(out, "shares %s: %s, %d services%s\n", s.Subnet, s.State, s.Services, because(s.Problem))
+	}
+	for _, u := range st.Uses {
+		fmt.Fprintf(out, "uses the shared network %s: %s%s\n", u.Subnet, u.State, because(u.Problem))
+	}
 	c := st.Counts
 	fmt.Fprintf(out, "packets: %d sent, %d received, %d forwarded, %d blocked by the allowed ports, %d refused, %d lost\n", c.Sent, c.Received, c.Forwarded, c.Blocked, c.Refused, c.Busy)
 	showResources(out, st, time.Now())
+}
+
+func because(problem *string) string {
+	if problem == nil {
+		return ""
+	}
+	return " (" + *problem + ")"
 }
 
 // showResources shows what the agent measured of the machine. An agent of before measures nothing.

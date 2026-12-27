@@ -22,7 +22,7 @@ func TestTheCommands(t *testing.T) {
 		code := run(args, strings.NewReader(in), &out, &out, s)
 		return code, out.String()
 	}
-	for _, args := range [][]string{{}, {"dance"}, {"run", "now"}, {"join", "qits_node_x"}, {"status", "--url", "x"}} {
+	for _, args := range [][]string{{}, {"dance"}, {"run", "now"}, {"join", "qits_node_x"}, {"status", "--url", "x"}, {"use"}, {"use", "on"}, {"use", "off", "x"}} {
 		if code, out := call("", args...); code != 2 || !strings.Contains(out, "nodes-agent join --url") {
 			t.Errorf("%q: %d %s", args, code, out)
 		}
@@ -98,6 +98,12 @@ func TestTheStatus(t *testing.T) {
 	}
 	st.Resources.CPU.BusyPercent, st.MeasuredAt = nil, time.Now().Add(-time.Minute)
 	if _, out = show(st); !strings.Contains(out, "how busy is known after the next sample") || !strings.Contains(out, "measured 1m0s ago") {
+		t.Error(out)
+	}
+	why := "no way to platform"
+	st.Shares = []control.ReportedShare{{Subnet: "172.16.32.0/24", State: "working", Services: 3}}
+	st.Uses = []control.ReportedUse{{Subnet: "10.231.0.0/20", State: "waiting", Problem: &why}}
+	if _, out = show(st); !strings.Contains(out, "shares 172.16.32.0/24: working, 3 services\n") || !strings.Contains(out, "uses the shared network 10.231.0.0/20: waiting (no way to platform)\n") {
 		t.Error(out)
 	}
 	st.Refused = true

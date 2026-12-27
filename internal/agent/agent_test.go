@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/uses"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -113,6 +114,8 @@ type box struct {
 	log     *lines
 	ways    *agent.Outside // instead of the short way of place.RoundTrip
 	measure agent.Measure
+	kernel  *kernel
+	more    func(*agent.Options)
 	stop    context.CancelFunc
 	ended   chan error
 }
@@ -160,8 +163,12 @@ func (b *box) on() *box {
 	if b.ways != nil {
 		calls, ways = nil, *b.ways
 	}
+	if b.kernel == nil {
+		b.kernel = &kernel{b: b}
+	}
+	b.kernel.set(func(k *kernel) { k.routed = false }) // they went with the device
 	go func() {
-		ended <- agent.Run(ctx, agent.Options{
+		o := agent.Options{
 			StateDir: b.dir, RuntimeDir: b.dir + "/run", Version: "dev", Log: slog.New(slog.NewTextHandler(b.log, nil)).With("on", b.name),
 			Now: b.p.Clock.Now, HTTP: calls, Outside: ways, Bind: func() conn.Bind { return b.machine }, Limit: func(int64) {}, WSL2NAT: func() bool { return false },
 			Tunnel: func(addr netip.Addr, network netip.Prefix, mtu int) (tun.Device, error) {
@@ -173,8 +180,12 @@ func (b *box) on() *box {
 			Addresses: func(netip.Prefix) []control.ReportedAddress {
 				return []control.ReportedAddress{{Address: b.lan, Interface: "eth0", Kind: "lan"}}
 			},
-			Measure: b.measure,
-		})
+			Measure: b.measure, Routes: func(netip.Addr) uses.Machine { return b.kernel }, Through: b.kernel.through, Notify: func(string) {},
+		}
+		if b.more != nil {
+			b.more(&o)
+		}
+		ended <- agent.Run(ctx, o)
 	}()
 	return b
 }

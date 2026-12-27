@@ -212,6 +212,21 @@ func (s Service) Backup() (restore func() error, err error) {
 
 const maxFile = 64 << 20
 
+// UseOff takes away the routes to the shared networks, at once and until an admin tries them again. The agent is stopped for it, so it
+// works with one that hangs, too, and what forget writes is not written over. When forget fails, the agent stays off.
+func (s Service) UseOff(forget func(stateDir string) error) error {
+	if !s.Installed() {
+		return errors.New("the agent is not installed as a service here. In a container, end the container: its routes go with it")
+	}
+	if err := s.Stop(); err != nil {
+		return err
+	}
+	if err := forget(s.StateDir()); err != nil {
+		return fmt.Errorf("the routes are gone, and the agent stays off, because it would make them again: %w", err)
+	}
+	return s.Restart()
+}
+
 // Restart starts the service, anew if it runs.
 func (s Service) Restart() error { return s.systemctl("restart", Unit) }
 

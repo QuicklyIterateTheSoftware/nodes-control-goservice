@@ -93,6 +93,11 @@ type Client struct {
 	skew time.Duration
 }
 
+// With is the same node over other connections.
+func (c *Client) With(h *http.Client) *Client {
+	return &Client{Base: c.Base, Audience: c.Audience, HTTP: h, Now: c.Now, ID: c.ID, Key: c.Key, skew: c.Skew()}
+}
+
 // Join sends a join token with the public halves of the two keys. The answer is the node's peer list, as it came.
 // The same call again is harmless: a lost answer is asked for again with the same keys. The answer has to be signed with
 // serviceKey: the public ingress, which ends the TLS of a join from outside, could give another list.

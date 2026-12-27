@@ -31,7 +31,9 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/mesh"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/resources"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/uses"
 )
 
 const (
@@ -62,6 +64,22 @@ type Options struct {
 	Addresses func(network netip.Prefix) []control.ReportedAddress
 	Outside   Outside
 	Measure   Measure
+	// Routes changes the routes of the machine with the address, and Through dials into its tunnel whatever they say.
+	Routes  func(addr netip.Addr) uses.Machine
+	Through func(ctx context.Context, network, address string) (net.Conn, error)
+	Pace    uses.Pace
+	// Shared is what the relay knows of the network that this node shares; nil while there is none.
+	Shared func() Shared
+	// Notify tells systemd, every Alive.
+	Notify func(state string)
+	Alive  time.Duration
+}
+
+// Shared is how the services of the shared network do, as the relay sees them.
+type Shared struct {
+	Services int
+	Check    netip.AddrPort // one that was reached, not valid for none
+	Problem  string
 }
 
 // Measure is how the agent measures its machine. The zero value reads this one: memory and processors every 5 s, the
@@ -112,7 +130,10 @@ type Status struct {
 	Resources  *control.Resources `json:"resources,omitempty"`
 	Hidden     []string           `json:"hidden,omitempty"`
 	MeasuredAt time.Time          `json:"measuredAt,omitzero"` // memory and processors; the file systems are up to a minute older
-	WrittenAt  time.Time          `json:"writtenAt"`
+	// Shares are the networks that this node shares, and Uses those that it uses.
+	Shares    []control.ReportedShare `json:"shares,omitempty"`
+	Uses      []control.ReportedUse   `json:"uses,omitempty"`
+	WrittenAt time.Time               `json:"writtenAt"`
 }
 
 // StatusFile is its file.
@@ -124,6 +145,7 @@ type agent struct {
 	list   *control.List
 	line   *line
 	mesh   *mesh.Mesh
+	uses   *uses.Uses
 	poke   chan struct{} // report soon
 	found  chan struct{} // another node can be reached, after there was none
 
@@ -153,6 +175,21 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if o.Addresses == nil {
 		o.Addresses = machine.Addresses
+	}
+	if o.Routes == nil {
+		o.Routes = func(addr netip.Addr) uses.Machine { return machine.Routes{Addr: addr} }
+	}
+	if o.Through == nil {
+		o.Through = machine.DialTunnel
+	}
+	if o.Shared == nil {
+		o.Shared = func() Shared { return Shared{} }
+	}
+	if o.Notify == nil {
+		o.Notify = service.Notify
+	}
+	if o.Alive <= 0 {
+		o.Alive = 10 * time.Second // a third of the unit's WatchdogSec
 	}
 	state, err := Load(o.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -200,13 +237,16 @@ func Run(ctx context.Context, o Options) error {
 			measure := o.Measure.withDefaults()
 			wg.Go(func() { a.measure(ctx, measure) })
 			wg.Go(func() { a.sendMeasured(ctx, measure.Send) })
+			wg.Go(func() { a.live(ctx) })
 		}
 		closeUp := a.pass(ctx)
+		a.use()
 		err := a.serve(ctx, lists)
 		closeUp()
+		a.uses.Close()
 		a.mu.Lock()
 		m := a.mesh
-		a.mesh = nil
+		a.mesh, a.uses = nil, nil
 		a.mu.Unlock()
 		m.Close()
 		if !errors.Is(err, mesh.ErrOther) {
@@ -227,7 +267,7 @@ func (a *agent) connect(memory mesh.Memory) error {
 	}
 	o := mesh.Options{
 		PrivateKey: a.state.WireGuard, Port: a.port(l), Memory: memory, TUN: dev, Log: a.o.Log, Results: results, Bind: a.o.Bind(),
-		Now: func() time.Time { return a.o.Now().Add(a.client.Skew()) },
+		Now: func() time.Time { return a.o.Now().Add(a.client.Skew()) }, Relay: RelaySocket(a.o.StateDir),
 	}
 	m, err := mesh.Start(o, l)
 	if err != nil {
@@ -380,6 +420,7 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 			if err := a.mesh.Apply(l); err != nil {
 				return err
 			}
+			a.uses.Apply(l)
 			a.o.Log.Info("new list", "revision", l.Revision, "peers", len(l.Peers), "gateway", l.Self.Gateway)
 			a.writeStatus()
 		}
@@ -416,6 +457,7 @@ func (a *agent) writeStatus() {
 	if a.mesh != nil {
 		s.Paths, s.Counts = a.mesh.Paths(), a.mesh.Counts()
 	}
+	s.Shares, s.Uses = a.shares(), a.used()
 	if l, err := a.state.list(); err == nil {
 		s.Node, s.Address, s.Gateway, s.Names = l.Self.String(), l.Self.Addr.String(), l.Self.Gateway, map[string]string{l.Self.ID: l.Self.String()}
 		for _, p := range l.Peers {
@@ -645,6 +687,6 @@ func (a *agent) current() (control.Report, bool) {
 	}
 	return control.Report{
 		AgentVersion: a.o.Version, Port: a.mesh.Port(), WSL2NAT: a.o.WSL2NAT(), Addresses: a.o.Addresses(network),
-		Paths: a.mesh.Paths(), Tests: a.mesh.Results(),
+		Paths: a.mesh.Paths(), Tests: a.mesh.Results(), Shares: a.shares(), Uses: a.used(),
 	}, true
 }
