@@ -1745,14 +1745,23 @@ service of the swarm. When the agent cannot read one of these, it neither counts
 | `in-use` | something has the image |
 | `previous` | it stays **for ever**, for a way back, see below |
 | `due` | unused for long enough. Only this is removed |
-| `newest` | the newest image of its repository, unused for less than seven times `unusedForSeconds` |
+| `newest` | the newest image of one of its repositories, see below, unused for less than seven times `unusedForSeconds` |
 | `waiting` | unused for less than `unusedForSeconds` |
 
 The first one that fits counts, from the top.
 
-- **`previous`:** when a swarm service uses an image of a repository on this node, the newest image of that repository that is not in use stays, however long that is. On a manager
-  the image that a service had before its last update stays too. So the registry or the ingress can go back to the version before without the registry.
-- **The newest image of each repository stays seven times as long,** as the next start most likely needs it.
+- **`newest`:** the newest image of each repository stays seven times as long, as the next start most likely needs it. The date of the build does not count: the images of this
+  platform are built reproducibly, and all say 1970-01-01. Instead:
+  - Images with a version as a tag in that repository, three numbers like `2026.1227.92639`, are ordered by these numbers. The highest one of an image counts.
+  - Images without one, with only a digest or a tag like `latest`, are ordered by when they came to the machine, as far as the agent saw that. Those that it found in the same
+    look cannot be ordered, so **all of them** are the newest. That is so for everything that was there before the agent began to note the order.
+  - Nobody can say which of the two kinds is newer: the newest of each kind stays.
+- **`previous`:** when a swarm service uses an image of a repository on this node, two things of that repository stay, however long that is:
+  - the newest of the images that are not in use, found as for `newest`;
+  - of the versions that are not in use, the highest one below the highest that is in use. After a way back, or when a newer version was pulled and does not run, this is another one.
+
+  On a manager the image that a service had before its last update stays too. So the registry or the ingress can go back to the version before without the registry.
+  Swarm pulls an image by its digest, and then it has no tag here: such images only have the order in which they came.
 - **Only time that the agent watched counts** (`unusedForSeconds` of a found thing): with each look it adds the time since the last one, at most 20 minutes. So a machine that was
   off, or a clock that jumped, makes nothing due. Used once, it begins again at 0.
 
@@ -1763,7 +1772,8 @@ The first one that fits counts, from the top.
   `null`: Docker does not know it. `ownBytes` of a found thing is the same number before its removal, and `sizeBytes` of an image has the shared layers too. Images that share layers only
   with each other free more together than the sum says.
 - **A failure** has a `problem`, frees nothing, and is tried again with the next look. What is gone without the agent is no removal.
-- The agent keeps its notes in `cleanup.state` in its state directory. When it cannot write them, it removes nothing. When they are damaged, all time counts from 0 again.
+- The agent keeps its notes in `cleanup.state` in its state directory. When it cannot write them, it removes nothing. When they are damaged, all time counts from 0 again,
+  and no image is newer than another one without a version.
 
 ### 20.4 The two calls
 

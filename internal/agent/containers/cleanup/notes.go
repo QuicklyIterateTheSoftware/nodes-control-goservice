@@ -32,6 +32,7 @@ type notes struct {
 	Version int `json:"version"`
 	// LookedAt is the last complete look, zero before the first.
 	LookedAt time.Time `json:"lookedAt,omitzero"`
+	// An agent from before a field of these leaves it out, and one that is put back must still be able to read the file: so the version stays.
 	counters
 	Found  []control.FoundThing `json:"found"`
 	Others *control.OtherImages `json:"others"`
@@ -42,7 +43,7 @@ type notes struct {
 var errDamaged = errors.New("the notes are damaged, or of a newer agent")
 
 func emptyNotes() notes {
-	return notes{Version: notesVersion, counters: counters{Ours: map[string]bool{}, Unused: map[string]int64{}}}
+	return notes{Version: notesVersion, counters: counters{Ours: map[string]bool{}, Unused: map[string]int64{}, Seen: map[string]int64{}}}
 }
 
 func notesFile(dir string) string { return filepath.Join(dir, "cleanup.state") }
@@ -62,6 +63,11 @@ func loadNotes(dir string) (notes, error) {
 	}
 	for _, seconds := range n.Unused {
 		if seconds < 0 || seconds > 1<<40 {
+			return emptyNotes(), errDamaged
+		}
+	}
+	for _, number := range n.Seen {
+		if number < 1 || number > 1<<40 {
 			return emptyNotes(), errDamaged
 		}
 	}

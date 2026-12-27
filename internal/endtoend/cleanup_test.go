@@ -105,17 +105,17 @@ func (n *node) deletes() (out []string) {
 func TestUnusedImagesAreReportedAndThenRemoved(t *testing.T) {
 	const (
 		repository = "registry.qits.example.org/qits/app"
-		due        = repository + ":1"
-		used       = repository + ":2"
-		newest     = repository + ":3"
+		due        = repository + ":2026.1227.53917"
+		used       = repository + ":2026.1227.92047"
+		newest     = repository + ":2026.1227.101205" // as text it would be the oldest
 		mirrored   = "registry.qits.example.org/library/postgres:17"
 		persons    = "holiday-photos:1"
 		own        = "holiday-volume" // a volume of the person, which no container uses
 	)
 	w := newWorld(t, "alpha")
 	alpha := w.join("alpha", 4000, func(d *enginetest.Engine) {
-		for i, name := range []string{due, used, newest} {
-			d.Load(name, enginetest.Image{Layers: []int64{4000, 711}, Created: time.Date(2026, 1, 1+i, 0, 0, 0, 0, time.UTC)})
+		for _, name := range []string{due, used, newest} {
+			d.Load(name, enginetest.Image{Layers: []int64{4000, 711}})
 		}
 		d.Load(mirrored, enginetest.Image{Layers: []int64{500}})
 		d.Load(persons, enginetest.Image{Layers: []int64{300}})
