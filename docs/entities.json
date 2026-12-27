@@ -234,6 +234,14 @@
           "cardinality": "list"
         },
         {
+          "operationId": "listSubnets",
+          "method": "GET",
+          "path": "/nodes/api/subnets",
+          "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listSwarmVolumeNodes",
           "method": "GET",
           "path": "/nodes/api/swarms/{swarm}/volumes",
@@ -350,6 +358,14 @@
           "dto": "Node",
           "kind": "schema",
           "cardinality": "list"
+        },
+        {
+          "operationId": "listSubnets",
+          "method": "GET",
+          "path": "/nodes/api/subnets",
+          "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
         }
       ]
     },
@@ -369,6 +385,25 @@
           "dto": "NodeResources",
           "kind": "schema",
           "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeSubnet",
+      "table": "node_subnets",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listSubnets",
+          "method": "GET",
+          "path": "/nodes/api/subnets",
+          "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
         }
       ]
     },
@@ -750,6 +785,14 @@
       "dtos": [],
       "operations": [
         {
+          "operationId": "listSubnets",
+          "method": "GET",
+          "path": "/nodes/api/subnets",
+          "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listSwarmVolumeNodes",
           "method": "GET",
           "path": "/nodes/api/swarms/{swarm}/volumes",
@@ -799,6 +842,33 @@
           "dto": "Swarm",
           "kind": "schema",
           "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.SwarmSwitch",
+      "table": "swarm_switch",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listSubnets",
+          "method": "GET",
+          "path": "/nodes/api/subnets",
+          "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
         }
       ]
     },

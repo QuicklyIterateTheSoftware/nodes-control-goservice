@@ -1,7 +1,8 @@
 # Contract of the `nodes` project: control service and agent
 
 Version 2, 2026-12-26 (qits-5011, nodes-13, nodes-14). It replaces the version with a gateway and a door. New since 2026-12-24:
-sections 14 and 15, the containers, sections 16 and 17, the swarm services, and gateways that nobody has to record (section 6).
+sections 14 and 15, the containers, sections 16 and 17, the swarm services, gateways that nobody has to record (section 6), and since
+2026-12-27 section 18, the subnets and the switch of a node to a swarm (nodes-12).
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
@@ -62,7 +63,7 @@ How the agents build and choose the paths between them is in section 10. The con
   one. It changes only when an old reader would do something wrong.
 - A document that is not valid JSON, lacks a required field, or breaks a limit is refused as a whole,
   and the reader keeps its last one.
-- An error is `{"code": "<word>", "message": "<text for people>"}`. Decide by status and `code`,
+- An error is `{"code": "<word>", "message": "<text for people>"}`. Two codes have a field more: `clock-skew` (`serverTime`) and `subnet-conflict` (`conflicts`, section 18.4). Decide by status and `code`,
   never by `message`. An unknown `code` counts as its status alone. The `401` and
   `403` of the operations with roles come from the platform's sign-in check: decide by the status alone. **One exception:** the request
   for a container has a `403` of its own too, with the code `directory-refused` (section 14.1). The one of the sign-in check has another body.
@@ -781,8 +782,8 @@ do not need it.
 | `joined` | a machine has joined, also in place of another one |
 | `removed` | the node is out of the network. It stays in the list |
 | `deleted` | its target is deleted, and the node with it |
-| `settings` | its allowed ports, public addresses or memory limit were written |
-| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm |
+| `settings` | its allowed ports, public addresses, memory limit or the subnet for its swarm were written, or its switch to a swarm was requested (section 18) |
+| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18) |
 | `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
 | `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
 | `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
@@ -793,7 +794,8 @@ them again (section 14).
 **How often.** The first change after a quiet time is told at once. After that:
 
 - there is **at most one event in 5 seconds** for the whole network, whatever happens;
-- while only agents report something, such as a path that flaps, there is **at most one in 60 seconds**.
+- while only agents report something, such as a path that flaps, there is **at most one in 60 seconds**. The progress of a switch to a swarm is an exception: somebody
+  waits for it, and it is told within 5 seconds.
 
 What happens in between is collected and told together at the end of that time. So the last event always comes after
 the last change, and a reader that reads again after each event ends with the present state.
@@ -1149,6 +1151,7 @@ the node from the first one's state, and goes through another node as that does 
 | `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `spec` (the request without its secrets) and the sealed secrets |
 | `removals` | orphans to remove: `kind` and `id` |
 | `logs` | pages of logs that somebody waits for |
+| `newSwarm` | `null`, or `{"id": "<uuid>", "subnet": "172.16.0.0/20", "networkSize": 24}`: the node is to become the only manager of a new swarm (section 18.5). Left out by a control service from before nodes-12, and ignored by an agent from before |
 
 **Directories:** `spec.directories` has `source`, `path`, `readOnly` and `create` for each one, and is `[]` for none. The control service has
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
@@ -1184,8 +1187,26 @@ database that was lost, stops nothing.
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
+| `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 
-- **With `docker: null` nothing of the containers and volumes is taken over.** Nobody knows then what is there, so nothing counts as gone.
+```json
+{ "swarmState": "active",
+  "swarmRange": { "subnets": ["10.0.0.0/8"], "networkSize": 24 },
+  "networks": [ { "name": "bridge", "driver": "bridge", "scope": "local", "subnets": ["172.17.0.0/16"] } ],
+  "localNetworks": [ { "interface": "eth0", "subnet": "192.168.188.0/24" } ],
+  "newSwarm": { "id": "<uuid>", "state": "done", "problem": null } }
+```
+
+| Field of `subnets` | Meaning |
+|---|---|
+| `swarmState` | Docker's `LocalNodeState` as it came: `inactive`, `pending`, `active`, `error` or `locked`. `null`: it could not be read, or there is no Docker |
+| `swarmRange` | only of a manager, else `null`: up to 16 subnets, and the prefix length of the subnet that each network gets. A Docker that names none has its default, `10.0.0.0/8` and 24, which the agent fills in |
+| `networks` | every Docker network, up to 1000 with up to 32 subnets each, `[]` for one without. IPv6 too. `[]` on a machine without Docker. `null`: they could not be read |
+| `localNetworks` | the IPv4 networks that the machine itself is in, up to 256. `null`: they could not be read |
+| `newSwarm` | the last switch that the agent took up, until another one, with `running`, `done` or `failed` and a `problem`. `null`: none |
+
+- **With `docker: null` nothing of the containers and volumes is taken over.** Nobody knows then what is there, so nothing counts as gone. `subnets` is
+  taken over also then: the local networks are good. A list that is `null` there leaves the last known one as it is.
 - **The applied revision** is that of the last list of which everything that had to go is gone: `ended` containers and `removals`. It does not say that
   every container runs. The control service forgets a thing that was given up only when this revision has the change **and** the
   report does not have the thing any more. A volume that is still in use holds the revision back.
@@ -1423,3 +1444,133 @@ The wanted list and the report of section 15 have these fields more. An agent fr
 - Of a manager that does not act, everything but `services`, `unmanaged` and what follows from them counts.
 - When Swarm does not answer on a manager, `swarm` is null, and nothing counts as gone.
 - The answer has `inspectServices` beside `inspect`: `PUT /nodes/api/agent/services/<id>/inspect`, as in section 15.3, up to 512 KiB.
+
+## 18. Subnets, conflicts, and the switch of a node to a swarm
+
+Docker gives each network of a swarm a subnet from the **range** of that swarm, and nobody can change the range later. The
+control service knows which subnets the nodes use, finds those that must not overlap and do, and has a node switched to a swarm of its
+own with a range that was chosen for it.
+
+| Call | What it does |
+|---|---|
+| `GET /nodes/api/subnets` | all nodes with their subnets, all conflicts, and a free subnet for the next swarm |
+| `PUT /nodes/api/nodes/<node>/swarm-subnet` `{"subnet": "172.16.0.0/20", "networkSize": 24}` | sets what a swarm of this node is to have |
+| `POST /nodes/api/nodes/<node>/swarm` | switches the node to a swarm of its own, with that subnet |
+
+The roles are those of section 14: five may read, and only `qits:admin`, `qits:admin-agent` and `qits:desk-admin` may set or switch. The two writes answer the
+node as `nodes` has it in the first call. Read again after a `NodesChanged` with `report` or `settings` (section 11).
+
+### 18.1 What is known of a node
+
+| Field of `nodes[]` | Type | Meaning |
+|---|---|---|
+| `node` | object | `id` and `target`. Every node is there, joined or not, in the order of `GET /nodes/api/nodes` |
+| `state` | string | `current`, `out-of-date` or `missing`, see below |
+| `reportedAt` | string or null | when the last report came that had everything |
+| `swarmState` | string or null | Docker's word, as last read (section 15.2). `null`: no Docker, or never read |
+| `swarm` | object or null | the swarm that it is in: `id`, `role` (`manager` or `worker`), `subnets` and `networkSize`, the last two `null` until a manager said them. A worker shows them too. `null`: it is in none, or in one of which no manager is a node here |
+| `networks` | array | its Docker networks: `name`, `driver`, `scope` (`local` or `swarm`), `subnets` |
+| `localNetworks` | array | the networks that the machine is in: `interface`, `subnet` |
+| `setting` | object or null | `subnet` and `networkSize` for a swarm of this node |
+| `settingConflicts` | array | what a switch with the setting would conflict with now. `[]` without a setting, and once the node is in a swarm |
+| `switch` | object or null | its last switch (section 18.5) |
+
+- **`current`**: its second process called in the last 60 s, and its last report had `networks`, `localNetworks` and `swarmState`, and of an active manager
+  the range. A machine without any Docker (`networks` is `[]`) has no `swarmState`, and is `current`.
+- **`out-of-date`**: else. The last known values are shown, and count for the conflicts.
+- **`missing`**: it has reported none since its last join, or its agent is from before nodes-12. A removal and a new join drop what was reported. The setting stays, as it is
+  the machine's.
+- The range of a swarm stays while its managers are away.
+
+### 18.2 The suggested subnet
+
+`suggested` is the first `/20` of `172.16.0.0/16` that overlaps with nothing known: ranges, Docker networks, local networks, the VPNs, the settings of nodes, and
+switches that have not ended. It is `null` when none is free. The reasons for this range:
+
+- it is private, and outside `10.0.0.0/8`, the range of the platform's swarm, and outside the VPNs;
+- the local networks that Docker makes by itself begin only at `172.17.0.0/16`;
+- home routers mostly use `192.168.0.0/16`;
+- it has room for 16 nodes, each with 16 networks of `/24`.
+
+It is only a suggestion: any subnet that keeps the rules of section 18.3 can be set.
+
+### 18.3 The setting
+
+- `subnet` is an IPv4 prefix without host bits inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`.
+- `networkSize` is the prefix length of the subnet that each network gets, longer than that of `subnet` and at most 29. Left out, it is 24.
+- Anything else is a `400`. An unknown node is a `404`.
+- `409` `in-swarm`: the node is in a swarm, whose range Docker cannot change. `409` `switch-running`: a switch of the node has not ended.
+- **One that conflicts is stored too.** The answer has the conflicts in `settingConflicts`, and only the switch is refused.
+- Any node can have one, also one that has not joined. It changes nothing on the node.
+
+### 18.4 What is a conflict
+
+```json
+{ "first":  { "kind": "swarm", "subnet": "10.0.0.0/8", "name": "<swarm id>", "nodes": [ { "id": "...", "target": "alpha" } ] },
+  "second": { "kind": "local-network", "subnet": "10.0.4.0/24", "name": "eth0", "nodes": [ { "id": "...", "target": "beta" } ] } }
+```
+
+| `kind` | What it is | `name` | `nodes` |
+|---|---|---|---|
+| `swarm` | the range of a swarm | its id | its nodes here |
+| `new-swarm` | that of a switch that has not ended, or whose swarm has not been reported yet | `null` | the node |
+| `setting` | that of a node, only in `settingConflicts` and in the refusal of a switch | `null` | the node |
+| `network` | a Docker network | its name | who has it |
+| `local-network` | a network that a machine is in | the interface | the node |
+| `vpn` | this network, `100.97.0.0/24`, or the one before it, `100.96.0.0/24` | `nodes` or `qits-network-access` | `[]` |
+
+`first` is always one of the first three kinds. It conflicts with an overlapping
+
+- range of another swarm, or of a switch;
+- Docker network of a node outside that swarm. Of a switch and a setting the node itself is still outside;
+- VPN;
+- local network of any node, also of its own.
+
+**What is no conflict:** networks of single nodes among themselves. They never leave their machine, and `docker0` has the same subnet on each. And a network
+of a swarm inside the range of its own swarm is not named by itself: the two ranges are.
+
+`conflicts` has all of swarms and switches, in a fixed order. They are shown, and nothing here changes a swarm because of one. A new `kind` can come: show it as it is.
+
+### 18.5 The switch
+
+`202` means that it is requested. The node's `switch` shows what becomes of it: `id`, `subnet`, `networkSize`, `state`, `problem`, `requestedAt`, `requestedBy` and `endedAt`.
+
+| `state` | Meaning |
+|---|---|
+| `requested` | the agent gets it with its wanted list. After 3 minutes it fails |
+| `running` | the agent has begun. After 10 minutes it fails |
+| `done` | the node manages the new swarm. It is in `swarm` with its next reports |
+| `failed` | `problem` says why. It can be requested again, and gets another `id` |
+
+An agent that comes back later knows better than such a time limit, so `failed` can still become `done`, or get another `problem`. The last switch stays as history. A
+removal or a new join of the node ends one that has not ended, as `failed`.
+
+**It is refused when in doubt,** in this order:
+
+| Status and `code` | When |
+|---|---|
+| `404` `unknown-node` | |
+| `409` `platform-host` | it is the platform's own machine, whatever it reports: that one keeps its swarm. The runner of qits-system says so (section 12) |
+| `409` `in-swarm` | it is in a swarm, or was by the last that is known while its Docker is silent or the node away, or Swarm there is in any other state than `inactive`, or a switch was `done` just now |
+| `409` `switch-running` | the last switch has not ended |
+| `409` `no-subnet` | none is set |
+| `503` `node-away` | it has not joined, or its second process has not called for 60 s |
+| `409` `no-docker` | its Docker does not answer, or it has none |
+| `409` `subnets-unknown` | this or **any other joined node** is not `current`, or is in a swarm whose range is not known. The message has their names and why. A node that is gone for good can be removed from the network |
+| `409` `subnet-conflict` | the subnet conflicts. The message names both subnets and their nodes, cut after a few, and the field `conflicts` of the error has all |
+
+Of two switches with overlapping subnets at the same moment one is refused: a switch counts as the range of a swarm from its request on.
+
+**What the agent does** with `newSwarm` of its wanted list:
+
+- It tries each `id` at most once, and only when the control service itself has said so in this run of the agent less than 2 minutes ago. Its saved list alone
+  is never enough.
+- It looks at its machine again right before. The switch fails when Swarm is anything but `inactive`, when the networks cannot be read, or when `subnet` overlaps with a VPN,
+  a Docker network or a local network of this node.
+- It is `docker swarm init` with `subnet` as the only address pool and `networkSize` as the mask length, and it **listens on and advertises `127.0.0.1`**. The swarm has one node, and
+  nothing joins it. A machine in this network has two addresses, so Docker wants one to be named. This one is there at boot before the VPN is, survives another address by DHCP, and
+  opens no port to other machines.
+- It reports `running`, then `done` or `failed`, in `subnets.newSwarm` (section 15.2).
+
+**There is no call that has a node leave a swarm,** and the agent has no code for it, nor for making a new swarm by force. Somebody at the machine can do that. The node's
+next report says so, and then a subnet can be set and a switch requested again.

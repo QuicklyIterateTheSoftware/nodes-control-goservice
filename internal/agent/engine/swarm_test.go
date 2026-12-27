@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -532,5 +533,108 @@ func TestContentKey(t *testing.T) {
 	}
 	if keys["1"] != keys["2"] || keys["1"] == keys["3"] || keys["1"] == keys["4"] {
 		t.Errorf("%v", keys)
+	}
+}
+
+func TestNetworksAndTheRange(t *testing.T) {
+	d, c := setup(t)
+	if _, known := (engine.Info{}).SwarmRange(); known {
+		t.Error("nothing has a range")
+	}
+	names := func() (all []string) {
+		t.Helper()
+		list, err := c.Networks(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range list {
+			all = append(all, fmt.Sprint(n.Name, " ", n.Scope, " ", n.Subnets()))
+		}
+		slices.Sort(all)
+		return all
+	}
+	local := []string{"bridge local [172.17.0.0/16]", "host local []", "none local []"}
+	if got := names(); !slices.Equal(got, local) {
+		t.Errorf("%q", got)
+	}
+	for _, role := range []string{"worker", "manager"} {
+		d.SetSwarm(role)
+		i, err := c.Info(t.Context())
+		if r, known := i.SwarmRange(); err != nil || known != (role == "manager") || known && (fmt.Sprint(r.Pools) != "[10.0.0.0/8]" || r.Size != 24) {
+			t.Errorf("%s: %+v %t %v", role, r, known, err)
+		}
+	}
+	d.SetPool(0) // a Docker that names none
+	if i, _ := c.Info(t.Context()); true {
+		if r, known := i.SwarmRange(); !known || fmt.Sprint(r.Pools) != "[10.0.0.0/8]" || r.Size != 24 {
+			t.Errorf("%+v %t", r, known)
+		}
+	}
+	if got := names(); len(got) != 5 || got[1] != "docker_gwbridge local [172.18.0.0/16]" || got[3] != "ingress swarm [10.0.1.0/24]" {
+		t.Errorf("%q", got)
+	}
+	d.SetSwarmAway(true)
+	if i, _ := c.Info(t.Context()); true {
+		if r, known := i.SwarmRange(); known {
+			t.Errorf("without a leader: %+v", r)
+		}
+	}
+	if got := names(); slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "ingress") }) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSwarmInit(t *testing.T) {
+	good := engine.SwarmSpec{ListenAddr: "127.0.0.1:2377", AdvertiseAddr: "127.0.0.1", DefaultAddrPool: []string{"172.16.0.0/20"}, SubnetSize: 25}
+	refusals := func(d *enginetest.Engine, c *engine.Client, want int, words string, change func(s *engine.SwarmSpec)) {
+		t.Helper()
+		s := good
+		change(&s)
+		var e *engine.Error
+		if err := c.SwarmInit(t.Context(), s); !errors.As(err, &e) || e.Status != want || !strings.Contains(e.Message, words) {
+			t.Errorf("%+v: %v", s, err)
+		}
+		if i, err := c.Info(t.Context()); err != nil || i.SwarmRole() != "none" && want != 503 {
+			t.Errorf("%+v %v", i.Swarm, err)
+		}
+	}
+	d, c := setup(t)
+	refusals(d, c, 400, "could not choose an IP address to advertise since this system has multiple addresses on different interfaces (192.0.2.1 on eth0 and 100.97.0.2 on nodes0)", func(s *engine.SwarmSpec) { s.AdvertiseAddr = "" })
+	refusals(d, c, 400, "advertise address must be", func(s *engine.SwarmSpec) { s.AdvertiseAddr = "0.0.0.0" })
+	refusals(d, c, 400, "could not parse listen address", func(s *engine.SwarmSpec) { s.ListenAddr = "" })
+	refusals(d, c, 400, "invalid JSON", func(s *engine.SwarmSpec) { s.DefaultAddrPool = []string{"172.16.0.0"} })
+	refusals(d, c, 500, "Subnet size is too small", func(s *engine.SwarmSpec) { s.SubnetSize = 19 })
+	refusals(d, c, 500, "out of range", func(s *engine.SwarmSpec) { s.SubnetSize = 30 })
+	if err := c.SwarmInit(t.Context(), good); err != nil {
+		t.Fatal(err)
+	}
+	i, err := c.Info(t.Context())
+	if r, known := i.SwarmRange(); err != nil || !known || fmt.Sprint(r.Pools) != "[172.16.0.0/20]" || r.Size != 25 || i.Swarm.Managers != 1 {
+		t.Errorf("%+v %v", i.Swarm, err)
+	}
+	if n, err := c.Network(t.Context(), "ingress"); err != nil || fmt.Sprint(n.Subnets()) != "[172.16.0.128/25]" {
+		t.Errorf("%+v %v", n, err)
+	}
+	refusals(d, c, 503, "already part of a swarm", func(*engine.SwarmSpec) {})
+	if n := len(d.Inits()); n != 8 {
+		t.Errorf("%d inits", n)
+	}
+
+	for _, state := range []string{"pending", "error", "locked"} {
+		d, c := setup(t)
+		d.SetSwarmState(state, "x")
+		if i, err := c.Info(t.Context()); err != nil || i.Swarm.LocalNodeState != state || i.Swarm.Error != "x" || i.SwarmRole() != "none" {
+			t.Errorf("%+v %v", i.Swarm, err)
+		}
+		refusals(d, c, 503, "already part of a swarm", func(*engine.SwarmSpec) {})
+	}
+
+	d, c = setup(t)
+	d.SetAddresses("192.0.2.1 on eth0")
+	d.FailInit(enginetest.InitFault{Lose: true})
+	err = c.SwarmInit(t.Context(), engine.SwarmSpec{ListenAddr: "0.0.0.0:2377"})
+	check(t, "a lost answer", err, engine.IsUnreachable)
+	if i, err := c.Info(t.Context()); err != nil || i.SwarmRole() != "manager" {
+		t.Errorf("%+v %v", i.Swarm, err)
 	}
 }

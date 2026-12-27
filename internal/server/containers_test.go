@@ -106,6 +106,7 @@ type machine struct {
 	docker     any
 	swarm      *member // nil for an agent from before nodes-14
 	old        bool    // its agent is from before directories
+	subnets    any     // nil for an agent from before nodes-12
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -144,6 +145,9 @@ func (m *machine) body() map[string]any {
 	}
 	if m.swarm != nil {
 		m.swarm.add(out, m.revision)
+	}
+	if m.subnets != nil {
+		out["subnets"] = m.subnets
 	}
 	return out
 }

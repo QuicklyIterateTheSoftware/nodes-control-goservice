@@ -434,7 +434,7 @@ func (e *Engine) fetch(t *task) (*image, string) {
 	if im == nil || im.Login != nil && *im.Login != login {
 		return nil, noImage(name).Error()
 	}
-	if t.node == LocalNode {
+	if t.node == e.local {
 		e.take(im, key(name))
 	}
 	return im, ""
@@ -455,7 +455,7 @@ func (e *Engine) contain(t *task, im *image) (err string) {
 	if r := t.spec.Resources; r != nil && r.Limits != nil {
 		cfg.HostConfig.Memory = r.Limits.MemoryBytes
 	}
-	c := &container{name: name, created: e.now().UTC(), image: im, remote: t.node != LocalNode, startedBefore: true, tty: spec.TTY, task: true}
+	c := &container{name: name, created: e.now().UTC(), image: im, remote: t.node != e.local, startedBefore: true, tty: spec.TTY, task: true}
 	c.id = newID()
 	for _, m := range spec.Mounts {
 		if len(m.Target) == 0 || m.Target[0] != '/' {

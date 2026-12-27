@@ -119,6 +119,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err := cleanSwarm(&r); err != nil {
 		return missing, err
 	}
+	if err := cleanSubnets(r.Subnets); err != nil {
+		return missing, err
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return missing, err
@@ -201,6 +204,9 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		if err := w.SetSwarmSilent(ctx, node); err != nil {
 			return err
 		}
+		if err := n.takeSubnets(ctx, w, was, r); err != nil {
+			return err
+		}
 		return n.decideFor(ctx, w, node)
 	}
 	applied := r.Revision
@@ -221,7 +227,10 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if err := n.forgetGone(ctx, w, node, r, applied); err != nil {
 		return err
 	}
-	return n.takeSwarm(ctx, w, was, r)
+	if err := n.takeSwarm(ctx, w, was, r); err != nil {
+		return err
+	}
+	return n.takeSubnets(ctx, w, was, r) // after the swarm, whose range it may have
 }
 
 // takeContainers writes what is new only: most of a report repeats the last one.

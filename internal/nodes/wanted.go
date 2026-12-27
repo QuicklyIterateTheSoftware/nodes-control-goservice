@@ -31,7 +31,7 @@ type TaggedWanted struct {
 // wantedList is what the Docker of the agent's node is to run.
 func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedWanted, err error) {
 	list := apigen.WantedList{Version: wantedVersion, Revision: 0, Network: apigen.WantedNetwork{ID: node, Name: containerNetwork},
-		Containers: []apigen.WantedContainer{}, Services: []apigen.WantedService{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}}
+		Containers: []apigen.WantedContainer{}, Services: []apigen.WantedService{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}, NewSwarm: nil}
 	agent, err := q.GetDockerAgent(ctx, node) // there is one: it has called
 	if err != nil {
 		return out, err
@@ -84,6 +84,9 @@ func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedW
 	}
 	for _, l := range questions {
 		list.Logs = append(list.Logs, apigen.LogQuestion{ID: l.ID, Container: l.ContainerID, Cursor: l.Cursor, Limit: l.Lines})
+	}
+	if list.NewSwarm, err = wantedSwarm(ctx, q, node); err != nil {
+		return out, err
 	}
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)

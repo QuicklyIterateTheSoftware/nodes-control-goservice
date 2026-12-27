@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -267,7 +266,7 @@ func (l *Loop) blame(ctx context.Context, s *situation, what string, err error) 
 		l.ask(2, true) // whether it is there at all
 		return result{failing: true, pause: tryAgain, trouble: what + ": Docker does not answer"}
 	}
-	text := l.redactor(s).Text(words(err))
+	text := l.redactor(s).Text(engine.Words(err))
 	l.log.Warn("a service has to wait", "service", s.id, "why", what, "error", text)
 	return result{failing: true, pause: tryAgain, trouble: clip(what + ": " + text)}
 }
@@ -275,19 +274,6 @@ func (l *Loop) blame(ctx context.Context, s *situation, what string, err error) 
 // silent reports whether Docker or its swarm did not answer.
 func silent(err error) bool {
 	return engine.IsUnreachable(err) || engine.IsTimeout(err) || engine.IsNoSwarm(err) || errors.Is(err, errAway)
-}
-
-// words are an error's for people, without how the agent talks to Docker.
-func words(err error) string {
-	var e *engine.Error
-	if errors.As(err, &e) {
-		text := e.Message
-		if _, after, ok := strings.Cut(text, " desc = "); ok && strings.HasPrefix(text, "rpc error:") {
-			text = after
-		}
-		return text
-	}
-	return err.Error()
 }
 
 func clip(text string) string {

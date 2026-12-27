@@ -16,6 +16,8 @@ type Status struct {
 	Docker string `json:"docker,omitempty"`
 	// Swarm is the role of the engine: none, manager or worker.
 	Swarm string `json:"swarm,omitempty"`
+	// SwarmRange is what the networks of its swarm get their subnets from, for people, empty when that is not known.
+	SwarmRange string `json:"swarmRange,omitempty"`
 	// Wanted is the number of containers that should run, and Running how many of them do.
 	Wanted  int `json:"wanted"`
 	Running int `json:"running"`

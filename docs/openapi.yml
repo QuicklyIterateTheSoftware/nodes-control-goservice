@@ -37,6 +37,11 @@ x-qits-action-groups:
     - "`qits swarm services` shows the services of the platform's swarm whoever started them."
   nodes swarms:
     summary: "The Docker swarms that the nodes are in, with the services in them that nobody has taken over."
+  nodes subnets:
+    summary: "The subnets that Docker and the machines use, their conflicts, and the subnet that a node's own swarm is to have."
+    notes:
+    - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
+    - "`qits nodes swarms create` then makes the node the only manager of a new swarm with that subnet."
   nodes direct:
     summary: "Direct connections: two nodes that reach each other without a gateway."
   nodes update:
@@ -91,6 +96,11 @@ components:
           description: "Only of a manager. Null or left out: Swarm does not answer, or the node is no manager. Nothing of the services is taken over then."
           oneOf:
           - $ref: "#/components/schemas/ReportedSwarm"
+          - type: "null"
+        subnets:
+          description: "Taken over also while docker is null. Left out by an agent from before nodes-12, whose node can not be switched to a swarm, and no other node beside it."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedSubnets"
           - type: "null"
     AgentContainerReportAnswer:
       type: object
@@ -632,6 +642,18 @@ components:
       type: string
       enum: [none, manager, worker]
       description: "What the node's Docker is in a swarm."
+    DockerNetwork:
+      type: object
+      required: [name, driver, scope, subnets]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        driver: { type: string, maxLength: 64, description: "Docker's word, for example bridge or overlay." }
+        scope: { type: string, maxLength: 32, description: "local: of this machine only. swarm: of all machines of its swarm." }
+        subnets:
+          type: array
+          maxItems: 32
+          description: "IPv4 and IPv6. [] for a network without one, such as host."
+          items: { type: string }
     Endpoint:
       type: object
       required: [kind, address, port]
@@ -676,6 +698,12 @@ components:
         outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. Machines that matter join at the private one." }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
+    LocalNetwork:
+      type: object
+      required: [interface, subnet]
+      properties:
+        interface: { type: string, minLength: 1, maxLength: 64 }
+        subnet: { type: string, description: "IPv4." }
     LogQuestion:
       type: object
       required: [id, container, cursor, limit]
@@ -730,6 +758,17 @@ components:
       properties:
         cidr: { type: string }
         mtu: { type: integer, format: int32 }
+    NewSwarm:
+      type: object
+      required: [id, subnet, networkSize]
+      description: "The node is to become the only manager of a new swarm. The agent tries each id at most once, and only when this service itself has just said so."
+      properties:
+        id: { type: string, format: uuid }
+        subnet: { type: string, description: "The networks of the swarm get their subnets from it." }
+        networkSize: { type: integer, format: int32, description: "The prefix length of the subnet of each network." }
+    NewSwarmState:
+      type: string
+      enum: [running, done, failed]
     Node:
       type: object
       required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report, capabilities]
@@ -837,6 +876,56 @@ components:
       type: string
       enum: [current, out-of-date, missing]
       description: "current: at most 60 s old. out-of-date: older; the agent may be down, or not reach the service. missing: none arrived since its last join, or it has not joined."
+    NodeSubnets:
+      type: object
+      required: [node, state, reportedAt, swarmState, swarm, networks, localNetworks, setting, settingConflicts, switch]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        state: { $ref: "#/components/schemas/NodeSubnetsState" }
+        reportedAt: { type: [string, "null"], format: date-time, description: "When the agent last reported everything, by the clock of the service. Null: never since its last join." }
+        swarmState: { type: [string, "null"], description: "Docker's word, as the agent last read it: inactive, pending, active, error or locked. Null: the machine has no Docker, or it could never be read." }
+        swarm:
+          description: "The swarm that the node is in. Null: in none, or in one of which no manager is a node here."
+          oneOf:
+          - $ref: "#/components/schemas/NodeSwarm"
+          - type: "null"
+        networks:
+          type: array
+          description: "Every Docker network of the machine, as last read."
+          items: { $ref: "#/components/schemas/DockerNetwork" }
+        localNetworks:
+          type: array
+          description: "The networks that the machine itself is in, as last read."
+          items: { $ref: "#/components/schemas/LocalNetwork" }
+        setting:
+          description: "What putSwarmSubnet set for a swarm of this node. It stays when the node leaves the network. It says nothing of a swarm that the node came to in another way."
+          oneOf:
+          - $ref: "#/components/schemas/SwarmSubnet"
+          - type: "null"
+        settingConflicts:
+          type: array
+          description: "What a switch with the setting would conflict with now. Empty without a setting, and once the node is in a swarm."
+          items: { $ref: "#/components/schemas/SubnetConflict" }
+        switch:
+          description: "The last switch of the node to a swarm of its own. It stays as history. Null: there was none."
+          oneOf:
+          - $ref: "#/components/schemas/SwarmSwitch"
+          - type: "null"
+    NodeSubnetsState:
+      type: string
+      enum: [current, out-of-date, missing]
+      description: "current: the second process of the agent called in the last 60 s, and its last report had everything. out-of-date: it did not, and the last known values are shown. missing: it has not reported subnets since its last join, or its agent is from before nodes-12."
+    NodeSwarm:
+      type: object
+      required: [id, role, subnets, networkSize]
+      properties:
+        id: { type: string, description: "The one that Docker gives it." }
+        role: { $ref: "#/components/schemas/SwarmRole" }
+        subnets:
+          type: [array, "null"]
+          description: "The range that the networks of the swarm get their subnets from, as a manager said it. Null: none has said it yet."
+          items: { type: string }
+        networkSize: { type: [integer, "null"], format: int32, description: "The prefix length of the subnet that each network gets. Null with subnets." }
     Orphan:
       type: object
       required: [kind, id, node, name, sizeBytes, consumer, since, deleteAt, state]
@@ -929,6 +1018,10 @@ components:
         code: { type: string, description: "What went wrong, for programs." }
         message: { type: string, description: The same for people. }
         serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
+        conflicts:
+          type: array
+          description: "With subnet-conflict, every one. The message has the first few."
+          items: { $ref: "#/components/schemas/SubnetConflict" }
     Protocol:
       type: string
       enum: [tcp, udp]
@@ -1001,6 +1094,13 @@ components:
         since: { type: string, format: date-time, description: Since when it is this way. }
         problem: { type: string, description: "What is wrong with the way, for people, at most 200 characters: why a direct connection that is defined is not in use, or that large packets do not get through. Only then." }
         seenAt: { type: string, description: "From a gateway, the address that the peer's packets come from." }
+    ReportedNewSwarm:
+      type: object
+      required: [id, state, problem]
+      properties:
+        id: { type: string, description: "That of the wanted list. Another one than the last of the node is ignored." }
+        state: { $ref: "#/components/schemas/NewSwarmState" }
+        problem: { type: [string, "null"], maxLength: 1000, description: "Why it failed." }
     ReportedService:
       type: object
       required: [id, name, consumer, generation, state, problem, image, replicas, running, update, inspectHash, tasks, result]
@@ -1049,6 +1149,32 @@ components:
       type: string
       enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
       description: "As in ServiceState."
+    ReportedSubnets:
+      type: object
+      required: [swarmState, swarmRange, networks, localNetworks, newSwarm]
+      description: "The subnets that a machine and its Docker use."
+      properties:
+        swarmState: { type: [string, "null"], maxLength: 64, description: "Docker's LocalNodeState as it came: inactive, pending, active, error or locked. Null: it could not be read, or there is no Docker." }
+        swarmRange:
+          description: "Only of a manager."
+          oneOf:
+          - $ref: "#/components/schemas/SwarmRange"
+          - type: "null"
+        networks:
+          type: [array, "null"]
+          maxItems: 1000
+          description: "Every Docker network. [] on a machine without Docker. Null: they could not be read, and the last known ones stay."
+          items: { $ref: "#/components/schemas/DockerNetwork" }
+        localNetworks:
+          type: [array, "null"]
+          maxItems: 256
+          description: "The IPv4 networks that the machine itself is in. Null: they could not be read, and the last known ones stay."
+          items: { $ref: "#/components/schemas/LocalNetwork" }
+        newSwarm:
+          description: "The last switch to a new swarm that the agent took up. Null: none."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedNewSwarm"
+          - type: "null"
     ReportedSwarm:
       type: object
       required: [id, managers, nodes, upstreamDns, revision, unmanaged, services]
@@ -1565,6 +1691,45 @@ components:
       type: string
       enum: [running, ended, released]
       description: "ended: it is removed. released: it is handed back."
+    SubnetConflict:
+      type: object
+      required: [first, second]
+      description: "Two ranges that overlap and must not. first is that of a swarm, of a switch, or a setting."
+      properties:
+        first: { $ref: "#/components/schemas/SubnetUse" }
+        second: { $ref: "#/components/schemas/SubnetUse" }
+    SubnetKind:
+      type: string
+      enum: [swarm, new-swarm, setting, network, local-network, vpn]
+      description: "swarm: the range of a swarm. new-swarm: that of a switch that has not ended. setting: that of putSwarmSubnet, only in settingConflicts and in the refusal of a switch. network: a Docker network. local-network: one that a machine is in. vpn: the network of this project, or the one before it."
+    SubnetOverview:
+      type: object
+      required: [nodes, conflicts, suggested]
+      properties:
+        nodes:
+          type: array
+          description: "Every node, in the order and with the nodes of listNodes."
+          items: { $ref: "#/components/schemas/NodeSubnets" }
+        conflicts:
+          type: array
+          description: "Every conflict of a swarm or of a switch that has not ended. By the last known values, also of nodes that are away."
+          items: { $ref: "#/components/schemas/SubnetConflict" }
+        suggested:
+          description: "A subnet for the next swarm: the first /20 of 172.16.0.0/16 that overlaps with nothing known. Null: none is free."
+          oneOf:
+          - $ref: "#/components/schemas/SwarmSubnet"
+          - type: "null"
+    SubnetUse:
+      type: object
+      required: [kind, subnet, name, nodes]
+      properties:
+        kind: { $ref: "#/components/schemas/SubnetKind" }
+        subnet: { type: string }
+        name: { type: [string, "null"], description: "The id of the swarm, the name of the Docker network or of the VPN, or the interface. Null for new-swarm and setting." }
+        nodes:
+          type: array
+          description: "The nodes that use it: of a swarm its nodes, of a network those that have it. Empty for a VPN."
+          items: { $ref: "#/components/schemas/NodeRef" }
     Suggestion:
       type: object
       required: [id, caller, callee, address, port, roundTripMicros, testedAt, state, createdAt, decidedBy, decidedAt]
@@ -1622,6 +1787,47 @@ components:
           oneOf:
           - $ref: "#/components/schemas/NodeRef"
           - type: "null"
+    SwarmRange:
+      type: object
+      required: [subnets, networkSize]
+      properties:
+        subnets:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: { type: string }
+        networkSize: { type: integer, format: int32, minimum: 1, maximum: 32, description: "The prefix length of the subnet that each network gets." }
+    SwarmRole:
+      type: string
+      enum: [manager, worker]
+    SwarmSubnet:
+      type: object
+      required: [subnet, networkSize]
+      properties:
+        subnet: { type: string }
+        networkSize: { type: integer, format: int32, description: "The prefix length of the subnet that each network of the swarm gets from it." }
+    SwarmSubnetRequest:
+      type: object
+      required: [subnet]
+      properties:
+        subnet: { type: string, description: "An IPv4 prefix without host bits, such as 172.16.0.0/20, inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 100.64.0.0/10. listSubnets suggests one." }
+        networkSize: { type: integer, format: int32, maximum: 29, description: "The prefix length of the subnet that each network gets from it, longer than that of subnet. 24 when it is left out." }
+    SwarmSwitch:
+      type: object
+      required: [id, subnet, networkSize, state, problem, requestedAt, requestedBy, endedAt]
+      properties:
+        id: { type: string, format: uuid }
+        subnet: { type: string }
+        networkSize: { type: integer, format: int32 }
+        state: { $ref: "#/components/schemas/SwarmSwitchState" }
+        problem: { type: [string, "null"], description: "Why it failed." }
+        requestedAt: { type: string, format: date-time }
+        requestedBy: { type: string }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null while it is requested or running." }
+    SwarmSwitchState:
+      type: string
+      enum: [requested, running, done, failed]
+      description: "requested: the agent has not said yet that it has begun. It fails after 3 minutes. running: it has begun. It fails after 10 minutes. done: the node is a swarm. failed: see problem. It can be requested again."
     TaskContainer:
       type: object
       required: [id, task, state, health, exitCode, outOfMemory]
@@ -1657,7 +1863,7 @@ components:
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
     WantedList:
       type: object
-      required: [version, revision, network, containers, services, removals, logs]
+      required: [version, revision, network, containers, services, removals, logs, newSwarm]
       description: "What the node's Docker is to run. Whatever is not in it is left alone: only wanted ended and removals remove something."
       properties:
         version: { type: integer, format: int32 }
@@ -1676,6 +1882,11 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+        newSwarm:
+          description: "A switch that has not ended. Null: none."
+          oneOf:
+          - $ref: "#/components/schemas/NewSwarm"
+          - type: "null"
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -2363,6 +2574,149 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/subnets:
+    get:
+      summary: The subnets of all nodes, and which of them conflict
+      description: >-
+        The ranges of the swarms, every Docker network, and the networks that the machines are in, as the agents last
+        reported them. docs/contract.md, section 18, says what counts as a conflict.
+      operationId: listSubnets
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes subnets list
+        summary: "List the subnets that each node uses, with its swarm's range and the one that is set for a swarm of its own."
+        notes:
+        - "-o json has every Docker network, all conflicts with both subnets and their nodes, and in suggested a free subnet for the next swarm."
+        examples:
+        - qits nodes subnets list
+        - qits nodes subnets list -o json
+        output:
+          rows: nodes
+          columns: &subnets [node.target, state, swarmState, swarm.id, swarm.role, swarm.subnets, setting.subnet, setting.networkSize, settingConflicts, switch.state, switch.problem, reportedAt]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: The subnets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubnetOverview" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/swarm-subnet:
+    put:
+      summary: Say which subnet a swarm of this node is to have
+      description: >-
+        createNodeSwarm uses it, and until then it changes nothing on the node. Any node can have one, joined or not, as long as it is in no swarm. One that conflicts
+        is stored too: settingConflicts of the answer has the conflicts.
+      operationId: putSwarmSubnet
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes subnets set
+        summary: "Set the subnet that a swarm of this node is to have. It changes nothing on the node before `qits nodes swarms create`."
+        notes:
+        - "`qits nodes subnets list -o json` suggests a free one, in suggested."
+        - "A subnet that conflicts is stored too. -o json has the conflicts, in settingConflicts."
+        examples:
+        - qits nodes subnets set --node buildbox --subnet 172.16.0.0/20
+        - qits nodes subnets set --node buildbox --subnet 172.16.0.0/20 --network-size 26
+        args:
+          node: { option: --node, completes: nodes list }
+          body.subnet: { option: --subnet }
+          body.networkSize: { option: --network-size }
+        output:
+          columns: *subnets
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SwarmSubnetRequest" }
+      responses:
+        "200":
+          description: The node with its new setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeSubnets" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "in-swarm: the node is in a swarm, whose subnet Docker cannot change; switch-running: a switch of the node still runs"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/swarm:
+    post:
+      summary: Switch a node to a swarm of its own
+      description: >-
+        The agent makes the node the only manager of a new swarm, with the subnet of putSwarmSubnet. It is refused when in doubt: as long as any joined node has not
+        reported its subnets lately, nobody knows whether the subnet is free. No call here has a node leave a swarm.
+      operationId: createNodeSwarm
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes swarms create
+        summary: "Make a node the only manager of a new Docker swarm, with the subnet of `qits nodes subnets set`."
+        notes:
+        - "It is requested, and the agent does it within seconds. `qits nodes subnets list` shows what became of it, in switch.state."
+        - "It is refused when the subnet conflicts, and when a joined node has not reported its subnets lately."
+        confirm: "Switch this node to a swarm of its own? Its subnet cannot be changed any more after that, and nothing here has the node leave the swarm again."
+        examples:
+        - qits nodes swarms create --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: *subnets
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "202":
+          description: "The switch is requested. It is in switch"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeSubnets" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "platform-host: the machine of the platform keeps its swarm; in-swarm: the node is in a swarm, or Swarm there is not inactive; switch-running: the last switch still runs; no-subnet: none is set; no-docker: Docker does not answer there, or there is none; subnets-unknown: a joined node has not reported its subnets lately; subnet-conflict: the subnet overlaps with others, which are in conflicts"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the node has not joined, or its agent does not call"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

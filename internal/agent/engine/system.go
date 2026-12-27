@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -90,9 +92,39 @@ type Info struct {
 		// Managers is how many the swarm has, and Cluster.ID the swarm's id. Only a manager knows them, and only while the swarm has a leader:
 		// else they are 0 and "", with ControlAvailable still true and the reason in Error.
 		Managers int
-		Cluster  struct{ ID string }
-		Error    string
+		Cluster  struct {
+			ID string
+			// DefaultAddrPool is what the swarm's networks get their subnets from, and SubnetSize the length of the prefix that each gets. Empty and 0 are Docker's default: see SwarmRange.
+			DefaultAddrPool []string
+			SubnetSize      int
+		}
+		Error string
 	}
+}
+
+// SwarmRange is what the networks of a swarm get their subnets from: each one a part with this length of its prefix.
+type SwarmRange struct {
+	Pools []netip.Prefix
+	Size  int
+}
+
+// SwarmRange is that of the swarm that this node is a manager of. It is false where only another node knows it, or nobody at the moment.
+func (i Info) SwarmRange() (SwarmRange, bool) {
+	if i.SwarmRole() != "manager" || i.Swarm.Cluster.ID == "" {
+		return SwarmRange{}, false
+	}
+	r := SwarmRange{Size: cmp.Or(i.Swarm.Cluster.SubnetSize, 24)}
+	for _, text := range i.Swarm.Cluster.DefaultAddrPool {
+		p, err := netip.ParsePrefix(text)
+		if err != nil {
+			return SwarmRange{}, false
+		}
+		r.Pools = append(r.Pools, p.Masked())
+	}
+	if len(r.Pools) == 0 {
+		r.Pools = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	}
+	return r, true
 }
 
 // SwarmRole is none, manager or worker. A node whose part in a swarm does not work (pending, error, locked) has none.

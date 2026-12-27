@@ -47,6 +47,7 @@ type service struct {
 	inspect  []string // what a report is answered with
 	// services are in the list, and inspectServices in the answer to a report.
 	services        []control.WantedService
+	newSwarm        *control.WantedSwarm
 	inspectServices []string
 
 	lists     []time.Time
@@ -72,7 +73,7 @@ func (s *service) change(f func()) {
 func (s *service) see(f func()) { s.mu.Lock(); defer s.mu.Unlock(); f() }
 
 func (s *service) list() []byte {
-	l := control.WantedList{Version: 1, Revision: int64(s.revision), Network: control.ContainerNetwork{ID: s.node, Name: "nodes-containers"}, Removals: []control.Removal{}, Logs: append([]control.LogQuestion{}, s.logs...), Services: s.services,
+	l := control.WantedList{Version: 1, Revision: int64(s.revision), Network: control.ContainerNetwork{ID: s.node, Name: "nodes-containers"}, Removals: []control.Removal{}, Logs: append([]control.LogQuestion{}, s.logs...), Services: s.services, NewSwarm: s.newSwarm,
 		Containers: []control.WantedContainer{{ID: container, Generation: 1, Wanted: control.WantedRunning, Consumer: "test", MemoryMb: 64, Spec: control.ContainerSpec{Image: "a"}}}}
 	raw, _ := json.Marshal(l)
 	return raw

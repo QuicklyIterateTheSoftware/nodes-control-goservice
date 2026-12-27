@@ -47,7 +47,11 @@ func (n Network) free(taken map[netip.Addr]bool) (netip.Addr, bool) {
 }
 
 // Refusal is a call that cannot be done as it was asked. Its code is part of the API.
-type Refusal struct{ Code, Message string }
+type Refusal struct {
+	Code, Message string
+	// Conflicts are those of a subnet-conflict.
+	Conflicts []apigen.SubnetConflict
+}
 
 func (e *Refusal) Error() string { return e.Message }
 
@@ -410,7 +414,7 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 		if err := t.DeleteNodeResources(ctx, node.ID); err != nil {
 			return err
 		}
-		return t.dockerAway(ctx, node.ID)
+		return n.dockerAway(ctx, t, node.ID)
 	})
 }
 

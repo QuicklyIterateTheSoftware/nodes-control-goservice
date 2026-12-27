@@ -263,18 +263,24 @@ func (q *Queries) GetServiceResult(ctx context.Context, arg GetServiceResultPara
 }
 
 const getSwarm = `-- name: GetSwarm :one
-SELECT id, acting_node, managers FROM swarm WHERE id = $1
+SELECT id, acting_node, managers, subnets, network_size FROM swarm WHERE id = $1
 `
 
 func (q *Queries) GetSwarm(ctx context.Context, id string) (Swarm, error) {
 	row := q.db.QueryRow(ctx, getSwarm, id)
 	var i Swarm
-	err := row.Scan(&i.ID, &i.ActingNode, &i.Managers)
+	err := row.Scan(
+		&i.ID,
+		&i.ActingNode,
+		&i.Managers,
+		&i.Subnets,
+		&i.NetworkSize,
+	)
 	return i, err
 }
 
 const getSwarmOf = `-- name: GetSwarmOf :one
-SELECT s.id, s.acting_node, s.managers FROM swarm s JOIN swarm_node n ON n.swarm_id = s.id JOIN docker_agent d ON d.swarm_node_id = n.id
+SELECT s.id, s.acting_node, s.managers, s.subnets, s.network_size FROM swarm s JOIN swarm_node n ON n.swarm_id = s.id JOIN docker_agent d ON d.swarm_node_id = n.id
 WHERE d.node_id = $1 ORDER BY s.id LIMIT 1
 `
 
@@ -282,7 +288,13 @@ WHERE d.node_id = $1 ORDER BY s.id LIMIT 1
 func (q *Queries) GetSwarmOf(ctx context.Context, nodeID string) (Swarm, error) {
 	row := q.db.QueryRow(ctx, getSwarmOf, nodeID)
 	var i Swarm
-	err := row.Scan(&i.ID, &i.ActingNode, &i.Managers)
+	err := row.Scan(
+		&i.ID,
+		&i.ActingNode,
+		&i.Managers,
+		&i.Subnets,
+		&i.NetworkSize,
+	)
 	return i, err
 }
 
@@ -895,7 +907,7 @@ func (q *Queries) ListSwarmNodes(ctx context.Context, swarm *string) ([]ListSwar
 }
 
 const listSwarms = `-- name: ListSwarms :many
-SELECT id, acting_node, managers FROM swarm ORDER BY id
+SELECT id, acting_node, managers, subnets, network_size FROM swarm ORDER BY id
 `
 
 func (q *Queries) ListSwarms(ctx context.Context) ([]Swarm, error) {
@@ -907,7 +919,13 @@ func (q *Queries) ListSwarms(ctx context.Context) ([]Swarm, error) {
 	var items []Swarm
 	for rows.Next() {
 		var i Swarm
-		if err := rows.Scan(&i.ID, &i.ActingNode, &i.Managers); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActingNode,
+			&i.Managers,
+			&i.Subnets,
+			&i.NetworkSize,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

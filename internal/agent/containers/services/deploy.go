@@ -149,7 +149,7 @@ func (l *Loop) prepare(ctx context.Context, s *situation, strict bool) (doc engi
 		case err != nil && silent(err):
 			return wait("the network "+want.Name+" cannot be made", err)
 		case err != nil:
-			return stop(control.ReasonRefused, "the network "+want.Name+" cannot be made: "+words(err))
+			return stop(control.ReasonRefused, "the network "+want.Name+" cannot be made: "+engine.Words(err))
 		}
 		networks[want.Name] = n
 		spec.Networks = append(spec.Networks, engine.ServiceNetwork{Target: n.ID, Aliases: want.Aliases})
@@ -162,7 +162,7 @@ func (l *Loop) prepare(ctx context.Context, s *situation, strict bool) (doc engi
 		case err != nil && silent(err):
 			return wait("the secret "+f.Secret+" cannot be made", err)
 		case err != nil:
-			return stop(control.ReasonRefused, "the secret "+f.Secret+" cannot be made: "+words(err))
+			return stop(control.ReasonRefused, "the secret "+f.Secret+" cannot be made: "+engine.Words(err))
 		}
 		spec.Secrets = append(spec.Secrets, engine.ServiceSecret{ID: id, Name: f.Secret, File: f.Path, UID: f.UID, GID: f.GID, Mode: f.Mode})
 	}
@@ -292,10 +292,10 @@ func (l *Loop) pull(ctx context.Context, s *situation, login *engine.Login, stri
 	case engine.IsUnreachable(err):
 		return l.blame(ctx, s, "the image cannot be pulled", err), false
 	case !strict:
-		l.log.Warn("the image of a service that was gone cannot be pulled", "service", s.id, "error", l.redactor(s).Text(words(err)))
+		l.log.Warn("the image of a service that was gone cannot be pulled", "service", s.id, "error", l.redactor(s).Text(engine.Words(err)))
 		return result{}, true
 	}
-	reason := words(err)
+	reason := engine.Words(err)
 	if engine.IsTimeout(err) { // Docker answers, so it is the registry that does not
 		reason = "nothing came from the registry for too long"
 	}
@@ -320,7 +320,7 @@ func (l *Loop) pullNow(ctx context.Context, s *situation, image string, login *e
 		if try >= len(pullPauses) {
 			return err
 		}
-		l.log.Warn("the pull of an image broke off, it is tried again", "service", s.id, "image", image, "error", l.redactor(s).Text(words(err)))
+		l.log.Warn("the pull of an image broke off, it is tried again", "service", s.id, "image", image, "error", l.redactor(s).Text(engine.Words(err)))
 		if !l.o.Sleep(ctx, pullPauses[try]) {
 			return ctx.Err()
 		}
@@ -354,7 +354,7 @@ func (l *Loop) network(ctx context.Context, s *situation, want control.ServiceNe
 		Labels: withID(want.Create.Labels, madeID(s.facts.swarm, "network", want.Name))})
 	if err != nil && !engine.IsConflict(err) {
 		if engine.IsNotFound(err) { // not the network, but something that Docker needs for it
-			err = errors.New(words(err))
+			err = errors.New(engine.Words(err))
 		}
 		return n, err
 	}

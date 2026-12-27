@@ -278,13 +278,32 @@ func (e *Engine) createNetwork(c call) error {
 		if !n.subnet.IsValid() {
 			n.subnet = e.cluster.subnet()
 		}
-		n.IPAM = networkPlan{Driver: "default", Config: []networkRange{{Subnet: n.subnet.String(), Gateway: n.subnet.Addr().Next().String()}}}
+		n.IPAM = plan(n.subnet.String())
 		n.Options["com.docker.network.driver.overlay.vxlanid_list"] = strconv.Itoa(4096 + len(e.networks))
 	}
 	e.networks[n.ID] = n
 	e.emit("network", "create", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
 	e.mu.Unlock()
 	answer(c.w, 201, map[string]string{"Id": n.ID, "Warning": ""})
+	return nil
+}
+
+// plan is the IPAM of a network with one subnet.
+func plan(subnet string) networkPlan {
+	return networkPlan{Driver: "default", Config: []networkRange{{Subnet: subnet, Gateway: netip.MustParsePrefix(subnet).Addr().Next().String()}}}
+}
+
+// listNetworks leaves out those of a swarm that does not answer, without a word, as Docker does.
+func (e *Engine) listNetworks(c call) error {
+	e.mu.Lock()
+	all := []network{}
+	for _, n := range e.networks {
+		if n.Scope != "swarm" || e.managed() == nil {
+			all = append(all, *n)
+		}
+	}
+	e.mu.Unlock()
+	answer(c.w, 200, all)
 	return nil
 }
 

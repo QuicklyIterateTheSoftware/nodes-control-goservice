@@ -25,7 +25,7 @@ import (
 // The old tunnel of qits-network-access.
 const (
 	OldTunnel    = "qits-node-tunnel"
-	oldInterface = "qits0"
+	OldInterface = "qits0"
 )
 
 // Machine is where to look. The zero value is this one.
@@ -252,7 +252,7 @@ func Ready(ctx context.Context, client *http.Client, url string, limit time.Dura
 	defer cancel()
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
 		if a, err := netip.ParseAddrPort(c.Conn.LocalAddr().String()); err == nil {
-			tunnel = slices.Contains(addressesOf(oldInterface), a.Addr().Unmap())
+			tunnel = slices.Contains(addressesOf(OldInterface), a.Addr().Unmap())
 		}
 	}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/nodes/q/health/ready", nil)

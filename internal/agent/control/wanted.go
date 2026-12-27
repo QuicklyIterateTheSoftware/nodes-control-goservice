@@ -47,6 +47,8 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []Removal       `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// NewSwarm is nil unless this node is to become the only manager of a new swarm, and from a control service that knows none.
+	NewSwarm *WantedSwarm `json:"newSwarm"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -166,6 +168,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Services   []WantedService    `json:"services"`
 		Removals   *[]Removal         `json:"removals"`
 		Logs       *[]LogQuestion     `json:"logs"`
+		NewSwarm   *WantedSwarm       `json:"newSwarm"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -176,7 +179,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs}
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}
@@ -219,6 +222,11 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	for _, q := range l.Logs {
 		if !idForm.MatchString(q.ID) || !uuidForm.MatchString(q.Container) || q.Limit < 1 || q.Limit > 1000 || q.Cursor != nil && len(*q.Cursor) > 1024 {
 			return nil, fmt.Errorf("the question %.80q asks for %d lines of the container %.80q", q.ID, q.Limit, q.Container)
+		}
+	}
+	if l.NewSwarm != nil {
+		if err := l.NewSwarm.check(); err != nil {
+			return nil, err
 		}
 	}
 	return l, nil

@@ -194,12 +194,16 @@ func (e *Engine) route(c call) error {
 		return e.inspectVolume(c, parts[1])
 	case is("DELETE", "volumes", "*"):
 		return e.removeVolume(c, parts[1])
+	case is("GET", "networks"):
+		return e.listNetworks(c)
 	case is("POST", "networks", "create"):
 		return e.createNetwork(c)
 	case is("GET", "networks", "*"):
 		return e.inspectNetwork(c, parts[1])
 	}
 	switch {
+	case is("POST", "swarm", "init"):
+		return e.initSwarm(c)
 	case is("GET", "services"):
 		return e.listServices(c)
 	case is("POST", "services", "create"):

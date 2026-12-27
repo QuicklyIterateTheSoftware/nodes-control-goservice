@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io/fs"
 	"net"
 	"net/http"
@@ -43,8 +44,15 @@ type Engine struct {
 	version    string
 	api        apiVersion
 	least      apiVersion
+	swarmID    string
+	local      string // the ID of this node in it
 	swarm      string
 	cluster    *swarm
+	state      string // of a node whose part in a swarm does not work, else ""
+	stateError string
+	addresses  []string
+	inits      []json.RawMessage
+	faults     []InitFault
 	security   []string
 	devices    map[string]bool
 	paths      map[string]fs.FileMode // see SetPath
@@ -67,6 +75,11 @@ type Option func(*Engine)
 // WithClock gives it another clock. Waiting (a restart, a slow stop) goes by the real one.
 func WithClock(now func() time.Time) Option { return func(e *Engine) { e.now = now } }
 
+// WithSwarmIDs gives its swarm another ID than SwarmID, and its node another one than LocalNode: for a test with several machines.
+func WithSwarmIDs(swarm, node string) Option {
+	return func(e *Engine) { e.swarmID, e.local, e.cluster.nodes[0].ID = swarm, node, node }
+}
+
 // WithRestartDelay is how long a container waits before its restart policy starts it again; Docker begins with 100 ms, this with 10.
 func WithRestartDelay(d time.Duration) Option { return func(e *Engine) { e.restarts = d } }
 
@@ -75,7 +88,8 @@ func WithVersion(version, api string) Option {
 	return func(e *Engine) { e.setVersion(version, api) }
 }
 
-// New starts one, which ends with the test. It is Docker 29.1.0 with API 1.52, without a swarm, and with /dev/kvm, /dev/fuse and /dev/net/tun.
+// New starts one, which ends with the test. It is Docker 29.1.0 with API 1.52, without a swarm, and with /dev/kvm, /dev/fuse and /dev/net/tun. Its machine has two addresses, as every
+// one in this network.
 func New(t testing.TB, options ...Option) *Engine {
 	t.Helper()
 	// Not t.TempDir: it has the test's name in it, and a socket's path may have 107 bytes.
@@ -84,7 +98,7 @@ func New(t testing.TB, options ...Option) *Engine {
 		t.Fatal(err)
 	}
 	e := &Engine{Socket: filepath.Join(dir, "docker.sock"), t: t, now: time.Now, restarts: 10 * time.Millisecond, gate: make(chan struct{}),
-		swarm: "none", cluster: newSwarm(), security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
+		swarm: "none", swarmID: SwarmID, local: LocalNode, cluster: newSwarm(), addresses: []string{"192.0.2.1 on eth0", "100.97.0.2 on nodes0"}, security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
 		devices: map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true}, paths: map[string]fs.FileMode{"/srv": fs.ModeDir},
 		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
 		registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
@@ -99,6 +113,9 @@ func New(t testing.TB, options ...Option) *Engine {
 			driver = "null"
 		}
 		n := &network{ID: newID(), Name: name, Driver: driver, Options: map[string]string{}, Labels: map[string]string{}, Scope: "local"}
+		if name == "bridge" {
+			n.IPAM = plan("172.17.0.0/16")
+		}
 		e.networks[n.ID] = n
 	}
 	e.Up()
@@ -140,7 +157,7 @@ func (e *Engine) SetSwarm(role string) {
 	defer e.mu.Unlock()
 	e.swarm = role
 	if role == "manager" {
-		e.makeIngress()
+		e.swarmNetworks()
 		e.kick()
 	}
 }

@@ -46,6 +46,15 @@ func (c *Client) Network(ctx context.Context, name string) (Network, error) {
 	return n, err
 }
 
+// Networks lists all.
+//
+// Docker leaves out what the swarm did not tell, without a word: while a manager's swarm has no leader, its networks are missing.
+func (c *Client) Networks(ctx context.Context) ([]Network, error) {
+	var list []Network
+	_, err := c.call(ctx, c.within(callTimeout), request{op: "list networks", method: http.MethodGet, path: "/networks"}, maxList, &list)
+	return list, err
+}
+
 // NetworkSpec is what a network is created with.
 type NetworkSpec struct {
 	Name string

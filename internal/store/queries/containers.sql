@@ -27,7 +27,7 @@ ON CONFLICT (node_id) DO UPDATE SET last_call_at = excluded.last_call_at;
 
 -- name: DockerAway :exec
 -- Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL WHERE node_id = $1;
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL WHERE node_id = $1;
 
 -- name: ListDockerAgents :many
 SELECT * FROM docker_agent;
@@ -40,7 +40,7 @@ UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at =
 
 -- name: SetDockerSilent :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
-  docker_version = NULL, swarm = 'none', kvm = false WHERE node_id = $1;
+  swarm_before = CASE WHEN docker_version IS NULL THEN swarm_before ELSE swarm END, docker_version = NULL, swarm = 'none', kvm = false WHERE node_id = $1;
 
 -- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,

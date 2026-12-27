@@ -78,6 +78,9 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutAllowedPorts:    writers,
 		apigen.OpPutMemoryLimit:     writers,
 		apigen.OpCreateJoinToken:    writers,
+		apigen.OpListSubnets:        readers,
+		apigen.OpPutSwarmSubnet:     writers,
+		apigen.OpCreateNodeSwarm:    writers,
 		apigen.OpListNodePaths:      readers,
 		apigen.OpAskAgentUpdate:     {runnerRole},
 		apigen.OpGetAgentRollout:    readers,
@@ -138,6 +141,7 @@ var status = map[string]int{
 	"directory-refused": 403, "unknown-container": 404, "unknown-volume": 404, "unknown-orphan": 404, "unknown-question": 404,
 	"no-space": 409, "ended": 409, "node-unfit": 409, "secrets-lost": 409, "volume-in-use": 409, "node-away": 503, "no-answer": 504,
 	"unknown-service": 404, "unknown-swarm": 404, "update-running": 409, "name-taken": 409, "name-fixed": 409, "swarm-away": 409, "too-large": 409,
+	"platform-host": 409, "in-swarm": 409, "switch-running": 409, "no-subnet": 409, "no-docker": 409, "subnets-unknown": 409, "subnet-conflict": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 
@@ -151,7 +155,7 @@ func refused[A any](err error, answers map[int]func(apigen.Problem) A) (none A, 
 	if !ok {
 		return none, err
 	}
-	return answer(apigen.Problem{Code: refusal.Code, Message: refusal.Message}), nil
+	return answer(apigen.Problem{Code: refusal.Code, Message: refusal.Message, Conflicts: refusal.Conflicts}), nil
 }
 
 type problems[A any] = map[int]func(apigen.Problem) A

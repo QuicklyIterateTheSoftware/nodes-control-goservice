@@ -116,6 +116,7 @@ type DockerAgent struct {
 	VolumeNames      []string
 	UpstreamDns      []string
 	Directories      bool
+	SwarmBefore      *string
 }
 
 type DownloadKey struct {
@@ -158,21 +159,23 @@ type Network struct {
 }
 
 type Node struct {
-	ID            string
-	TargetName    string
-	Name          *string
-	NameProblem   *string
-	Address       *netip.Addr
-	PublicKey     *string
-	SigningKey    *string
-	JoinedAt      *time.Time
-	LastContactAt *time.Time
-	MemoryLimitMb int32
-	Revision      int64
-	ReportedAt    *time.Time
-	AgentVersion  *string
-	ListenPort    *int32
-	Wsl2Nat       bool
+	ID               string
+	TargetName       string
+	Name             *string
+	NameProblem      *string
+	Address          *netip.Addr
+	PublicKey        *string
+	SigningKey       *string
+	JoinedAt         *time.Time
+	LastContactAt    *time.Time
+	MemoryLimitMb    int32
+	Revision         int64
+	ReportedAt       *time.Time
+	AgentVersion     *string
+	ListenPort       *int32
+	Wsl2Nat          bool
+	SwarmSubnet      *netip.Prefix
+	SwarmNetworkSize *int32
 }
 
 type NodeResource struct {
@@ -185,6 +188,15 @@ type NodeResource struct {
 	CpuBusyPercent          *float64
 	FileSystems             []byte
 	UnmeasurableMountPoints []string
+}
+
+type NodeSubnet struct {
+	NodeID        string
+	SwarmState    *string
+	Networks      []byte
+	LocalNetworks []byte
+	Complete      bool
+	CompleteAt    *time.Time
 }
 
 type OrphanRemoval struct {
@@ -355,9 +367,11 @@ type Suggestion struct {
 }
 
 type Swarm struct {
-	ID         string
-	ActingNode *string
-	Managers   int32
+	ID          string
+	ActingNode  *string
+	Managers    int32
+	Subnets     []string
+	NetworkSize *int32
 }
 
 type SwarmNode struct {
@@ -367,6 +381,19 @@ type SwarmNode struct {
 	Role         string
 	State        string
 	Availability string
+}
+
+type SwarmSwitch struct {
+	NodeID      string
+	ID          string
+	Subnet      netip.Prefix
+	NetworkSize int32
+	RequestedAt time.Time
+	RequestedBy string
+	State       string
+	RunningAt   *time.Time
+	Problem     *string
+	EndedAt     *time.Time
 }
 
 type TaskContainer struct {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 )
 
@@ -89,12 +90,27 @@ func (t *tx) lockWorkload(ctx context.Context) error {
 
 // dockerAway notes that another machine has the node's keys now, or none. Its containers stay: they are the target's, and the
 // Docker that runs them mostly is still there. The node is away until its second process calls with the new keys.
-func (t *tx) dockerAway(ctx context.Context, node string) error {
+//
+// What it said of its subnets goes too, and a switch to a swarm that has not ended: that was for the machine from before.
+func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 	if err := t.DockerAway(ctx, node); err != nil {
 		return err
 	}
+	if _, err := t.DeleteNodeSubnets(ctx, node); err != nil {
+		return err
+	}
+	switches, err := t.ListOpenSwitchesOf(ctx, node)
+	if err != nil {
+		return err
+	}
+	for _, s := range switches {
+		problem := "the node was removed, or joined again, before its agent said how it ended"
+		if err := n.endSwitch(ctx, &work{Queries: t.Queries}, s, apigen.SwarmSwitchStateFailed, problem); err != nil {
+			return err
+		}
+	}
 	t.workload = true // a call of the old keys that waits ends
-	_, err := t.BumpWorkload(ctx)
+	_, err = t.BumpWorkload(ctx)
 	return err
 }
 

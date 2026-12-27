@@ -195,9 +195,9 @@ func (l *Loop) send(ctx context.Context, s *situation, doc engine.ServiceDocumen
 		if s.it.missing++; s.it.missing < maxMissing {
 			return result{failing: true, pause: l.o.Poll}
 		}
-		return l.fails(ctx, s, control.ReasonNotFound, words(err))
+		return l.fails(ctx, s, control.ReasonNotFound, engine.Words(err))
 	}
-	return l.fails(ctx, s, control.ReasonRefused, words(err))
+	return l.fails(ctx, s, control.ReasonRefused, engine.Words(err))
 }
 
 func (l *Loop) sendNow(ctx context.Context, s *situation, doc engine.ServiceDocument, login *engine.Login) (id string, warnings []string, err error) {

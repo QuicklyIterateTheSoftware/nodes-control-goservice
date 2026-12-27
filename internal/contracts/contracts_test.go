@@ -447,6 +447,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	laptop := func() *docker { network(); return withDocker(t, e) }
 	maps.Copy(out, containerStates(t, e, laptop))
 	maps.Copy(out, serviceStates(t, e, laptop))
+	maps.Copy(out, subnetStates(t, e, network))
 	return out
 }
 
@@ -658,7 +659,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":            entitydocs.Domain("getAgentPeers", "join"),
-			"node":               view,
+			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets"),
 			"reported_address":   view,
 			"path":               entitydocs.Domain("listNodePaths"),
 			"direct_connection":  entitydocs.Domain("listDirectConnections", "putDirectConnection"),
@@ -682,7 +683,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"container":          entitydocs.Domain("getContainer", "listContainers", "getAgentContainers"),
 			"container_volume":   entitydocs.Domain("getContainer", "listContainers", "listOrphans", "getAgentContainers"),
 			"shared_volume":      entitydocs.Domain("getAgentContainers"),
-			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes"),
+			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes", "listSubnets"),
 			"reported_container": entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":    entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			// The agent has blanked the secrets of the document before it left the machine.
@@ -690,7 +691,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"orphan_removal":    entitydocs.Domain("listOrphans", "getAgentContainers"),
 			// As with the containers: salt and request_mac go nowhere, and of spec only the image, the memory and the readable environment are shown to
 			// others than the agent.
-			"swarm":            entitydocs.Domain("listSwarms", "listSwarmVolumeNodes"),
+			"swarm":            entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "listSubnets"),
 			"swarm_node":       entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "getService"),
 			"service":          entitydocs.Domain("getService", "listServices", "getAgentContainers"),
 			"service_secret":   entitydocs.Technical("the secrets of a definition, sealed once for each manager: only that manager's agent gets its box, and opens it"),
@@ -700,6 +701,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"service_inspect":   entitydocs.Domain("getService"),
 			"unmanaged_service": entitydocs.Domain("listSwarms"),
 			"task_container":    entitydocs.Domain("getService"),
+			"node_subnets":      entitydocs.Domain("listSubnets"),
+			"swarm_switch":      entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"log_question":      entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}

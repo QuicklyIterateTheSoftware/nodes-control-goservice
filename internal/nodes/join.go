@@ -248,5 +248,5 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	if err := t.DeleteNodeResources(ctx, node.ID); err != nil {
 		return err
 	}
-	return t.dockerAway(ctx, node.ID)
+	return n.dockerAway(ctx, t, node.ID)
 }

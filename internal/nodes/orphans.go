@@ -166,8 +166,8 @@ func (n *Nodes) RemoveOrphan(ctx context.Context, target string, kind apigen.Orp
 	return out, err
 }
 
-// CleanUp removes the volumes whose time has come, has another manager act for a swarm whose own is away, and drops what is
-// left of questions about logs. Only a volume whose place was
+// CleanUp removes the volumes whose time has come, has another manager act for a swarm whose own is away, ends switches to a swarm
+// that take too long, and drops what is left of questions about logs. Only a volume whose place was
 // given up here has a time: one that is unknown here, as after a lost database, stays until somebody removes it.
 func (n *Nodes) CleanUp(ctx context.Context) error {
 	return n.work(ctx, func(w *work) error {
@@ -186,6 +186,9 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 			}
 		}
 		if err := n.tendSwarms(ctx, w); err != nil {
+			return err
+		}
+		if err := n.tendSwitches(ctx, w); err != nil {
 			return err
 		}
 		return n.dropOldQuestions(ctx, w)

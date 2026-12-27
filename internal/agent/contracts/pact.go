@@ -277,7 +277,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	return contracts.MustReadGoldenMasters(t, golden, Provider).Pact(t, Consumer, nil, rows...)
 }
 
-// managerNode is the node of the recorded list of services. It is in no param of that state.
+// managerNode is the node of the recorded lists of services and of a new swarm. It is in no param of those states.
 const managerNode = "00000000-0000-4000-8000-000000000002"
 
 // inspectHash is the hash of the recorded inspect document.
@@ -316,6 +316,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 	const (
 		theirs  = "containers, asked by the agent of their node"
 		manager = "services, asked by the agent of their manager"
+		swarm   = "a switch to a swarm, asked by the agent of the node"
 	)
 	rows := []contracts.GoldenRow{
 		{
@@ -398,6 +399,29 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				if err == nil && (len(ids.Containers) != 0 || !slices.Equal(ids.Services, []string{op.Params["service"]})) {
 					err = fmt.Errorf("asked for the inspect documents of %q", ids)
 				}
+				return err
+			},
+		},
+		{
+			State: swarm, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs", "newSwarm.id", "newSwarm.subnet", "newSwarm.networkSize"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, managerNode)
+				if err == nil && (l.NewSwarm == nil || l.NewSwarm.ID != op.Params["switch"]) {
+					err = fmt.Errorf("read as %+v", l)
+				}
+				return err
+			},
+		},
+		{
+			State: swarm, OperationID: "putAgentContainers", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := report(ctx, base, op)
 				return err
 			},
 		},

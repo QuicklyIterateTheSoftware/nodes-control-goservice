@@ -821,3 +821,14 @@ func TestWhatSwarmSaysIsDone(t *testing.T) {
 		}
 	}
 }
+
+// A node that has just become a manager says so at once, not after the next minute.
+func TestALookIsAskedFor(t *testing.T) {
+	w := silence(t)
+	w.d.SetSwarm("none")
+	w.start()
+	w.until("it is in no swarm", func() bool { return w.whole().Docker.Swarm == "none" })
+	w.d.SetSwarm("manager")
+	w.l.Look()
+	w.until("it is a manager", func() bool { return w.whole().Docker.Swarm == "manager" })
+}

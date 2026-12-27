@@ -125,6 +125,9 @@ type AgentContainerReport struct {
 	// Only of a manager. Null or left out: Swarm does not answer, or the node is no manager.
 	// Nothing of the services is taken over then.
 	Swarm *ReportedSwarm `json:"swarm"`
+	// Taken over also while docker is null. Left out by an agent from before nodes-12, whose node
+	// can not be switched to a swarm, and no other node beside it.
+	Subnets *ReportedSubnets `json:"subnets"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -1206,6 +1209,17 @@ func (e *DockerSwarm) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// DockerNetwork is the document's schema.
+type DockerNetwork struct {
+	Name string `json:"name"`
+	// Docker's word, for example bridge or overlay.
+	Driver string `json:"driver"`
+	// local: of this machine only. swarm: of all machines of its swarm.
+	Scope string `json:"scope"`
+	// IPv4 and IPv6. [] for a network without one, such as host.
+	Subnets []string `json:"subnets"`
+}
+
 // Endpoint: Where a peer can be dialled with UDP.
 type Endpoint struct {
 	Kind EndpointKind `json:"kind"`
@@ -1301,6 +1315,13 @@ type JoinTokenRequest struct {
 	TTLMinutes *int32 `json:"ttlMinutes,omitempty"`
 }
 
+// LocalNetwork is the document's schema.
+type LocalNetwork struct {
+	Interface string `json:"interface"`
+	// IPv4.
+	Subnet string `json:"subnet"`
+}
+
 // LogQuestion: Somebody waits for a page of logs. The agent answers with
 // putAgentContainerLogs.
 type LogQuestion struct {
@@ -1388,6 +1409,59 @@ type NameTarget struct {
 type Network struct {
 	Cidr string `json:"cidr"`
 	Mtu  int32  `json:"mtu"`
+}
+
+// NewSwarm: The node is to become the only manager of a new swarm. The agent tries each id at
+// most once, and only when this service itself has just said so.
+type NewSwarm struct {
+	ID string `json:"id"`
+	// The networks of the swarm get their subnets from it.
+	Subnet string `json:"subnet"`
+	// The prefix length of the subnet of each network.
+	NetworkSize int32 `json:"networkSize"`
+}
+
+// NewSwarmState is the document's schema.
+type NewSwarmState struct{ isNewSwarmState string }
+
+// The values of NewSwarmState. There are no others: the zero NewSwarmState is no value, and is not written.
+var (
+	NewSwarmStateRunning = NewSwarmState{"running"}
+	NewSwarmStateDone    = NewSwarmState{"done"}
+	NewSwarmStateFailed  = NewSwarmState{"failed"}
+)
+
+// ParseNewSwarmState is the NewSwarmState that s names, or an *apicall.EnumError.
+func ParseNewSwarmState(s string) (NewSwarmState, error) {
+	switch s {
+	case "running":
+		return NewSwarmStateRunning, nil
+	case "done":
+		return NewSwarmStateDone, nil
+	case "failed":
+		return NewSwarmStateFailed, nil
+	}
+	return NewSwarmState{}, &apicall.EnumError{Enum: "NewSwarmState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero NewSwarmState.
+func (e NewSwarmState) String() string { return e.isNewSwarmState }
+
+// IsZero reports whether e is no value.
+func (e NewSwarmState) IsZero() bool { return e == NewSwarmState{} }
+
+// MarshalText refuses the zero NewSwarmState.
+func (e NewSwarmState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "NewSwarmState"}
+	}
+	return []byte(e.isNewSwarmState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *NewSwarmState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseNewSwarmState(string(text))
+	return err
 }
 
 // Node: A target of qits-system as a node of the network, joined or not.
@@ -1572,6 +1646,91 @@ func (e NodeResourcesState) MarshalText() ([]byte, error) {
 func (e *NodeResourcesState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseNodeResourcesState(string(text))
 	return err
+}
+
+// NodeSubnets is the document's schema.
+type NodeSubnets struct {
+	Node  NodeRef          `json:"node"`
+	State NodeSubnetsState `json:"state"`
+	// When the agent last reported everything, by the clock of the service. Null: never since its
+	// last join.
+	ReportedAt *time.Time `json:"reportedAt"`
+	// Docker's word, as the agent last read it: inactive, pending, active, error or locked. Null:
+	// the machine has no Docker, or it could never be read.
+	SwarmState *string `json:"swarmState"`
+	// The swarm that the node is in. Null: in none, or in one of which no manager is a node here.
+	Swarm *NodeSwarm `json:"swarm"`
+	// Every Docker network of the machine, as last read.
+	Networks []DockerNetwork `json:"networks"`
+	// The networks that the machine itself is in, as last read.
+	LocalNetworks []LocalNetwork `json:"localNetworks"`
+	// What putSwarmSubnet set for a swarm of this node. It stays when the node leaves the
+	// network. It says nothing of a swarm that the node came to in another way.
+	Setting *SwarmSubnet `json:"setting"`
+	// What a switch with the setting would conflict with now. Empty without a setting, and once
+	// the node is in a swarm.
+	SettingConflicts []SubnetConflict `json:"settingConflicts"`
+	// The last switch of the node to a swarm of its own. It stays as history. Null: there was
+	// none.
+	Switch *SwarmSwitch `json:"switch"`
+}
+
+// NodeSubnetsState: current: the second process of the agent called in the last 60 s, and its
+// last report had everything. out-of-date: it did not, and the last known values are shown.
+// missing: it has not reported subnets since its last join, or its agent is from before
+// nodes-12.
+type NodeSubnetsState struct{ isNodeSubnetsState string }
+
+// The values of NodeSubnetsState. There are no others: the zero NodeSubnetsState is no value, and is not written.
+var (
+	NodeSubnetsStateCurrent   = NodeSubnetsState{"current"}
+	NodeSubnetsStateOutOfDate = NodeSubnetsState{"out-of-date"}
+	NodeSubnetsStateMissing   = NodeSubnetsState{"missing"}
+)
+
+// ParseNodeSubnetsState is the NodeSubnetsState that s names, or an *apicall.EnumError.
+func ParseNodeSubnetsState(s string) (NodeSubnetsState, error) {
+	switch s {
+	case "current":
+		return NodeSubnetsStateCurrent, nil
+	case "out-of-date":
+		return NodeSubnetsStateOutOfDate, nil
+	case "missing":
+		return NodeSubnetsStateMissing, nil
+	}
+	return NodeSubnetsState{}, &apicall.EnumError{Enum: "NodeSubnetsState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero NodeSubnetsState.
+func (e NodeSubnetsState) String() string { return e.isNodeSubnetsState }
+
+// IsZero reports whether e is no value.
+func (e NodeSubnetsState) IsZero() bool { return e == NodeSubnetsState{} }
+
+// MarshalText refuses the zero NodeSubnetsState.
+func (e NodeSubnetsState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "NodeSubnetsState"}
+	}
+	return []byte(e.isNodeSubnetsState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *NodeSubnetsState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseNodeSubnetsState(string(text))
+	return err
+}
+
+// NodeSwarm is the document's schema.
+type NodeSwarm struct {
+	// The one that Docker gives it.
+	ID   string    `json:"id"`
+	Role SwarmRole `json:"role"`
+	// The range that the networks of the swarm get their subnets from, as a manager said it.
+	// Null: none has said it yet.
+	Subnets []string `json:"subnets"`
+	// The prefix length of the subnet that each network gets. Null with subnets.
+	NetworkSize *int32 `json:"networkSize"`
 }
 
 // Orphan: A container, volume or swarm service with a label of this network that nobody has a
@@ -1824,6 +1983,8 @@ type Problem struct {
 	Message string `json:"message"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
+	// With subnet-conflict, every one. The message has the first few.
+	Conflicts []SubnetConflict `json:"conflicts,omitempty"`
 }
 
 // Protocol is the document's schema.
@@ -2000,6 +2161,15 @@ type ReportedPath struct {
 	SeenAt string `json:"seenAt,omitempty"`
 }
 
+// ReportedNewSwarm is the document's schema.
+type ReportedNewSwarm struct {
+	// That of the wanted list. Another one than the last of the node is ignored.
+	ID    string        `json:"id"`
+	State NewSwarmState `json:"state"`
+	// Why it failed.
+	Problem *string `json:"problem"`
+}
+
 // ReportedService is the document's schema.
 type ReportedService struct {
 	// That of the label.
@@ -2095,6 +2265,23 @@ func (e ReportedServiceState) MarshalText() ([]byte, error) {
 func (e *ReportedServiceState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseReportedServiceState(string(text))
 	return err
+}
+
+// ReportedSubnets: The subnets that a machine and its Docker use.
+type ReportedSubnets struct {
+	// Docker's LocalNodeState as it came: inactive, pending, active, error or locked. Null: it
+	// could not be read, or there is no Docker.
+	SwarmState *string `json:"swarmState"`
+	// Only of a manager.
+	SwarmRange *SwarmRange `json:"swarmRange"`
+	// Every Docker network. [] on a machine without Docker. Null: they could not be read, and the
+	// last known ones stay.
+	Networks []DockerNetwork `json:"networks"`
+	// The IPv4 networks that the machine itself is in. Null: they could not be read, and the last
+	// known ones stay.
+	LocalNetworks []LocalNetwork `json:"localNetworks"`
+	// The last switch to a new swarm that the agent took up. Null: none.
+	NewSwarm *ReportedNewSwarm `json:"newSwarm"`
 }
 
 // ReportedSwarm: What a manager says of its swarm. The services count only from the acting
@@ -2902,6 +3089,92 @@ func (e *ServiceWanted) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// SubnetConflict: Two ranges that overlap and must not. first is that of a swarm, of a
+// switch, or a setting.
+type SubnetConflict struct {
+	First  SubnetUse `json:"first"`
+	Second SubnetUse `json:"second"`
+}
+
+// SubnetKind: swarm: the range of a swarm. new-swarm: that of a switch that has not ended.
+// setting: that of putSwarmSubnet, only in settingConflicts and in the refusal of a switch.
+// network: a Docker network. local-network: one that a machine is in. vpn: the network of
+// this project, or the one before it.
+type SubnetKind struct{ isSubnetKind string }
+
+// The values of SubnetKind. There are no others: the zero SubnetKind is no value, and is not written.
+var (
+	SubnetKindSwarm        = SubnetKind{"swarm"}
+	SubnetKindNewSwarm     = SubnetKind{"new-swarm"}
+	SubnetKindSetting      = SubnetKind{"setting"}
+	SubnetKindNetwork      = SubnetKind{"network"}
+	SubnetKindLocalNetwork = SubnetKind{"local-network"}
+	SubnetKindVpn          = SubnetKind{"vpn"}
+)
+
+// ParseSubnetKind is the SubnetKind that s names, or an *apicall.EnumError.
+func ParseSubnetKind(s string) (SubnetKind, error) {
+	switch s {
+	case "swarm":
+		return SubnetKindSwarm, nil
+	case "new-swarm":
+		return SubnetKindNewSwarm, nil
+	case "setting":
+		return SubnetKindSetting, nil
+	case "network":
+		return SubnetKindNetwork, nil
+	case "local-network":
+		return SubnetKindLocalNetwork, nil
+	case "vpn":
+		return SubnetKindVpn, nil
+	}
+	return SubnetKind{}, &apicall.EnumError{Enum: "SubnetKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SubnetKind.
+func (e SubnetKind) String() string { return e.isSubnetKind }
+
+// IsZero reports whether e is no value.
+func (e SubnetKind) IsZero() bool { return e == SubnetKind{} }
+
+// MarshalText refuses the zero SubnetKind.
+func (e SubnetKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SubnetKind"}
+	}
+	return []byte(e.isSubnetKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SubnetKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSubnetKind(string(text))
+	return err
+}
+
+// SubnetOverview is the document's schema.
+type SubnetOverview struct {
+	// Every node, in the order and with the nodes of listNodes.
+	Nodes []NodeSubnets `json:"nodes"`
+	// Every conflict of a swarm or of a switch that has not ended. By the last known values, also
+	// of nodes that are away.
+	Conflicts []SubnetConflict `json:"conflicts"`
+	// A subnet for the next swarm: the first /20 of 172.16.0.0/16 that overlaps with nothing
+	// known. Null: none is free.
+	Suggested *SwarmSubnet `json:"suggested"`
+}
+
+// SubnetUse is the document's schema.
+type SubnetUse struct {
+	Kind   SubnetKind `json:"kind"`
+	Subnet string     `json:"subnet"`
+	// The id of the swarm, the name of the Docker network or of the VPN, or the interface. Null
+	// for new-swarm and setting.
+	Name *string `json:"name"`
+	// The nodes that use it: of a swarm its nodes, of a network those that have it. Empty for a
+	// VPN.
+	Nodes []NodeRef `json:"nodes"`
+}
+
 // Suggestion: A direct connection that a test showed to work, in the one direction that it
 // needs.
 type Suggestion struct {
@@ -2998,6 +3271,132 @@ type SwarmNode struct {
 	Node *NodeRef `json:"node"`
 }
 
+// SwarmRange is the document's schema.
+type SwarmRange struct {
+	Subnets []string `json:"subnets"`
+	// The prefix length of the subnet that each network gets.
+	NetworkSize int32 `json:"networkSize"`
+}
+
+// SwarmRole is the document's schema.
+type SwarmRole struct{ isSwarmRole string }
+
+// The values of SwarmRole. There are no others: the zero SwarmRole is no value, and is not written.
+var (
+	SwarmRoleManager = SwarmRole{"manager"}
+	SwarmRoleWorker  = SwarmRole{"worker"}
+)
+
+// ParseSwarmRole is the SwarmRole that s names, or an *apicall.EnumError.
+func ParseSwarmRole(s string) (SwarmRole, error) {
+	switch s {
+	case "manager":
+		return SwarmRoleManager, nil
+	case "worker":
+		return SwarmRoleWorker, nil
+	}
+	return SwarmRole{}, &apicall.EnumError{Enum: "SwarmRole", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SwarmRole.
+func (e SwarmRole) String() string { return e.isSwarmRole }
+
+// IsZero reports whether e is no value.
+func (e SwarmRole) IsZero() bool { return e == SwarmRole{} }
+
+// MarshalText refuses the zero SwarmRole.
+func (e SwarmRole) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SwarmRole"}
+	}
+	return []byte(e.isSwarmRole), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SwarmRole) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSwarmRole(string(text))
+	return err
+}
+
+// SwarmSubnet is the document's schema.
+type SwarmSubnet struct {
+	Subnet string `json:"subnet"`
+	// The prefix length of the subnet that each network of the swarm gets from it.
+	NetworkSize int32 `json:"networkSize"`
+}
+
+// SwarmSubnetRequest is the document's schema.
+type SwarmSubnetRequest struct {
+	// An IPv4 prefix without host bits, such as 172.16.0.0/20, inside 10.0.0.0/8, 172.16.0.0/12,
+	// 192.168.0.0/16 or 100.64.0.0/10. listSubnets suggests one.
+	Subnet string `json:"subnet"`
+	// The prefix length of the subnet that each network gets from it, longer than that of subnet.
+	// 24 when it is left out.
+	NetworkSize *int32 `json:"networkSize,omitempty"`
+}
+
+// SwarmSwitch is the document's schema.
+type SwarmSwitch struct {
+	ID          string           `json:"id"`
+	Subnet      string           `json:"subnet"`
+	NetworkSize int32            `json:"networkSize"`
+	State       SwarmSwitchState `json:"state"`
+	// Why it failed.
+	Problem     *string   `json:"problem"`
+	RequestedAt time.Time `json:"requestedAt"`
+	RequestedBy string    `json:"requestedBy"`
+	// Null while it is requested or running.
+	EndedAt *time.Time `json:"endedAt"`
+}
+
+// SwarmSwitchState: requested: the agent has not said yet that it has begun. It fails after 3
+// minutes. running: it has begun. It fails after 10 minutes. done: the node is a swarm.
+// failed: see problem. It can be requested again.
+type SwarmSwitchState struct{ isSwarmSwitchState string }
+
+// The values of SwarmSwitchState. There are no others: the zero SwarmSwitchState is no value, and is not written.
+var (
+	SwarmSwitchStateRequested = SwarmSwitchState{"requested"}
+	SwarmSwitchStateRunning   = SwarmSwitchState{"running"}
+	SwarmSwitchStateDone      = SwarmSwitchState{"done"}
+	SwarmSwitchStateFailed    = SwarmSwitchState{"failed"}
+)
+
+// ParseSwarmSwitchState is the SwarmSwitchState that s names, or an *apicall.EnumError.
+func ParseSwarmSwitchState(s string) (SwarmSwitchState, error) {
+	switch s {
+	case "requested":
+		return SwarmSwitchStateRequested, nil
+	case "running":
+		return SwarmSwitchStateRunning, nil
+	case "done":
+		return SwarmSwitchStateDone, nil
+	case "failed":
+		return SwarmSwitchStateFailed, nil
+	}
+	return SwarmSwitchState{}, &apicall.EnumError{Enum: "SwarmSwitchState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SwarmSwitchState.
+func (e SwarmSwitchState) String() string { return e.isSwarmSwitchState }
+
+// IsZero reports whether e is no value.
+func (e SwarmSwitchState) IsZero() bool { return e == SwarmSwitchState{} }
+
+// MarshalText refuses the zero SwarmSwitchState.
+func (e SwarmSwitchState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SwarmSwitchState"}
+	}
+	return []byte(e.isSwarmSwitchState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SwarmSwitchState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSwarmSwitchState(string(text))
+	return err
+}
+
 // TaskContainer is the document's schema.
 type TaskContainer struct {
 	ID string `json:"id"`
@@ -3047,6 +3446,8 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []WantedRemoval `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// A switch that has not ended. Null: none.
+	NewSwarm *NewSwarm `json:"newSwarm"`
 }
 
 // WantedDirectory is the document's schema.
@@ -3660,6 +4061,131 @@ func PutMemoryLimit403() PutMemoryLimitAnswer { return PutMemoryLimitAnswer{apic
 // PutMemoryLimit404 answers 404. unknown-node: no target of that name or id is known
 func PutMemoryLimit404(body Problem) PutMemoryLimitAnswer {
 	return PutMemoryLimitAnswer{apicall.JSON(404, body)}
+}
+
+// OpListSubnets is the operation listSubnets.
+var OpListSubnets = apicall.Operation{ID: "listSubnets", Pattern: "GET /nodes/api/subnets"}
+
+// ListSubnetsCall is a call of listSubnets.
+type ListSubnetsCall struct{ isListSubnetsCall apicall.Call }
+
+// ListSubnetsAnswer is an answer of listSubnets. Only the functions below make one.
+type ListSubnetsAnswer struct{ isListSubnetsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListSubnetsAnswer) With(name, value string) ListSubnetsAnswer {
+	return ListSubnetsAnswer{a.isListSubnetsAnswer.With(name, value)}
+}
+
+// ListSubnets200 answers 200. The subnets
+func ListSubnets200(body SubnetOverview) ListSubnetsAnswer {
+	return ListSubnetsAnswer{apicall.JSON(200, body)}
+}
+
+// ListSubnets401 answers 401. Not signed in
+func ListSubnets401() ListSubnetsAnswer { return ListSubnetsAnswer{apicall.Empty(401)} }
+
+// ListSubnets403 answers 403. The caller has none of the roles
+func ListSubnets403() ListSubnetsAnswer { return ListSubnetsAnswer{apicall.Empty(403)} }
+
+// OpPutSwarmSubnet is the operation putSwarmSubnet.
+var OpPutSwarmSubnet = apicall.Operation{ID: "putSwarmSubnet", Pattern: "PUT /nodes/api/nodes/{node}/swarm-subnet"}
+
+// PutSwarmSubnetCall is a call of putSwarmSubnet.
+type PutSwarmSubnetCall struct{ isPutSwarmSubnetCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutSwarmSubnetCall) Node() string { return c.isPutSwarmSubnetCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutSwarmSubnetCall) Body(limit int64) (SwarmSubnetRequest, error) {
+	return apicall.Body[SwarmSubnetRequest](c.isPutSwarmSubnetCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutSwarmSubnetCall) ContentType() string { return c.isPutSwarmSubnetCall.ContentType() }
+
+// PutSwarmSubnetAnswer is an answer of putSwarmSubnet. Only the functions below make one.
+type PutSwarmSubnetAnswer struct{ isPutSwarmSubnetAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutSwarmSubnetAnswer) With(name, value string) PutSwarmSubnetAnswer {
+	return PutSwarmSubnetAnswer{a.isPutSwarmSubnetAnswer.With(name, value)}
+}
+
+// PutSwarmSubnet200 answers 200. The node with its new setting
+func PutSwarmSubnet200(body NodeSubnets) PutSwarmSubnetAnswer {
+	return PutSwarmSubnetAnswer{apicall.JSON(200, body)}
+}
+
+// PutSwarmSubnet400 answers 400. invalid-request: the message says what is wrong
+func PutSwarmSubnet400(body Problem) PutSwarmSubnetAnswer {
+	return PutSwarmSubnetAnswer{apicall.JSON(400, body)}
+}
+
+// PutSwarmSubnet401 answers 401. Not signed in
+func PutSwarmSubnet401() PutSwarmSubnetAnswer { return PutSwarmSubnetAnswer{apicall.Empty(401)} }
+
+// PutSwarmSubnet403 answers 403. The caller has none of the roles
+func PutSwarmSubnet403() PutSwarmSubnetAnswer { return PutSwarmSubnetAnswer{apicall.Empty(403)} }
+
+// PutSwarmSubnet404 answers 404. unknown-node: no target of that name or id is known
+func PutSwarmSubnet404(body Problem) PutSwarmSubnetAnswer {
+	return PutSwarmSubnetAnswer{apicall.JSON(404, body)}
+}
+
+// PutSwarmSubnet409 answers 409. in-swarm: the node is in a swarm, whose subnet Docker cannot
+// change; switch-running: a switch of the node still runs
+func PutSwarmSubnet409(body Problem) PutSwarmSubnetAnswer {
+	return PutSwarmSubnetAnswer{apicall.JSON(409, body)}
+}
+
+// OpCreateNodeSwarm is the operation createNodeSwarm.
+var OpCreateNodeSwarm = apicall.Operation{ID: "createNodeSwarm", Pattern: "POST /nodes/api/nodes/{node}/swarm"}
+
+// CreateNodeSwarmCall is a call of createNodeSwarm.
+type CreateNodeSwarmCall struct{ isCreateNodeSwarmCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c CreateNodeSwarmCall) Node() string { return c.isCreateNodeSwarmCall.Text("path", "node") }
+
+// CreateNodeSwarmAnswer is an answer of createNodeSwarm. Only the functions below make one.
+type CreateNodeSwarmAnswer struct{ isCreateNodeSwarmAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CreateNodeSwarmAnswer) With(name, value string) CreateNodeSwarmAnswer {
+	return CreateNodeSwarmAnswer{a.isCreateNodeSwarmAnswer.With(name, value)}
+}
+
+// CreateNodeSwarm202 answers 202. The switch is requested. It is in switch
+func CreateNodeSwarm202(body NodeSubnets) CreateNodeSwarmAnswer {
+	return CreateNodeSwarmAnswer{apicall.JSON(202, body)}
+}
+
+// CreateNodeSwarm401 answers 401. Not signed in
+func CreateNodeSwarm401() CreateNodeSwarmAnswer { return CreateNodeSwarmAnswer{apicall.Empty(401)} }
+
+// CreateNodeSwarm403 answers 403. The caller has none of the roles
+func CreateNodeSwarm403() CreateNodeSwarmAnswer { return CreateNodeSwarmAnswer{apicall.Empty(403)} }
+
+// CreateNodeSwarm404 answers 404. unknown-node: no target of that name or id is known
+func CreateNodeSwarm404(body Problem) CreateNodeSwarmAnswer {
+	return CreateNodeSwarmAnswer{apicall.JSON(404, body)}
+}
+
+// CreateNodeSwarm409 answers 409. platform-host: the machine of the platform keeps its swarm;
+// in-swarm: the node is in a swarm, or Swarm there is not inactive; switch-running: the last
+// switch still runs; no-subnet: none is set; no-docker: Docker does not answer there, or
+// there is none; subnets-unknown: a joined node has not reported its subnets lately;
+// subnet-conflict: the subnet overlaps with others, which are in conflicts
+func CreateNodeSwarm409(body Problem) CreateNodeSwarmAnswer {
+	return CreateNodeSwarmAnswer{apicall.JSON(409, body)}
+}
+
+// CreateNodeSwarm503 answers 503. node-away: the node has not joined, or its agent does not
+// call
+func CreateNodeSwarm503(body Problem) CreateNodeSwarmAnswer {
+	return CreateNodeSwarmAnswer{apicall.JSON(503, body)}
 }
 
 // OpCreateJoinToken is the operation createJoinToken.
@@ -5597,6 +6123,15 @@ type NodesEndpoints interface {
 	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
 	// Say how much memory the agent of a node may use
 	PutMemoryLimit(ctx context.Context, call PutMemoryLimitCall) (PutMemoryLimitAnswer, error)
+	// ListSubnets answers GET /nodes/api/subnets.
+	// The subnets of all nodes, and which of them conflict
+	ListSubnets(ctx context.Context, call ListSubnetsCall) (ListSubnetsAnswer, error)
+	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
+	// Say which subnet a swarm of this node is to have
+	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
+	// CreateNodeSwarm answers POST /nodes/api/nodes/{node}/swarm.
+	// Switch a node to a swarm of its own
+	CreateNodeSwarm(ctx context.Context, call CreateNodeSwarmCall) (CreateNodeSwarmAnswer, error)
 	// CreateJoinToken answers POST /nodes/api/join-tokens.
 	// Make a join token for a target
 	CreateJoinToken(ctx context.Context, call CreateJoinTokenCall) (CreateJoinTokenAnswer, error)
@@ -5655,6 +6190,18 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutMemoryLimit.Pattern, gate(OpPutMemoryLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutMemoryLimit(ctx, PutMemoryLimitCall{c})
 		return a.isPutMemoryLimitAnswer, err
+	}, options...)))
+	mux.Handle(OpListSubnets.Pattern, gate(OpListSubnets, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListSubnets(ctx, ListSubnetsCall{c})
+		return a.isListSubnetsAnswer, err
+	}, options...)))
+	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})
+		return a.isPutSwarmSubnetAnswer, err
+	}, options...)))
+	mux.Handle(OpCreateNodeSwarm.Pattern, gate(OpCreateNodeSwarm, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CreateNodeSwarm(ctx, CreateNodeSwarmCall{c})
+		return a.isCreateNodeSwarmAnswer, err
 	}, options...)))
 	mux.Handle(OpCreateJoinToken.Pattern, gate(OpCreateJoinToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.CreateJoinToken(ctx, CreateJoinTokenCall{c})

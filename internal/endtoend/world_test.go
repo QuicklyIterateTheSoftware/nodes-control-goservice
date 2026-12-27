@@ -1,4 +1,4 @@
-// Package endtoend is a test of the two sides of the containers and swarm services together (docs/contract.md, sections 14 to 17): the control
+// Package endtoend is a test of the two sides of the containers and swarm services together (docs/contract.md, sections 14 to 18): the control
 // service with its database, and on each node the second process of the agent with a Docker of enginetest. A test does what a
 // consumer does, over HTTP, and looks at the answers and at Docker.
 package endtoend
@@ -9,10 +9,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
@@ -94,7 +97,8 @@ func (w *world) until(what string, is func() bool) {
 	}
 	_, _, all := w.Call(w.t, "qits:agent", "GET", containersPath, nil)
 	_, _, deployed := w.Call(w.t, "qits:agent", "GET", servicesPath, nil)
-	w.t.Errorf("not so: %s\ncontainers: %s\nservices: %s", what, all, deployed)
+	_, _, ranges := w.Call(w.t, "qits:agent", "GET", subnetsPath, nil)
+	w.t.Errorf("not so: %s\ncontainers: %s\nservices: %s\nsubnets: %s", what, all, deployed, ranges)
 	for _, n := range w.nodes {
 		calls := n.d.Calls()
 		w.t.Logf("%s: %+v\ncalls: %q\nlog: %s", n.name, n.d.Containers(), calls[max(0, len(calls)-30):], n.log.String())
@@ -251,9 +255,11 @@ type node struct {
 	w    *world
 	name string
 	dir  string
-	d    *enginetest.Engine
-	line *line
-	log  buffer
+	// local is the network that the machine is in, another one for each.
+	local string
+	d     *enginetest.Engine
+	line  *line
+	log   buffer
 	// first makes the calls of the first process.
 	first *control.Client
 	end   func()
@@ -265,8 +271,15 @@ type node struct {
 // join makes the machine of a target a node with so much free memory, and starts the second process there. prepare changes its Docker before that.
 func (w *world) join(target string, freeMb int64, prepare ...func(*enginetest.Engine)) *node {
 	w.t.Helper()
-	n := &node{w: w, name: target, dir: w.t.TempDir(), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now)),
+	own := len(w.nodes) + 1
+	ids := enginetest.WithSwarmIDs(fmt.Sprintf("%s%d", enginetest.SwarmID[:24], own), fmt.Sprintf("%s%d", enginetest.LocalNode[:24], own))
+	n := &node{w: w, name: target, dir: w.t.TempDir(), local: fmt.Sprintf("192.168.%d.0/24", own), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now), ids),
 		line: newLine(w.t, strings.TrimPrefix(w.URL, "http://"))}
+	// Without a gateway is the network of the machine, 192.168.<own>.0/24; the numbers are little-endian.
+	if err := os.WriteFile(n.path("route"), fmt.Appendf(nil, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
+		"eth0\t00000000\t01%02XA8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t00%02XA8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n", own, own), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
 	for _, do := range prepare {
 		do(n.d)
 	}
@@ -331,7 +344,8 @@ func (n *node) start() {
 			Version: testkit.AgentVersion, Log: slog.New(slog.NewTextHandler(&n.log, nil)), Now: n.w.now, HTTP: client,
 			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Tick: 5 * time.Millisecond}),
 				services.New(services.Options{Docker: engine.New(n.d.Socket), Servers: func() []string { return []string{"192.0.2.53"} },
-					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}))})
+					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),
+				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}))})
 	}()
 	n.end = func() {
 		cancel()

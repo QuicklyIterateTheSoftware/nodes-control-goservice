@@ -1,10 +1,11 @@
 package enginetest
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/netip"
@@ -14,7 +15,7 @@ import (
 	"time"
 )
 
-// LocalNode is the id of the machine's own node in its swarm, and SwarmID that of the swarm.
+// LocalNode is the id of the machine's own node in its swarm, and SwarmID that of the swarm; see WithSwarmIDs.
 const (
 	LocalNode = "9gfwa51y4mfoxbm5bqqd1ys4h"
 	SwarmID   = "abajmipo7b4xz5ip2nrla6b11"
@@ -35,6 +36,8 @@ type swarm struct {
 	services map[string]*service
 	tasks    map[string]*task
 	secrets  map[string]*secret
+	pools    []string // the first one is used
+	size     int
 	subnets  int
 	started  map[string]int // how many tasks, by the name of the service
 	broken   map[string][]string
@@ -89,7 +92,7 @@ type secret struct {
 }
 
 func newSwarm() *swarm {
-	return &swarm{index: 10, services: map[string]*service{}, tasks: map[string]*task{}, secrets: map[string]*secret{}, started: map[string]int{}, broken: map[string][]string{},
+	return &swarm{index: 10, pools: []string{"10.0.0.0/8"}, size: 24, services: map[string]*service{}, tasks: map[string]*task{}, secrets: map[string]*secret{}, started: map[string]int{}, broken: map[string][]string{},
 		holds: map[string]int{}, nodes: []*SwarmNode{{ID: LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active"}}}
 }
 
@@ -112,7 +115,9 @@ func (w *swarm) next() uint64 {
 // managed refuses what only a manager knows. The lock is held.
 func (e *Engine) managed() error {
 	switch {
-	case e.swarm == "none":
+	case e.state == "locked":
+		return refuse(503, `Swarm is encrypted and needs to be unlocked before it can be used. Please use "docker swarm unlock" to unlock it.`)
+	case e.swarm == "none" || e.state != "":
 		return refuse(503, `This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.`)
 	case e.swarm != "manager":
 		return refuse(503, "This node is not a swarm manager. Worker nodes can't be used to view or modify cluster state. Please run this command on a manager node or promote the current node to a manager.")
@@ -152,7 +157,7 @@ func (e *Engine) listNodes(c call) error {
 				"Description": map[string]any{"Hostname": n.Hostname, "Platform": map[string]string{"Architecture": "x86_64", "OS": "linux"}, "Engine": map[string]string{"EngineVersion": e.version}},
 				"Status":      map[string]any{"State": n.State, "Addr": "192.0.2.1"}}
 			if n.Role == "manager" {
-				doc["ManagerStatus"] = map[string]any{"Leader": n.ID == LocalNode, "Reachability": "reachable", "Addr": "192.0.2.1:2377"}
+				doc["ManagerStatus"] = map[string]any{"Leader": n.ID == e.local, "Reachability": "reachable", "Addr": "192.0.2.1:2377"}
 			}
 			list = append(list, doc)
 		}
@@ -644,16 +649,27 @@ func (e *Engine) removeSecret(c call, id string) error {
 	})
 }
 
-// subnet is that of a network which wanted none.
+// subnet is that of a network which wanted none. It does not see the end of a pool.
 func (w *swarm) subnet() netip.Prefix {
 	w.subnets++
-	return netip.MustParsePrefix(fmt.Sprintf("10.0.%d.0/24", w.subnets))
+	pool, size := netip.MustParsePrefix("10.0.0.0/8"), cmp.Or(w.size, 24)
+	if len(w.pools) > 0 {
+		pool = netip.MustParsePrefix(w.pools[0]).Masked()
+	}
+	at := pool.Addr().As4()
+	binary.BigEndian.PutUint32(at[:], binary.BigEndian.Uint32(at[:])+uint32(w.subnets)<<(32-size))
+	return netip.PrefixFrom(netip.AddrFrom4(at), size)
 }
 
-func (e *Engine) makeIngress() {
-	if e.findNetwork("ingress") != nil {
-		return
+// swarmNetworks makes those that Docker makes for each swarm. The lock is held.
+func (e *Engine) swarmNetworks() {
+	if e.findNetwork("ingress") == nil {
+		n := &network{ID: newSwarmID(), Name: "ingress", Driver: "overlay", Options: map[string]string{}, Labels: map[string]string{}, Scope: "swarm", Ingress: true, subnet: e.cluster.subnet()}
+		n.IPAM = plan(n.subnet.String())
+		e.networks[n.ID] = n
 	}
-	n := &network{ID: newSwarmID(), Name: "ingress", Driver: "overlay", Options: map[string]string{}, Labels: map[string]string{}, Scope: "swarm", Ingress: true, subnet: e.cluster.subnet()}
-	e.networks[n.ID] = n
+	if e.findNetwork("docker_gwbridge") == nil {
+		n := &network{ID: newID(), Name: "docker_gwbridge", Driver: "bridge", Options: map[string]string{}, Labels: map[string]string{}, Scope: "local", IPAM: plan("172.18.0.0/16")}
+		e.networks[n.ID] = n
+	}
 }

@@ -50,6 +50,19 @@ func (e *Error) Error() string {
 // Unwrap is the cause, when it was not Docker: a context's error among others.
 func (e *Error) Unwrap() error { return e.cause }
 
+// Words are an error's for people, without how this program talks to Docker.
+func Words(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		text := e.Message
+		if _, after, ok := strings.Cut(text, " desc = "); ok && strings.HasPrefix(text, "rpc error:") {
+			text = after
+		}
+		return text
+	}
+	return err.Error()
+}
+
 func hasStatus(err error, status int) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Status == status

@@ -11,12 +11,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -354,6 +356,9 @@ func (p *Process) writeStatus() {
 	st := Status{Version: p.o.Version, WrittenAt: p.o.Now().UTC(), Wanted: len(p.wanted), Service: p.service, LastContact: p.contact}
 	if r.Docker != nil {
 		st.Docker, st.Swarm = r.Docker.Version, r.Docker.Swarm
+	}
+	if r.Subnets != nil && r.Subnets.SwarmRange != nil {
+		st.SwarmRange = fmt.Sprintf("%s, a /%d for each network", strings.Join(r.Subnets.SwarmRange.Subnets, ", "), r.Subnets.SwarmRange.NetworkSize)
 	}
 	for _, c := range r.Containers {
 		if c.State == control.StateRunning && p.wanted[c.ID] {

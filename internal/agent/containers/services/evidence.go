@@ -37,7 +37,7 @@ func (l *Loop) logOf(ctx context.Context, task string, hide *redact.Redactor) st
 	defer cancel()
 	logs, err := l.docker.TaskLogs(ctx, task, readLogLines, readLog)
 	if err != nil && len(logs.Lines) == 0 {
-		l.log.Warn("the log of a task that failed cannot be read", "task", task, "error", hide.Text(words(err)))
+		l.log.Warn("the log of a task that failed cannot be read", "task", task, "error", hide.Text(engine.Words(err)))
 		return ""
 	}
 	var b strings.Builder

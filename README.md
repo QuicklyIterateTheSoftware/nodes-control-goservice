@@ -46,11 +46,14 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
   service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
   one manager per swarm, the acting manager, carries it out.
+- **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
+  their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and
+  has the node switched to a swarm of its own. That is refused when in doubt, and always on the platform's own machine. No call has a node leave a swarm.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
 - **Removing** a node takes its keys, address, allowed ports, memory limit and token. Its
-  recorded public addresses stay: they say where the machine is. So do its direct connections, and its containers in the list,
+  recorded public addresses stay: they say where the machine is. So do the subnet for its swarm, its direct connections, and its containers in the list,
   as `node-away`.
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.

@@ -131,7 +131,7 @@ func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
 	if err := t.tell(ctx, changeDeleted, id); err != nil {
 		return err
 	}
-	if err := t.dockerAway(ctx, id); err != nil {
+	if err := n.dockerAway(ctx, t, id); err != nil {
 		return err
 	}
 	_, err = t.change(ctx)

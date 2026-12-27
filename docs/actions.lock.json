@@ -385,6 +385,31 @@
         }
       ]
     },
+    "nodes subnets list": {},
+    "nodes subnets set": {
+      "args": [
+        {
+          "names": [
+            "--network-size"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--subnet"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes suggestions accept": {
       "args": [
         {
@@ -408,6 +433,17 @@
       ]
     },
     "nodes suggestions list": {},
+    "nodes swarms create": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes swarms list": {},
     "nodes swarms volumes": {
       "args": [

@@ -122,7 +122,7 @@ func (q *Queries) DeleteVolumesOfContainer(ctx context.Context, containerID stri
 }
 
 const dockerAway = `-- name: DockerAway :exec
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL WHERE node_id = $1
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL WHERE node_id = $1
 `
 
 // Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
@@ -205,7 +205,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -231,6 +231,7 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.VolumeNames,
 		&i.UpstreamDns,
 		&i.Directories,
+		&i.SwarmBefore,
 	)
 	return i, err
 }
@@ -556,7 +557,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -588,6 +589,7 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.VolumeNames,
 			&i.UpstreamDns,
 			&i.Directories,
+			&i.SwarmBefore,
 		); err != nil {
 			return nil, err
 		}
@@ -1333,7 +1335,7 @@ func (q *Queries) SetDockerSame(ctx context.Context, arg SetDockerSameParams) er
 
 const setDockerSilent = `-- name: SetDockerSilent :exec
 UPDATE docker_agent SET last_call_at = $3::timestamptz, reported_at = $3::timestamptz, report_hash = $2,
-  docker_version = NULL, swarm = 'none', kvm = false WHERE node_id = $1
+  swarm_before = CASE WHEN docker_version IS NULL THEN swarm_before ELSE swarm END, docker_version = NULL, swarm = 'none', kvm = false WHERE node_id = $1
 `
 
 type SetDockerSilentParams struct {

@@ -46,6 +46,8 @@ type ContainersReport struct {
 	Swarm *ReportedSwarm `json:"swarm"`
 	// Directories says that this agent can mount directories of the machine. One from before does not send it, and gets no container with any.
 	Directories bool `json:"directories"`
+	// Subnets are always there in what this agent sends, before the first look with nils. One from before does not send them.
+	Subnets *ReportedSubnets `json:"subnets,omitempty"`
 }
 
 // Docker is the engine of the node.

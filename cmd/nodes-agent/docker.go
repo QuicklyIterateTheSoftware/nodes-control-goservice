@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 )
 
@@ -28,7 +29,7 @@ func dockerOptions(log *slog.Logger, s service.Service) containers.Options {
 		StateDir:      cmp.Or(os.Getenv("STATE_DIRECTORY"), s.DockerStateDir()),
 		RuntimeDir:    cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), s.DockerRuntimeDir()),
 		AgentStateDir: s.StateDir(), AgentRuntimeDir: s.RuntimeDir(),
-		Version: version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{})),
+		Version: version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{})),
 	}
 }
 
@@ -57,6 +58,9 @@ func showContainers(out io.Writer, s service.Service, now time.Time) {
 		line("docker", "does not answer, or is not there")
 	} else {
 		line("docker", fmt.Sprintf("%s, swarm: %s", st.Docker, cmp.Or(st.Swarm, "none")))
+	}
+	if st.SwarmRange != "" {
+		line("swarm range", st.SwarmRange)
 	}
 	line("running", fmt.Sprintf("%d of %d", st.Running, st.Wanted))
 	switch {

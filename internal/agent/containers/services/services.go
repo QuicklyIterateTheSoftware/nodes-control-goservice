@@ -220,6 +220,9 @@ func (l *Loop) turn(ctx context.Context) {
 	}
 }
 
+// Look is of containers.Services.
+func (l *Loop) Look() { l.ask(2, true) }
+
 // ask asks for a look, at once or with the next tick. It never waits.
 func (l *Loop) ask(how int, atOnce bool) {
 	l.mu.Lock()

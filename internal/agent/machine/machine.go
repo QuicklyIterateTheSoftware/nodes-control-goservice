@@ -102,6 +102,9 @@ func ipv6Flags(file string) map[netip.Addr]int {
 	return out
 }
 
+// DockerDevice reports whether an interface is one of Docker's, by its name.
+func DockerDevice(name string) bool { return docker.MatchString(name) }
+
 func read(file string) string {
 	raw, _ := os.ReadFile(file)
 	return strings.TrimSpace(string(raw))

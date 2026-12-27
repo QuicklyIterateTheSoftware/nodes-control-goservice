@@ -70,7 +70,7 @@ func (l *Loop) sweepSecrets(ctx context.Context) {
 		case err == nil:
 			l.log.Info("a secret that nothing uses any more was removed", "secret", secret.Name)
 		case !engine.IsInUse(err) && !engine.IsNotFound(err) && ctx.Err() == nil:
-			l.log.Warn("a secret cannot be removed", "secret", secret.Name, "error", words(err))
+			l.log.Warn("a secret cannot be removed", "secret", secret.Name, "error", engine.Words(err))
 			later = true
 		}
 	}

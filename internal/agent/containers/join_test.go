@@ -30,6 +30,7 @@ type servicesLoop struct {
 	taken []int64
 	knows bool
 	away  bool
+	looks int
 }
 
 func (l *servicesLoop) Run(ctx context.Context) error {
@@ -63,13 +64,46 @@ func (l *servicesLoop) InspectService(_ context.Context, id string) ([]byte, str
 	return []byte(`{"of":"` + id + `"}`), strings.Repeat("a", 64), nil
 }
 
+func (l *servicesLoop) Look() { l.mu.Lock(); l.looks++; l.mu.Unlock() }
+
+// subnetsLoop writes down what it is told, too.
+type subnetsLoop struct {
+	mu      sync.Mutex
+	runs    int
+	run     func(ctx context.Context, run int) error
+	swarmed func()
+	taken   []*control.WantedSwarm
+}
+
+func (l *subnetsLoop) Run(ctx context.Context) error {
+	l.mu.Lock()
+	l.runs++
+	n := l.runs
+	l.mu.Unlock()
+	return l.run(ctx, n)
+}
+
+func (l *subnetsLoop) Take(w *control.WantedList) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.taken = append(l.taken, w.NewSwarm)
+}
+
+func (l *subnetsLoop) Add(r *control.ContainersReport) {
+	r.Subnets = &control.ReportedSubnets{SwarmRange: &control.ReportedRange{Subnets: []string{"172.16.0.0/20"}, NetworkSize: 24}}
+}
+
 func (l *servicesLoop) set(f func()) { l.mu.Lock(); f(); l.mu.Unlock(); l.p.Changed() }
 
-// joined is a machine with both loops.
+// joined is a machine with all loops.
 func joined(t *testing.T) (*machine, *servicesLoop) {
+	return joinedWith(t, &subnetsLoop{run: func(ctx context.Context, _ int) error { <-ctx.Done(); return nil }})
+}
+
+func joinedWith(t *testing.T, subnets *subnetsLoop) (*machine, *servicesLoop) {
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
-	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services })
+	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets })
 	m.join(laptop)
 	return m, services
 }
@@ -151,6 +185,54 @@ func TestTheServicesHaveTrouble(t *testing.T) {
 			t.Errorf("it began %d times", services.runs)
 		}
 		services.mu.Unlock()
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(m.log.String(), "hush") {
+			t.Error(m.log.String())
+		}
+	})
+}
+
+// Trouble with the subnets, or a Docker that hangs there, holds up nothing: not even their part of the report.
+func TestTheSubnetsHaveTrouble(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		subnets := &subnetsLoop{run: func(ctx context.Context, run int) error {
+			switch run {
+			case 1:
+				panic("hush-hush")
+			case 2:
+				return errors.New("no")
+			}
+			<-ctx.Done()
+			return nil
+		}}
+		m, services := joinedWith(t, subnets)
+		m.service.newSwarm = &control.WantedSwarm{ID: swarmService, Subnet: "172.16.0.0/20", NetworkSize: 24}
+		services.knows = true
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		m.service.see(func() {
+			if len(m.service.reports) == 0 {
+				t.Fatal("the containers are not reported")
+			}
+			if s := m.service.reports[0].Subnets; s == nil || s.SwarmRange == nil {
+				t.Errorf("%+v", s)
+			}
+		})
+		if st := m.status(); st.SwarmRange != "172.16.0.0/20, a /24 for each network" {
+			t.Errorf("%+v", st)
+		}
+		time.Sleep(time.Minute)
+		subnets.swarmed()
+		synctest.Wait()
+		subnets.mu.Lock()
+		if subnets.runs != 3 || len(subnets.taken) != 1 || subnets.taken[0] == nil || *subnets.taken[0] != *m.service.newSwarm || services.looks != 1 {
+			t.Errorf("%d runs, %+v, %d looks", subnets.runs, subnets.taken, services.looks)
+		}
+		subnets.mu.Unlock()
 		if err := stop(); err != nil {
 			t.Error(err)
 		}

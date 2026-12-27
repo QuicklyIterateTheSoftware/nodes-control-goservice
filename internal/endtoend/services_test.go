@@ -68,9 +68,14 @@ var guarded = map[string]any{"environment": map[string]any{"LEVEL": "info", "VER
 	"networks":      []any{map[string]any{"name": "example-net", "aliases": []any{"example"}, "create": map[string]any{"encrypted": true, "subnet": "10.231.0.0/20"}}},
 	"volatile":      map[string]any{"environment": []any{"VERSION"}, "containerLabels": []any{"deployment"}}}
 
-// aManager makes a machine the only manager of a swarm. In its registry are app:1 and app:2, and app:2b with the content of app:2.
+// aManager makes a machine with images the only manager of a swarm.
 func aManager(d *enginetest.Engine) {
 	d.SetSwarm("manager")
+	withImages(d)
+}
+
+// withImages puts app:1 and app:2 into the registry of a machine, and app:2b with the content of app:2.
+func withImages(d *enginetest.Engine) {
 	login := &enginetest.Login{Username: "somebody", Password: password}
 	for image, what := range map[string]string{"app:1": "one", "app:2": "two", "app:2b": "two"} {
 		d.Publish("registry.example.org/"+image, enginetest.Image{HealthCheck: true, Content: what, Login: login})
@@ -88,8 +93,9 @@ func swarm(t *testing.T) (*world, *node) {
 }
 
 type swarmView struct {
-	ID        string
-	Unmanaged []struct{ Name, Application string }
+	ID            string
+	ActingManager *struct{ Target string }
+	Unmanaged     []struct{ Name, Application string }
 }
 
 func (w *world) swarms() (all []swarmView) {

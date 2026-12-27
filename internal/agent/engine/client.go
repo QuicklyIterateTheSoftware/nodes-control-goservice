@@ -32,6 +32,8 @@ const (
 	callTimeout = 30 * time.Second
 	// workTimeout is that of a create, start or remove: these mount, copy an image's files into a new volume, or delete a file system.
 	workTimeout = 3 * time.Minute
+	// initTimeout is that of a new swarm: Docker makes keys and elects a leader before it answers, and names no limit.
+	initTimeout = time.Minute
 	// sizesTimeout is that of the volumes' sizes: Docker walks through every file.
 	sizesTimeout = 10 * time.Minute
 	// stopExtra comes on top of a stop's own timeout: after it Docker kills, and waits up to 12 s for that.
