@@ -594,6 +594,7 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 			continue
 		}
 		etag = next
+		// Saved before it is applied: a list can end the program, which begins again with the saved one.
 		a.save(func(s *State) { s.List, s.ETag = raw, next })
 		select {
 		case lists <- l:

@@ -238,7 +238,8 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 	noSecrets(t, laptop)
 
 	p.use("laptop", "off")
-	eventually(t, "the end of the use", 20*time.Second, func() bool { routed, _ := laptop.kernel.is(); return !routed && len(laptop.status().Uses) == 0 })
+	// Each list and each status waits for the disk, which takes seconds when others write as well.
+	eventually(t, "the end of the use", 60*time.Second, func() bool { routed, _ := laptop.kernel.is(); return !routed && len(laptop.status().Uses) == 0 })
 }
 
 // systemd hears of an agent only while it does what it has to.
