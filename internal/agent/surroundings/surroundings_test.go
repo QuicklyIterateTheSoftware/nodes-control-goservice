@@ -3,11 +3,11 @@ package surroundings
 import (
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -97,19 +97,28 @@ func TestWhatCanStandInTheWay(t *testing.T) {
 	}
 }
 
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Time is virtual, so that a stalled machine does not count as a miss.
 func TestTheWatch(t *testing.T) {
-	var down atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if down.Load() {
-			w.WriteHeader(503)
+	synctest.Test(t, func(t *testing.T) {
+		var down atomic.Bool
+		fake := transport(func(*http.Request) (*http.Response, error) {
+			status := http.StatusOK
+			if down.Load() {
+				status = http.StatusServiceUnavailable
+			}
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		})
+		end := Watch(&http.Client{Transport: fake}, "http://nodes.example.org")
+		time.Sleep(500 * time.Millisecond)
+		down.Store(true)
+		since := time.Now()
+		time.Sleep(time.Second)
+		if missed := end(); len(missed) != 1 || missed[0].Sub(since) != 500*time.Millisecond {
+			t.Errorf("%v", missed)
 		}
-	}))
-	defer srv.Close()
-	end := Watch(srv.Client(), srv.URL)
-	time.Sleep(200 * time.Millisecond)
-	down.Store(true)
-	time.Sleep(1500 * time.Millisecond)
-	if missed := end(); len(missed) != 1 {
-		t.Errorf("%v", missed)
-	}
+	})
 }
