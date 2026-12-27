@@ -65,9 +65,15 @@ type world struct {
 	answers buffer // all that a consumer was told
 }
 
+// worlds bounds how many tests of this package have a world at once, on any machine. Each world has a database of about
+// 9 MB, all packages share one test Postgres, and pgtest stops that at 300 MB: 24 CPUs had too many (nodes-35).
+var worlds = make(chan struct{}, 6)
+
 func newWorld(t *testing.T, nodes ...string) *world {
 	t.Helper()
 	t.Parallel()
+	worlds <- struct{}{}
+	t.Cleanup(func() { <-worlds }) // the first registered runs last, when the database is gone
 	w := &world{Env: testkit.StartLimited(t, server.NewLimits()), t: t, started: time.Now()}
 	w.Clock.Set(w.started)
 	w.Nodes.Now, w.Nodes.Random = w.now, rand.Reader
