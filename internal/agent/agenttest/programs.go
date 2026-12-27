@@ -243,6 +243,19 @@ func (s *Stream) Pause() time.Duration {
 	return max(s.longest, time.Since(s.last))
 }
 
+// Flows waits until bytes arrive that had not arrived before the call. After an outage the flow comes back only when
+// TCP sends again, not when the way is back: its retransmission timer doubles with each try, so the next one can be
+// as far away as the outage was long. Here, after 0.2, 0.6, 1.4, 3, 6.2 and 12.6 s.
+func (s *Stream) Flows(within time.Duration) error {
+	before := s.Received()
+	for end := time.Now().Add(within); s.Received() == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			return fmt.Errorf("no byte within %s after %d", within, before)
+		}
+	}
+	return nil
+}
+
 // Received is how many bytes came.
 func (s *Stream) Received() int64 {
 	s.mu.Lock()

@@ -372,7 +372,10 @@ func TestAServiceThatRefusesEverybodyInterruptsNothing(t *testing.T) {
 		}
 	}
 	reach(t, laptop, nas)
-	time.Sleep(4 * time.Second)
+	// The restarts were an outage of the stream, and it flows again when TCP sends again, not when the way is back.
+	if err := s.Flows(time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	s.Mark()
 	time.Sleep(5 * time.Second)
 	if s.Pause() > time.Second {
