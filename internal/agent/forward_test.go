@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -338,6 +339,55 @@ func TestTheStraightWayIsTakenAgain(t *testing.T) {
 	calls(500 * time.Millisecond)
 	if l.by().IsValid() || straight.Load() != n {
 		t.Errorf("by %v, %d more connections", l.by(), straight.Load()-n)
+	}
+}
+
+// Whoever keeps the addresses may wait for somebody who asks the line something: the agent writes its status with the lock that keep needs.
+func TestTheLineIsFreeWhileItsAddressesAreKept(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	var looked atomic.Int32
+	var kept []netip.Addr // of each keep, in their order
+	var l *line
+	l = newLine(Outside{
+		Roots: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.AddrFrom4([4]byte{10, 231, 0, byte(looked.Add(1))})}, nil
+		},
+		Dial: func(_ context.Context, network, _ string) (net.Conn, error) {
+			return net.Dial(network, srv.Listener.Addr().String())
+		},
+	}, nil, func(now []netip.Addr) {
+		asked := make(chan struct{})
+		go func() { l.by(); l.known(); close(asked) }()
+		select {
+		case <-asked:
+		case <-time.After(5 * time.Second):
+			t.Error("the line is not free")
+		}
+		if len(kept) == 0 {
+			time.Sleep(50 * time.Millisecond) // the next one does not overtake it
+		}
+		kept = append(kept, now...)
+	})
+	var calls sync.WaitGroup
+	for range 3 {
+		calls.Go(func() { // each with a connection of its own
+			c := l.client()
+			defer c.CloseIdleConnections()
+			if res, err := c.Get("https://example.com/"); err != nil {
+				t.Error(err)
+			} else {
+				_ = res.Body.Close()
+			}
+		})
+	}
+	calls.Wait()
+	if want := []netip.Addr{netip.MustParseAddr("10.231.0.1"), netip.MustParseAddr("10.231.0.2"), netip.MustParseAddr("10.231.0.3")}; !slices.Equal(kept, want) {
+		t.Errorf("kept %v", kept)
+	}
+	if got := l.known(); len(got) != 1 || got[0] != netip.MustParseAddr("10.231.0.3") {
+		t.Errorf("known %v", got)
 	}
 }
 

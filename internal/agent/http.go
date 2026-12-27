@@ -401,13 +401,15 @@ func (l *line) reached(addrs []netip.Addr) {
 	if len(addrs) == 0 {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	slices.SortFunc(addrs, netip.Addr.Compare)
-	if l.keep != nil && !slices.Equal(addrs, l.last) {
+	l.mu.Lock()
+	news := !slices.Equal(addrs, l.last)
+	l.last = addrs
+	l.mu.Unlock()
+	// Without the lock: keep waits for the agent, and that may wait for by. Only one connection is made at a time, so the last is kept last.
+	if news && l.keep != nil {
 		l.keep(addrs)
 	}
-	l.last = addrs
 }
 
 // known are the last addresses of the control service.
