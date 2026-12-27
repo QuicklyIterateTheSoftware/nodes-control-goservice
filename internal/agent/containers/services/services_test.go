@@ -530,6 +530,23 @@ func TestFailuresBeforeDocker(t *testing.T) {
 	}
 }
 
+// Docker does not show a network of a swarm at once after it has made it.
+func TestANetworkThatDockerShowsLate(t *testing.T) {
+	for _, c := range []struct {
+		looks   int
+		outcome string
+	}{{3, control.OutcomeHealthy}, {1000, control.OutcomeFailed}} {
+		w := newWorld(t)
+		w.d.ShowNetworksLate(c.looks)
+		s := of(one, 1, "app:1")
+		s.Definition.Networks = []control.ServiceNetwork{{Name: "new-net", Create: &control.ServiceNetworkCreate{Subnet: "172.16.32.0/24"}}}
+		w.ask(s)
+		if r := w.gets(one, c.outcome, 1); c.outcome == control.OutcomeFailed && text(r.Reason) != control.ReasonNotFound {
+			t.Errorf("%d: %+v", c.looks, r)
+		}
+	}
+}
+
 // waited are the pauses between pulls.
 func (w *world) waited() []time.Duration {
 	w.mu.Lock()

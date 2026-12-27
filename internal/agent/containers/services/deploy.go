@@ -341,6 +341,12 @@ func withID(labels map[string]string, id string) map[string]string {
 	return out
 }
 
+// How often and after how long a network is looked for again that was just made: for five seconds.
+const (
+	networkLooks = 20
+	networkPause = 250 * time.Millisecond
+)
+
 // network finds a network, or makes it when the definition says how. One that is there is used as it is.
 func (l *Loop) network(ctx context.Context, s *situation, want control.ServiceNetwork) (engine.Network, error) {
 	n, err := l.docker.Network(ctx, want.Name)
@@ -361,7 +367,13 @@ func (l *Loop) network(ctx context.Context, s *situation, want control.ServiceNe
 	if err == nil {
 		l.log.Info("a network was made", "network", want.Name, "for", s.id)
 	}
-	return l.docker.Network(ctx, want.Name)
+	// Docker may not show one of a swarm for a moment after it has made it (nodes-15, on a real machine).
+	for try := 0; ; try++ {
+		n, err = l.docker.Network(ctx, want.Name)
+		if !engine.IsNotFound(err) || try == networkLooks || !l.o.Sleep(ctx, networkPause) {
+			return n, err
+		}
+	}
 }
 
 var (
