@@ -61,7 +61,9 @@ type line struct {
 	via  netip.Addr // the node that the last complete answer came through; not valid for a straight one
 	// aside is since when answers come through other nodes, or when the straight way was last tried again.
 	aside time.Time
-	// shy is how long the nodes go first after a call was lost on the straight way, and until says when that ends.
+	// cut is when a connection on the straight way broke with a call on it. shy is how long the nodes go first after the second one, and until
+	// says when that ends.
+	cut   time.Time
 	shy   time.Duration
 	until time.Time
 	// failed are the nodes that led to no answer since their last one, by when: the lowest number is the longest ago.
@@ -117,7 +119,8 @@ func (l *line) transport() *http.Transport {
 // way is a connection, and the node that it goes through.
 type way struct {
 	net.Conn
-	via netip.Addr
+	via  netip.Addr
+	lost bool // line.lost has it, with the lock of the line
 }
 
 // answers learns which node leads to answers. A TLS connection alone does not say it: a node can pass on the beginning
@@ -182,7 +185,7 @@ func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 			if on.via.IsValid() {
 				a.l.broken(on.via)
 			} else if r.Context().Err() != context.Canceled { // then nobody waits for it any more
-				a.l.lost()
+				a.l.lost(on)
 			}
 			// The pool of HTTP/2 learns of the end of a connection late, and would give it to the next call.
 			left := a.leave(t)
@@ -307,7 +310,7 @@ func (l *line) dial(ctx context.Context, address string) (net.Conn, error) {
 			r.c, r.addrs, r.err = l.straight(ctx, address, control.Inside)
 		}
 		if r.err == nil {
-			r.c, r.err = l.secure(ctx, &way{r.c, via}, address)
+			r.c, r.err = l.secure(ctx, &way{Conn: r.c, via: via}, address)
 		}
 		if r.err != nil && via.IsValid() {
 			r.err = fmt.Errorf("through %s: %w", via, r.err)
@@ -360,14 +363,21 @@ func (l *line) ways() []netip.Addr {
 }
 
 // lost notes a call that began on the straight way, and got no whole answer: there may be ways that lose only what is large, and a small
-// question does not show it. Each time in a row the nodes go first for longer.
-func (l *line) lost() {
+// question does not show it. One connection alone says nothing, whatever number of calls it had: it also breaks when the service starts again. After
+// the second one the nodes go first, each time in a row for longer.
+func (l *line) lost(on *way) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if now.Before(l.until) { // it was the last that was left
+	if on.lost || now.Before(l.until) { // it was the last that was left
 		return
 	}
+	on.lost = true
+	if first := l.cut; first.IsZero() || now.Sub(first) > 5*l.Again {
+		l.cut = now
+		return
+	}
+	l.cut = time.Time{}
 	if l.shy *= 2; l.shy == 0 || now.Sub(l.until) > l.shy { // it had worked for long
 		l.shy = 5 * l.Again
 	}

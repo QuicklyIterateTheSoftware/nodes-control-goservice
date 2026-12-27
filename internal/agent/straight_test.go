@@ -103,6 +103,7 @@ func (s *short) Close() error {
 func TestAStraightWayThatLosesLargeAnswers(t *testing.T) {
 	t.Parallel()
 	w, service := newTwoWays(t)
+	w.l.Again = 400 * time.Millisecond // two calls that fail are within five times that
 	if _, bad := w.calls(300 * time.Millisecond); bad > 0 || !w.l.by().IsValid() {
 		t.Fatalf("%d bad, by %v", bad, w.l.by())
 	}
@@ -111,7 +112,7 @@ func TestAStraightWayThatLosesLargeAnswers(t *testing.T) {
 		return &short{Conn: c, left: 12 << 10, end: make(chan struct{})}, err
 	})
 	good, bad := w.calls(6 * time.Second)
-	if bad == 0 || bad > 4 || good < 100 {
+	if bad < 2 || bad > 8 || good < 100 { // two before each time that the nodes go first
 		t.Errorf("%d good and %d bad", good, bad)
 	}
 	// It gets well.
@@ -158,8 +159,14 @@ func TestHowLongTheNodesGoFirst(t *testing.T) {
 		if ways := l.ways(); len(ways) != 2 || ways[0].IsValid() {
 			t.Errorf("%d: %v", i, ways)
 		}
-		l.lost()
-		l.lost() // the last way that was left
+		on := &way{}
+		l.lost(on)
+		l.lost(on) // another call on the same connection
+		if ways := l.ways(); ways[0].IsValid() {
+			t.Errorf("%d: one connection is enough: %v", i, ways)
+		}
+		l.lost(&way{})
+		l.lost(&way{}) // the last way that was left
 		if ways := l.ways(); len(ways) != 2 || ways[0] != node || l.shy != want {
 			t.Errorf("%d: %v, for %s", i, ways, l.shy)
 		}
@@ -173,7 +180,19 @@ func TestHowLongTheNodesGoFirst(t *testing.T) {
 		}
 	}
 	l.until = time.Now().Add(-3 * time.Hour)
-	if l.lost(); l.shy != 5*time.Minute {
+	l.lost(&way{})
+	if l.lost(&way{}); l.shy != 5*time.Minute {
 		t.Errorf("for %s", l.shy)
+	}
+
+	// Two that are far apart are two deployments of the control service.
+	l.until = time.Time{}
+	l.lost(&way{})
+	l.cut = l.cut.Add(-6 * time.Minute)
+	if l.lost(&way{}); !l.until.IsZero() {
+		t.Error("two losses in six minutes are enough")
+	}
+	if l.lost(&way{}); l.until.IsZero() {
+		t.Error("the later one does not count as the first")
 	}
 }
