@@ -374,6 +374,61 @@
         }
       ]
     },
+    "nodes shares list": {},
+    "nodes shares remove": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes shares set": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ],
+      "stdin": "json"
+    },
+    "nodes shares use": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--seconds"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--share"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes show": {
       "args": [
         {

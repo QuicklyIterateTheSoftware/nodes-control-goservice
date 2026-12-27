@@ -448,6 +448,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, containerStates(t, e, laptop))
 	maps.Copy(out, serviceStates(t, e, laptop))
 	maps.Copy(out, subnetStates(t, e, network))
+	maps.Copy(out, shareStates(t, e, network))
 	return out
 }
 
@@ -703,6 +704,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"task_container":    entitydocs.Domain("getService"),
 			"node_subnets":      entitydocs.Domain("listSubnets"),
 			"swarm_switch":      entitydocs.Domain("listSubnets", "getAgentContainers"),
+			"node_share":        entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
+			"share_use":         entitydocs.Domain("listShares", "getAgentPeers"),
 			"log_question":      entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}
