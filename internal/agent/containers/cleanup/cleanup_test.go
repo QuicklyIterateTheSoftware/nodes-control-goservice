@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -109,12 +110,11 @@ func (w *world) report() control.ReportedCleanup {
 	return *r.Cleanup
 }
 
-func (w *world) load(name string, day int, more ...enginetest.Image) string {
+func (w *world) load(name string, more ...enginetest.Image) string {
 	i := enginetest.Image{}
 	if len(more) > 0 {
 		i = more[0]
 	}
-	i.Created = time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC)
 	w.d.Load(name, i)
 	return w.d.ImageID(name)
 }
@@ -165,10 +165,10 @@ func (w *world) state(name string) string {
 // The first look only begins to count, so the time is over with the look a day after it.
 func TestAnImageGoesAfterItsTime(t *testing.T) {
 	w := newWorld(t)
-	w.load(own+"web:1", 1, enginetest.Image{Content: "a", Layers: []int64{1000, 200}})
-	w.load(own+"web:2", 2, enginetest.Image{Content: "a", Layers: []int64{1000, 200, 30}})
-	w.load(own+"api:1", 1, enginetest.Image{Layers: []int64{70}})
-	w.load(own+"api:2", 2)
+	w.load(own+"web:1.0.1", enginetest.Image{Content: "a", Layers: []int64{1000, 200}})
+	w.load(own+"web:1.0.2", enginetest.Image{Content: "a", Layers: []int64{1000, 200, 30}})
+	w.load(own+"api:1.0.1", enginetest.Image{Layers: []int64{70}})
+	w.load(own + "api:1.0.2")
 	if r := w.report(); r.LookedAt != nil || r.Found == nil || r.Removals == nil || r.Others != nil {
 		t.Errorf("before the first look: %+v", r)
 	}
@@ -178,11 +178,11 @@ func TestAnImageGoesAfterItsTime(t *testing.T) {
 	}
 	w.watch(limit - lookEvery)
 	w.run(lookEvery - 10*time.Second)
-	if len(w.deletes()) != 0 || w.state(own+"web:1") != control.CleanupWaiting {
+	if len(w.deletes()) != 0 || w.state(own+"web:1.0.1") != control.CleanupWaiting {
 		t.Fatalf("before its time: %q", w.deletes())
 	}
 	w.run(10 * time.Second)
-	if w.state(own+"web:1") != control.CleanupDue || len(w.deletes()) != 0 {
+	if w.state(own+"web:1.0.1") != control.CleanupDue || len(w.deletes()) != 0 {
 		t.Errorf("%+v", w.report().Found)
 	}
 	w.now = w.now.Add(time.Second)
@@ -194,12 +194,12 @@ func TestAnImageGoesAfterItsTime(t *testing.T) {
 		t.Errorf("one at a time, with a pause: %q", w.deletes())
 	}
 	w.run(time.Minute)
-	w.has(own+"web:1", false)
-	w.has(own+"api:1", false)
-	w.has(own+"web:2", true)
-	w.has(own+"api:2", true)
+	w.has(own+"web:1.0.1", false)
+	w.has(own+"api:1.0.1", false)
+	w.has(own+"web:1.0.2", true)
+	w.has(own+"api:1.0.2", true)
 	r := w.report()
-	if len(r.Removals) != 2 || r.Removals[1].Name != own+"api:1" || *r.Removals[1].FreedBytes != 70 || r.Removals[0].Name != own+"web:1" || *r.Removals[0].FreedBytes != 0 || r.Removals[0].Problem != nil ||
+	if len(r.Removals) != 2 || r.Removals[1].Name != own+"api:1.0.1" || *r.Removals[1].FreedBytes != 70 || r.Removals[0].Name != own+"web:1.0.1" || *r.Removals[0].FreedBytes != 0 || r.Removals[0].Problem != nil ||
 		len(r.Found) != 2 || w.changes != 1+int(limit/lookEvery)+2 || r.Removals[0].At.Nanosecond() != 0 {
 		t.Errorf("%+v, %d changes", r, w.changes)
 	}
@@ -207,10 +207,10 @@ func TestAnImageGoesAfterItsTime(t *testing.T) {
 	// The newest stay seven times as long.
 	w.watch(6*limit - time.Hour)
 	w.run(time.Minute)
-	w.has(own+"web:2", true)
+	w.has(own+"web:1.0.2", true)
 	w.watch(2 * time.Hour)
 	w.run(time.Minute)
-	w.has(own+"web:2", false)
+	w.has(own+"web:1.0.2", false)
 	if r := w.report(); len(r.Removals) != 4 || len(r.Found) != 0 || r.Found == nil {
 		t.Errorf("%+v", r)
 	}
@@ -225,11 +225,11 @@ func TestAnImageGoesAfterItsTime(t *testing.T) {
 func TestOnlyAReport(t *testing.T) {
 	w := newWorld(t)
 	w.list.Cleanup.Remove = false
-	w.load(own+"web:1", 1)
-	w.load(own+"web:2", 2)
-	w.load("secret-project:1", 1)
-	w.load(registry+"hub/library/postgres:17", 1)
-	w.container("old", own+"web:2", map[string]string{labelID: unknownID})
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
+	w.load("secret-project:1")
+	w.load(registry + "hub/library/postgres:17")
+	w.container("old", own+"web:1.0.2", map[string]string{labelID: unknownID})
 	w.container("private-thing", "secret-project:1", nil)
 	w.d.SetWritten("old", 5)
 	w.run(0)
@@ -239,7 +239,7 @@ func TestOnlyAReport(t *testing.T) {
 		t.Fatalf("%q", d)
 	}
 	r := w.report()
-	if w.state(own+"web:1") != control.CleanupDue || w.state(own+"web:2") != control.CleanupInUse || w.state("old") != control.CleanupDue || len(r.Removals) != 0 ||
+	if w.state(own+"web:1.0.1") != control.CleanupDue || w.state(own+"web:1.0.2") != control.CleanupInUse || w.state("old") != control.CleanupDue || len(r.Removals) != 0 ||
 		*r.Others != (control.OtherImages{Mirrored: control.ImageTotal{Count: 1, SizeBytes: 4_000_000}, Foreign: control.ImageTotal{Count: 1, SizeBytes: 4_000_000}}) {
 		t.Errorf("%+v", r)
 	}
@@ -259,8 +259,8 @@ func TestOnlyAReport(t *testing.T) {
 // When the switch goes off in the middle of a round, no further removal begins: not even the one that looks right now.
 func TestTheSwitchGoesOff(t *testing.T) {
 	w := newWorld(t)
-	for i, name := range []string{"web:1", "web:2", "web:3", "web:4"} {
-		w.load(own+name, i+1)
+	for _, name := range []string{"web:1.0.1", "web:1.0.2", "web:1.0.3", "web:1.0.4"} {
+		w.load(own + name)
 	}
 	w.run(0)
 	w.watch(limit)
@@ -274,15 +274,15 @@ func TestTheSwitchGoesOff(t *testing.T) {
 	if len(w.deletes()) != 1 {
 		t.Errorf("%q", w.deletes())
 	}
-	if w.state(own+"web:2") != control.CleanupDue {
+	if w.state(own+"web:1.0.2") != control.CleanupDue {
 		t.Error("it still looks")
 	}
 }
 
 func TestWithoutACleanupInTheList(t *testing.T) {
 	w := newWorld(t)
-	w.load(own+"web:1", 1)
-	w.load(own+"web:2", 2)
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
 	w.run(0)
 	w.watch(limit)
 	w.list = &control.WantedList{}
@@ -300,30 +300,30 @@ func TestWithoutACleanupInTheList(t *testing.T) {
 func TestWhatStays(t *testing.T) {
 	w := newWorld(t)
 	ids := map[string]string{}
-	for i, name := range []string{own + "a:1", own + "a:2", own + "b:1", own + "b:2", own + "c:1", own + "c:2", own + "d:1", own + "d:2", own + "e:1", own + "e:2"} {
-		ids[name] = w.load(name, i+1)
+	for _, name := range []string{own + "a:1.0.1", own + "a:1.0.2", own + "b:1.0.1", own + "b:1.0.2", own + "c:1.0.1", own + "c:1.0.2", own + "d:1.0.1", own + "d:1.0.2", own + "e:1.0.1", own + "e:1.0.2"} {
+		ids[name] = w.load(name)
 	}
-	w.load("mine:1", 1)
-	w.load(registry+"hub/library/postgres:16", 1)
-	w.load(registry+"hub/library/postgres:17", 2)
-	never := w.load(own+"never:1", 1)
-	w.d.Untag(own + "never:1")
-	w.d.Tag(own+"d:1", "my-copy:1")
-	w.container("a-persons", own+"a:1", nil)                                                                 // stopped
-	w.list.Containers = []control.WantedContainer{wanted(w.imageByDigest(own+"b:1"), control.WantedStopped)} // not made yet
+	w.load("mine:1")
+	w.load(registry + "hub/library/postgres:16")
+	w.load(registry + "hub/library/postgres:17")
+	never := w.load(own + "never:1.0.1")
+	w.d.Untag(own + "never:1.0.1")
+	w.d.Tag(own+"d:1.0.1", "my-copy:1")
+	w.container("a-persons", own+"a:1.0.1", nil)                                                                 // stopped
+	w.list.Containers = []control.WantedContainer{wanted(w.imageByDigest(own+"b:1.0.1"), control.WantedStopped)} // not made yet
 	w.run(0)
-	w.d.Untag(own + "e:1")
+	w.d.Untag(own + "e:1.0.1")
 	w.watch(6 * limit)
 	w.run(5 * time.Minute)
-	for _, name := range []string{own + "a:1", own + "b:1", own + "d:1", "my-copy:1", "mine:1", registry + "hub/library/postgres:16", never, own + "a:2", own + "c:2"} {
+	for _, name := range []string{own + "a:1.0.1", own + "b:1.0.1", own + "d:1.0.1", "my-copy:1", "mine:1", registry + "hub/library/postgres:16", never, own + "a:1.0.2", own + "c:1.0.2"} {
 		w.has(name, true)
 	}
-	w.has(own+"c:1", false)
-	w.has(ids[own+"e:1"], false) // it was ours when it had a name
+	w.has(own+"c:1.0.1", false)
+	w.has(ids[own+"e:1.0.1"], false) // it was ours when it had a name
 	if len(w.deletes()) != 2 {
 		t.Errorf("%q", w.deletes())
 	}
-	if r := w.report(); !slices.ContainsFunc(r.Removals, func(r control.CleanupRemoval) bool { return r.Name == ids[own+"e:1"] && r.Problem == nil }) {
+	if r := w.report(); !slices.ContainsFunc(r.Removals, func(r control.CleanupRemoval) bool { return r.Name == ids[own+"e:1.0.1"] && r.Problem == nil }) {
 		t.Errorf("one without a name has its ID: %+v", r.Removals)
 	}
 }
@@ -339,20 +339,21 @@ func (w *world) imageByDigest(name string) string {
 
 func TestSeveralNames(t *testing.T) {
 	w := newWorld(t)
-	one := w.load(own+"web:1", 1)
-	w.d.Tag(own+"web:1", own+"web:stable")
-	w.d.Tag(own+"web:1", own+"copy:1")
-	two := w.load(own+"job:1", 1) // only its digests are left, in two repositories
-	w.load(own+"job:1", 2)
+	one := w.load(own + "web:1.0.1")
+	w.d.Tag(own+"web:1.0.1", own+"web:stable")
+	w.d.Tag(own+"web:1.0.1", own+"copy:1.0.1")
+	two := w.load(own + "job:1.0.1") // only its digests are left, in two repositories
+	w.load(own + "job:1.0.1")
 	i, err := w.c.Image(t.Context(), two)
 	if err != nil || len(i.RepoTags) != 0 || len(i.RepoDigests) != 1 {
 		t.Fatalf("%+v %v", i, err)
 	}
 	w.d.Tag(two, own+"job2@"+i.RepoDigests[0][strings.Index(i.RepoDigests[0], "@")+1:])
-	w.load(own+"web:2", 3)
-	w.load(own+"copy:2", 3)
-	w.load(own+"job2:2", 3)
+	w.load(own + "web:1.0.2")
+	w.load(own + "copy:1.0.2")
 	w.run(0)
+	w.load(own + "job:latest") // else that one is the newest without a version
+	w.load(own + "job2:latest")
 	w.watch(limit)
 	w.run(time.Minute)
 	w.has(one, false)
@@ -369,8 +370,8 @@ func TestAMachineThatWasOff(t *testing.T) {
 		"back, and forward again": func(w *world) { w.now = w.now.Add(-30 * 24 * time.Hour); w.start() },
 	} {
 		w := newWorld(t)
-		w.load(own+"web:1", 1)
-		w.load(own+"web:2", 2)
+		w.load(own + "web:1.0.1")
+		w.load(own + "web:1.0.2")
 		w.run(0)
 		w.watch(time.Hour)
 		w.now = w.now.Add(7 * 24 * time.Hour)
@@ -384,33 +385,33 @@ func TestAMachineThatWasOff(t *testing.T) {
 		}
 		w.watch(limit)
 		w.run(time.Minute)
-		w.has(own+"web:1", false) // and it goes on
+		w.has(own+"web:1.0.1", false) // and it goes on
 	}
 }
 
 func TestSomethingBeginsToUseIt(t *testing.T) {
 	for name, use := range map[string]func(w *world){
-		"after the look": func(w *world) { w.container("new", own+"web:1", nil) },
+		"after the look": func(w *world) { w.container("new", own+"web:1.0.1", nil) },
 		"after the second look, so that only Docker sees it": func(w *world) {
-			w.d.Meanwhile("DELETE", "/images/", func() { w.container("new", own+"web:1", nil) })
+			w.d.Meanwhile("DELETE", "/images/", func() { w.container("new", own+"web:1.0.1", nil) })
 		},
 		"it is wanted while Docker answers": func(w *world) {
-			w.d.Meanwhile("GET", "/images/json", func() { w.l.Take(w.other(true, wanted(own+"web:1", control.WantedRunning))) })
+			w.d.Meanwhile("GET", "/images/json", func() { w.l.Take(w.other(true, wanted(own+"web:1.0.1", control.WantedRunning))) })
 		},
 	} {
 		w := newWorld(t)
-		w.load(own+"web:1", 1)
-		w.load(own+"web:2", 2)
+		w.load(own + "web:1.0.1")
+		w.load(own + "web:1.0.2")
 		w.run(0)
 		w.watch(limit)
-		if w.state(own+"web:1") != control.CleanupDue {
+		if w.state(own+"web:1.0.1") != control.CleanupDue {
 			t.Fatalf("%s: %+v", name, w.report())
 		}
 		use(w)
 		w.run(time.Minute)
-		w.has(own+"web:1", true)
+		w.has(own+"web:1.0.1", true)
 		w.run(lookEvery)
-		if f := w.report(); w.state(own+"web:1") != control.CleanupInUse {
+		if f := w.report(); w.state(own+"web:1.0.1") != control.CleanupInUse {
 			t.Errorf("%s: %+v", name, f)
 		}
 	}
@@ -418,8 +419,8 @@ func TestSomethingBeginsToUseIt(t *testing.T) {
 
 func TestDockerRefuses(t *testing.T) {
 	w := newWorld(t)
-	w.load(own+"web:1", 1, enginetest.Image{Layers: []int64{70}})
-	w.load(own+"web:2", 2)
+	w.load(own+"web:1.0.1", enginetest.Image{Layers: []int64{70}})
+	w.load(own + "web:1.0.2")
 	w.run(0)
 	w.watch(limit)
 	w.d.Fail("DELETE", "/images/", 409, "conflict:\nno")
@@ -445,7 +446,7 @@ func TestDockerRefuses(t *testing.T) {
 		t.Errorf("%+v", last)
 	}
 	// The same image is pulled and goes again: that is another removal.
-	if err := w.c.Pull(t.Context(), own+"web:1", nil, nil); err != nil {
+	if err := w.c.Pull(t.Context(), own+"web:1.0.1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	w.run(0)
@@ -476,11 +477,11 @@ func TestTheOrder(t *testing.T) {
 
 func TestSomebodyElseRemovesIt(t *testing.T) {
 	w := newWorld(t)
-	w.load(own+"web:1", 1)
-	w.load(own+"web:2", 2)
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
 	w.run(0)
 	w.watch(limit)
-	w.d.Meanwhile("DELETE", "/images/", func() { w.d.RemoveImage(own + "web:1") })
+	w.d.Meanwhile("DELETE", "/images/", func() { w.d.RemoveImage(own + "web:1.0.1") })
 	w.run(time.Minute)
 	if r := w.report(); len(r.Removals) != 0 || len(w.deletes()) != 1 {
 		t.Errorf("%+v %q", r, w.deletes())
@@ -491,8 +492,8 @@ func TestDockerDoesNotSayEverything(t *testing.T) {
 	for _, path := range []string{"/info", "/images/json", "/containers/json", "/services"} {
 		w := newWorld(t)
 		w.d.SetSwarm("manager")
-		w.load(own+"web:1", 1)
-		w.load(own+"web:2", 2)
+		w.load(own + "web:1.0.1")
+		w.load(own + "web:1.0.2")
 		w.run(0)
 		w.watch(limit - lookEvery)
 		before := w.report()
@@ -520,7 +521,7 @@ func TestDockerDoesNotSayEverything(t *testing.T) {
 
 func TestContainers(t *testing.T) {
 	w := newWorld(t)
-	w.load("app:1", 1, enginetest.Image{Volumes: []string{"/cache"}})
+	w.load("app:1", enginetest.Image{Volumes: []string{"/cache"}})
 	ours := func(id string) map[string]string { return map[string]string{labelID: id} }
 	old, _, err := w.c.Create(t.Context(), engine.Spec{Name: "nodes-old", Image: "app:1", Labels: ours(unknownID), Mounts: []engine.Mount{{Volume: "data", Target: "/data"}}})
 	if err != nil {
@@ -567,7 +568,7 @@ func TestContainers(t *testing.T) {
 
 func TestAContainerThatStartsMeanwhile(t *testing.T) {
 	w := newWorld(t)
-	w.load("app:1", 1)
+	w.load("app:1")
 	id := w.container("nodes-old", "app:1", map[string]string{labelID: unknownID})
 	w.run(0)
 	w.watch(limit)
@@ -583,8 +584,8 @@ func TestAContainerThatStartsMeanwhile(t *testing.T) {
 
 func TestTheServicesOfASwarm(t *testing.T) {
 	w := newWorld(t)
-	for i, name := range []string{"web:1", "web:2", "web:3", "web:4", "job:1", "job:2"} {
-		w.load(own+name, i+1)
+	for _, name := range []string{"web:1.0.1", "web:1.0.2", "web:1.0.3", "web:1.0.4", "job:1.0.1", "job:1.0.2"} {
+		w.load(own + name)
 	}
 	w.d.SetSwarm("manager")
 	net, err := w.c.CreateNetwork(t.Context(), engine.NetworkSpec{Name: "net", Driver: "overlay", Subnet: "10.231.0.0/20"})
@@ -598,21 +599,21 @@ func TestTheServicesOfASwarm(t *testing.T) {
 		}
 		return doc
 	}
-	id, _, err := w.c.CreateService(t.Context(), spec(own+"web:1"), nil)
+	id, _, err := w.c.CreateService(t.Context(), spec(own+"web:1.0.1"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, err := w.c.Service(t.Context(), id)
 	if err == nil {
-		_, err = w.c.UpdateService(t.Context(), id, s.Version, spec(own+"web:4"), nil)
+		_, err = w.c.UpdateService(t.Context(), id, s.Version, spec(own+"web:1.0.4"), nil)
 	}
-	if s, now := w.c.Service(t.Context(), id); err != nil || now != nil || s.PreviousSpec.Image() != own+"web:1" {
+	if s, now := w.c.Service(t.Context(), id); err != nil || now != nil || s.PreviousSpec.Image() != own+"web:1.0.1" {
 		t.Fatalf("%v %v %q", err, now, s.PreviousSpec.Image())
 	}
 	w.run(0)
 	w.watch(10 * limit)
 	w.run(time.Minute)
-	for name, want := range map[string]string{"web:1": control.CleanupPrevious, "web:2": "", "web:3": control.CleanupPrevious, "web:4": control.CleanupInUse, "job:1": "", "job:2": ""} {
+	for name, want := range map[string]string{"web:1.0.1": control.CleanupPrevious, "web:1.0.2": "", "web:1.0.3": control.CleanupPrevious, "web:1.0.4": control.CleanupInUse, "job:1.0.1": "", "job:1.0.2": ""} {
 		if got := w.state(own + name); got != want {
 			t.Errorf("%s: %q", name, got)
 		}
@@ -624,16 +625,16 @@ func TestTheServicesOfASwarm(t *testing.T) {
 func TestTheTasksOfAWorker(t *testing.T) {
 	w := newWorld(t)
 	w.d.SetSwarm("worker")
-	for i, name := range []string{"web:1", "web:2", "web:3"} {
-		w.load(own+name, i+1)
+	for _, name := range []string{"web:1.0.1", "web:1.0.2", "web:1.0.3"} {
+		w.load(own + name)
 	}
-	w.runs("web.1.x", own+"web:3", map[string]string{engine.LabelServiceName: "web"})
+	w.runs("web.1.x", own+"web:1.0.3", map[string]string{engine.LabelServiceName: "web"})
 	w.run(0)
 	w.watch(9 * limit)
 	w.run(time.Minute)
-	w.has(own+"web:1", false)
-	w.has(own+"web:2", true)
-	if w.state(own+"web:2") != control.CleanupPrevious {
+	w.has(own+"web:1.0.1", false)
+	w.has(own+"web:1.0.2", true)
+	if w.state(own+"web:1.0.2") != control.CleanupPrevious {
 		t.Errorf("%+v", w.report())
 	}
 }
@@ -642,8 +643,8 @@ func TestTheNotes(t *testing.T) {
 	w := newWorld(t)
 	w.real = true
 	w.start()
-	w.load(own+"web:1", 1)
-	w.load(own+"web:2", 2)
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
 	w.run(0)
 	w.watch(limit - lookEvery)
 	before := w.report()
@@ -653,14 +654,14 @@ func TestTheNotes(t *testing.T) {
 	}
 	w.watch(lookEvery)
 	w.run(time.Minute)
-	w.has(own+"web:1", false)
+	w.has(own+"web:1.0.1", false)
 	id := w.report().Removals[0].ID
 	w.start()
 	if r := w.report().Removals; len(r) != 1 || r[0].ID != id {
 		t.Errorf("%+v", r)
 	}
 
-	for name, content := range map[string]string{"half": `{"version":1,"ours":{`, "newer": `{"version":2,"ours":{},"unused":{}}`, "less than nothing": `{"version":1,"ours":{},"unused":{"x":-1}}`, "nothing": `null`} {
+	for name, content := range map[string]string{"half": `{"version":1,"ours":{`, "newer": `{"version":2,"ours":{},"unused":{}}`, "a number that is none": `{"version":1,"ours":{},"unused":{},"seen":{"x":0}}`, "less than nothing": `{"version":1,"ours":{},"unused":{"x":-1}}`, "nothing": `null`} {
 		if err := os.WriteFile(notesFile(w.dir), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -673,10 +674,88 @@ func TestTheNotes(t *testing.T) {
 	}
 }
 
+// The notes as the first release with a cleanup wrote them: without numbers.
+func TestTheNotesOfTheFirstRelease(t *testing.T) {
+	type released struct {
+		Version  int              `json:"version"`
+		LookedAt time.Time        `json:"lookedAt,omitzero"`
+		Ours     map[string]bool  `json:"ours"`
+		Unused   map[string]int64 `json:"unused"`
+		Found    []control.FoundThing
+		Others   *control.OtherImages
+		Removals []removal
+	}
+	w := newWorld(t)
+	old, other := w.load(own+"web:old"), w.load(own+"web:other")
+	raw, err := json.Marshal(map[string]any{"version": 1, "lookedAt": w.now.Add(-lookEvery), "ours": map[string]bool{old: true, other: true},
+		"unused": map[string]int64{"image " + old: hour, "image " + other: 2 * hour}, "found": []any{}, "others": nil, "removals": []any{}})
+	if err == nil {
+		err = os.WriteFile(notesFile(w.dir), raw, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	w.run(0)
+	seconds := func(name string) int64 {
+		for _, f := range w.report().Found {
+			if f.Name == name {
+				return f.UnusedForSeconds
+			}
+		}
+		return -1
+	}
+	if seconds(own+"web:old") != hour+600 || seconds(own+"web:other") != 2*hour+600 || strings.Contains(w.log.String(), "level=ERROR") {
+		t.Errorf("%+v\n%s", w.report().Found, w.log.String())
+	}
+	if n := w.l.notes.Seen; len(n) != 2 || n[old] != 1 || n[other] != 1 {
+		t.Errorf("%v", n)
+	}
+	w.watch(limit)
+	if w.state(own+"web:old") != control.CleanupNewest || w.state(own+"web:other") != control.CleanupNewest {
+		t.Errorf("they cannot be ordered: %+v", w.report().Found)
+	}
+
+	// The numbers survive a restart: what comes now is newer than both.
+	w.start()
+	last := w.load(own + "web:last")
+	w.watch(lookEvery)
+	w.start()
+	if n := w.l.notes.Seen; len(n) != 3 || n[old] != 1 || n[other] != 1 || n[last] != 2 {
+		t.Errorf("%v", n)
+	}
+	w.watch(lookEvery)
+	if w.state(own+"web:last") != control.CleanupNewest || w.state(own+"web:old") == control.CleanupNewest {
+		t.Errorf("%+v", w.report().Found)
+	}
+
+	// The first release, put back, reads what this one writes.
+	raw, err = os.ReadFile(notesFile(w.dir))
+	var back released
+	if err == nil {
+		err = json.Unmarshal(raw, &back)
+	}
+	if err != nil || back.Version != 1 || !reflect.DeepEqual(back.Ours, w.l.notes.Ours) || !reflect.DeepEqual(back.Unused, w.l.notes.Unused) || len(back.Unused) == 0 {
+		t.Errorf("%v %+v", err, back)
+	}
+}
+
+// A build date says nothing: the older version was built later here.
+func TestTheBuildDateDoesNotCount(t *testing.T) {
+	w := newWorld(t)
+	w.load(own+"web:2026.1227.53917", enginetest.Image{Created: w.now})
+	w.load(own + "web:2026.1227.101205")
+	w.run(0)
+	w.watch(limit)
+	w.run(time.Minute)
+	w.has(own+"web:2026.1227.53917", false)
+	w.has(own+"web:2026.1227.101205", true)
+}
+
 func TestNotesThatCannotBeWritten(t *testing.T) {
 	w := newWorld(t)
-	w.load(own+"web:1", 1)
-	w.load(own+"web:2", 2)
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
 	w.run(0)
 	w.watch(limit - lookEvery)
 	w.full = true
@@ -687,7 +766,7 @@ func TestNotesThatCannotBeWritten(t *testing.T) {
 	}
 	w.full = false
 	w.run(lookEvery + time.Minute)
-	w.has(own+"web:1", false)
+	w.has(own+"web:1.0.1", false)
 }
 
 func TestHowManyRemovalsAreKept(t *testing.T) {
