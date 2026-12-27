@@ -76,7 +76,7 @@ func TestHalves(t *testing.T) {
 const inNamespace = "NODES_TEST_NAMESPACE"
 
 // With a real kernel, in a network namespace of its own. Where a container may not have one, this has to run on a machine:
-// go test -c ./internal/agent/machine && ./machine.test -test.run Kernel -test.v
+// go test -c ./internal/agent/machine && sudo ./machine.test -test.run Kernel -test.v
 func TestRoutesOfTheKernel(t *testing.T) {
 	if os.Getenv(inNamespace) == "" {
 		cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestRoutesOfTheKernel$", "-test.v")

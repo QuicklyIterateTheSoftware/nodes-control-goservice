@@ -365,9 +365,6 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 			return fail(control.UseExpired, "there was no way to "+node.String())
 		}
 	}
-	if err := u.o.Machine.Obstacle(w.Subnet); err != nil {
-		return fail(control.UseFailed, err.Error())
-	}
 	inside, err := u.o.Inside(during, w.Subnet)
 	if err != nil {
 		return fail(control.UseFailed, "the address of the control service is not known: "+err.Error())

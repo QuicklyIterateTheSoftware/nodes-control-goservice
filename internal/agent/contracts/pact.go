@@ -133,7 +133,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	}
 	report := func(ctx context.Context, base string, op contracts.Operation) error {
 		var body control.Report // the recorded one, through the agent's own types
-		if err := json.Unmarshal(op.Body, &body); err != nil {
+		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
 			return err
 		}
 		return client(base, op).Report(ctx, body)
@@ -205,7 +205,34 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 				return err
 			},
 		},
+		{
+			Trigger: loop, State: "a trial of a shared network, asked by the agent of the node", OperationID: "getAgentPeers", Variant: "(with a use)",
+			Client: call, ReadsHeaders: []string{"ETag"}, Exact: []string{"self.publicKey"},
+			Consumes: append([]string{"self.uses[].subnet", "self.uses[].state", "self.uses[].id", "self.uses[].seconds", "peers[].shares[].subnet", "peers[].shares[].check", "peers[].endpoints"}, list...),
+			Call: peers(func(l *control.List) error {
+				if len(l.Self.Uses) != 1 || l.Self.Uses[0].On || l.Self.Uses[0].Time == 0 {
+					return fmt.Errorf("no trial in %+v", l)
+				}
+				if by, share := l.Sharer(l.Self.Uses[0].Subnet); by == nil || !share.Check.IsValid() {
+					return fmt.Errorf("nobody shares it in %+v", l)
+				}
+				return nil
+			}),
+		},
+		{
+			Trigger: loop, State: "a node that shares a network, asked by its agent", OperationID: "getAgentPeers", Variant: "(with a share)",
+			Client: call, ReadsHeaders: []string{"ETag"}, Exact: []string{"self.publicKey"},
+			Consumes: append([]string{"self.shares[].network", "self.shares[].subnet", "peers[].endpoints"}, list...),
+			Call: peers(func(l *control.List) error {
+				if len(l.Self.Shares) != 1 || l.Self.Shares[0].Network == "" {
+					return fmt.Errorf("no share in %+v", l)
+				}
+				return nil
+			}),
+		},
 		{Trigger: loop, State: one, OperationID: "putAgentReport", Client: call, Call: report},
+		{Trigger: loop, State: "a trial of a shared network, asked by the agent of the node", OperationID: "putAgentReport", Variant: "(with a use)", Client: call, Call: report},
+		{Trigger: loop, State: "a node that shares a network, asked by its agent", OperationID: "putAgentReport", Variant: "(with a share)", Client: call, Call: report},
 		{Trigger: loop, State: "two nodes at one place, asked by the agent of one", OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},
 		{Trigger: loop, State: one, OperationID: "putAgentResources", Client: call, Call: resources},
 	}

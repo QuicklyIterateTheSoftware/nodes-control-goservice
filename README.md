@@ -50,8 +50,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and
   has the node switched to a swarm of its own. That is refused when in doubt, and always on the platform's own machine. No call has a node leave a swarm.
 - **Shared networks** (`shares.go`, contract section 19): an admin has a node share one Docker network of its swarm, and switches each other node to use it: first a trial, which
-  the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. The agents do not
-  act on them yet.
+  the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. What the agents do
+  with them is in [Shared networks](#shared-networks).
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
@@ -232,6 +232,27 @@ What this does not solve yet:
 - **An agent from before this release passes nothing on.** At least one node that others reach has to be updated first.
 - **Only the agent uses this way.** The runner of qits-system does not, so on a machine without the old tunnel somebody
   updates the agent.
+
+### Shared networks
+
+A node reaches the services of another node's swarm through the tunnels, where an admin has switched it on (contract, section 19). `internal/agent/uses` decides,
+`internal/agent/machine/routes.go` changes the routes, and `internal/agent/mesh` carries the packets.
+
+- **Two routes, one for each half of the subnet**, lead into `nodes0`. They win over the one route of the old tunnel, which stays as it is and is the way back. `ip route show proto 97`
+  shows them. They go with the device, so also with the process.
+- **A trial undoes itself.** The routes go when its time is over, when a TCP connection to a service does not come through at once, and when the agent starts again. `on` counts only
+  after the control service has said it over the new way. What was tried is in `uses.json` in the state directory, and is written before a route changes.
+- **A use that is on** is tested every 30 s. When it fails three times and another route works, the routes go until this way works again. Without another way they stay: a service that is
+  down is no reason to give up the way to all others. After a start they come back as soon as there is a path, and nobody is asked.
+- **Only answers come back.** A shared network opens no connection to a node, not even at an allowed port.
+- **systemd ends an agent that hangs** (`WatchdogSec=30`): it would keep its device and its routes. The agent says that it works only while its packets move and each trial ends in time.
+- **When traffic goes wrong:** `sudo nodes-agent use off` at the machine. It holds until an admin begins a new trial. `sudo systemctl stop nodes-agent` takes the whole network away.
+- **Where the packets go then:** to the old tunnel. On a machine without it they go to the default gateway like every address that no route is known for, so to the router of the LAN or to the provider, unencrypted
+  where the program does not encrypt.
+- **To share,** the agent hands packets to a relay, a container, at `relay/relay.sock` in its state directory. There is no relay yet, so every share says `waiting`, and nothing can be used.
+
+The test of the kernel's part needs a network namespace and `/dev/net/tun`, and is skipped where a container has neither. On a machine:
+`go test -c ./internal/agent/machine && sudo ./machine.test -test.run Kernel -test.v`.
 
 ### The second process: containers
 

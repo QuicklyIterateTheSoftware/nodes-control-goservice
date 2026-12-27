@@ -37,6 +37,7 @@ How the agents build and choose the paths between them is in section 10. The con
 - The agent stores the control service's URL as a **name**, `https://nodes.<domain>`. It resolves the
   name for each new connection and checks the certificate against it. Neither the DNS question nor the first try may
   depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
+  **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
   `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
   and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the

@@ -383,6 +383,19 @@ func TestAStartWithoutTheService(t *testing.T) {
 	})
 }
 
+// What has changed at the machine since counts, too.
+func TestAStartWithSomethingInTheWay(t *testing.T) {
+	in(t, func(w *world) {
+		w.confirmed()
+		w.crash()
+		w.set(func() { w.obstacle = errors.New("a LAN with the same addresses") })
+		w.start(using("one"))
+		w.after(time.Hour, control.UseWaiting, false)
+		w.set(func() { w.obstacle = nil })
+		w.after(time.Minute, control.UseOn, true)
+	})
+}
+
 // B1: the routes go only when another way works and this one does not.
 func TestTheRoutesGoOnlyForAnotherWay(t *testing.T) {
 	in(t, func(w *world) {
