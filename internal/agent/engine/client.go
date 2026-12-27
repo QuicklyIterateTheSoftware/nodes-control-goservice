@@ -134,6 +134,8 @@ type request struct {
 	op, method, path string
 	query            url.Values
 	body             any
+	// tar is sent as it is, in the place of body.
+	tar []byte
 	// login is the header for the registry.
 	login string
 	// secrets must not be in an error.
@@ -168,13 +170,17 @@ func (c *Client) exchange(ctx context.Context, path string, r request) (*http.Re
 		}
 		body = bytes.NewReader(raw)
 	}
+	kind := "application/json"
+	if r.tar != nil {
+		body, kind = bytes.NewReader(r.tar), "application/x-tar"
+	}
 	u := url.URL{Scheme: "http", Host: "docker", Path: path, RawQuery: r.query.Encode()}
 	req, err := http.NewRequestWithContext(ctx, r.method, u.String(), body)
 	if err != nil {
 		return nil, &Error{Op: r.op, Message: "the request cannot be made"}
 	}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", kind)
 	}
 	if r.login != "" {
 		req.Header.Set("X-Registry-Auth", r.login)

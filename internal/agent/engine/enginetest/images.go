@@ -1,11 +1,13 @@
 package enginetest
 
 import (
+	"archive/tar"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -35,7 +37,8 @@ type Login struct {
 
 type image struct {
 	Image
-	id, repository, tag, digest string
+	files                       map[string]string
+	id, repository, tag, digest string // an imported one has only the id
 }
 
 type pullRule struct {
@@ -124,12 +127,82 @@ func (e *Engine) take(im *image, name string) {
 func (e *Engine) RemoveImage(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	im := e.images[key(name)]
+	im := e.findImage(name)
 	for k, other := range e.images {
 		if other == im {
 			delete(e.images, k)
 		}
 	}
+}
+
+// Imported are the IDs of the images that Docker made from a tar and still has.
+func (e *Engine) Imported() (ids []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for k, im := range e.images {
+		if k == im.id {
+			ids = append(ids, k)
+		}
+	}
+	return ids
+}
+
+// Files is what was in the tar of an imported image: each path with its content.
+func (e *Engine) Files(id string) map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if im := e.images[id]; im != nil {
+		return im.files
+	}
+	return nil
+}
+
+func (e *Engine) deleteImage(c call, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.images[id] == nil {
+		return noImage(id)
+	}
+	for _, one := range e.containers {
+		if one.image.id == id {
+			return refuse(409, "conflict: unable to delete %s (must be forced) - image is being used by container %s", id[7:19], one.id[:12])
+		}
+	}
+	delete(e.images, id)
+	answer(c.w, 200, []map[string]string{{"Deleted": id}})
+	return nil
+}
+
+func (e *Engine) importImage(c call) error {
+	if c.r.Header.Get("Content-Type") != "application/x-tar" || c.query("fromSrc") != "-" {
+		return refuse(400, "the fake only imports a tar from the request")
+	}
+	im := &image{id: hash("import " + newID()), Image: Image{Layers: []int64{1}}, files: map[string]string{}}
+	in := tar.NewReader(c.r.Body)
+	for {
+		h, err := in.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return refuse(500, "Error processing tar file: %v", err)
+		}
+		raw, err := io.ReadAll(in)
+		if err != nil {
+			return refuse(500, "Error processing tar file: %v", err)
+		}
+		im.files[h.Name] = string(raw)
+	}
+	for _, change := range c.r.URL.Query()["changes"] {
+		if !strings.HasPrefix(change, "LABEL ") {
+			return refuse(400, "the fake only knows LABEL, not %q", change)
+		}
+	}
+	e.mu.Lock()
+	e.images[im.id] = im
+	e.mu.Unlock()
+	answer(c.w, 200, map[string]string{"status": im.id})
+	return nil
 }
 
 // FailPull lets pulls of a name begin and then fail with the message, until it is "".
@@ -172,6 +245,9 @@ func (e *Engine) PulledWith(name string) (Login, bool) {
 }
 
 func (e *Engine) findImage(name string) *image {
+	if im := e.images[name]; im != nil {
+		return im
+	}
 	if im := e.images[key(name)]; im != nil {
 		return im
 	}
@@ -202,7 +278,10 @@ func (e *Engine) inspectImage(c call, name string) error {
 		e.mu.Unlock()
 		return noImage(name)
 	}
-	repoTags := []string{}
+	repoTags, repoDigests := []string{}, []string{}
+	if im.repository != "" {
+		repoDigests = append(repoDigests, short(im.repository)+"@"+im.digest)
+	}
 	if im.tag != "" && e.images[im.repository+":"+im.tag] == im {
 		repoTags = append(repoTags, short(im.repository)+":"+im.tag)
 	}
@@ -212,13 +291,13 @@ func (e *Engine) inspectImage(c call, name string) error {
 	}
 	content := im.Content
 	if content == "" {
-		content = im.digest
+		content = im.digest + im.id
 	}
 	layers := []string{}
 	for i := range im.Layers {
 		layers = append(layers, hash(fmt.Sprint("layer ", content, i)))
 	}
-	doc := map[string]any{"RootFS": map[string]any{"Type": "layers", "Layers": layers}, "Id": im.id, "RepoTags": repoTags, "RepoDigests": []string{short(im.repository) + "@" + im.digest}, "Architecture": "amd64", "Os": "linux",
+	doc := map[string]any{"RootFS": map[string]any{"Type": "layers", "Layers": layers}, "Id": im.id, "RepoTags": repoTags, "RepoDigests": repoDigests, "Architecture": "amd64", "Os": "linux",
 		"Size": size, "Created": "2025-10-08T11:04:56Z", "Config": map[string]any{"Cmd": im.Cmd, "Entrypoint": im.Entrypoint, "Env": []string{"PATH=/usr/bin:/bin"}}}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)
@@ -228,6 +307,9 @@ func (e *Engine) inspectImage(c call, name string) error {
 var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 func (e *Engine) pullImage(c call) error {
+	if c.query("fromSrc") != "" {
+		return e.importImage(c)
+	}
 	repository, tag := c.query("fromImage"), c.query("tag")
 	if repository == "" || strings.ToLower(repository) != repository || strings.ContainsAny(repository, " @") {
 		return refuse(400, "invalid reference format")

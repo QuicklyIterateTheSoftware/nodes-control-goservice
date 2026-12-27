@@ -40,6 +40,16 @@ type Spec struct {
 	CapDrop, CapAdd []string
 	// SecurityOpt are like no-new-privileges, apparmor=unconfined and seccomp=<the profile's JSON>, not its path.
 	SecurityOpt []string
+	// ReadOnly is for the image's files, not for the mounts.
+	ReadOnly bool
+	// Log is where its output goes; nil is the daemon's default.
+	Log *LogConfig
+}
+
+// LogConfig is a driver and its options, such as json-file with max-size and max-file.
+type LogConfig struct {
+	Type   string
+	Config map[string]string
 }
 
 // String leaves out everything that could be a secret.
@@ -116,6 +126,9 @@ type hostConfig struct {
 	CapDrop       []string       `json:",omitempty"`
 	CapAdd        []string       `json:",omitempty"`
 	SecurityOpt   []string       `json:",omitempty"`
+
+	ReadonlyRootfs bool       `json:",omitempty"`
+	LogConfig      *LogConfig `json:",omitempty"`
 }
 
 type createBody struct {
@@ -132,7 +145,7 @@ type createBody struct {
 
 func (s Spec) body() createBody {
 	host := hostConfig{Memory: s.Memory, MemorySwap: s.MemorySwap, NetworkMode: s.NetworkMode, Devices: s.Devices, GroupAdd: s.GroupAdd,
-		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt}
+		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, ReadonlyRootfs: s.ReadOnly, LogConfig: s.Log}
 	if s.Restart != (RestartPolicy{}) {
 		host.RestartPolicy = &s.Restart
 	}

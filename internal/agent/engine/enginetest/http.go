@@ -186,6 +186,8 @@ func (e *Engine) route(c call) error {
 		return e.pullImage(c)
 	case c.r.Method == "GET" && strings.HasPrefix(c.path, "/images/") && strings.HasSuffix(c.path, "/json"):
 		return e.inspectImage(c, strings.TrimSuffix(strings.TrimPrefix(c.path, "/images/"), "/json"))
+	case is("DELETE", "images", "*"):
+		return e.deleteImage(c, parts[1])
 	case is("GET", "volumes"):
 		return e.listVolumes(c)
 	case is("POST", "volumes", "create"):

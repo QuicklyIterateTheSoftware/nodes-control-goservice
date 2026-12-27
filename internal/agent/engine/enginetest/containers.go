@@ -40,6 +40,8 @@ type HostConfig struct {
 	ShmSize            int64
 	CapDrop, CapAdd    []string
 	SecurityOpt        []string
+	ReadonlyRootfs     bool
+	LogConfig          engine.LogConfig
 }
 
 // Mount is one of its volumes, or a directory of the machine.

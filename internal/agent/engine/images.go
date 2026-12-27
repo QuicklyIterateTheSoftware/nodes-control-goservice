@@ -139,6 +139,47 @@ func (c *Client) Image(ctx context.Context, image string) (Image, error) {
 	return doc.image(), err
 }
 
+// Import makes an image without a name from a tar of its files, and gives its ID. The changes are lines of a Dockerfile such as LABEL a=b.
+// Each time it is another image, also from the same tar.
+func (c *Client) Import(ctx context.Context, tar []byte, changes ...string) (id string, err error) {
+	const op = "import image"
+	ctx, cancel := context.WithTimeoutCause(ctx, c.within(workTimeout), errTimeout)
+	defer cancel()
+	res, err := c.send(ctx, request{op: op, method: http.MethodPost, path: "/images/create", query: url.Values{"fromSrc": {"-"}, "changes": changes}, tar: tar})
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	in := newMessages(res.Body)
+	for {
+		var m pullMessage
+		switch err := in.next(&m); {
+		case errors.Is(err, io.EOF) && id != "":
+			return id, nil
+		case errors.Is(err, io.EOF):
+			return "", &Error{Op: op, Message: "the answer has no ID"}
+		case err != nil:
+			return "", c.unread(ctx, op, err)
+		}
+		if text := m.failure(); text != "" {
+			return "", &Error{Op: op, Status: http.StatusOK, Message: clip(text, maxMessage)}
+		}
+		if imageIDs.MatchString(m.Status) {
+			id = m.Status
+		}
+	}
+}
+
+// RemoveImage removes one by its whole ID. 409: a container is of it.
+func (c *Client) RemoveImage(ctx context.Context, id string) error {
+	const op = "remove image"
+	if !imageIDs.MatchString(id) {
+		return &Error{Op: op, Message: fmt.Sprintf("%q is not the ID of an image", clip(id, 100))}
+	}
+	_, err := c.call(ctx, c.within(workTimeout), request{op: op, method: http.MethodDelete, path: "/images/" + id}, 0, nil)
+	return err
+}
+
 // Login is one for a registry. It prints as ***.
 type Login struct{ Username, Password string }
 
