@@ -329,6 +329,25 @@ func TestTheOthersGoOnWithoutASkippedNode(t *testing.T) {
 	m.shows("current: laptop current, nas current, platform current")
 }
 
+// The new agent has reported before its runner sees that it does not stay up, and the old one does not come back.
+func TestAProblemAfterTheReportStopsAll(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	offer := m.wants("laptop", "install", "").OfferedAt
+	m.reports("laptop", next)
+	m.installed["laptop"] = testkit.Build(next)
+	m.failed["laptop"] = map[string]any{"offeredAt": offer, "reason": "systemd starts it again and again, and the old one is not back"}
+	if u := m.wants("laptop", "current", ""); u.Confirmed {
+		t.Error("confirmed")
+	}
+	m.wants("nas", "wait", "laptop was told")
+	if r := m.rollout(); r.StoppedBy == nil || r.StoppedBy.Node.Target != "laptop" {
+		t.Errorf("%s", r.states())
+	}
+	m.skip()
+	m.wants("nas", "install", "")
+}
+
 // A node that is there but fails each time comes last, also after another skipped one.
 func TestASkippedNodeThatFailsAgainHoldsUpNoOtherSkippedOne(t *testing.T) {
 	m := fleet(t)
@@ -406,8 +425,14 @@ func TestAProblemOfASilentNodeStopsAllToo(t *testing.T) {
 		t.Errorf("%s %+v", r.states(), r.StoppedBy)
 	}
 
-	// Somebody repairs it, and its agent reports.
+	// Its agent reports, as one does that starts again and again. It takes a person to say that it works.
 	m.reports("laptop", next)
+	if u := m.wants("laptop", "current", ""); u.Confirmed {
+		t.Error("confirmed with a problem, after a report")
+	}
+	m.wants("nas", "wait", "laptop was told")
+	m.shows("stopped: laptop installing, nas waiting, platform unknown")
+	m.Must(t, admin, "POST", "/nodes/api/agent-rollout/retry", nil, nil)
 	if u := m.wants("laptop", "current", ""); !u.Confirmed {
 		t.Error("not confirmed")
 	}

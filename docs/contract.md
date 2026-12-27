@@ -834,7 +834,7 @@ change the agent, so nothing restarts for one. A program without that text count
 
 | `state` | The runner |
 |---|---|
-| `current` | does nothing. After an update it asks until `confirmed`, which is when the new agent has reported |
+| `current` | does nothing. After an update it asks until `confirmed`, which is when the new agent has reported and no problem was |
 | `wait` | asks again later. `reason` says for whom it waits |
 | `install` | downloads the program, compares its SHA-256 with `sha256`, installs it, and puts the old one back when it does not stay up. It does nothing when it has failed with this same `offeredAt` |
 
@@ -842,14 +842,21 @@ With `expectReport` the old agent called the control service lately. When the ne
 which **the runner itself reached the control service all the time**, the old one is put back as well. While the service
 does not answer the runner, nothing is put back for that reason.
 
+**The proof.** The runner tells of the new build (`installed`) only when systemd has not restarted the new agent within 90
+seconds of its start (`NRestarts`). Otherwise it puts the old program back together with its unit. So the watchdog of the
+agent, which ends one that hangs after 30 seconds, counts as well. While the runner swaps the files,
+`/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
+
 **The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
 to install holds up all others until its agent has reported the new version. Nobody waits for a node whose runner has
 not asked for 15 minutes, unless it was told to install.
 
 **The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
-goes on:
+goes on as below, and not by a report of the agent: when the old program could not be put back, the new one may start again
+and again and report each time.
 
-- when an admin says to try again: `POST /nodes/api/agent-rollout/retry`. The node gets a new offer, the others still wait;
+- when an admin says to try again: `POST /nodes/api/agent-rollout/retry`. The node gets a new offer, the others still wait. When the new build is
+  installed there already, this says that it works;
 - when an admin skips the node: the same call with `{ "skip": true }`;
 - by itself, with the next release that has another build;
 - when the node is removed from the network.

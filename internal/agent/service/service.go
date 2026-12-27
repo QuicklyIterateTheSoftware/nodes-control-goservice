@@ -260,7 +260,7 @@ func (s Service) Uninstall() error {
 	errs = append(errs, more...)
 	paths := []string{s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
 		// What the runner of qits-system keeps from an update.
-		s.Binary() + ".old", s.Binary() + ".new", s.unitFile() + ".old", s.unitFile() + ".new",
+		s.Binary() + ".old", s.Binary() + ".new", s.Binary() + ".swap", s.unitFile() + ".old", s.unitFile() + ".new",
 		// What the runner keeps of the second unit: a copy of the old one, or a mark that there was none.
 		s.dockerUnitFile() + ".old", s.dockerUnitFile() + ".absent"}
 	if stopped { // else the program stays, too: it is how to try again
