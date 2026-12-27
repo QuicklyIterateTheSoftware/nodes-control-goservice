@@ -301,7 +301,7 @@ Each line works at the machine or over its LAN or public address, never through 
 
 ### 5.4 The old VPN off on a node (criterion 3)
 
-The way back is set **before** the tunnel is stopped, by the machine's own clock. The owner runs this at the machine:
+The way back is set **before** the tunnel is stopped, by the machine's own clock. Nobody does it at the machine: 13.4 has how it is asked for. On the machine it comes to this:
 
 ```sh
 sudo systemd-run --on-active=15m systemctl start qits-node-tunnel
@@ -344,7 +344,7 @@ What a mistake cuts off:
   machines; the last update of all four agents took 11 minutes.
 - **At least a day between T3, T4, T5 and T6,** with the node on `on` and the old VPN running beside it as the reserve.
 - T3 differs from "ubuntu last" on purpose: the services are there, so it has to share before anybody can use them. If the desk does not want that, only T1 can run.
-- **Before each trial on `ubuntu` a clock outside the agent:** `sudo systemd-run --on-active=20m systemctl stop nodes-agent`. It is taken away after the confirmation. It also ends the gateway of the nodes network, so the owner starts the agent again if it ran out.
+- **A clock outside the agent before each trial on `ubuntu`** (`sudo systemd-run --on-active=20m systemctl stop nodes-agent`) is a condition of the desk. **Proposal, not decided:** drop it, because the watchdog does the same and was shown on a real systemd (13.4).
 - **Before T6** the second way into the platform host (SSH at the public address, or the provider's console) has been tried. Without it T6 does not begin.
 - A restart of the platform host is a window of its own with the owner. T7 does not need it, but the criterion "also after a restart of the node" does.
 
@@ -400,8 +400,8 @@ R2 and R3 each update the agent on all nodes, the platform host last, and stop a
 | state of the new agent is read by the old one | `oldstate_test.go` |
 
 **The kernel, without touching a real network:** a script makes three network namespaces (container, machine, other side) with real `nodes0`, masquerading and a second tunnel with the `/20`. It checks: the halves win; they vanish
-with the process; what a route change does to open connections; `rp_filter` 1 and 2; 1500 against 1280 bytes. It needs root and `/dev/net/tun`. **My workspace allows neither** (tried: `unshare` is refused), and I expect
-the same of the release containers. So the owner runs it on `qits-laptop` before T1.
+with the process; what a route change does to open connections; `rp_filter` 1 and 2; 1500 against 1280 bytes. It needs root and `/dev/net/tun`. **The containers of the agents allow
+neither**, so `docs/trials/vm-trial.sh` runs it in virtual machines (13.1).
 
 **Only on a real node:** the sandbox of the systemd unit with the socket and routes; a container on an encrypted overlay reaching VIPs; the order after a reboot; WSL2; BBR and speed at real loss, against the old VPN; what an
 update of the agent does to open connections; ufw.
@@ -444,7 +444,7 @@ update of the agent does to open connections; ufw.
 - **The connection log stays on the node.**
 - **The second way into the platform host** is a condition of T6, not a question.
 
-The owner is still needed for the windows and for `sudo` at the machines, and for one restart of the platform host.
+The owner is still needed for the windows and for one restart of the platform host. For what needs `sudo` at a machine today, 13.4 has a way without a person.
 
 ## 13. What the review changed
 
@@ -485,28 +485,67 @@ reading keeps the list (2.4); the runner's put-back as the first risk (10); log 
   A use that ends stays that much longer. The watchdog waits for no disk, and ends an agent whose trial is not over in time.
 - The agent has the relay of its own architecture in it and is about 2.6 MB larger.
 
-### 13.1 What a person does at a machine
+### 13.1 The trial on virtual machines
 
-Nothing before the release. Before the first use of a share, **one command on each of two machines**, in a clone of this repository at the released commit, with Go or with programs that were built before. It takes
-about two minutes, asks for `sudo` once, says `RESULT: PASS` or `RESULT: FAIL` itself, and takes everything away itself, also when the terminal is closed or it is killed.
+Nobody runs anything at a machine. **Run `docs/trials/vm-trial.sh <directory for the downloads>` before a release that changes the relay, the watchdog, a unit of the agent or the shares.** It is not a step of the
+release, because those change rarely. Any agent can run it: it needs no root and no `/dev/kvm`, only 3 GB of memory. It boots two Debian machines with systemd and Docker, and the control service of the tests, and says `RESULT: PASS` or `FAIL`:
 
-| Machine | When | Command | What it shows |
+- `docs/trials/node-trial.sh` on both: the watchdog under systemd, the routes, the device and the TCP on that kernel, the rights of the relay that runs there, and `nodes-agent use off`;
+- the agent makes a network of the swarm and a service in it, with the real Docker, at the first try;
+- a share, a trial and a use between the two: a file through tunnel, relay and swarm;
+- an agent that hangs during a trial (its routes go and stay away), and one that hangs while the use is on (they come back).
+
+`node-trial.sh` takes everything away also when it is killed. Only a crash of the machine in its two minutes leaves a file, `/usr/local/bin/nodes-trial`: it starts by nothing and can be deleted.
+
+The virtual machines do not show the kernels and the systemd of the real nodes. There the trial of a share shows whether routes, tunnel and relay work, and undoes itself when they do not.
+
+### 13.2 What T1 has shown
+
+2026-12-27, 17:59 to 18:12 UTC: `workstation` shared a test network with one service, `qits-laptop` used it for a trial, and everything was taken back by the calls below. Contact was watched for the whole time: no node was away.
+
+| What | How | Seen | Undo |
 |---|---|---|---|
-| `qits-laptop` | before the first use of a share | `docs/trials/node-trial.sh --way-back` | the watchdog on its systemd; the routes, halves, device and connections of the agent on its kernel; the relay's device, its TCP, its rights and its bound sockets; `rp_filter` (not `1` on `nodes0` and `qits0`); and that `nodes-agent use off` works, which costs its nodes' network some seconds |
-| `workstation` | after the share of the test network is set (13.2) | `docs/trials/node-trial.sh` | the same without the way back, and of the relay that runs there: that the kernel carries its connections, and that `CapEff` and `CapPrm` are 0 |
+| network and service | `PUT /nodes/api/services/<new uuid>`: `swarm` `workstation`, one replica of an image that listens on port 443, `networks` `[{"name":"nodes15-test","create":{"subnet":"172.16.32.0/24"}}]` | failed at first: Docker did not show the new network yet, and the agent looked once. Fixed since; the second request worked | `qits nodes services remove <uuid>`. The empty network stays |
+| share | `echo '{"network":"nodes15-test","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation` | `working` within 9 s | `qits nodes shares remove --node workstation` |
+| trial | `qits nodes shares use --node qits-laptop --share workstation --state trial --seconds 600` | `passed` within 6 s; `expired` 600 s later, without a call | none is needed |
 
-There is nothing to undo but the clone. `--way-back` ends every use of that node, so it comes before the first one.
+**Not shown:** whether systemd restarted an agent meanwhile (`NRestarts`; no node lost contact, and that is all that was seen), and the routes of the laptop as the machine itself lists them: `passed` and `expired` are what its agent reported.
 
-### 13.2 What needs no person at a machine
+**Left on `workstation`:** the empty network `nodes15-test`, and probably the image `busybox:1.37`. No call removes a network; both go by hand or stay.
 
-`qits nodes shares set`, `use` and `remove` take `qits:admin`, `qits:admin-agent` and `qits:desk-admin`; `list` takes `qits:agent`, too. Whether an agent may use that right for a trial is for a person to say. qits-system
-reaches only the containers of its own runner on a target, and the logs of the containers of the platform's host: it cannot do 13.1.
+The calls take `qits:admin`, `qits:admin-agent` and `qits:desk-admin`; whether an agent may use them for a trial is for a person to say each time.
 
-| What | How | Undo |
-|---|---|---|
-| **T1, the test network and its service** (`workstation`) | `PUT /nodes/api/services/<new uuid>` with the same three roles (there is no command for it): `swarm` `workstation`, one replica of an image that listens on port 443, and `networks` `[{"name":"nodes15-test","create":{"subnet":"172.16.32.0/24"}}]`. The agent makes both | `qits nodes services remove <uuid>`. The network stays, empty, until somebody at the machine says `docker network rm nodes15-test` |
-| **T1, the relay on an overlay** (`workstation`) | `echo '{"network":"nodes15-test","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`; within a minute `qits nodes shares list -o json` says `working` with a `check`: a TCP connection through the relay has reached a service | `qits nodes shares remove --node workstation`; the container goes within 10 s |
-| T1, the way through the tunnel | `qits nodes shares use --node qits-laptop --share workstation --state trial --seconds 600`; the list says `passed`. It proves a connection from the laptop to a service | it undoes itself, or `--state off` |
-| T1, an agent update during a download | with the next release of the agent, from a container on the laptop while its use is on: does the download go on, and how long does it pause? | none is needed |
-| T1, many downloads at once | from the same container, ten at once: they end, and the share stays `working`. Docker holds the relay to 512 MB, and one that is over it ends | none is needed |
-| After a restart of the sharing machine | the next time it starts anyway: the share says `working` within some minutes | none is needed |
+| Criterion of nodes-15 | After T1 |
+|---|---|
+| 1, a container reaches a service on another node | **half**: the machine itself reached it, a container has not tried |
+| 2, services of two swarms, both directions | no: `qits-laptop` has no swarm. T5b |
+| 3, without the old VPN | no: it ran beside. From T3 on |
+| 4, the ports of the machines stay closed | not tried on real nodes, only by the tests of the firewall. T2 |
+| 5, the control service without the old VPN | no. T7 |
+
+### 13.3 T2: large transfers, an update and a restart
+
+The same two nodes and the same test network, so again nothing real can be cut off. Nobody is needed at a machine. About an hour, in which the desk holds other releases of nodes-control.
+
+- **The two ends.** The service on `workstation` answers `get` with 500 MB and `put` with the checksum of what it got. The other end is a container on `qits-laptop`, requested with `PUT /nodes/api/containers/<uuid>`; `qits nodes containers logs` has
+  its times and checksums. That completes criterion 1, and tries both directions of the data. The container also tries ports 22, 2375 and 27813 at `100.97.0.3`, and port 80 of the service: all have to stay closed (criterion 4).
+- **1. In a trial:** 500 MB each way, then ten at once. Every checksum is right, and the share stays `working`.
+- **2. With the use `on`: an update of the agent during a transfer.** A trial ends with the agent, so this needs `on`. It goes with the next release that changes the agent, while the container transfers again and again. To write
+  down: how long each pause is, on the laptop and on `workstation`, and whether a connection survives it. A release that also changes the relay breaks the connections once more. The desk holds the deployment until
+  the transfers run. The agents then update by address: `qits-laptop` first, then `ws-proof`, `workstation`, and the platform host last.
+- **3. A restart of a machine during a transfer.** No call restarts a real node, and none should for this. `vm-trial.sh` can restart its `sharer` (not built yet); on `workstation` the next restart that happens anyway shows it, if the share is still there.
+- **Break off** when a node loses contact (as in T1), a checksum is wrong, or the share stops `working` for more than 2 minutes: `--state off`, then remove the share.
+- **The other direction of the nodes** (`ubuntu` uses a network of `workstation`) is T5b, not T2: it needs a route on the platform host.
+
+### 13.4 Before T3: three things that need a person today
+
+The runner of qits-system on each node already starts a privileged helper with a fixed script, which updates and restarts `qits-node-tunnel` and `nodes-agent` on the machine. **The proposal is two more fixed modes of it, behind a door for administrators
+that takes a target and nothing else.** Not a free command. Not built.
+
+| Today | Without a person |
+|---|---|
+| **The old VPN off for 15 minutes** (5.4) | mode `tunnel-pause`: first `systemd-run --on-active=15m systemctl start qits-node-tunnel` on the machine, and only when that timer is there, the stop. The machine's own systemd brings it back, whoever is cut off meanwhile. The runner must not update the tunnel in that time, because that starts it. A restart of the machine starts it, too |
+| **A clock outside the agent on `ubuntu`** (6) | it is not needed any more. The clock was for an agent that hangs while it has routes. systemd ends that one after 30 s, and `vm-trial.sh` shows it. An agent that lives and keeps a route too long stops feeding the watchdog. **What neither covers** is an agent that passes its checks and loses part of the traffic: there the trial's own 10 minutes end it |
+| **A second way into the platform host** (T6) | mode `use-off`: `nodes-agent use off` on the machine. **It helps only if the runner on `ubuntu` still hears qits-system while the routes there are wrong.** Read on 2026-12-27: the runner there is in `qits-private` itself, so it should reach qits-system without those routes. The runners of the other nodes go over the routes of their machine, and `use-off` cannot be counted on there. It has to be tried on virtual machines first. Until then the way in remains SSH at the public address or the console of the provider, and only the owner knows whether they work |
+
+So T3 can run without a person once `tunnel-pause` is there. T6 also needs either the proof that `use-off` arrives, or the owner's word on the second way in.

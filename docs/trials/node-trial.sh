@@ -15,6 +15,7 @@
 # also when it is killed.
 set -u
 name=nodes-trial
+PATH=$PATH:/usr/local/bin # sudo and systemd may leave it out
 program=/usr/local/bin/$name
 units=/run/systemd/system # gone after a restart of the machine, whatever happens here
 cases="works silent before ended hangs swapped"
@@ -29,6 +30,8 @@ if [ "${1:-}" = undo ]; then
   done
   rm -f "$program"
   systemctl daemon-reload
+  # `use off` stops the agent for a moment, and this may have been killed just then.
+  if [ -e "$2/ran" ] && ! systemctl is-active --quiet nodes-agent; then systemctl start nodes-agent; fi
   rm -rf "$2"
   exit 0
 fi
@@ -50,15 +53,18 @@ if [ "${1:-}" != root ]; then
     fi || { echo "the programs are not there: nothing was done"; exit 2; }
   done
   echo "This takes two minutes, and goes on without this terminal."
-  trap - EXIT # the unit takes it away
-  sudo systemd-run --quiet --collect --wait --pipe --unit="$name-run" -p RuntimeMaxSec=300 -p "ExecStopPost=/bin/bash $work/trial.sh undo $work" \
+  trap '[ -e "$work/began" ] || rm -rf "$work"' EXIT # once it runs, the unit takes it away
+  sudo systemd-run --quiet --collect --wait --pipe --unit="$name-run" -p RuntimeMaxSec=600 -p "ExecStopPost=/bin/bash $work/trial.sh undo $work" \
     /bin/bash "$work/trial.sh" root "$work" "$back"
-  exit
+  rc=$?
+  [ ! -d "$work" ] || [ -e "$work/began" ] || echo "it did not begin: nothing was done"
+  exit $rc
 fi
 
 # From here on it is root, in a unit of its own.
 trap '' PIPE # nobody may listen any more
 work=$2 back=$3
+: > "$work/began"
 show() { systemctl show "$1" -p "$2" --value; }
 agent="$(show nodes-agent MainPID) $(show nodes-agent NRestarts)"
 
@@ -128,8 +134,10 @@ check "after a change of the program nothing is left of the watchdog" "$(is "$(r
 now="$(show nodes-agent MainPID) $(show nodes-agent NRestarts)"
 check "nodes-agent was not touched" "$(is "$now" "$agent")" "before $agent, now $now"
 if [ "$back" = yes ]; then
-  said=$(/usr/local/bin/nodes-agent use off 2>&1)
+  systemctl is-active --quiet nodes-agent && : > "$work/ran" # for undo
+  said=$(nodes-agent use off 2>&1)
   rc=$?
+  [ $rc -ge 128 ] || [ $rc = 0 ] || rm -f "$work/ran" # it failed, and was not killed: it may have left the agent off on purpose, so that the routes stay away
   for _ in $(seq 60); do
     sleep 1
     [ "$(show nodes-agent ActiveState)" = active ] && ip addr show nodes0 2>/dev/null | grep -q 'inet ' && break

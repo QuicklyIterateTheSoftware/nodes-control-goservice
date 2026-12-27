@@ -59,6 +59,7 @@ type Engine struct {
 	containers map[string]*container
 	volumes    map[string]*volume
 	networks   map[string]*network
+	unseen     int               // see ShowNetworksLate
 	images     map[string]*image // by "repository:tag" and "repository@digest"
 	nameless   map[*image]bool   // those on the machine that have lost their names
 	registry   map[string]*image

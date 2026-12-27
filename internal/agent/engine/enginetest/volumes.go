@@ -189,7 +189,11 @@ type network struct {
 
 	subnet netip.Prefix
 	used   int // of its addresses
+	unseen int // so many looks do not find it yet
 }
+
+// ShowNetworksLate makes the first looks at each overlay that is made from now on not find it, as Docker does for a moment.
+func (e *Engine) ShowNetworksLate(looks int) { e.mu.Lock(); defer e.mu.Unlock(); e.unseen = looks }
 
 type networkPlan struct {
 	Driver  string
@@ -268,7 +272,7 @@ func (e *Engine) createNetwork(c call) error {
 			e.mu.Unlock()
 			return err
 		}
-		n.ID, n.Scope, n.Options = newSwarmID(), "swarm", maps.Clone(body.Options)
+		n.ID, n.Scope, n.Options, n.unseen = newSwarmID(), "swarm", maps.Clone(body.Options), e.unseen
 		if n.Options == nil {
 			n.Options = map[string]string{}
 		}
@@ -312,6 +316,10 @@ func (e *Engine) inspectNetwork(c call, name string) error {
 	n := e.findNetwork(name)
 	if n != nil && n.Scope == "swarm" && e.managed() != nil {
 		n = nil // the answer is the same as when it is not there
+	}
+	if n != nil && n.unseen > 0 {
+		n.unseen--
+		n = nil
 	}
 	e.mu.Unlock()
 	if n == nil {
