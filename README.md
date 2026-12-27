@@ -245,8 +245,8 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **A use that is on** is tested every 30 s. When it fails three times and another route works, the routes go until this way works again. Without another way they stay: a service that is
   down is no reason to give up the way to all others. After a start they come back as soon as there is a path, and nobody is asked.
 - **Only answers come back.** A shared network opens no connection to a node, not even at an allowed port.
-- **systemd ends an agent that hangs** (`WatchdogSec=30`): it would keep its device and its routes. The agent says that it works only while its packets move and each trial ends in time.
-- **When traffic goes wrong:** `sudo nodes-agent use off` at the machine. It holds until an admin begins a new trial. `sudo systemctl stop nodes-agent` takes the whole network away.
+- **An agent that hangs** keeps its device and its routes, and nothing ends it yet: the watchdog comes with the relay, before anything can be used. Until then `sudo systemctl kill -s KILL nodes-agent`.
+- **When traffic goes wrong:** `sudo nodes-agent use off` at the machine. It holds until an admin begins a new trial, and leaves an agent that was stopped as it is. `sudo systemctl stop nodes-agent` takes the whole network away.
 - **Where the packets go then:** to the old tunnel. On a machine without it they go to the default gateway like every address that no route is known for, so to the router of the LAN or to the provider, unencrypted
   where the program does not encrypt.
 - **To share,** the agent hands packets to a relay, a container, at `relay/relay.sock` in its state directory. There is no relay yet, so every share says `waiting`, and nothing can be used.

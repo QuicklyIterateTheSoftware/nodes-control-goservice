@@ -20,7 +20,7 @@ Linux or Docker, not proven here. Each [kernel] point has a test in section 9.
 5. **The way to the control service is the same way.** The platform host sends its own traffic to its own relay, without any tunnel. So nothing special is built for
    criterion 5; the existing way through another node (port 27813) stays as the reserve.
 6. **Every change on a node is a trial that undoes itself.** The agent takes the routes back by its own clock unless the confirmation has reached it over the new way.
-7. **Neither process gets a new right.** The unit of the first one gets a watchdog.
+7. **Neither process gets a new right.** The first one gets a watchdog with release 3.
 
 Four releases, each without effect until a switch is set, then the steps of switching. `ubuntu-16gb-fsn1-1` has to *share* early, which adds one container and changes no route there.
 It *uses* the new way last.
@@ -464,7 +464,8 @@ reading keeps the list (2.4); the runner's put-back as the first risk (10); log 
 - **`use off` stops the agent, writes, and starts it.** So it works with one that hangs, and nobody writes over it. The nodes' network pauses for about two seconds.
 - **A tunnel is never called inside a shared subnet:** refused before a route is made, and such packets are dropped later, or a tunnel would run in itself.
 - **The sharing node may use its own share.** Release 1 had refused that, against T6 and section 4.
-- `nodes-agent.service` changes for the watchdog, so its hash in `service_test.go` does, too. The runner swaps it together with the program.
+- **The watchdog is not in release 2.** The program can feed one, and does nothing without it; `nodes-agent.service` stays as it is. It comes with release 3, before anything can be used, and after a trial on a
+  real systemd: an old program with a new unit would be ended every 30 seconds.
 - The relay answers a connection only after the service behind it has taken it: the test of the way relies on that (R3, with a test).
 
 ### 13.1 What only a real node shows of R2
@@ -474,8 +475,6 @@ Without a relay nobody can use a share, so no command here changes a route. They
 | What | Command, at the machine | Undo |
 |---|---|---|
 | The kernel's part: routes, halves, device, connections into the tunnel | in the repository `go test -c -o /tmp/machine.test ./internal/agent/machine`, then `sudo /tmp/machine.test -test.run Kernel -test.v`; it has to say `PASS`, not `SKIP` | none: it has a network namespace of its own. `rm /tmp/machine.test` |
-| systemd takes the unit | `systemctl show nodes-agent -p WatchdogUSec -p NotifyAccess -p NRestarts`: `30s`, `main`, and the last number does not grow within 5 minutes | reads only |
-| An agent that hangs is ended | `sudo systemctl kill --kill-who=main -s STOP nodes-agent`, wait 45 s, `systemctl show nodes-agent -p NRestarts` has risen by one, `ip addr show nodes0` is there | `sudo systemctl restart nodes-agent` |
-| Answers are not dropped by the reverse path filter while a use is withdrawn | `sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.nodes0.rp_filter`: the larger of the two must not be `1` | reads only |
+| Answers are not dropped by the reverse path filter while a use is withdrawn | `sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.nodes0.rp_filter net.ipv4.conf.qits0.rp_filter`: for each device the larger of `all` and its own counts, and must not be `1` (`qits0` is the old VPN) | reads only |
 | The socket is where Docker can mount it | an admin: `echo '{"network":"<test network>","subnet":"172.16.32.0/24"}' \| qits nodes shares set --node workstation`, then at the machine `sudo ls -l /var/lib/private/nodes-agent/relay` and `sudo nodes-agent status` (`waiting`) | `qits nodes shares remove --node workstation` |
 | By hand | `sudo nodes-agent use off`: says 0, and the agent works again after some seconds | none is needed |

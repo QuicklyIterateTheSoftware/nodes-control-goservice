@@ -10,11 +10,6 @@ ExecStartPre=+/usr/local/bin/nodes-agent limit
 ExecStart=/usr/local/bin/nodes-agent run
 Restart=always
 RestartSec=2
-# An agent that hangs keeps its device and its routes, and cuts the machine off. It says that it works only while its packets move.
-WatchdogSec=30
-NotifyAccess=main
-TimeoutAbortSec=5
-TimeoutStopSec=10
 
 # A user of its own, with one right: to make a network interface.
 DynamicUser=yes
