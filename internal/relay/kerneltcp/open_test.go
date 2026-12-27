@@ -35,6 +35,7 @@ func TestTheRealKernel(t *testing.T) {
 		}
 		return
 	}
+	loopback(t)
 	dev, ln, err := Open(1280)
 	if err != nil {
 		t.Fatal(err) // without BBR or the TUN driver, for example: the relay goes on with gVisor then
@@ -88,4 +89,22 @@ func TestTheRealKernel(t *testing.T) {
 			t.Errorf("send buffer %d, %v", n, err)
 		}
 	})
+}
+
+// loopback starts lo, as every container has it and a new namespace has not: calls to an own address go through it.
+func loopback(t *testing.T) {
+	t.Helper()
+	s, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(s)
+	r, err := unix.NewIfreq("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetUint16(unix.IFF_UP)
+	if err := unix.IoctlIfreq(s, unix.SIOCSIFFLAGS, r); err != nil {
+		t.Fatalf("start lo: %v", err)
+	}
 }
