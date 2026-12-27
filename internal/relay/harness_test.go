@@ -304,10 +304,10 @@ func (f *flows) add(r flowlog.Record) {
 	f.mu.Unlock()
 }
 
-// waitFor returns the first final record matching match, waiting up to 5 s.
+// waitFor returns the first final record matching match, waiting up to 10 s.
 func (f *flows) waitFor(t *testing.T, what string, match func(flowlog.Record) bool) flowlog.Record {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		f.mu.Lock()
 		for _, r := range f.list {

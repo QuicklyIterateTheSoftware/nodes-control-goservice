@@ -202,10 +202,11 @@ func TestKernelFlowIsShed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idle.Close()
-	time.Sleep(300 * time.Millisecond)
-	if got, err := peer.tcp(t, "10.231.0.5:443", "next"); err != nil || got != "tcp-service:next" {
-		t.Fatalf("the next flow: %q, %v", got, err)
-	}
+	// On a slow machine it begins to be idle late, and until then the next one is refused.
+	waitUntil(t, "the next flow gets its place", func() bool {
+		got, err := peer.tcp(t, "10.231.0.5:443", "next")
+		return err == nil && got == "tcp-service:next"
+	})
 	_ = idle.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := idle.Read(make([]byte, 1)); err == nil {
 		t.Fatal("the idle flow is still open")

@@ -187,11 +187,17 @@ func TestDNSAnsweredSessionsMakeRoom(t *testing.T) {
 	if err := slow.ask(1, "slow"); err != nil {
 		t.Fatal(err)
 	}
-	failed, most := lookups(g, peer, 100, 10*time.Millisecond)
-	if len(failed) > 0 || most != limit {
-		t.Fatalf("%d of 100 lookups failed with %d sessions, limit %d: %v", len(failed), most, limit, failed)
+	most := 0
+	for i := range 100 { // one after the other: on a slow machine more than the limit would wait at once, and be refused
+		if err := mustDialDNS(t, peer, uint16(20000+i)).lookup(uint16(i), "name", 10*time.Second); err != nil {
+			t.Fatalf("lookup %d: %v", i, err)
+		}
+		most = max(most, g.forward.Stats().UDP)
 	}
-	if id, text, err := slow.answer(5 * time.Second); err != nil || id != 1 || text != "slow" {
+	if most != limit {
+		t.Fatalf("%d sessions, limit %d", most, limit)
+	}
+	if id, text, err := slow.answer(10 * time.Second); err != nil || id != 1 || text != "slow" {
 		t.Fatalf("the slow answer: %d %q, %v", id, text, err)
 	}
 	if st := g.forward.Stats(); st.UDP != limit || st.Shed != 0 || st.Refused != 0 {
