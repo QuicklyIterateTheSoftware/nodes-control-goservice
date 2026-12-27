@@ -1975,7 +1975,7 @@ type PeerSelf struct {
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
 	// The networks that this node shares. Left out: none.
 	Shares []WantedShare `json:"shares,omitempty"`
-	// The shared networks of other nodes that this one is to use. Left out: none.
+	// The shared networks that this node is to use. Left out: none.
 	Uses []WantedUse `json:"uses,omitempty"`
 }
 
@@ -3234,6 +3234,9 @@ type ShareUseRequest struct {
 	State ShareUseSetting `json:"state"`
 	// How long a trial takes. Left out: 600.
 	Seconds *int32 `json:"seconds,omitempty"`
+	// With on: the trial that has passed, so that on is refused when somebody has begun another
+	// one meanwhile. Left out: the present one.
+	ID string `json:"id,omitempty"`
 }
 
 // ShareUseSetting: off: the node does not use the network. trial: it does until the time is
@@ -4432,8 +4435,8 @@ func PutShare404(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JS
 
 // PutShare409 answers 409. no-manager: the node manages no swarm; no-such-network: its swarm
 // has no such network with this subnet; subnet-conflict: another node uses a part of the
-// subnet; share-in-use: a node uses the present one, whose network and subnet cannot change
-// then
+// subnet; share-in-use: a node uses the present one. Its network and subnet cannot change
+// then, and no port and no dns can be taken away
 func PutShare409(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JSON(409, body)} }
 
 // OpDeleteShare is the operation deleteShare.
@@ -6578,7 +6581,7 @@ type NodesEndpoints interface {
 	// Share the network of a node no longer
 	DeleteShare(ctx context.Context, call DeleteShareCall) (DeleteShareAnswer, error)
 	// PutShareUse answers PUT /nodes/api/nodes/{node}/shares/{other}.
-	// Say whether a node uses the shared network of another one
+	// Say whether a node uses a shared network
 	PutShareUse(ctx context.Context, call PutShareUseCall) (PutShareUseAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have

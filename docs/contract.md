@@ -1606,13 +1606,13 @@ The roles are those of section 18. Read again after a `NodesChanged` with `setti
 | Status and `code` | When |
 |---|---|
 | `404` `unknown-node` | |
-| `409` `share-in-use` | a node uses the present one. Its ports and `dns` can change, its network and subnet cannot, and it cannot be deleted |
+| `409` `share-in-use` | a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, ports can be added and `dns` set or replaced. Nothing can be taken away: no port, no `dns`, not the network, its subnet or the share |
 | `409` `no-manager` | the node manages no swarm, by the last that is known |
 | `409` `no-such-network` | it has not reported a network of the scope `swarm` with this name and subnet |
 | `409` `subnet-conflict` | the subnet overlaps with a Docker network or a local network of any node, or with another share. `conflicts` has all, `first` with the kind `share` |
 
 **The range of another swarm is no conflict.** Docker's default range `10.0.0.0/8` is the same on each machine, and only the networks that were made count, also those inside a range.
-A conflict that comes later is in `conflicts` of the share, and nothing is switched off because of it.
+A conflict that comes later is in `conflicts` of the share. Nothing is switched off because of it, and it keeps nobody from changing the ports or `dns`.
 
 A share is the machine's: it stays when the node leaves the network. It goes with the target.
 
@@ -1622,18 +1622,21 @@ A mistake here cuts a machine off, so the use of a network begins with a trial t
 
 - **`trial`** gets a new `id` and `seconds`, 60 to 3600, 600 when left out. The agent adds the routes, tests them, and takes them away when the time is over, by its own clock.
 - **`on`** is accepted only while a trial has passed and still runs: the agent has reported `passed` for this very `id`, and `seconds` since the request are not over. Else it is a `409`
-  `no-passed-trial`. It keeps the `id`.
+  `no-passed-trial`. It keeps the `id`. With `id` in the request it is refused, too, when that is not the present trial.
 - **`off`** takes the setting away.
 
 | Status and `code` | When |
 |---|---|
 | `404` `unknown-node`, `no-share` | |
 | `409` `not-joined` | a trial, and one of the two is not in the network |
-| `409` `already-on` | a trial, and it is on: a trial would end that. After `failed`, `expired` or `stopped` (19.4) another one can begin |
+| `409` `already-on` | a trial, and it is on: a trial would end that. After `failed`, `expired` or `stopped` (19.4), or when another machine has joined and said nothing of it yet, another one can begin |
 | `409` `subnet-conflict` | a trial, and the node itself uses a part of the subnet |
 | `409` `no-passed-trial` | see above |
 
 A removal of the node ends its uses. A new join does not, but the agent of another machine knows no trial that has passed, so `on` has no effect there.
+
+When the **sharing** node leaves, or another machine joins as it, a trial with it can not be confirmed any more, and the `check` is gone until the new machine has reached a service. An `on` stays set:
+the agent of the user looks itself whether the new machine leads to the services, before its routes come back.
 
 ### 19.3 In the lists of the agent
 
@@ -1647,14 +1650,15 @@ In the peer list, each field left out where there is nothing:
 
 - **The wanted list** (section 15.1) has the same `shares` for the second process, which makes the container.
 - A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
-- `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.**
+- `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.** For any other `id` the agent adds no route and reports `expired`.
+- **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way.
 
 ### 19.4 In the report of section 4.5
 
 Both can be left out. What does not fit a setting is ignored.
 
 - `shares`, at most 16: `subnet`, `state` (`waiting`, `working`, `failed`), `services`, `check`, `problem`. A `check` counts only inside the shared subnet and at one of its ports. With null, or another
-  address, the last one stays.
+  address, the last one stays, until another machine is this node. The agent reports the same `check` for as long as it works: each new one is a new list for all nodes.
 - `uses`, at most 253: `subnet`, `id`, `state`, `problem`. Another `id` than the present one is ignored.
 
 | `state` of a use | Meaning |
@@ -1668,3 +1672,4 @@ Both can be left out. What does not fit a setting is ignored.
 | `stopped` | somebody at the machine ended it. Only another trial brings it back |
 
 **Once a node uses a network, this service must not go back to a release from before shared networks:** its lists have no `uses`, and an agent takes that as `off`.
+**A database that is restored from a backup of before an `on` is the same:** the use is a trial again or not there, and the agent ends it. Set it anew after the restore.

@@ -14,7 +14,10 @@ DELETE FROM node_share WHERE node_id = $1;
 UPDATE node_share SET state = $2, services = $3, check_at = $4, problem = $5, reported_at = $6 WHERE node_id = $1;
 
 -- name: ForgetShareReport :exec
-UPDATE node_share SET state = NULL, services = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1;
+UPDATE node_share SET state = NULL, services = NULL, check_at = NULL, problem = NULL, reported_at = NULL WHERE node_id = $1;
+
+-- name: ForgetTrialsWith :exec
+UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHERE sharer_id = $1 AND state = 'trial';
 
 -- name: ListShareUses :many
 SELECT * FROM share_use;

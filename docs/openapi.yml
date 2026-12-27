@@ -1022,7 +1022,7 @@ components:
           items: { $ref: "#/components/schemas/WantedShare" }
         uses:
           type: array
-          description: "The shared networks of other nodes that this one is to use. Left out: none."
+          description: "The shared networks that this node is to use. Left out: none."
           items: { $ref: "#/components/schemas/WantedUse" }
     PeerShare:
       type: object
@@ -1814,6 +1814,7 @@ components:
       properties:
         state: { $ref: "#/components/schemas/ShareUseSetting" }
         seconds: { type: integer, format: int32, minimum: 60, maximum: 3600, description: "How long a trial takes. Left out: 600." }
+        id: { type: string, description: "With on: the trial that has passed, so that on is refused when somebody has begun another one meanwhile. Left out: the present one." }
     ShareUseSetting:
       type: string
       enum: ["off", trial, "on"]
@@ -2843,7 +2844,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-manager: the node manages no swarm; no-such-network: its swarm has no such network with this subnet; subnet-conflict: another node uses a part of the subnet; share-in-use: a node uses the present one, whose network and subnet cannot change then"
+          description: "no-manager: the node manages no swarm; no-such-network: its swarm has no such network with this subnet; subnet-conflict: another node uses a part of the subnet; share-in-use: a node uses the present one. Its network and subnet cannot change then, and no port and no dns can be taken away"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2883,7 +2884,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/shares/{other}:
     put:
-      summary: Say whether a node uses the shared network of another one
+      summary: Say whether a node uses a shared network
       description: >-
         off, then trial, then on. A trial undoes itself at its end, and on is only accepted while a trial of this node that has passed still runs.
       operationId: putShareUse
@@ -2891,7 +2892,7 @@ paths:
       x-qits-action:
         version: 1
         command: nodes shares use
-        summary: "Switch a node to the shared network of another one: first a trial, which undoes itself, then on. off ends it."
+        summary: "Switch a node to a shared network: first a trial, which undoes itself, then on. off ends it."
         notes:
         - "on is refused until the node has reported that its trial passed, and once the time of the trial is over. `qits nodes shares list -o json` shows it."
         examples:
@@ -2903,6 +2904,7 @@ paths:
           other: { option: --share, completes: nodes list }
           body.state: { option: --state }
           body.seconds: { option: --seconds }
+          body.id: { option: --trial }
         output:
           columns: *shares
       security:
