@@ -38,6 +38,7 @@ type world struct {
 	path     bool // to the sharing node
 	inside   bool // the control service is in the shared network
 	service  *control.List
+	hangs    int // from this question on there is no answer at all
 	asked    int
 	obstacle error
 	stuck    bool   // routes cannot be taken away
@@ -97,6 +98,10 @@ func (w *world) ask(ctx context.Context, inside bool) (*control.List, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.asked++
+	if w.hangs > 0 && w.asked >= w.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if inside != w.inside {
 		w.t.Error("asked by the wrong way")
 	}
@@ -238,6 +243,17 @@ func TestATrialThatFails(t *testing.T) {
 			})
 		})
 	}
+	t.Run("it says what was wrong, and not that the time was over", func(t *testing.T) {
+		in(t, func(w *world) {
+			w.hangs = 3
+			w.start(list())
+			w.u.Apply(trying("one"))
+			w.after(27*time.Second, control.UseFailed, false)
+			if p := *w.u.Report()[0].Problem; !strings.Contains(p, "over the new way: no answer") {
+				t.Error(p)
+			}
+		})
+	})
 	t.Run("nothing to test with", func(t *testing.T) {
 		in(t, func(w *world) {
 			w.start(list())

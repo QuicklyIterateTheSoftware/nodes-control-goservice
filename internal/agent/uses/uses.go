@@ -389,13 +389,16 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 	}
 	proving, done := context.WithTimeout(during, u.o.Pace.Prove)
 	defer done()
+	var why error
 	for {
 		check, ok := same()
 		if !ok {
 			return fail(control.UseFailed, "another machine shares it now")
 		}
 		err := u.connect(proving, Routed, check)
-		if err == nil && inside {
+		if err != nil {
+			err = fmt.Errorf("no connection to %s over the new way: %w", check, err)
+		} else if inside {
 			if _, err = u.o.Ask(proving, true); err != nil {
 				err = fmt.Errorf("the control service does not answer over the new way: %w", err)
 			}
@@ -403,8 +406,12 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 		if err == nil {
 			break
 		}
+		// The last try may only say that the time was over, and the one before what is wrong.
+		if why == nil || proving.Err() == nil {
+			why = err
+		}
 		if !wait(proving, u.o.Pace.Look) {
-			return fail(control.UseFailed, err.Error())
+			return fail(control.UseFailed, why.Error())
 		}
 	}
 	done()
