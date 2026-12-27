@@ -185,6 +185,14 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 	p.gateway("platform", "203.0.113.7")
 	gate, laptop := p.behind(p.box("platform", "10.1.1.1", "203.0.113.7")), p.behind(p.box("laptop", "192.168.1.20", "198.51.100.1"))
 	defer explain(t, gate, laptop)
+	// systemd watches the laptop's agent only while it has the routes: nil until it was asked for the first time.
+	var watch atomic.Pointer[bool]
+	pace := laptop.more
+	laptop.more = func(o *agent.Options) {
+		pace(o)
+		o.Alive = 50 * time.Millisecond
+		o.Notify = func(on bool) bool { watch.Store(&on); return true }
+	}
 	gate.join()
 	laptop.join()
 	p.Exec(t, "INSERT INTO node_share (node_id, network, subnet, ports, set_at, set_by) SELECT id, 'apps', '"+platformNet+"', '{443}', now(), 'x' FROM node WHERE target_name = 'platform'")
@@ -205,6 +213,9 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 		return out.Shares[0].State != nil && *out.Shares[0].State == "working" && *out.Shares[0].Check == platformVIP
 	})
 
+	if watch.Load() != nil {
+		t.Error("the watchdog is on without routes")
+	}
 	// The laptop still reaches the service by the old VPN and through the platform's agent. Neither says anything about the new way.
 	p.use("laptop", "trial")
 	eventually(t, "a trial that fails", 60*time.Second, p.says("laptop", "failed"))
@@ -236,31 +247,12 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 		})
 	}
 	noSecrets(t, laptop)
+	if on := watch.Load(); on == nil || !*on {
+		t.Error("the watchdog is off with routes")
+	}
 
 	p.use("laptop", "off")
 	// Each list and each status waits for the disk, which takes seconds when others write as well.
 	eventually(t, "the end of the use", 60*time.Second, func() bool { routed, _ := laptop.kernel.is(); return !routed && len(laptop.status().Uses) == 0 })
-}
-
-// systemd hears of an agent only while it does what it has to.
-func TestTheWatchdog(t *testing.T) {
-	p := newPlatform(t, "platform", "laptop")
-	b := p.behind(p.box("laptop", "192.168.1.20", "198.51.100.1"))
-	defer explain(t, b)
-	var fed atomic.Int64
-	pace := b.more
-	b.more = func(o *agent.Options) {
-		pace(o)
-		o.Alive = 50 * time.Millisecond
-		o.Notify = func() bool { fed.Add(1); return true }
-	}
-	b.join()
-	b.on()
-	eventually(t, "it is fed", 10*time.Second, func() bool { return fed.Load() > 10 })
-	b.off()
-	before := fed.Load()
-	time.Sleep(300 * time.Millisecond)
-	if fed.Load() != before {
-		t.Error("an agent that has ended still says that it works")
-	}
+	eventually(t, "the end of the watch", 10*time.Second, func() bool { return !*watch.Load() })
 }

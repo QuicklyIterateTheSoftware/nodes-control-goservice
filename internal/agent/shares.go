@@ -24,11 +24,17 @@ func (a *agent) use() {
 		Dir: a.o.StateDir, Machine: a.o.Routes(a.list.Self.Addr), Log: a.o.Log, Now: a.o.Now, Pace: a.o.Pace,
 		Reaches: m.Reaches, Check: func() netip.AddrPort { _, now, _ := m.Relay(); return now.Check },
 		Inside: a.serviceInside, Ask: a.ask, Changed: a.soon,
+		Routes: func() {
+			select {
+			case a.routes <- struct{}{}:
+			default:
+			}
+		},
 	}, a.list)
 	a.mu.Lock()
 	a.uses = u
 	a.mu.Unlock()
-	works := func() bool { return m.Alive(time.Now(), hanging) && !u.Overdue() }
+	works := func() (bool, bool) { return m.Alive(time.Now(), hanging) && !u.Overdue(), u.Routed() }
 	a.works.Store(&works)
 }
 
@@ -123,15 +129,26 @@ func (a *agent) used() []control.ReportedUse {
 // hanging is how long a packet may take on its way through the agent.
 const hanging = 10 * time.Second
 
-// live tells systemd that the agent works, for as long as its packets move and every trial ends in time. A process that hangs keeps its
-// device, and with it the routes: systemd ends it, and then they are gone.
+// live looks whether the packets move and every trial ends in time, and has systemd watch it while there are routes to a shared network. A process that
+// hangs keeps its device, and with it the routes: systemd ends it, and then they are gone. Without routes one that hangs harms nobody, and it is only said.
 func (a *agent) live(ctx context.Context) {
+	last := time.Now()
 	for ok, watched := true, false; ctx.Err() == nil; {
-		works := a.works.Load()
-		now := works != nil && (*works)() // without a mesh it is between two of them, which takes no time
-		if now {
-			watched = a.o.Notify()
-		} else if ok {
+		if late := time.Since(last) - a.o.Alive; late > hanging {
+			a.o.Log.Warn("the agent stood still", "for", late.Round(time.Second).String())
+		}
+		last = time.Now()
+		now, routed := false, watched // without a mesh it is between two of them, which takes no time
+		if works := a.works.Load(); works != nil {
+			now, routed = (*works)()
+		}
+		switch {
+		case routed && (now || !watched): // the first time also when it does not work: the time runs from then on
+			watched = a.o.Notify(true)
+		case !routed && watched:
+			watched = !a.o.Notify(false)
+		}
+		if ok && !now {
 			what := "the agent does not work as it has to"
 			if watched {
 				what += "; if that stays so, systemd starts it again"
@@ -139,7 +156,10 @@ func (a *agent) live(ctx context.Context) {
 			a.o.Log.Error(what)
 		}
 		ok = now
-		if !wait(ctx, a.o.Alive) {
+		select {
+		case <-a.routes:
+		case <-time.After(a.o.Alive):
+		case <-ctx.Done():
 			return
 		}
 	}

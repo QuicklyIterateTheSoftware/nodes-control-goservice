@@ -88,6 +88,8 @@ type Options struct {
 	Ask func(ctx context.Context, inside bool) (*control.List, error)
 	// Changed is called when Report is another.
 	Changed func()
+	// Routes is called right before routes are made, when Routed says so already.
+	Routes func()
 }
 
 // Uses are those of this node.
@@ -104,7 +106,7 @@ type Uses struct {
 	runs  map[netip.Prefix]*run
 	fresh bool
 
-	times sync.Mutex                 // only until, so that Overdue never waits for a disk
+	times sync.Mutex                 // only until, so that Overdue and Routed never wait for a disk
 	until map[netip.Prefix]time.Time // when the routes have to be gone; zero for a use that is on
 }
 
@@ -260,6 +262,13 @@ func (u *Uses) Overdue() bool {
 	return false
 }
 
+// Routed reports whether there are routes to a shared network, or may be.
+func (u *Uses) Routed() bool {
+	u.times.Lock()
+	defer u.times.Unlock()
+	return len(u.until) > 0
+}
+
 // add makes the routes, which have to be gone at until unless it is zero.
 func (u *Uses) add(subnet netip.Prefix, until time.Time) error {
 	if err := u.o.Machine.Obstacle(subnet); err != nil {
@@ -272,6 +281,7 @@ func (u *Uses) add(subnet netip.Prefix, until time.Time) error {
 		return err
 	}
 	u.due(subnet, until)
+	u.o.Routes()
 	if err := u.o.Machine.Add(subnet); err != nil {
 		u.remove(subnet) // the first half may be there
 		return fmt.Errorf("the routes cannot be made: %w", err)

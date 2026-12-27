@@ -32,6 +32,7 @@ type world struct {
 
 	mu       sync.Mutex
 	routed   bool
+	told     bool // that routes are about to be made
 	changes  int  // of the routes
 	tunnel   bool // the way through the nodes' network leads to the services
 	old      bool // the old VPN does
@@ -55,8 +56,18 @@ func (w *world) count(n *int) int {
 func (w *world) isRouted() (is bool) { w.set(func() { is = w.routed }); return is }
 
 func (w *world) Obstacle(netip.Prefix) error { w.mu.Lock(); defer w.mu.Unlock(); return w.obstacle }
-func (w *world) Add(p netip.Prefix) error    { return w.change(p, true) }
-func (w *world) Remove(p netip.Prefix) error { return w.change(p, false) }
+func (w *world) Add(p netip.Prefix) error {
+	w.set(func() {
+		if !w.told {
+			w.t.Error("nobody was told of the routes")
+		}
+	})
+	return w.change(p, true)
+}
+func (w *world) Remove(p netip.Prefix) error {
+	w.set(func() { w.told = false })
+	return w.change(p, false)
+}
 func (w *world) change(p netip.Prefix, on bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -147,6 +158,7 @@ func in(t *testing.T, f func(w *world)) {
 func (w *world) start(l *control.List) {
 	w.u = Start(Options{
 		Dir: w.dir, Machine: w, Log: slog.New(slog.DiscardHandler), Now: time.Now, Ask: w.ask, Changed: func() {},
+		Routes:  func() { w.set(func() { w.told = true }) },
 		Reaches: func(netip.Addr) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.path },
 		Check:   func() netip.AddrPort { return vip },
 		Inside: func(context.Context, netip.Prefix) (bool, error) {
@@ -169,6 +181,9 @@ func (w *world) after(d time.Duration, state string, routed bool) {
 	synctest.Wait()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.u.Routed() != routed && !w.stuck {
+		w.t.Errorf("routed is %v", !routed)
+	}
 	got := w.u.Report()
 	if len(got) != 1 || got[0].State != state || w.routed != routed {
 		problem := ""
@@ -570,7 +585,7 @@ func TestARouteThatStays(t *testing.T) {
 		}
 		w.set(func() { w.stuck = true })
 		time.Sleep(2 * time.Minute)
-		if !w.u.Overdue() {
+		if !w.u.Overdue() || !w.u.Routed() {
 			t.Error("the routes of an ended trial are nothing to worry about")
 		}
 	})

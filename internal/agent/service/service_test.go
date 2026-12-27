@@ -157,7 +157,7 @@ func TestUseOff(t *testing.T) {
 func TestNotify(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notify")
 	t.Setenv("NOTIFY_SOCKET", path)
-	if Notify() {
+	if Notify(true) {
 		t.Error("nobody listens")
 	}
 	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
@@ -166,14 +166,16 @@ func TestNotify(t *testing.T) {
 	}
 	defer c.Close()
 	buf := make([]byte, 100)
-	if !Notify() {
-		t.Error("it was not told")
-	}
-	if n, err := c.Read(buf); err != nil || string(buf[:n]) != "WATCHDOG_USEC=30000000\nWATCHDOG=1" {
-		t.Errorf("%q, %v", buf[:n], err)
+	for watch, want := range map[bool]string{true: "WATCHDOG_USEC=30000000\nWATCHDOG=1", false: "WATCHDOG_USEC=0"} {
+		if !Notify(watch) {
+			t.Error("it was not told")
+		}
+		if n, err := c.Read(buf); err != nil || string(buf[:n]) != want {
+			t.Errorf("%q, %v", buf[:n], err)
+		}
 	}
 	t.Setenv("NOTIFY_SOCKET", "") // the unit of before
-	if Notify() {
+	if Notify(true) {
 		t.Error("without a watchdog")
 	}
 }
@@ -186,11 +188,11 @@ func TestTheUnitHasNoWatchdogOfItsOwn(t *testing.T) {
 	}
 }
 
-// TestTheProgramOfTheTrial is no test: docs/trials/watchdog-trial.sh runs it as a service.
+// TestTheProgramOfTheTrial is no test: docs/trials/node-trial.sh runs it as a service.
 func TestTheProgramOfTheTrial(t *testing.T) {
-	mode := os.Getenv("NODES_WATCHDOG_TRIAL")
+	mode := os.Getenv("NODES_TRIAL")
 	if mode == "" {
-		t.Skip("docs/trials/watchdog-trial.sh runs this under a real systemd")
+		t.Skip("docs/trials/node-trial.sh runs this under a real systemd")
 	}
 	if mode == "once" { // the first start asks for the watchdog, the later ones are a program of before
 		marker := filepath.Join(os.Getenv("STATE_DIRECTORY"), "started")
@@ -200,9 +202,15 @@ func TestTheProgramOfTheTrial(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if mode == "ended" { // the last route is gone: nothing is said after that
+		Notify(true)
+		time.Sleep(time.Second)
+		Notify(false)
+		mode = "silent"
+	}
 	for {
 		if mode != "silent" {
-			Notify()
+			Notify(true)
 		}
 		time.Sleep(Watchdog / 3)
 	}

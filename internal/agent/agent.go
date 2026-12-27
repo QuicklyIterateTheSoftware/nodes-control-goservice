@@ -69,8 +69,8 @@ type Options struct {
 	Routes  func(addr netip.Addr) uses.Machine
 	Through func(ctx context.Context, network, address string) (net.Conn, error)
 	Pace    uses.Pace
-	// Notify tells systemd that the agent works, every Alive, and says whether systemd ends one that does not.
-	Notify func() bool
+	// Notify tells systemd to end the agent unless it says the same again soon, or to watch it no more, and says whether systemd was told.
+	Notify func(watch bool) bool
 	Alive  time.Duration
 }
 
@@ -138,9 +138,10 @@ type agent struct {
 	line   *line
 	mesh   *mesh.Mesh
 	uses   *uses.Uses
-	poke   chan struct{}               // report soon
-	found  chan struct{}               // another node can be reached, after there was none
-	works  atomic.Pointer[func() bool] // for live, which must wait for no lock that is held while a file is written; nil without a mesh
+	poke   chan struct{}                               // report soon
+	found  chan struct{}                               // another node can be reached, after there was none
+	works  atomic.Pointer[func() (works, routed bool)] // for live, which must wait for no lock that is held while a file is written; nil without a mesh
+	routes chan struct{}                               // routes to a shared network are about to be made
 
 	mu       sync.Mutex // the state and the status, with their files, and what was measured
 	state    *State
@@ -188,7 +189,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a := &agent{o: o, state: state, poke: make(chan struct{}, 1), found: make(chan struct{}, 1)}
+	a := &agent{o: o, state: state, poke: make(chan struct{}, 1), found: make(chan struct{}, 1), routes: make(chan struct{}, 1)}
 	if a.list, err = state.list(); err != nil {
 		return err
 	}
