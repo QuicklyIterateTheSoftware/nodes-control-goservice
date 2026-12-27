@@ -2,11 +2,14 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,8 +17,9 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
-	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/uses"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -124,6 +128,55 @@ func (p *platform) use(target, state string) {
 	p.Must(p.t, testkit.Admin, "PUT", "/nodes/api/nodes/"+target+"/shares/platform", map[string]any{"state": state}, nil)
 }
 
+// relay runs the relay itself beside an agent, for as long as the test does. At the address of the control service it reaches something else until real is true.
+func (p *platform) relay(b *box) (real *atomic.Bool) {
+	p.t.Helper()
+	real = &atomic.Bool{}
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	dir, vip := p.t.TempDir(), netip.MustParseAddrPort(platformVIP)
+	share, _ := json.Marshal(wire.Share{Subnet: netip.MustParsePrefix(platformNet), Ports: []uint16{443}, Services: []netip.Addr{vip.Addr()}})
+	if err := os.WriteFile(filepath.Join(dir, wire.ShareFile), share, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() {
+		ended <- relay.Run(ctx, relay.Options{
+			SocketDir: filepath.Dir(agent.RelaySocket(b.dir)), ShareDir: dir, StatusDir: dir, Log: slog.New(slog.DiscardHandler),
+			Pressure: func() bool { return false }, Test: time.Second, TestFirst: 100 * time.Millisecond,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				to := other.Addr().String()
+				if address != platformVIP {
+					return nil, errors.New("another address")
+				} else if real.Load() {
+					to = p.real
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, to)
+			},
+		})
+	}()
+	p.t.Cleanup(func() {
+		cancel()
+		_ = other.Close()
+		if err := <-ended; err != nil {
+			p.t.Error(err)
+		}
+	})
+	return real
+}
+
 // The control service is in the network that the platform's node shares. Both nodes come to it without the old VPN, also after a start of
 // everything at once.
 func TestTheServiceInASharedNetwork(t *testing.T) {
@@ -131,11 +184,6 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 	p.gateway("platform", "203.0.113.7")
 	gate, laptop := p.behind(p.box("platform", "10.1.1.1", "203.0.113.7")), p.behind(p.box("laptop", "192.168.1.20", "198.51.100.1"))
 	defer explain(t, gate, laptop)
-	pace := gate.more
-	gate.more = func(o *agent.Options) {
-		pace(o)
-		o.Shared = func() agent.Shared { return agent.Shared{Services: 1, Check: netip.MustParseAddrPort(platformVIP)} }
-	}
 	gate.join()
 	laptop.join()
 	p.Exec(t, "INSERT INTO node_share (node_id, network, subnet, ports, set_at, set_by) SELECT id, 'apps', '"+platformNet+"', '{443}', now(), 'x' FROM node WHERE target_name = 'platform'")
@@ -143,35 +191,11 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 	laptop.on()
 	eventually(t, "the socket for the relay", 20*time.Second, func() bool {
 		st := gate.status()
-		return len(st.Shares) == 1 && st.Shares[0].State == "waiting" && *st.Shares[0].Problem == "the relay does not run yet"
+		return len(st.Shares) == 1 && st.Shares[0].State == "waiting" && *st.Shares[0].Problem == "the relay is not there; `sudo nodes-agent status` on the node says why"
 	})
 
 	// The relay is there, and behind it something that takes connections and is not the control service.
-	relay, leave := agenttest.NewRelay(t, agent.RelaySocket(gate.dir), netip.MustParseAddrPort(platformVIP).Addr())
-	var real atomic.Bool
-	l := relay.Listen(t, 443)
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			if !real.Load() {
-				_ = c.Close()
-				continue
-			}
-			go func() {
-				defer c.Close()
-				s, err := net.Dial("tcp", p.real)
-				if err != nil {
-					return
-				}
-				defer s.Close()
-				go func() { _, _ = io.Copy(s, c); _ = s.Close() }()
-				_, _ = io.Copy(c, s)
-			}()
-		}
-	}()
+	real := p.relay(gate)
 	eventually(t, "a share that works", 60*time.Second, func() bool {
 		var out struct {
 			Shares []struct{ State, Check *string }
@@ -202,17 +226,8 @@ func TestTheServiceInASharedNetwork(t *testing.T) {
 		b.off()
 		b.kernel.set(func(k *kernel) { k.old = false })
 	}
-	leave()
 	laptop.on()
 	gate.on()
-	eventually(t, "the socket", 10*time.Second, func() bool {
-		c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: agent.RelaySocket(gate.dir), Net: "unixpacket"})
-		if err == nil {
-			_ = c.Close()
-		}
-		return err == nil
-	})
-	relay.Relay(t, agent.RelaySocket(gate.dir))
 	for _, b := range []*box{laptop, gate} {
 		eventually(t, b.name+" reaches the service by its own way", 60*time.Second, func() bool {
 			st := b.status()

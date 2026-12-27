@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
 const (
@@ -30,9 +32,17 @@ type exit struct {
 	m     *Mesh
 	ln    *net.UnixListener
 	conn  atomic.Pointer[net.UnixConn]
+	said  atomic.Pointer[said]
 	queue chan *pkt
 	done  chan struct{}
 	wg    sync.WaitGroup
+}
+
+// said is the last word of a relay on its connection.
+type said struct {
+	by     *net.UnixConn
+	status wire.Status
+	at     time.Time
 }
 
 // keepExit opens the socket when this node shares a network, and closes it when it does not. It has m.mu.
@@ -193,9 +203,25 @@ func (e *exit) read(c *net.UnixConn) {
 		if err != nil {
 			break
 		}
+		if message := buf[offset : offset+n]; wire.IsStatus(message) {
+			e.hear(c, message)
+			continue
+		}
 		e.m.fromRelay(buf[:offset+n], offset, time.Now())
 	}
 	e.gone(c)
+}
+
+func (e *exit) hear(c *net.UnixConn, message []byte) {
+	s, err := wire.ParseStatus(message)
+	if err != nil {
+		e.m.refused.Add(1)
+		return
+	}
+	before := e.said.Swap(&said{c, s, time.Now()})
+	if before == nil || before.by != c || before.status.Check != s.Check || before.status.Problem != s.Problem {
+		e.m.changed()
+	}
 }
 
 func (e *exit) gone(c *net.UnixConn) {
@@ -223,12 +249,20 @@ func (e *exit) write() {
 	}
 }
 
-// Relay reports whether the relay of this node's share is connected, or why the socket for it is not open.
-func (m *Mesh) Relay() (up bool, problem string) {
+// Relay reports whether the relay of this node's share is connected and what it says of itself, or why the socket for it is not open.
+func (m *Mesh) Relay() (up bool, now wire.Status, problem string) {
 	if e := m.exit.Load(); e != nil {
-		return e.conn.Load() != nil, ""
+		c := e.conn.Load()
+		if c == nil {
+			return false, now, ""
+		}
+		// What another one said, or this one long ago, says nothing of now.
+		if s := e.said.Load(); s != nil && s.by == c && time.Since(s.at) < wire.Silent {
+			return true, s.status, ""
+		}
+		return true, wire.Status{Problem: "the relay says nothing"}, ""
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return false, m.noExit
+	return false, now, m.noExit
 }

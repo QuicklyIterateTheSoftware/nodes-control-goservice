@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
 var (
@@ -79,7 +80,7 @@ func TestASharedNetwork(t *testing.T) {
 
 	// Another relay after the first one, and a node that is not to use it any more.
 	leave()
-	eventually(t, "the relay is gone", time.Second, func() bool { up, _ := b.mesh.Relay(); return !up && !b.mesh.Reaches(b.Addr) })
+	eventually(t, "the relay is gone", time.Second, func() bool { up, _, _ := b.mesh.Relay(); return !up && !b.mesh.Reaches(b.Addr) })
 	closed(t, "a relay that is gone", a.host, vip, 443)
 	vip.Relay(t, b.relay)
 	eventually(t, "the next relay", 5*time.Second, func() bool { return a.host.Dial(vip, 443, time.Second) == nil })
@@ -249,13 +250,53 @@ func TestARelayThatHangs(t *testing.T) {
 		t.Errorf("between the nodes: %v", err)
 	}
 	<-flood
-	eventually(t, "it is taken for dead", 6*time.Second, func() bool { up, _ := b.mesh.Relay(); return !up })
+	eventually(t, "it is taken for dead", 6*time.Second, func() bool { up, _, _ := b.mesh.Relay(); return !up })
 	eventually(t, "every buffer is back", 6*time.Second, func() bool { return b.mesh.peers[a.N()].Load().share.used.Load() == 0 })
 	vip, _ := agenttest.NewRelay(t, b.relay, service)
 	vip.Listen(t, 443)
 	if err := a.host.Dial(vip, 443, 5*time.Second); err != nil {
 		t.Errorf("the next one: %v", err)
 	}
+}
+
+// What a relay says of itself counts while it is there and goes on saying so.
+func TestWhatARelaySays(t *testing.T) {
+	t.Parallel()
+	w, _, b, _, _ := home(t, 0)
+	b.share(t)
+	w.start()
+	var relay *net.UnixConn
+	eventually(t, "the socket", 5*time.Second, func() (ok bool) {
+		c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: b.relay, Net: "unixpacket"})
+		relay = c
+		return err == nil
+	})
+	defer relay.Close()
+	check, silent := netip.MustParseAddrPort("10.231.0.5:443"), "the relay says nothing"
+	says := func(c netip.AddrPort, problem string) {
+		t.Helper()
+		eventually(t, problem+c.String(), 5*time.Second, func() bool { up, now, _ := b.mesh.Relay(); return up && now.Check == c && now.Problem == problem })
+	}
+	says(netip.AddrPort{}, silent)
+	_, _ = relay.Write(wire.Status{Services: 2, Check: check}.Text())
+	says(check, "")
+	before := b.mesh.Counts().Refused
+	_, _ = relay.Write([]byte(`{"services":"many"}`))
+	eventually(t, "a message that is none", 5*time.Second, func() bool { return b.mesh.Counts().Refused == before+1 })
+	says(check, "")
+	e := b.mesh.exit.Load()
+	last := *e.said.Load()
+	last.at = last.at.Add(-wire.Silent)
+	e.said.Store(&last)
+	says(netip.AddrPort{}, silent)
+	_, _ = relay.Write(wire.Status{Services: 2, Check: check}.Text())
+	says(check, "")
+	next, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: b.relay, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	says(netip.AddrPort{}, silent)
 }
 
 // A Mesh that does nothing is alive; one whose loops hang is not.

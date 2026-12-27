@@ -69,18 +69,9 @@ type Options struct {
 	Routes  func(addr netip.Addr) uses.Machine
 	Through func(ctx context.Context, network, address string) (net.Conn, error)
 	Pace    uses.Pace
-	// Shared is what the relay knows of the network that this node shares; nil while there is none.
-	Shared func() Shared
 	// Notify tells systemd, every Alive.
 	Notify func(state string)
 	Alive  time.Duration
-}
-
-// Shared is how the services of the shared network do, as the relay sees them.
-type Shared struct {
-	Services int
-	Check    netip.AddrPort // one that was reached, not valid for none
-	Problem  string
 }
 
 // Measure is how the agent measures its machine. The zero value reads this one: memory and processors every 5 s, the
@@ -183,9 +174,6 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if o.Through == nil {
 		o.Through = machine.DialTunnel
-	}
-	if o.Shared == nil {
-		o.Shared = func() Shared { return Shared{} }
 	}
 	if o.Notify == nil {
 		o.Notify = service.Notify

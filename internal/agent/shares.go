@@ -22,7 +22,7 @@ func (a *agent) use() {
 	m := a.mesh
 	u := uses.Start(uses.Options{
 		Dir: a.o.StateDir, Machine: a.o.Routes(a.list.Self.Addr), Log: a.o.Log, Now: a.o.Now, Pace: a.o.Pace,
-		Reaches: m.Reaches, Check: func() netip.AddrPort { return a.o.Shared().Check },
+		Reaches: m.Reaches, Check: func() netip.AddrPort { _, now, _ := m.Relay(); return now.Check },
 		Inside: a.serviceInside, Ask: a.ask, Changed: a.soon,
 	}, a.list)
 	a.mu.Lock()
@@ -89,13 +89,13 @@ func (a *agent) shares() (out []control.ReportedShare) {
 		return nil
 	}
 	for _, s := range l.Self.Shares {
-		r, now := control.ReportedShare{Subnet: s.Subnet.String(), State: control.ShareWaiting}, a.o.Shared()
-		up, problem := a.mesh.Relay()
+		r := control.ReportedShare{Subnet: s.Subnet.String(), State: control.ShareWaiting}
+		up, now, problem := a.mesh.Relay()
 		switch {
 		case problem != "":
 			r.State, problem = control.ShareFailed, "the socket for the relay cannot be opened: "+problem
 		case !up:
-			problem = "the relay does not run yet"
+			problem = "the relay is not there; `sudo nodes-agent status` on the node says why"
 		default:
 			r.Services, problem = now.Services, now.Problem
 			if s.Subnet.Contains(now.Check.Addr()) {

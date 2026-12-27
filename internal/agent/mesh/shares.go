@@ -216,7 +216,7 @@ func (m *Mesh) reset(b []byte) {
 // Reaches reports whether packets for a node, or for the relay here when it is this one, have somewhere to go.
 func (m *Mesh) Reaches(node netip.Addr) bool {
 	if node.As4() == m.addr {
-		up, _ := m.Relay()
+		up, _, _ := m.Relay()
 		return up
 	}
 	p := m.peers[node.As4()[3]].Load()
