@@ -4,11 +4,12 @@
 #
 #   docs/trials/vm-trial.sh <directory>
 #
-# The directory keeps the downloads (about 400 MB, vm-trial.sums has their checksums) for the next time. Everything else goes when it ends, but for the logs of
-# one that failed. It needs Go, curl, dpkg-deb, 3 GB of memory and an amd64 machine with Debian 12, as in the containers of the agents.
+# The directory keeps the downloads (about 400 MB, vm-trial.sums has their checksums) for the next time. Everything else in it goes when it ends, but for the
+# logs of one that failed. What the tests of this repository always use stays too: the caches of Go, and the Postgres of pgtest in ~/.cache/qits-pgtest.
+# It needs Go, curl, dpkg-deb, 3 GB of memory and an amd64 machine with Debian 12, as in the containers of the agents.
 #
-# Two machines have one network between them. `sharer` has a swarm with one service in the network shop, which it shares. `user` runs node-trial.sh, and
-# then uses shop: a download, an agent that hangs during a trial, and one that hangs while the use is on.
+# Two machines have one network between them. `sharer` has a swarm, in which its agent makes the network shop and one service, and it shares shop. `user` runs
+# node-trial.sh, and then uses shop: a download, an agent that hangs during a trial, and one that hangs while the use is on.
 set -u
 
 if [ "${1:-}" != inside ]; then
@@ -23,13 +24,14 @@ if [ "${1:-}" != inside ]; then
     curl -fsSL --retry 3 -o "$file" "$url" && echo "$sum  $file" | sha256sum -c --quiet || { rm -f "$file"; echo "not downloaded: $url"; exit 2; }
   done < "$repo/docs/trials/vm-trial.sums"
 
+  image=$dir/image/$(basename "$(awk '$2 == "image" {print $3}' "$repo/docs/trials/vm-trial.sums")")
   work=$(mktemp -d "$dir/run.XXXXXX") || exit 2
   children=
   # shellcheck disable=SC2329 # the trap calls it
   finish() {
     [ -z "$children" ] || kill $children 2>/dev/null
     wait
-    if [ "${passed:-no}" = yes ]; then rm -rf "$work"; else rm -rf "$work"/{qemu,disk-*,seed-*,token-*,programs,control,relay.gz}; echo "The logs are in $work"; fi
+    if [ "${passed:-no}" = yes ]; then rm -rf "$work"; else rm -rf "$work"/{qemu,disk-*,seed-*,token-*,programs,control,relay.gz,web}; echo "The logs are in $work"; fi
   }
   trap finish EXIT
   trap 'exit 1' INT TERM
@@ -37,12 +39,19 @@ if [ "${1:-}" != inside ]; then
   libraries=$work/qemu/usr/lib/x86_64-linux-gnu:$work/qemu/lib/x86_64-linux-gnu
   if LD_LIBRARY_PATH=$libraries ldd "$work/qemu/usr/bin/qemu-system-x86_64" | grep 'not found'; then echo "QEMU does not run here"; exit 2; fi
 
-  mkdir "$work/programs"
+  mkdir "$work/programs" "$work/web"
+  cat > "$work/web/main.go" <<'EOF'
+package main
+
+import "net/http"
+
+func main() { panic(http.ListenAndServe(":443", http.FileServer(http.Dir("/")))) }
+EOF
   (
     # The agent has the relay in it, as in docker/Dockerfile, but nothing is written into the clone.
     cd "$repo" && export CGO_ENABLED=0 && go build -trimpath -ldflags '-s -w' -o "$work/relay" ./cmd/nodes-relay && gzip -n9 "$work/relay" &&
       printf '{"Replace": {"%s": "%s"}}' "$repo/internal/agent/containers/relays/program/nodes-relay.gz" "$work/relay.gz" > "$work/overlay" &&
-      go build -trimpath -overlay "$work/overlay" -o "$work/programs/nodes-agent" ./cmd/nodes-agent &&
+      go build -trimpath -overlay "$work/overlay" -o "$work/programs/nodes-agent" ./cmd/nodes-agent && go build -o "$work/programs/web" "$work/web/main.go" &&
       for p in agent/service agent/machine relay/kerneltcp endtoend; do go test -c -trimpath -ldflags '-s -w' -o "$work/programs/${p#*/}" "./internal/$p" || exit 1; done
   ) || { echo "the programs cannot be built"; exit 2; }
   mv "$work/programs/endtoend" "$work/control"
@@ -69,7 +78,7 @@ if [ "${1:-}" != inside ]; then
 runcmd:
   - [sh, -c, "mkdir -p /seed && mount -o ro /dev/disk/by-label/CIDATA /seed; bash /seed/repo/docs/trials/vm-trial.sh inside $1 $2 > /dev/ttyS1 2>&1"]
 EOF
-    LD_LIBRARY_PATH=$libraries "$work/qemu/usr/bin/qemu-img" create -q -f qcow2 -F qcow2 -b "$(ls "$dir"/image/*.qcow2)" "$work/disk-$1" || return 1
+    LD_LIBRARY_PATH=$libraries "$work/qemu/usr/bin/qemu-img" create -q -f qcow2 -F qcow2 -b "$image" "$work/disk-$1" || return 1
     LD_LIBRARY_PATH=$libraries "$work/qemu/usr/bin/qemu-system-x86_64" -L "$work/qemu/usr/share/qemu" -L "$work/qemu/usr/share/seabios" \
       -accel tcg,thread=multi,tb-size=128 -cpu qemu64 -smp 2 -m "$4" -nodefaults -no-reboot -display none -vga std \
       -serial "file:$work/$1.console" -serial "file:$work/$1.log" -drive "file=$work/disk-$1,if=virtio,cache=unsafe" \
@@ -140,15 +149,12 @@ if [ "$node" = sharer ]; then
   dpkg -i /seed/docker/*.deb > /root/dpkg.log 2>&1 || { say "FAIL: Docker cannot be installed"; tail -n 20 /root/dpkg.log; exit 1; }
   docker info > /dev/null 2>&1 || systemctl start docker
   docker swarm init --advertise-addr "192.168.77.$3" > /dev/null || { say "FAIL: no swarm"; exit 1; }
-  docker network create --driver overlay --attachable --subnet 172.16.32.0/24 shop > /dev/null
-  tar c --files-from /dev/null | docker import - nothing:1 > /dev/null # its programs are those of the machine
-  docker service create --quiet --detach --no-resolve-image --name shop --network shop $(for d in usr lib lib64; do echo "--mount type=bind,readonly,src=/$d,dst=/$d"; done) \
-    nothing:1 /usr/bin/python3 -m http.server 443 --directory /usr/bin > /dev/null
 fi
 /root/nodes-agent join --url https://nodes.example.org --token-file /seed/token || true # the other machine may not be there yet
 must "the agent runs" 60 systemctl is-active --quiet nodes-agent
 
 if [ "$node" = sharer ]; then
+  say "the swarm is there"
   # shellcheck disable=SC2329 # must calls it
   served() { [ "$(docker service ls --format '{{.Replicas}}')" = 1/1 ]; }
   must "the service runs" 180 served
@@ -172,7 +178,7 @@ unused() { [ "$(routes)" = 0 ]; }
 confirmed() { grep -q '"on"' /var/lib/private/nodes-agent/uses.json; }
 service=172.16.32.2 # what a swarm gives its first service
 # shellcheck disable=SC2329
-download() { curl -fsS -m 60 "http://$service:443/python3.13" 2>/dev/null | cmp -s - /usr/bin/python3.13; }
+download() { curl -fsS -m 60 "http://$service:443/web" 2>/dev/null | cmp -s - /seed/web; }
 restarts() { systemctl show nodes-agent -p NRestarts --value; }
 hang() { # systemd has to end it: 30 s, 5 more to say where it hangs, and the start
   local before
@@ -184,7 +190,7 @@ hang() { # systemd has to end it: 30 s, 5 more to say where it hangs, and the st
 }
 say "ready for a use"
 must "a trial makes the routes" 180 used
-must "a file of 7 MB comes whole through tunnel, relay and swarm" 60 download
+must "a file of 8 MB comes whole through tunnel, relay and swarm" 60 download
 hang "systemd ends an agent that hangs during a trial"
 must "its routes are gone" 5 unused
 sleep 20

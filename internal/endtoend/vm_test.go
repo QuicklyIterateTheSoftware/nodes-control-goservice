@@ -1,15 +1,20 @@
 package endtoend
 
 import (
+	"archive/tar"
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -44,8 +49,11 @@ func TestTheVirtualMachines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mux := http.NewServeMux()
+	mux.Handle("/v2/", registry(t, filepath.Join(dir, "programs", "web")))
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(to) }, FlushInterval: -1}
-	srv := &http.Server{Handler: proxy, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
+	mux.Handle("/", proxy)
+	srv := &http.Server{Handler: mux, TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}}
 	go func() { _ = srv.ServeTLS(ln, "", "") }()
 	defer srv.Close()
 
@@ -123,6 +131,21 @@ func TestTheVirtualMachines(t *testing.T) {
 		e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/user/shares/sharer", map[string]any{"state": state}, nil)
 	}
 
+	said("sharer", "the swarm is there")
+	const shop = "/nodes/api/services/0190a0a0-0000-7000-8000-000000000001"
+	until("the control service takes the service", func() bool {
+		status, _, _ := e.Call(t, testkit.Admin, "PUT", shop, definition("shop", "nodes."+testkit.Domain+"/web:1", "d1", map[string]any{"swarm": "sharer",
+			"networks": []any{map[string]any{"name": "shop", "create": map[string]any{"subnet": "172.16.32.0/24"}}}}))
+		return status == http.StatusOK || status == http.StatusCreated
+	})
+	until("the agent has made the network and the service, at the first try", func() bool {
+		var s deployed
+		e.Must(t, testkit.Admin, "GET", shop, nil, &s)
+		if s.Result != nil && s.Result.Outcome == "failed" {
+			t.Fatalf("%s: %s", text(s.Result.Reason), text(s.Result.Problem))
+		}
+		return s.Result != nil && s.Result.Outcome == "healthy"
+	})
 	said("sharer", "the network is there")
 	// There is no gateway here, through which they would find each other.
 	e.Must(t, testkit.Admin, "PUT", "/nodes/api/direct-connections/user/sharer", map[string]any{"address": "192.168.77.2"}, nil)
@@ -146,4 +169,48 @@ func TestTheVirtualMachines(t *testing.T) {
 	use("off")
 	said("user", "the routes are gone")
 	said("sharer", "done")
+}
+
+// registry has one image, web:1, with one program in it.
+func registry(t *testing.T, program string) http.Handler {
+	t.Helper()
+	content, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var layer bytes.Buffer
+	w := tar.NewWriter(&layer)
+	if err := w.WriteHeader(&tar.Header{Name: "web", Mode: 0o755, Size: int64(len(content))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const kind = "application/vnd.docker.distribution.manifest.v2+json"
+	digest := func(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
+	config := fmt.Appendf(nil, `{"architecture":"amd64","os":"linux","config":{"Entrypoint":["/web"]},"rootfs":{"type":"layers","diff_ids":[%q]}}`, digest(layer.Bytes()))
+	manifest := fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":%d,"digest":%q},`+
+		`"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar","size":%d,"digest":%q}]}`, kind, len(config), digest(config), layer.Len(), digest(layer.Bytes()))
+	has := map[string][]byte{"1": manifest}
+	for _, b := range [][]byte{manifest, config, layer.Bytes()} {
+		has[digest(b)] = b
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/" {
+			return
+		}
+		b, ok := has[path.Base(r.URL.Path)]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/manifests/") {
+			w.Header().Set("Content-Type", kind)
+		}
+		w.Header().Set("Docker-Content-Digest", digest(b))
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+	})
 }

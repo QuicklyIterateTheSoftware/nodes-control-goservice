@@ -54,7 +54,7 @@ if [ "${1:-}" != root ]; then
   done
   echo "This takes two minutes, and goes on without this terminal."
   trap '[ -e "$work/began" ] || rm -rf "$work"' EXIT # once it runs, the unit takes it away
-  sudo systemd-run --quiet --collect --wait --pipe --unit="$name-run" -p RuntimeMaxSec=300 -p "ExecStopPost=/bin/bash $work/trial.sh undo $work" \
+  sudo systemd-run --quiet --collect --wait --pipe --unit="$name-run" -p RuntimeMaxSec=600 -p "ExecStopPost=/bin/bash $work/trial.sh undo $work" \
     /bin/bash "$work/trial.sh" root "$work" "$back"
   rc=$?
   [ ! -d "$work" ] || [ -e "$work/began" ] || echo "it did not begin: nothing was done"
@@ -137,6 +137,7 @@ if [ "$back" = yes ]; then
   systemctl is-active --quiet nodes-agent && : > "$work/ran" # for undo
   said=$(nodes-agent use off 2>&1)
   rc=$?
+  [ $rc -ge 128 ] || [ $rc = 0 ] || rm -f "$work/ran" # it failed, and was not killed: it may have left the agent off on purpose, so that the routes stay away
   for _ in $(seq 60); do
     sleep 1
     [ "$(show nodes-agent ActiveState)" = active ] && ip addr show nodes0 2>/dev/null | grep -q 'inet ' && break

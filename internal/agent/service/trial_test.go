@@ -35,6 +35,7 @@ func TestTheTrialScript(t *testing.T) {
 		{name: "systemd ends nothing", hangs: "0", want: "RESULT: FAIL"},
 		{name: "the way back", back: off, want: "RESULT: PASS"},
 		{name: "the way back leaves the agent off", back: "exit 1", want: "RESULT: FAIL"},
+		{name: "the way back cannot write, and leaves the agent off on purpose", back: `echo stopped > "$DIR/agent"; exit 1`, after: "stopped", want: "RESULT: FAIL"},
 		{name: "it is killed while the agent is stopped", back: killed, want: "PASS: nodes-agent was not touched"},
 		{name: "the agent was off before", back: killed, before: "stopped", after: "stopped", want: "PASS: nodes-agent was not touched"},
 		{name: "sudo is refused", sudo: "exit 1", want: "nothing was done"},
@@ -58,7 +59,7 @@ func TestTheTrialScript(t *testing.T) {
 			"docker":      "",
 			"journalctl":  "",
 			"install":     `echo "install $*" >> "$DIR/did"`,
-			"rm":          `echo "rm $*" >> "$DIR/did"; case "$*" in "-rf $DIR"/*) exec /bin/rm "$@";; esac`,
+			"rm":          `echo "rm $*" >> "$DIR/did"; case "$*" in "-rf $DIR"/*|"-f $DIR"/*) exec /bin/rm "$@";; esac`,
 			"sudo":        `echo "sudo $*" >> "$DIR/did"; ` + c.sudo,
 			"systemd-run": `while [ "$1" != /bin/bash ]; do case "$1" in ExecStopPost=*) after=${1#*=};; esac; shift; done; "$@"; rc=$?; $after; exit $rc`,
 			"systemctl": `echo "systemctl $*" >> "$DIR/did"
