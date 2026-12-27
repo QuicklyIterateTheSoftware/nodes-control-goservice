@@ -115,13 +115,19 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	case "limit":
 		err = limit(s)
 	case "use":
-		err = s.UseOff(func(dir string) error {
+		var started bool
+		started, err = s.UseOff(func(dir string) error {
 			n, err := agent.UsesOff(dir, time.Now())
 			if err == nil {
-				fmt.Fprintf(out, "Shared networks that this node used, and does not any more: %d. The agent starts again.\n", n)
+				fmt.Fprintf(out, "Shared networks that this node used, and does not any more: %d.\n", n)
 			}
 			return err
 		})
+		if started {
+			fmt.Fprintln(out, "The agent runs again.")
+		} else if err == nil {
+			fmt.Fprintln(out, "The agent was stopped before, and stays so.")
+		}
 	case "install":
 		err = install(ctx, out, s)
 	case "uninstall":

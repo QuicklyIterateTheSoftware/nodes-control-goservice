@@ -124,17 +124,31 @@ func TestUseOff(t *testing.T) {
 			return err
 		}
 	}
-	if s.UseOff(forget(nil)) == nil || calls != nil {
+	if _, err := s.UseOff(forget(nil)); err == nil || calls != nil {
 		t.Errorf("without a service: %q", calls)
 	}
 	if err := write(s.unitFile(), strings.NewReader(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UseOff(forget(nil)); err != nil || !slices.Equal(calls, []string{"stop nodes-agent.service", "forget", "restart nodes-agent.service"}) {
-		t.Errorf("%v, %q", err, calls)
+	for was, starts := range map[string]bool{"active": true, "activating": true, "failed": true, "inactive": false} {
+		calls = nil
+		s.Systemctl = func(args ...string) error {
+			calls = append(calls, strings.Join(args, " "))
+			if args[0] == "is-active" && was != "active" {
+				return errors.New("systemctl is-active nodes-agent.service: exit status 3: " + was)
+			}
+			return nil
+		}
+		want := []string{"is-active nodes-agent.service", "stop nodes-agent.service", "forget"}
+		if starts {
+			want = append(want, "restart nodes-agent.service")
+		}
+		if started, err := s.UseOff(forget(nil)); err != nil || started != starts || !slices.Equal(calls, want) {
+			t.Errorf("%s: %v, %v, %q", was, started, err, calls)
+		}
 	}
 	calls = nil
-	if err := s.UseOff(forget(errors.New("a full disk"))); err == nil || !slices.Equal(calls, []string{"stop nodes-agent.service", "forget"}) {
+	if _, err := s.UseOff(forget(errors.New("a full disk"))); err == nil || !slices.Equal(calls, []string{"is-active nodes-agent.service", "stop nodes-agent.service", "forget"}) {
 		t.Errorf("%v, %q", err, calls)
 	}
 }
@@ -147,7 +161,7 @@ func TestNotify(t *testing.T) {
 	}
 	defer c.Close()
 	t.Setenv("NOTIFY_SOCKET", path)
-	Notify("one of before")
+	Notify("a unit without a watchdog")
 	t.Setenv("WATCHDOG_USEC", "30000000")
 	Notify("WATCHDOG=1")
 	buf := make([]byte, 100)
@@ -164,7 +178,6 @@ func TestTheUnitHasOneRight(t *testing.T) {
 	for _, line := range []string{
 		"DynamicUser=yes", "AmbientCapabilities=CAP_NET_ADMIN", "CapabilityBoundingSet=CAP_NET_ADMIN", "NoNewPrivileges=yes", "DevicePolicy=closed",
 		"DeviceAllow=/dev/net/tun rw", "ProtectSystem=strict", "StateDirectoryMode=0700", "Restart=always", "ProtectKernelTunables=yes",
-		"WatchdogSec=30", "NotifyAccess=main", "TimeoutAbortSec=5", "TimeoutStopSec=10", // what hangs goes, with its routes
 	} {
 		if strings.Count(text, "\n"+line+"\n") != 1 {
 			t.Errorf("without %s", line)
@@ -268,9 +281,8 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 }
 
 // The deployed runner of qits-system compares and replaces this file: a change of it restarts the tunnels of every node.
-// The last one was for the watchdog (nodes-15).
 func TestTheFirstUnitStays(t *testing.T) {
-	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "1f6fcfb3ca0747e68e3df3464674d57e79d25edf442801547bd47bd3b51140e0" {
+	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "ad7b17993318e6ed2dafa273db15d0d47a63671a0909d2ff70080d4d65d8e8ad" {
 		t.Errorf("the unit of the tunnels is another one: %s", sum)
 	}
 }

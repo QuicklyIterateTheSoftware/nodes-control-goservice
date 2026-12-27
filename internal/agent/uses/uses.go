@@ -97,13 +97,22 @@ type Uses struct {
 	end context.CancelFunc
 	all sync.WaitGroup
 
-	mu    sync.Mutex
+	mu    sync.Mutex // also while the file is written
 	list  *control.List
 	kept  map[string]kept
 	said  map[string]said // by id
 	runs  map[netip.Prefix]*run
-	until map[netip.Prefix]time.Time // when the routes have to be gone; zero for a use that is on
 	fresh bool
+
+	times sync.Mutex                 // only until, so that Overdue never waits for a disk
+	until map[netip.Prefix]time.Time // when the routes have to be gone; zero for a use that is on
+}
+
+// due sets when the routes have to be gone.
+func (u *Uses) due(subnet netip.Prefix, until time.Time) {
+	u.times.Lock()
+	defer u.times.Unlock()
+	u.until[subnet] = until
 }
 
 type said struct{ state, problem string }
@@ -241,8 +250,8 @@ func (u *Uses) Report() (out []control.ReportedUse) {
 // Overdue reports whether routes are there that had to be gone some time ago: then only the end of the process, and of the tunnel device
 // with it, takes them away.
 func (u *Uses) Overdue() bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	u.times.Lock()
+	defer u.times.Unlock()
 	for _, until := range u.until {
 		if !until.IsZero() && time.Since(until) > u.o.Pace.Late {
 			return true
@@ -258,13 +267,11 @@ func (u *Uses) add(subnet netip.Prefix, until time.Time) error {
 	}
 	u.mu.Lock()
 	err := u.crossing(subnet)
-	if err == nil {
-		u.until[subnet] = until
-	}
 	u.mu.Unlock()
 	if err != nil {
 		return err
 	}
+	u.due(subnet, until)
 	if err := u.o.Machine.Add(subnet); err != nil {
 		u.remove(subnet) // the first half may be there
 		return fmt.Errorf("the routes cannot be made: %w", err)
@@ -274,16 +281,14 @@ func (u *Uses) add(subnet netip.Prefix, until time.Time) error {
 }
 
 func (u *Uses) remove(subnet netip.Prefix) {
-	u.mu.Lock()
-	u.until[subnet] = time.Now()
-	u.mu.Unlock()
+	u.due(subnet, time.Now())
 	if err := u.o.Machine.Remove(subnet); err != nil {
 		u.o.Log.Error("the routes to a shared network cannot be taken away: the agent has to end", "subnet", subnet.String(), "error", err)
 		return
 	}
-	u.mu.Lock()
+	u.times.Lock()
 	delete(u.until, subnet)
-	u.mu.Unlock()
+	u.times.Unlock()
 	u.o.Log.Info("the routes to a shared network are gone", "subnet", subnet.String())
 }
 
@@ -419,9 +424,7 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 		if err := u.note(w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: key}); err != nil {
 			return fail(control.UseFailed, err.Error())
 		}
-		u.mu.Lock()
-		u.until[w.Subnet] = time.Time{}
-		u.mu.Unlock()
+		u.due(w.Subnet, time.Time{})
 		u.says(w.ID, control.UseOn, "")
 		return true
 	}

@@ -18,7 +18,7 @@ import (
 const (
 	fileVersion = 1
 	maxFile     = 1 << 20
-	// maxKept is how many trials are remembered; the oldest go first.
+	// maxKept is how many trials are remembered; the oldest go first, but none that is on or still runs.
 	maxKept = 500
 )
 
@@ -61,9 +61,10 @@ func load(dir string) (map[string]kept, error) {
 }
 
 func save(dir string, all map[string]kept) error {
-	if len(all) > maxKept {
-		ids := slices.SortedFunc(maps.Keys(all), func(a, b string) int { return all[b].At.Compare(all[a].At) })
-		for _, id := range ids[maxKept:] {
+	if over := len(all) - maxKept; over > 0 {
+		ended := slices.DeleteFunc(slices.Collect(maps.Keys(all)), func(id string) bool { return all[id].State == control.UseOn || all[id].State == trial })
+		slices.SortFunc(ended, func(a, b string) int { return all[a].At.Compare(all[b].At) })
+		for _, id := range ended[:min(over, len(ended))] {
 			delete(all, id)
 		}
 	}
