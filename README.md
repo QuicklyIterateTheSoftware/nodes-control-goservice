@@ -255,7 +255,7 @@ A node reaches the services of another node's swarm through the tunnels, where a
   down is no reason to give up the way to all others. After a start they come back as soon as there is a path, and nobody is asked.
 - **Only answers come back.** A shared network opens no connection to a node, not even at an allowed port.
 - **An agent that hangs** keeps its device and its routes, so systemd ends it after 30 s and starts it again: the routes go with the process. The program asks for that watchdog itself
-  (`service.Notify`), and the unit has no `WatchdogSec`: a program of before in this unit would be ended again and again. `docs/trials/watchdog-trial.sh` shows it on a real systemd.
+  (`service.Notify`) while it has such routes; without them it only logs, and the unit has no `WatchdogSec`: a program of before in this unit would be ended again and again. `docs/trials/node-trial.sh` shows it on a real systemd.
 - **When traffic goes wrong:** `sudo nodes-agent use off` at the machine. It holds until an admin begins a new trial, and leaves an agent that was stopped as it is. `sudo systemctl stop nodes-agent` takes the whole network away.
 - **Where the packets go then:** to the old tunnel. On a machine without it they go to the default gateway like every address that no route is known for, so to the router of the LAN or to the provider, unencrypted
   where the program does not encrypt.
