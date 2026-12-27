@@ -8,9 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"strconv"
-	"strings"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -43,11 +40,7 @@ func Tunnel(addr netip.Addr, network netip.Prefix, mtu int) (tun.Device, error) 
 // Listen takes TCP connections at the machine's address in the nodes' network, and only those that come out of the tunnel
 // device: a neighbour in the LAN could send packets for this address too.
 func Listen(at netip.AddrPort) (net.Listener, error) {
-	c := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
-		var bound error
-		err := raw.Control(func(fd uintptr) { bound = unix.BindToDevice(int(fd), Interface) })
-		return errors.Join(err, bound)
-	}}
+	c := net.ListenConfig{Control: bindTo(Interface)}
 	return c.Listen(context.Background(), "tcp4", at.String())
 }
 
@@ -70,21 +63,9 @@ func unused(network netip.Prefix) error {
 
 // freeOfRoutes refuses a route into the network. A larger one around it, such as the default route, does no harm.
 func freeOfRoutes(table string, network netip.Prefix) error {
-	for line := range strings.Lines(table) {
-		f := strings.Fields(line)
-		if len(f) < 8 || f[0] == Interface {
-			continue
-		}
-		to, err1 := strconv.ParseUint(f[1], 16, 32)
-		mask, err2 := strconv.ParseUint(f[7], 16, 32)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		var a, m [4]byte
-		binary.NativeEndian.PutUint32(a[:], uint32(to))
-		binary.NativeEndian.PutUint32(m[:], uint32(mask))
-		if ones, _ := net.IPv4Mask(m[0], m[1], m[2], m[3]).Size(); ones >= network.Bits() && network.Contains(netip.AddrFrom4(a)) {
-			return fmt.Errorf("the interface %s has a route to %s/%d, and %s is the nodes' network", f[0], netip.AddrFrom4(a), ones, network)
+	for _, r := range routes(table) {
+		if r.by != Interface && r.to.Bits() >= network.Bits() && network.Contains(r.to.Addr()) {
+			return fmt.Errorf("the interface %s has a route to %s, and %s is the nodes' network", r.by, r.to, network)
 		}
 	}
 	return nil
@@ -120,6 +101,13 @@ func setUp(addr netip.Addr, network netip.Prefix) error {
 	return nil
 }
 
+// attr is an attribute of a netlink message.
+func attr(kind uint16, content []byte) []byte {
+	b := binary.NativeEndian.AppendUint16(nil, uint16(4+len(content)))
+	b = append(binary.NativeEndian.AppendUint16(b, kind), content...)
+	return append(b, make([]byte, (4-len(b)%4)%4)...)
+}
+
 // noIPv6Address keeps the kernel from giving the device a link-local address, and with it routes that nobody needs.
 func noIPv6Address() error {
 	i, err := net.InterfaceByName(Interface)
@@ -127,17 +115,17 @@ func noIPv6Address() error {
 		return err
 	}
 	const addrGenMode, none = 8, 1 // IFLA_INET6_ADDR_GEN_MODE, IN6_ADDR_GEN_MODE_NONE
-	attr := func(kind uint16, content []byte) []byte {
-		b := binary.NativeEndian.AppendUint16(nil, uint16(4+len(content)))
-		b = append(binary.NativeEndian.AppendUint16(b, kind), content...)
-		return append(b, make([]byte, (4-len(b)%4)%4)...)
-	}
 	body := make([]byte, unix.SizeofIfInfomsg)
 	binary.NativeEndian.PutUint32(body[4:], uint32(i.Index))
 	body = append(body, attr(unix.IFLA_AF_SPEC, attr(unix.AF_INET6, attr(addrGenMode, []byte{none})))...)
+	return netlink(unix.RTM_NEWLINK, 0, body)
+}
+
+// netlink sends one message to the kernel, and returns its answer.
+func netlink(kind, flags uint16, body []byte) error {
 	message := make([]byte, unix.SizeofNlMsghdr)
 	h := (*unix.NlMsghdr)(unsafe.Pointer(&message[0]))
-	h.Len, h.Type, h.Flags, h.Seq = uint32(len(message)+len(body)), unix.RTM_NEWLINK, unix.NLM_F_REQUEST|unix.NLM_F_ACK, 1
+	h.Len, h.Type, h.Flags, h.Seq = uint32(len(message)+len(body)), kind, unix.NLM_F_REQUEST|unix.NLM_F_ACK|flags, 1
 
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {

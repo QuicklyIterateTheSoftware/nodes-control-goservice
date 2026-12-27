@@ -136,6 +136,7 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 	outside := &socket{bind, m.questions}
 	m.questions.bind = outside
 	m.firewall.Began = time.Now()
+	m.life.watched.Store(time.Now().UnixNano())
 	if m.outside, err = m.newTunnel(0, outside, o.Port); err != nil {
 		_ = o.TUN.Close()
 		return nil, fmt.Errorf("UDP port %d: %w", o.Port, err)

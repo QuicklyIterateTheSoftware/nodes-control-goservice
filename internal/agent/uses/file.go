@@ -1,0 +1,95 @@
+package uses
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net/netip"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+)
+
+const (
+	fileVersion = 1
+	maxFile     = 1 << 20
+	// maxKept is how many trials are remembered; the oldest go first.
+	maxKept = 500
+)
+
+// File has what became of each trial. It is a file of its own: the saved list says what an admin wants, and only this one what was tried
+// at this machine. It is written before a route changes, so a crash can never leave more than is in it.
+func File(dir string) string { return filepath.Join(dir, "uses.json") }
+
+// kept is what is known of a trial, by its id.
+type kept struct {
+	Subnet netip.Prefix `json:"subnet"`
+	// State is trial from its beginning, on once it is confirmed, or how it ended: failed, expired or stopped.
+	State   string `json:"state"`
+	Problem string `json:"problem,omitempty"`
+	// Key is the WireGuard key of the machine that shares, with which the way was tried.
+	Key string    `json:"key,omitempty"`
+	At  time.Time `json:"at"`
+}
+
+const trial = "trial"
+
+type document struct {
+	Version int             `json:"version"`
+	Uses    map[string]kept `json:"uses"`
+}
+
+// load gives an empty map with every error, and without one when there is no file yet.
+func load(dir string) (map[string]kept, error) {
+	raw, err := statefile.Read(File(dir), maxFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]kept{}, nil
+	}
+	if err != nil {
+		return map[string]kept{}, err
+	}
+	var d document
+	if err := json.Unmarshal(raw, &d); err != nil || d.Version != fileVersion || d.Uses == nil {
+		return map[string]kept{}, fmt.Errorf("%s is damaged, or of another version", File(dir))
+	}
+	return d.Uses, nil
+}
+
+func save(dir string, all map[string]kept) error {
+	if len(all) > maxKept {
+		ids := slices.SortedFunc(maps.Keys(all), func(a, b string) int { return all[b].At.Compare(all[a].At) })
+		for _, id := range ids[maxKept:] {
+			delete(all, id)
+		}
+	}
+	raw, err := json.MarshalIndent(document{fileVersion, all}, "", " ")
+	if err != nil {
+		return err
+	}
+	return statefile.Write(File(dir), raw)
+}
+
+// Off ends every use for a person at the machine, while the agent does not run. Only another trial of an admin brings one back. It returns
+// how many there were.
+func Off(dir string, listed []control.Use, now time.Time) (int, error) {
+	all, _ := load(dir) // a damaged one knows of no use that is on
+	n := 0
+	end := func(id string, subnet netip.Prefix) {
+		if k, known := all[id]; !known || k.State == trial || k.State == control.UseOn {
+			all[id] = kept{Subnet: subnet, State: control.UseStopped, Problem: "`nodes-agent use off` at this machine", At: now.UTC()}
+			n++
+		}
+	}
+	for id, k := range all {
+		end(id, k.Subnet)
+	}
+	for _, u := range listed {
+		end(u.ID, u.Subnet)
+	}
+	return n, save(dir, all)
+}
