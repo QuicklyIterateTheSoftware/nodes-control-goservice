@@ -901,6 +901,9 @@ no host name, so with a shared address every joined machine would reach all serv
 gateways, then other nodes that it has a path to. One that led to no answer goes to the end. The next one starts 2 s after the last, or at once when that failed. At most five nodes
 in 14 s; the next connection tries others. The first one with the right certificate is used.
 
+**While its calls go through another node,** the caller asks the private address `HEAD /` every minute. After any answer, its next calls use a
+new connection, so they go straight again.
+
 - **A node that comes back** after the platform has moved gets the new list through any node of its old list that is still
   where it was and reaches the service. Where no node is reached, the status says to join again with a new token.
 - **After a join** the gateways hear of the new node within about a second, and the new node reaches one about 5 s later,

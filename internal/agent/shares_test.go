@@ -84,6 +84,7 @@ const (
 // behind gives a box a place where the control service is reached by the old VPN, or by the routes to the shared network.
 func (p *platform) behind(b *box) *box {
 	p.in(b, true)
+	b.ways.Again = time.Second
 	b.kernel = &kernel{b: b, old: true}
 	dial := b.ways.Dial
 	b.ways.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
