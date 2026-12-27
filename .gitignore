@@ -5,3 +5,4 @@
 /nodes-agent
 /out/
 /version
+/internal/agent/containers/relays/program/*.gz

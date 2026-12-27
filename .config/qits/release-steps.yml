@@ -11,4 +11,8 @@ publish:
       git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 "file://$tree" "$copy"
       git -C "$copy" tag "v$QITS_VERSION"
       mkdir -p .sbom/agent
-      cyclonedx-gomod app -json -output "$tree/.sbom/agent/sbom.json" -main cmd/nodes-agent "$copy"
+      # The agent has the relay in it as a file, which its own SBOM does not see.
+      for program in nodes-agent nodes-relay; do
+        cyclonedx-gomod app -json -output "$copy.$program.json" -main "cmd/$program" "$copy"
+      done
+      GO111MODULE=off go run docker/mergesbom/main.go "$copy.nodes-agent.json" "$copy.nodes-relay.json" > .sbom/agent/sbom.json
