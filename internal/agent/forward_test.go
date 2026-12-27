@@ -266,6 +266,81 @@ func TestALostConnectionIsLeftOnce(t *testing.T) {
 	}
 }
 
+// The straight way comes a moment after the first call, as the routes do after a start. The connection through the other node lasts, and
+// still the calls leave it.
+func TestTheStraightWayIsTakenAgain(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = w.Write([]byte("it"))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	node := netip.MustParseAddr("100.97.0.1")
+	var there, silent atomic.Bool
+	var straight, through atomic.Int32
+	l := newLine(Outside{
+		Again: 100 * time.Millisecond,
+		Roots: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		Lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("10.231.0.5")}, nil
+		},
+		Dial: func(_ context.Context, network, address string) (net.Conn, error) {
+			if strings.HasPrefix(address, node.String()) {
+				through.Add(1)
+				return net.Dial(network, srv.Listener.Addr().String())
+			}
+			straight.Add(1)
+			if !there.Load() {
+				return nil, errors.New("no route to host")
+			}
+			c, err := net.Dial(network, srv.Listener.Addr().String())
+			if err != nil {
+				return nil, err
+			}
+			return &swallowing{Conn: c, on: &silent}, nil
+		},
+	}, nil, nil)
+	l.through = func() []netip.Addr { return []netip.Addr{node} }
+	c := l.client()
+	defer c.CloseIdleConnections()
+	calls := func(d time.Duration) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			res, err := c.Get("https://example.com/list?wait=50s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.ReadAll(res.Body)
+			_ = res.Body.Close()
+		}
+	}
+	calls(500 * time.Millisecond)
+	if n := straight.Load(); l.by() != node || through.Load() != 1 || n < 2 || n > 8 {
+		t.Errorf("by %v, %d connections through the node, the straight way tried %d times", l.by(), through.Load(), n)
+	}
+	// It takes a connection, and answers nothing.
+	silent.Store(true)
+	there.Store(true)
+	calls(500 * time.Millisecond)
+	if l.by() != node || through.Load() != 1 {
+		t.Errorf("a working way is left for one without answers: by %v, %d connections", l.by(), through.Load())
+	}
+	silent.Store(false)
+	for end := time.Now().Add(20 * time.Second); l.by().IsValid(); {
+		if time.Now().After(end) {
+			t.Fatal("it stays with the other node")
+		}
+		calls(50 * time.Millisecond)
+	}
+	n := straight.Load()
+	calls(500 * time.Millisecond)
+	if l.by().IsValid() || straight.Load() != n {
+		t.Errorf("by %v, %d more connections", l.by(), straight.Load()-n)
+	}
+}
+
 // staying notes that it was closed and stays open, so that each call on it fails when the test says so.
 type staying struct {
 	net.Conn

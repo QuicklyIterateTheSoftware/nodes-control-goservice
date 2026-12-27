@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"sync"
@@ -27,6 +28,8 @@ type Outside struct {
 	Dial   func(ctx context.Context, network, address string) (net.Conn, error)
 	Listen func(at netip.AddrPort) (net.Listener, error)
 	Roots  *x509.CertPool
+	// Again is how long calls go through another node before the straight way is tried again.
+	Again time.Duration
 }
 
 const (
@@ -36,6 +39,8 @@ const (
 	atOnce = 5
 	// connecting is the time for a connection, over whatever way.
 	connecting = 14 * time.Second
+	// again: a connection through another node can last for ever, while the straight way came a moment later, as after a start.
+	again = time.Minute
 )
 
 // line makes the connections to the control service: straight to its address in the private network, or, where that is
@@ -54,6 +59,8 @@ type line struct {
 	mu   sync.Mutex
 	last []netip.Addr
 	via  netip.Addr // the node that the last complete answer came through; not valid for a straight one
+	// aside is since when answers come through other nodes, or when the straight way was last tried again.
+	aside time.Time
 	// failed are the nodes that led to no answer since their last one, by when: the lowest number is the longest ago.
 	failed map[netip.Addr]int
 	fails  int
@@ -68,6 +75,9 @@ func newLine(o Outside, known []netip.Addr, keep func([]netip.Addr)) *line {
 	}
 	if o.Listen == nil {
 		o.Listen = machine.Listen
+	}
+	if o.Again <= 0 {
+		o.Again = again
 	}
 	return &line{Outside: o, last: known, keep: keep, one: make(chan struct{}, 1)}
 }
@@ -132,6 +142,28 @@ func (a *answers) leave(old *http.Transport) bool {
 	return true
 }
 
+// back tries the straight way with a whole call, while the others go on through a node. When it is answered, the next calls get a new
+// connection, and that is a straight one.
+func (a *answers) back(old *http.Transport, to url.URL) {
+	ctx, cancel := context.WithTimeout(context.Background(), connecting)
+	defer cancel()
+	t := newLine(a.l.Outside, a.l.known(), nil).transport()
+	defer t.CloseIdleConnections()
+	to.Path, to.RawPath, to.RawQuery = "/", "", ""
+	r, err := http.NewRequestWithContext(ctx, http.MethodHead, to.String(), nil)
+	if err != nil {
+		return
+	}
+	res, err := t.RoundTrip(r)
+	if err != nil {
+		return
+	}
+	_ = res.Body.Close()
+	if a.leave(old) {
+		old.CloseIdleConnections()
+	}
+}
+
 // CloseIdleConnections is for http.Client. What a transport that was left still has ends by its IdleConnTimeout.
 func (a *answers) CloseIdleConnections() { a.current().CloseIdleConnections() }
 
@@ -166,8 +198,8 @@ func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 		defer mu.Unlock()
 		if err != nil {
 			lost()
-		} else if on != nil {
-			a.l.answered(on.via)
+		} else if on != nil && a.l.answered(on.via) {
+			go a.back(t, *r.URL)
 		}
 	}
 	if err != nil {
@@ -325,12 +357,23 @@ func (l *line) nodes() []netip.Addr {
 	return all[:min(len(all), atOnce)]
 }
 
-// answered notes a complete answer through a node, or a straight one.
-func (l *line) answered(via netip.Addr) {
+// answered notes a complete answer through a node, or a straight one. It says whether to try the straight way again.
+func (l *line) answered(via netip.Addr) (again bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.via = via
 	delete(l.failed, via)
+	now := time.Now()
+	switch {
+	case !via.IsValid():
+		l.aside = time.Time{}
+	case l.aside.IsZero():
+		l.aside = now
+	case now.Sub(l.aside) >= l.Again:
+		l.aside = now
+		return true
+	}
+	return false
 }
 
 // broken notes that a node led to no answer.
