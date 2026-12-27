@@ -129,13 +129,12 @@ func (r Reference) Familiar() string { return familiar(r.Repository) }
 // IsImageID reports whether a name is the whole ID of an image, and no name.
 func IsImageID(name string) bool { return imageIDs.MatchString(name) }
 
-// ListedImage is an image in the list of all.
+// ListedImage is an image in the list of all. It has no date: Docker has only that of the build, and the platform's images, which are built reproducibly, all say 1970-01-01.
 type ListedImage struct {
 	ID string
 	// RepoTags and RepoDigests are its names, as those of Image. Both are empty for one that has lost its last name. With the containerd store a name that was pulled by its digest is in
 	// RepoTags, and RepoDigests has only one of the repositories; with the other store each has its own.
 	RepoTags, RepoDigests []string
-	Created               time.Time
 	// Size has the layers that other images have too, SharedSize is only those; -1 when Docker does not know it. The containerd store counts the compressed layers in Size and never in
 	// SharedSize: the difference is then more than a removal frees, when layers are shared.
 	Size, SharedSize int64
@@ -149,7 +148,6 @@ func (c *Client) Images(ctx context.Context) ([]ListedImage, error) {
 	var list []struct {
 		ID                    string `json:"Id"`
 		RepoTags, RepoDigests []string
-		Created               int64
 		Size                  int64
 		SharedSize            *int64
 	}
@@ -162,7 +160,7 @@ func (c *Client) Images(ctx context.Context) ([]ListedImage, error) {
 	}
 	out, at := make([]ListedImage, 0, len(list)), map[string]int{}
 	for _, l := range list {
-		one := ListedImage{ID: l.ID, RepoTags: slices.DeleteFunc(l.RepoTags, noName), RepoDigests: slices.DeleteFunc(l.RepoDigests, noName), Created: time.Unix(l.Created, 0).UTC(), Size: l.Size, SharedSize: -1}
+		one := ListedImage{ID: l.ID, RepoTags: slices.DeleteFunc(l.RepoTags, noName), RepoDigests: slices.DeleteFunc(l.RepoDigests, noName), Size: l.Size, SharedSize: -1}
 		if l.SharedSize != nil && *l.SharedSize >= 0 {
 			one.SharedSize = *l.SharedSize
 		}

@@ -601,10 +601,12 @@ type CleanupRemoval struct {
 }
 
 // CleanupState: in-use: a container or a service has it. previous: it stays for a way back,
-// however long nothing uses it: the newest unused image of a repository of which a service
-// uses another one here, or the one that a service had before. newest: the newest image of
-// its repository, which stays seven times as long. waiting: unused, and not for long enough
-// yet. due: unused for long enough. Only what is due is removed.
+// however long nothing uses it: of a repository of which a service uses an image here, the
+// newest unused one and the newest unused version below the running one, or the one that a
+// service had before. newest: the newest image of its repository, by the version in its tag,
+// or without one by when it came to the machine; it stays seven times as long. There can be
+// several. waiting: unused, and not for long enough yet. due: unused for long enough. Only
+// what is due is removed.
 type CleanupState struct{ isCleanupState string }
 
 // The values of CleanupState. There are no others: the zero CleanupState is no value, and is not written.

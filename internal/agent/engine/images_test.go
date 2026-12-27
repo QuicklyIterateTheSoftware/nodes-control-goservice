@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
@@ -27,13 +26,12 @@ func listed(t *testing.T, c *engine.Client) map[string]engine.ListedImage {
 
 func TestImages(t *testing.T) {
 	d, c := setup(t)
-	built := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	digest := d.Load("web:1", enginetest.Image{Content: "x", Layers: []int64{1000, 200}, Created: built})
+	digest := d.Load("web:1", enginetest.Image{Content: "x", Layers: []int64{1000, 200}})
 	d.Load("web:2", enginetest.Image{Content: "x", Layers: []int64{1000, 200, 30}})
 	d.Tag("web:1", "registry.example:5000/web:1")
 	all := listed(t, c)
 	one := all[d.ImageID("web:1")]
-	if len(all) != 3 || !slices.Equal(one.RepoTags, []string{"registry.example:5000/web:1", "web:1"}) || !slices.Equal(one.RepoDigests, []string{"web@" + digest}) || !one.Created.Equal(built) || one.Size != 1200 || one.SharedSize != 1200 {
+	if len(all) != 3 || !slices.Equal(one.RepoTags, []string{"registry.example:5000/web:1", "web:1"}) || !slices.Equal(one.RepoDigests, []string{"web@" + digest}) || one.Size != 1200 || one.SharedSize != 1200 {
 		t.Errorf("%+v", all)
 	}
 	if two := all[d.ImageID("web:2")]; two.Size != 1230 || two.SharedSize != 1200 {

@@ -31,6 +31,8 @@ type counters struct {
 	Ours map[string]bool `json:"ours"`
 	// Unused are the seconds for which each thing was watched and not used. One that is used is not in it.
 	Unused map[string]int64 `json:"unused"`
+	// Seen says in which order the images came here, also those that are not ours: a higher number came later, and those of one look have the same. The notes of the first release with a cleanup have none.
+	Seen map[string]int64 `json:"seen"`
 }
 
 // thing is a FoundThing, and what is needed to remove it.
@@ -46,7 +48,7 @@ func (t thing) key() string { return key(t.Kind, t.ID) }
 // after is what the counters are with a view, so many seconds after the last one. A thing that was in use then, or was not there, begins at 0. Whether a container is unknown can only be said
 // while the list is confirmed: else its counter stands still.
 func (c counters) after(v view, l *control.WantedList, passed int64, confirmed bool) counters {
-	next := counters{Ours: marked(v.images, l.Cleanup.ImagePrefixes, c.Ours), Unused: map[string]int64{}}
+	next := counters{Ours: marked(v.images, l.Cleanup.ImagePrefixes, c.Ours), Unused: map[string]int64{}, Seen: numbered(v.images, c.Seen)}
 	count := func(k string, by int64) {
 		if n, known := c.Unused[k]; known {
 			next.Unused[k] = n + max(by, 0)
@@ -72,6 +74,23 @@ func (c counters) after(v view, l *control.WantedList, passed int64, confirmed b
 		}
 	}
 	return next
+}
+
+// numbered gives each image that is new here the next number. No clock is needed for that, and the date of the build says nothing: it is 1970-01-01 for all that are built reproducibly.
+func numbered(images []engine.ListedImage, before map[string]int64) map[string]int64 {
+	highest := int64(0)
+	for _, n := range before {
+		highest = max(highest, n)
+	}
+	out := map[string]int64{}
+	for _, i := range images {
+		n, known := before[i.ID]
+		if !known {
+			n = highest + 1
+		}
+		out[i.ID] = n
+	}
+	return out
 }
 
 // marked are the images that are ours: every name begins with a prefix, or there is no name any more and the image was ours before.
@@ -107,19 +126,10 @@ func unknown(c engine.Container, l *control.WantedList) bool {
 // update: a rollback needs them.
 func inUse(v view, l *control.WantedList) (used, before map[string]bool) {
 	used, before = map[string]bool{}, map[string]bool{}
-	var now, then []reference
 	for _, c := range v.containers {
 		used[c.ImageID] = true
-		now = append(now, refer(c.Image))
 	}
-	for _, w := range l.Containers {
-		if w.Wanted != control.WantedEnded {
-			now = append(now, refer(w.Spec.Image))
-		}
-	}
-	for _, name := range v.services {
-		now = append(now, refer(name))
-	}
+	now, then := users(v, l), []reference(nil)
 	for _, name := range v.before {
 		then = append(then, refer(name))
 	}
@@ -137,6 +147,22 @@ func inUse(v view, l *control.WantedList) (used, before map[string]bool) {
 		}
 	}
 	return used, before
+}
+
+// users are the names by which a container, the wanted list or a service has its image.
+func users(v view, l *control.WantedList) (names []reference) {
+	for _, c := range v.containers {
+		names = append(names, refer(c.Image))
+	}
+	for _, w := range l.Containers {
+		if w.Wanted != control.WantedEnded {
+			names = append(names, refer(w.Spec.Image))
+		}
+	}
+	for _, name := range v.services {
+		names = append(names, refer(name))
+	}
+	return names
 }
 
 // reference is a name of an image, taken apart as far as it is one.
@@ -177,27 +203,6 @@ func repositories(names []string) map[string]bool {
 	return out
 }
 
-// newest are the newest images of each repository, of those that pass.
-func newest(images []engine.ListedImage, pass func(engine.ListedImage) bool) map[string]string {
-	best := map[string]engine.ListedImage{}
-	for _, i := range images {
-		if !pass(i) {
-			continue
-		}
-		for repository := range repositories(i.Names()) {
-			b, ok := best[repository]
-			if !ok || cmp.Or(i.Created.Compare(b.Created), strings.Compare(i.ID, b.ID)) > 0 {
-				best[repository] = i
-			}
-		}
-	}
-	out := map[string]string{}
-	for repository, i := range best {
-		out[repository] = i.ID
-	}
-	return out
-}
-
 // served are the repositories of which a service of the swarm has an image here.
 func served(v view) map[string]bool {
 	names := slices.Clone(v.services)
@@ -217,19 +222,26 @@ func served(v view) map[string]bool {
 	return repositories(names)
 }
 
-// judge says of everything that is ours what becomes of it. c are the counters after the view.
+// judge says of everything that is ours what becomes of it. After a way back, or when a newer version was pulled and does not run, the newest unused image is not the one before that which runs:
+// so the newest version below the running one stays too. c are the counters after the view.
 func judge(v view, l *control.WantedList, c counters) []thing {
 	used, before := inUse(v, l)
 	ours := func(i engine.ListedImage) bool { return c.Ours[i.ID] }
+	free := func(i engine.ListedImage) bool { return ours(i) && !used[i.ID] }
 	stays, late := maps.Clone(before), map[string]bool{}
-	has := served(v)
-	for repository, id := range newest(v.images, func(i engine.ListedImage) bool { return ours(i) && !used[i.ID] }) {
+	has, running := served(v), versionsInUse(v, l, used)
+	for repository, ids := range newest(v.images, c.Seen, free) {
 		if has[repository] {
-			stays[id] = true
+			maps.Copy(stays, ids)
 		}
 	}
-	for _, id := range newest(v.images, ours) {
-		late[id] = true
+	for repository, most := range running {
+		if has[repository] {
+			maps.Copy(stays, newestBelow(v.images, repository, most, free))
+		}
+	}
+	for _, ids := range newest(v.images, c.Seen, ours) {
+		maps.Copy(late, ids)
 	}
 
 	limit := l.Cleanup.UnusedForSeconds

@@ -27,7 +27,7 @@ type Image struct {
 	Volumes []string
 	// Content is a name for what is in it: images with the same one have the same layers, though not the same digest. Without it each has its own.
 	Content string
-	// Created is when it was built; without it, it is a day in 2025.
+	// Created is when it was built; without it, it is 1970-01-01, as for all that are built reproducibly.
 	Created time.Time
 	// Login is what the registry wants for it; nil is nothing.
 	Login *Login
@@ -279,7 +279,7 @@ func (e *Engine) inspectImage(c call, name string) error {
 
 func (im *image) created() time.Time {
 	if im.Created.IsZero() {
-		return time.Date(2025, 10, 8, 11, 4, 56, 0, time.UTC)
+		return time.Unix(0, 0).UTC()
 	}
 	return im.Created
 }

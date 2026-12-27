@@ -147,7 +147,7 @@ token.
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
 | `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
 | `QITS_NODES_CLEANUP` | `report`: the agents only report what is unused. `remove`: they also remove it for ever, once it is due. With another value the service does not start |
-| `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long. Whole seconds in Go's form, at least `1m`; with another value the service does not start |
+| `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long (contract, section 20.2). Whole seconds in Go's form, at least `1m`; with another value the service does not start |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
 `QITS_PUBLIC_ENDPOINT_HOST` and `QITS_PUBLIC_ENDPOINT_PORT` come from the deployer with `endpoints.yml`; without them
@@ -287,7 +287,7 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It never touches what has no label `qits.nodes.id`**, except for unused images of this platform. A container or an image of the machine's owner is safe from it.
 - **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), and stopped containers with the label that are in no
   list. It reports them, and removes what is due only when the control service says so (`QITS_NODES_CLEANUP`). It never removes a volume, a network or Docker's build
-  cache. For each repository that a swarm service uses there, one earlier image stays for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
+  cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
   its notes are in `cleanup.state` (contract, section 20).
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.
