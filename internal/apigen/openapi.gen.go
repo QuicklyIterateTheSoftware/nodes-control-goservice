@@ -486,6 +486,11 @@ type AgentReport struct {
 	// The last result of every test it was asked for (docs/contract.md). One that is not asked
 	// for is ignored.
 	Tests []ReportedTest `json:"tests,omitempty"`
+	// How the networks that this node shares do. One that it does not share is ignored.
+	Shares []ReportedShare `json:"shares,omitempty"`
+	// How its use of the shared networks of others does. One with another id than the wanted one
+	// is ignored.
+	Uses []ReportedUse `json:"uses,omitempty"`
 }
 
 // AgentResources: What an agent measured of its machine, whole each time: the newest values
@@ -1899,6 +1904,8 @@ type Peer struct {
 	Endpoints []Endpoint  `json:"endpoints"`
 	Direct    *DirectPeer `json:"direct,omitempty"`
 	Test      *PeerTest   `json:"test,omitempty"`
+	// The networks that this peer shares. Left out: none.
+	Shares []PeerShare `json:"shares,omitempty"`
 	// The revision at which this entry last changed.
 	Revision int64 `json:"revision"`
 }
@@ -1966,6 +1973,17 @@ type PeerSelf struct {
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+	// The networks that this node shares. Left out: none.
+	Shares []WantedShare `json:"shares,omitempty"`
+	// The shared networks that this node is to use. Left out: none.
+	Uses []WantedUse `json:"uses,omitempty"`
+}
+
+// PeerShare is the document's schema.
+type PeerShare struct {
+	Subnet string `json:"subnet"`
+	// The address and port of a service in it, to test the way. Null: none is known.
+	Check *string `json:"check"`
 }
 
 // PeerTest: Where the agent is to ask this peer, outside the tunnels, whether it answers.
@@ -2267,6 +2285,16 @@ func (e *ReportedServiceState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// ReportedShare is the document's schema.
+type ReportedShare struct {
+	Subnet   string     `json:"subnet"`
+	State    ShareState `json:"state"`
+	Services int32      `json:"services"`
+	// A service that was reached just now. Null: none, and the last one stays.
+	Check   *string `json:"check"`
+	Problem *string `json:"problem"`
+}
+
 // ReportedSubnets: The subnets that a machine and its Docker use.
 type ReportedSubnets struct {
 	// Docker's LocalNodeState as it came: inactive, pending, active, error or locked. Null: it
@@ -2346,6 +2374,14 @@ type ReportedTest struct {
 	// How long the answer took, in microseconds. Left out when none came, which is no error.
 	RoundTripMicros *int32    `json:"roundTripMicros,omitempty"`
 	TestedAt        time.Time `json:"testedAt"`
+}
+
+// ReportedUse is the document's schema.
+type ReportedUse struct {
+	Subnet  string        `json:"subnet"`
+	ID      string        `json:"id"`
+	State   ShareUseState `json:"state"`
+	Problem *string       `json:"problem"`
 }
 
 // ReportedVolume is the document's schema.
@@ -3089,6 +3125,226 @@ func (e *ServiceWanted) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// Share: A Docker network whose services other nodes can reach through the network of the
+// nodes.
+type Share struct {
+	Node    NodeRef `json:"node"`
+	Network string  `json:"network"`
+	Subnet  string  `json:"subnet"`
+	// TCP.
+	Ports []int32   `json:"ports"`
+	Dns   *string   `json:"dns"`
+	SetAt time.Time `json:"setAt"`
+	SetBy string    `json:"setBy"`
+	// What the agent of the node last said. Null: nothing yet.
+	State *ShareState `json:"state"`
+	// How many services can be reached.
+	Services *int32 `json:"services"`
+	// The address and port of a service that the agent has reached. The users test their way with
+	// it.
+	Check      *string    `json:"check"`
+	Problem    *string    `json:"problem"`
+	ReportedAt *time.Time `json:"reportedAt"`
+	// The nodes that are to use it, by target.
+	Uses []ShareUse `json:"uses"`
+	// Networks of other nodes that overlap with it now, by the last known values. first is this
+	// one.
+	Conflicts []SubnetConflict `json:"conflicts"`
+}
+
+// ShareList is the document's schema.
+type ShareList struct {
+	Shares []Share `json:"shares"`
+}
+
+// ShareRequest is the document's schema.
+type ShareRequest struct {
+	// The name of a network of the swarm that the node manages.
+	Network string `json:"network"`
+	// The subnet of that network, to confirm it: private, and from /16 to /28.
+	Subnet string `json:"subnet"`
+	// The TCP ports of the services that can be reached. Left out: 443.
+	Ports []int32 `json:"ports,omitempty"`
+	// The service in the network that answers DNS, with its port, such as dns:53. It answers at
+	// port 53 of the first address of the subnet.
+	Dns *string `json:"dns"`
+}
+
+// ShareState: waiting: it is not ready yet. working: other nodes can reach the services.
+// failed: see problem.
+type ShareState struct{ isShareState string }
+
+// The values of ShareState. There are no others: the zero ShareState is no value, and is not written.
+var (
+	ShareStateWaiting = ShareState{"waiting"}
+	ShareStateWorking = ShareState{"working"}
+	ShareStateFailed  = ShareState{"failed"}
+)
+
+// ParseShareState is the ShareState that s names, or an *apicall.EnumError.
+func ParseShareState(s string) (ShareState, error) {
+	switch s {
+	case "waiting":
+		return ShareStateWaiting, nil
+	case "working":
+		return ShareStateWorking, nil
+	case "failed":
+		return ShareStateFailed, nil
+	}
+	return ShareState{}, &apicall.EnumError{Enum: "ShareState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ShareState.
+func (e ShareState) String() string { return e.isShareState }
+
+// IsZero reports whether e is no value.
+func (e ShareState) IsZero() bool { return e == ShareState{} }
+
+// MarshalText refuses the zero ShareState.
+func (e ShareState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ShareState"}
+	}
+	return []byte(e.isShareState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ShareState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseShareState(string(text))
+	return err
+}
+
+// ShareUse is the document's schema.
+type ShareUse struct {
+	Node    NodeRef         `json:"node"`
+	Setting ShareUseSetting `json:"setting"`
+	// The id of the last trial, also once it is on.
+	Trial       string    `json:"trial"`
+	Seconds     int32     `json:"seconds"`
+	RequestedAt time.Time `json:"requestedAt"`
+	RequestedBy string    `json:"requestedBy"`
+	// What the agent of the node says of this trial. Null: nothing yet.
+	State      *ShareUseState `json:"state"`
+	Problem    *string        `json:"problem"`
+	StateSince *time.Time     `json:"stateSince"`
+}
+
+// ShareUseRequest is the document's schema.
+type ShareUseRequest struct {
+	State ShareUseSetting `json:"state"`
+	// How long a trial takes. Left out: 600.
+	Seconds *int32 `json:"seconds,omitempty"`
+	// With on: the trial that has passed, so that on is refused when somebody has begun another
+	// one meanwhile. Left out: the present one.
+	ID string `json:"id,omitempty"`
+}
+
+// ShareUseSetting: off: the node does not use the network. trial: it does until the time is
+// over, unless on comes before. on: it uses the network.
+type ShareUseSetting struct{ isShareUseSetting string }
+
+// The values of ShareUseSetting. There are no others: the zero ShareUseSetting is no value, and is not written.
+var (
+	ShareUseSettingOff   = ShareUseSetting{"off"}
+	ShareUseSettingTrial = ShareUseSetting{"trial"}
+	ShareUseSettingOn    = ShareUseSetting{"on"}
+)
+
+// ParseShareUseSetting is the ShareUseSetting that s names, or an *apicall.EnumError.
+func ParseShareUseSetting(s string) (ShareUseSetting, error) {
+	switch s {
+	case "off":
+		return ShareUseSettingOff, nil
+	case "trial":
+		return ShareUseSettingTrial, nil
+	case "on":
+		return ShareUseSettingOn, nil
+	}
+	return ShareUseSetting{}, &apicall.EnumError{Enum: "ShareUseSetting", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ShareUseSetting.
+func (e ShareUseSetting) String() string { return e.isShareUseSetting }
+
+// IsZero reports whether e is no value.
+func (e ShareUseSetting) IsZero() bool { return e == ShareUseSetting{} }
+
+// MarshalText refuses the zero ShareUseSetting.
+func (e ShareUseSetting) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ShareUseSetting"}
+	}
+	return []byte(e.isShareUseSetting), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ShareUseSetting) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseShareUseSetting(string(text))
+	return err
+}
+
+// ShareUseState: waiting: there is no way to the other node yet, and no route. testing: the
+// routes are there. passed: a service was reached, and on is waited for. on: it is used.
+// withdrawn: it is on, but the way does not work now and another one is used. failed and
+// expired: the trial is over and the routes are gone. stopped: somebody at the machine ended
+// it.
+type ShareUseState struct{ isShareUseState string }
+
+// The values of ShareUseState. There are no others: the zero ShareUseState is no value, and is not written.
+var (
+	ShareUseStateWaiting   = ShareUseState{"waiting"}
+	ShareUseStateTesting   = ShareUseState{"testing"}
+	ShareUseStatePassed    = ShareUseState{"passed"}
+	ShareUseStateOn        = ShareUseState{"on"}
+	ShareUseStateWithdrawn = ShareUseState{"withdrawn"}
+	ShareUseStateFailed    = ShareUseState{"failed"}
+	ShareUseStateExpired   = ShareUseState{"expired"}
+	ShareUseStateStopped   = ShareUseState{"stopped"}
+)
+
+// ParseShareUseState is the ShareUseState that s names, or an *apicall.EnumError.
+func ParseShareUseState(s string) (ShareUseState, error) {
+	switch s {
+	case "waiting":
+		return ShareUseStateWaiting, nil
+	case "testing":
+		return ShareUseStateTesting, nil
+	case "passed":
+		return ShareUseStatePassed, nil
+	case "on":
+		return ShareUseStateOn, nil
+	case "withdrawn":
+		return ShareUseStateWithdrawn, nil
+	case "failed":
+		return ShareUseStateFailed, nil
+	case "expired":
+		return ShareUseStateExpired, nil
+	case "stopped":
+		return ShareUseStateStopped, nil
+	}
+	return ShareUseState{}, &apicall.EnumError{Enum: "ShareUseState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ShareUseState.
+func (e ShareUseState) String() string { return e.isShareUseState }
+
+// IsZero reports whether e is no value.
+func (e ShareUseState) IsZero() bool { return e == ShareUseState{} }
+
+// MarshalText refuses the zero ShareUseState.
+func (e ShareUseState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ShareUseState"}
+	}
+	return []byte(e.isShareUseState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ShareUseState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseShareUseState(string(text))
+	return err
+}
+
 // SubnetConflict: Two ranges that overlap and must not. first is that of a swarm, of a
 // switch, or a setting.
 type SubnetConflict struct {
@@ -3099,7 +3355,8 @@ type SubnetConflict struct {
 // SubnetKind: swarm: the range of a swarm. new-swarm: that of a switch that has not ended.
 // setting: that of putSwarmSubnet, only in settingConflicts and in the refusal of a switch.
 // network: a Docker network. local-network: one that a machine is in. vpn: the network of
-// this project, or the one before it.
+// this project, or the one before it. share: the shared network of a node, only in the
+// conflicts of shared networks.
 type SubnetKind struct{ isSubnetKind string }
 
 // The values of SubnetKind. There are no others: the zero SubnetKind is no value, and is not written.
@@ -3110,6 +3367,7 @@ var (
 	SubnetKindNetwork      = SubnetKind{"network"}
 	SubnetKindLocalNetwork = SubnetKind{"local-network"}
 	SubnetKindVpn          = SubnetKind{"vpn"}
+	SubnetKindShare        = SubnetKind{"share"}
 )
 
 // ParseSubnetKind is the SubnetKind that s names, or an *apicall.EnumError.
@@ -3127,6 +3385,8 @@ func ParseSubnetKind(s string) (SubnetKind, error) {
 		return SubnetKindLocalNetwork, nil
 	case "vpn":
 		return SubnetKindVpn, nil
+	case "share":
+		return SubnetKindShare, nil
 	}
 	return SubnetKind{}, &apicall.EnumError{Enum: "SubnetKind", Value: s}
 }
@@ -3448,6 +3708,8 @@ type WantedList struct {
 	Logs     []LogQuestion   `json:"logs"`
 	// A switch that has not ended. Null: none.
 	NewSwarm *NewSwarm `json:"newSwarm"`
+	// The networks of its swarm that this node shares. Left out: none.
+	Shares []WantedShare `json:"shares,omitempty"`
 }
 
 // WantedDirectory is the document's schema.
@@ -3527,6 +3789,26 @@ type WantedService struct {
 	Sealed *string `json:"sealed"`
 	// The sealingKey that it is sealed with.
 	SealedFor *string `json:"sealedFor"`
+}
+
+// WantedShare is the document's schema.
+type WantedShare struct {
+	Network string `json:"network"`
+	Subnet  string `json:"subnet"`
+	// TCP.
+	Ports []int32 `json:"ports"`
+	Dns   *string `json:"dns"`
+}
+
+// WantedUse is the document's schema.
+type WantedUse struct {
+	Subnet string          `json:"subnet"`
+	State  ShareUseSetting `json:"state"`
+	// Of the trial. It stays the same with on, which counts only for a trial that has passed at
+	// this node.
+	ID string `json:"id"`
+	// How long the trial takes, from when the agent begins it.
+	Seconds int32 `json:"seconds"`
 }
 
 // WantedSpec: The request without its secrets. Null is what the request left out.
@@ -4087,6 +4369,169 @@ func ListSubnets401() ListSubnetsAnswer { return ListSubnetsAnswer{apicall.Empty
 
 // ListSubnets403 answers 403. The caller has none of the roles
 func ListSubnets403() ListSubnetsAnswer { return ListSubnetsAnswer{apicall.Empty(403)} }
+
+// OpListShares is the operation listShares.
+var OpListShares = apicall.Operation{ID: "listShares", Pattern: "GET /nodes/api/shares"}
+
+// ListSharesCall is a call of listShares.
+type ListSharesCall struct{ isListSharesCall apicall.Call }
+
+// ListSharesAnswer is an answer of listShares. Only the functions below make one.
+type ListSharesAnswer struct{ isListSharesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListSharesAnswer) With(name, value string) ListSharesAnswer {
+	return ListSharesAnswer{a.isListSharesAnswer.With(name, value)}
+}
+
+// ListShares200 answers 200. The shared networks, by the target of their node
+func ListShares200(body ShareList) ListSharesAnswer { return ListSharesAnswer{apicall.JSON(200, body)} }
+
+// ListShares401 answers 401. Not signed in
+func ListShares401() ListSharesAnswer { return ListSharesAnswer{apicall.Empty(401)} }
+
+// ListShares403 answers 403. The caller has none of the roles
+func ListShares403() ListSharesAnswer { return ListSharesAnswer{apicall.Empty(403)} }
+
+// OpPutShare is the operation putShare.
+var OpPutShare = apicall.Operation{ID: "putShare", Pattern: "PUT /nodes/api/nodes/{node}/share"}
+
+// PutShareCall is a call of putShare.
+type PutShareCall struct{ isPutShareCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutShareCall) Node() string { return c.isPutShareCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutShareCall) Body(limit int64) (ShareRequest, error) {
+	return apicall.Body[ShareRequest](c.isPutShareCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutShareCall) ContentType() string { return c.isPutShareCall.ContentType() }
+
+// PutShareAnswer is an answer of putShare. Only the functions below make one.
+type PutShareAnswer struct{ isPutShareAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutShareAnswer) With(name, value string) PutShareAnswer {
+	return PutShareAnswer{a.isPutShareAnswer.With(name, value)}
+}
+
+// PutShare200 answers 200. The shared network
+func PutShare200(body Share) PutShareAnswer { return PutShareAnswer{apicall.JSON(200, body)} }
+
+// PutShare400 answers 400. invalid-request: the message says what is wrong
+func PutShare400(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JSON(400, body)} }
+
+// PutShare401 answers 401. Not signed in
+func PutShare401() PutShareAnswer { return PutShareAnswer{apicall.Empty(401)} }
+
+// PutShare403 answers 403. The caller has none of the roles
+func PutShare403() PutShareAnswer { return PutShareAnswer{apicall.Empty(403)} }
+
+// PutShare404 answers 404. unknown-node: no target of that name or id is known
+func PutShare404(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JSON(404, body)} }
+
+// PutShare409 answers 409. no-manager: the node manages no swarm; no-such-network: its swarm
+// has no such network with this subnet; subnet-conflict: another node uses a part of the
+// subnet; share-in-use: a node uses the present one. Its network and subnet cannot change
+// then, and no port and no dns can be taken away
+func PutShare409(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JSON(409, body)} }
+
+// OpDeleteShare is the operation deleteShare.
+var OpDeleteShare = apicall.Operation{ID: "deleteShare", Pattern: "DELETE /nodes/api/nodes/{node}/share"}
+
+// DeleteShareCall is a call of deleteShare.
+type DeleteShareCall struct{ isDeleteShareCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteShareCall) Node() string { return c.isDeleteShareCall.Text("path", "node") }
+
+// DeleteShareAnswer is an answer of deleteShare. Only the functions below make one.
+type DeleteShareAnswer struct{ isDeleteShareAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteShareAnswer) With(name, value string) DeleteShareAnswer {
+	return DeleteShareAnswer{a.isDeleteShareAnswer.With(name, value)}
+}
+
+// DeleteShare204 answers 204. It is not shared any more
+func DeleteShare204() DeleteShareAnswer { return DeleteShareAnswer{apicall.Empty(204)} }
+
+// DeleteShare401 answers 401. Not signed in
+func DeleteShare401() DeleteShareAnswer { return DeleteShareAnswer{apicall.Empty(401)} }
+
+// DeleteShare403 answers 403. The caller has none of the roles
+func DeleteShare403() DeleteShareAnswer { return DeleteShareAnswer{apicall.Empty(403)} }
+
+// DeleteShare404 answers 404. unknown-node: no target of that name or id is known; no-share:
+// the node shares no network
+func DeleteShare404(body Problem) DeleteShareAnswer {
+	return DeleteShareAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteShare409 answers 409. share-in-use: a node uses it
+func DeleteShare409(body Problem) DeleteShareAnswer {
+	return DeleteShareAnswer{apicall.JSON(409, body)}
+}
+
+// OpPutShareUse is the operation putShareUse.
+var OpPutShareUse = apicall.Operation{ID: "putShareUse", Pattern: "PUT /nodes/api/nodes/{node}/shares/{other}"}
+
+// PutShareUseCall is a call of putShareUse.
+type PutShareUseCall struct{ isPutShareUseCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutShareUseCall) Node() string { return c.isPutShareUseCall.Text("path", "node") }
+
+// Other is the path parameter other. The target of the node that shares, by its name in
+// qits-system or its id.
+func (c PutShareUseCall) Other() string { return c.isPutShareUseCall.Text("path", "other") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutShareUseCall) Body(limit int64) (ShareUseRequest, error) {
+	return apicall.Body[ShareUseRequest](c.isPutShareUseCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutShareUseCall) ContentType() string { return c.isPutShareUseCall.ContentType() }
+
+// PutShareUseAnswer is an answer of putShareUse. Only the functions below make one.
+type PutShareUseAnswer struct{ isPutShareUseAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutShareUseAnswer) With(name, value string) PutShareUseAnswer {
+	return PutShareUseAnswer{a.isPutShareUseAnswer.With(name, value)}
+}
+
+// PutShareUse200 answers 200. The shared network with its users
+func PutShareUse200(body Share) PutShareUseAnswer { return PutShareUseAnswer{apicall.JSON(200, body)} }
+
+// PutShareUse400 answers 400. invalid-request: the message says what is wrong
+func PutShareUse400(body Problem) PutShareUseAnswer {
+	return PutShareUseAnswer{apicall.JSON(400, body)}
+}
+
+// PutShareUse401 answers 401. Not signed in
+func PutShareUse401() PutShareUseAnswer { return PutShareUseAnswer{apicall.Empty(401)} }
+
+// PutShareUse403 answers 403. The caller has none of the roles
+func PutShareUse403() PutShareUseAnswer { return PutShareUseAnswer{apicall.Empty(403)} }
+
+// PutShareUse404 answers 404. unknown-node: no target of that name or id is known; no-share:
+// the other node shares no network
+func PutShareUse404(body Problem) PutShareUseAnswer {
+	return PutShareUseAnswer{apicall.JSON(404, body)}
+}
+
+// PutShareUse409 answers 409. not-joined: one of the two is not in the network;
+// subnet-conflict: the node uses a part of the subnet itself; already-on: it is on, and has
+// to be switched off before another trial; no-passed-trial: no trial of the node has passed
+// and still runs
+func PutShareUse409(body Problem) PutShareUseAnswer {
+	return PutShareUseAnswer{apicall.JSON(409, body)}
+}
 
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
 var OpPutSwarmSubnet = apicall.Operation{ID: "putSwarmSubnet", Pattern: "PUT /nodes/api/nodes/{node}/swarm-subnet"}
@@ -6126,6 +6571,18 @@ type NodesEndpoints interface {
 	// ListSubnets answers GET /nodes/api/subnets.
 	// The subnets of all nodes, and which of them conflict
 	ListSubnets(ctx context.Context, call ListSubnetsCall) (ListSubnetsAnswer, error)
+	// ListShares answers GET /nodes/api/shares.
+	// The networks that nodes share, and which nodes use them
+	ListShares(ctx context.Context, call ListSharesCall) (ListSharesAnswer, error)
+	// PutShare answers PUT /nodes/api/nodes/{node}/share.
+	// Share a Docker network of a node
+	PutShare(ctx context.Context, call PutShareCall) (PutShareAnswer, error)
+	// DeleteShare answers DELETE /nodes/api/nodes/{node}/share.
+	// Share the network of a node no longer
+	DeleteShare(ctx context.Context, call DeleteShareCall) (DeleteShareAnswer, error)
+	// PutShareUse answers PUT /nodes/api/nodes/{node}/shares/{other}.
+	// Say whether a node uses a shared network
+	PutShareUse(ctx context.Context, call PutShareUseCall) (PutShareUseAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -6194,6 +6651,22 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListSubnets.Pattern, gate(OpListSubnets, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListSubnets(ctx, ListSubnetsCall{c})
 		return a.isListSubnetsAnswer, err
+	}, options...)))
+	mux.Handle(OpListShares.Pattern, gate(OpListShares, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListShares(ctx, ListSharesCall{c})
+		return a.isListSharesAnswer, err
+	}, options...)))
+	mux.Handle(OpPutShare.Pattern, gate(OpPutShare, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutShare(ctx, PutShareCall{c})
+		return a.isPutShareAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteShare.Pattern, gate(OpDeleteShare, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteShare(ctx, DeleteShareCall{c})
+		return a.isDeleteShareAnswer, err
+	}, options...)))
+	mux.Handle(OpPutShareUse.Pattern, gate(OpPutShareUse, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutShareUse(ctx, PutShareUseCall{c})
+		return a.isPutShareUseAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})

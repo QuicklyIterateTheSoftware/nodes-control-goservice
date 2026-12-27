@@ -148,6 +148,7 @@ The answer to a join, and what each agent reads.
 | `allowedPorts[].protocol` | string | `tcp` or `udp` |
 | `allowedPorts[].port` | integer, 1 to 65535 | |
 | `self.memoryLimitMb` | integer, 64 to 4096 | The memory in MiB that the node's agent may use, 128 unless an admin chose another. Only in `self`. The agent (qits-5013) sizes its packet buffers from it and has its service manager enforce it. A smaller value may cost throughput, never correctness. A change is a change of the list. An agent that does not know the field ignores it; one that finds it missing uses 128 |
+| `self.shares`, `self.uses`, `peers[].shares` | array, optional | Shared networks, section 19.3 |
 | `peers` | array, 0 to 253 | Every other joined node, sorted by address |
 | `peers[].direct` | object, optional | The direct connection that is defined with this peer (section 8). Without the field there is none |
 | `direct.caller` | string | The id of the node that dials: `self.id` or the peer's |
@@ -283,6 +284,7 @@ one. The body is at most 512 KiB.
 | `paths[].problem` | string, optional, 1 to 200 printable characters | What is wrong with the way, for people: why the defined direct connection is not in use, or that the way loses large packets (section 10.4). Left out otherwise. That the called side cannot dial back is **no** problem |
 | `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Only of a peer that calls it at its public address; left out for a direct connection and for a path through another gateway. Used only from a gateway, and only when it is a public address |
 | `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
+| `shares`, `uses` | arrays, optional | How shared networks do, section 19.4 |
 | `tests[].peer`, `.address`, `.port` | | As in the peer list |
 | `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
 | `tests[].testedAt` | string | When. Its year is 2000 to 2100, in UTC, and it is at most 60 s ahead of the control service's clock. After a correction of its clock (`clock-skew`) the agent sets later times to the present |
@@ -1521,6 +1523,7 @@ It is only a suggestion: any subnet that keeps the rules of section 18.3 can be 
 | `network` | a Docker network | its name | who has it |
 | `local-network` | a network that a machine is in | the interface | the node |
 | `vpn` | this network, `100.97.0.0/24`, or the one before it, `100.96.0.0/24` | `nodes` or `qits-network-access` | `[]` |
+| `share` | the shared network of a node, only in the conflicts of section 19 | its name | the node that shares |
 
 `first` is always one of the first three kinds. It conflicts with an overlapping
 
@@ -1577,3 +1580,96 @@ Of two switches with overlapping subnets at the same moment one is refused: a sw
 
 **There is no call that has a node leave a swarm,** and the agent has no code for it, nor for making a new swarm by force. Somebody at the machine can do that. The node's
 next report says so, and then a subnet can be set and a switch requested again.
+
+## 19. Shared networks
+
+Containers and services of one node reach the **services** of another one through this network (nodes-15). A node **shares** one Docker network of its swarm, and each
+node, the sharing one included, is switched by itself to **use** it. Both are settings of an admin. What an agent reports never makes a route: a node in wrong hands could else claim any
+subnet. Without a setting the lists of the agents are what they were before.
+
+| Call | What it does |
+|---|---|
+| `GET /nodes/api/shares` | all shared networks, how they do, who uses them, and what overlaps with them |
+| `PUT /nodes/api/nodes/<node>/share` `{"network": "apps", "subnet": "172.20.0.0/20", "ports": [443], "dns": "dns:5300"}` | shares a network, or changes its ports and DNS |
+| `DELETE /nodes/api/nodes/<node>/share` | shares it no longer |
+| `PUT /nodes/api/nodes/<node>/shares/<other>` `{"state": "trial", "seconds": 600}` | says whether `<node>` uses what `<other>` shares |
+
+The roles are those of section 18. Read again after a `NodesChanged` with `settings` or `report`, which names the sharing node or the one that uses it.
+
+### 19.1 What can be shared
+
+- `subnet` confirms the network: an IPv4 prefix without host bits, from `/16` to `/28`, inside `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. Never of `100.64.0.0/10`, where the VPNs are.
+  **An agent checks this again**, and refuses another one whatever the list says.
+- `ports` are 1 to 16 TCP ports of the services, `[443]` when left out. Everything else in that network stays closed, and so do the ports of the machine, of single containers and of Docker.
+- `dns` is a service in that network with its port. Port 53 of the first address of the subnet leads to it. Without it nothing answers there.
+
+| Status and `code` | When |
+|---|---|
+| `404` `unknown-node` | |
+| `409` `share-in-use` | a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, ports can be added and `dns` set or replaced. Nothing can be taken away: no port, no `dns`, not the network, its subnet or the share |
+| `409` `no-manager` | the node manages no swarm, by the last that is known |
+| `409` `no-such-network` | it has not reported a network of the scope `swarm` with this name and subnet |
+| `409` `subnet-conflict` | the subnet overlaps with a Docker network or a local network of any node, or with another share. `conflicts` has all, `first` with the kind `share` |
+
+**The range of another swarm is no conflict.** Docker's default range `10.0.0.0/8` is the same on each machine, and only the networks that were made count, also those inside a range.
+A conflict that comes later is in `conflicts` of the share. Nothing is switched off because of it, and it keeps nobody from changing the ports or `dns`.
+
+A share is the machine's: it stays when the node leaves the network. It goes with the target.
+
+### 19.2 Off, trial, on
+
+A mistake here cuts a machine off, so the use of a network begins with a trial that undoes itself without anybody's help.
+
+- **`trial`** gets a new `id` and `seconds`, 60 to 3600, 600 when left out. The agent adds the routes, tests them, and takes them away when the time is over, by its own clock.
+- **`on`** is accepted only while a trial has passed and still runs: the agent has reported `passed` for this very `id`, and `seconds` since the request are not over. Else it is a `409`
+  `no-passed-trial`. It keeps the `id`. With `id` in the request it is refused, too, when that is not the present trial.
+- **`off`** takes the setting away.
+
+| Status and `code` | When |
+|---|---|
+| `404` `unknown-node`, `no-share` | |
+| `409` `not-joined` | a trial, and one of the two is not in the network |
+| `409` `already-on` | a trial, and it is on: a trial would end that. After `failed`, `expired` or `stopped` (19.4), or when another machine has joined and said nothing of it yet, another one can begin |
+| `409` `subnet-conflict` | a trial, and the node itself uses a part of the subnet |
+| `409` `no-passed-trial` | see above |
+
+A removal of the node ends its uses. A new join does not, but the agent of another machine knows no trial that has passed, so `on` has no effect there.
+
+When the **sharing** node leaves, or another machine joins as it, a trial with it can not be confirmed any more, and the `check` is gone until the new machine has reached a service. An `on` stays set:
+the agent of the user looks itself whether the new machine leads to the services, before its routes come back.
+
+### 19.3 In the lists of the agent
+
+In the peer list, each field left out where there is nothing:
+
+| Field | Meaning |
+|---|---|
+| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null |
+| `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
+| `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it |
+
+- **The wanted list** (section 15.1) has the same `shares` for the second process, which makes the container.
+- A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
+- `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.** For any other `id` the agent adds no route and reports `expired`.
+- **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way.
+
+### 19.4 In the report of section 4.5
+
+Both can be left out. What does not fit a setting is ignored.
+
+- `shares`, at most 16: `subnet`, `state` (`waiting`, `working`, `failed`), `services`, `check`, `problem`. A `check` counts only inside the shared subnet and at one of its ports. With null, or another
+  address, the last one stays, until another machine is this node. The agent reports the same `check` for as long as it works: each new one is a new list for all nodes.
+- `uses`, at most 253: `subnet`, `id`, `state`, `problem`. Another `id` than the present one is ignored.
+
+| `state` of a use | Meaning |
+|---|---|
+| `waiting` | there is no way to the other node yet, and no route |
+| `testing` | the routes are there |
+| `passed` | a service was reached. The agent waits for `on` |
+| `on` | it is used |
+| `withdrawn` | it is on, but this way does not work now, and another route of the machine covers the subnet and does |
+| `failed`, `expired` | the trial is over, and the routes are gone |
+| `stopped` | somebody at the machine ended it. Only another trial brings it back |
+
+**Once a node uses a network, this service must not go back to a release from before shared networks:** its lists have no `uses`, and an agent takes that as `off`.
+**A database that is restored from a backup of before an `on` is the same:** the use is a trial again or not there, and the agent ends it. Set it anew after the restore.

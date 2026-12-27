@@ -258,6 +258,8 @@ func describe(u apigen.SubnetUse) string {
 		return fmt.Sprintf("%s, the Docker network %s of %s", u.Subnet, deref(u.Name), nodes)
 	case apigen.SubnetKindLocalNetwork:
 		return fmt.Sprintf("%s, the local network of %s at %s", u.Subnet, nodes, deref(u.Name))
+	case apigen.SubnetKindShare:
+		return fmt.Sprintf("%s, the shared network %s of %s", u.Subnet, deref(u.Name), nodes)
 	}
 	return fmt.Sprintf("%s, the VPN %s", u.Subnet, deref(u.Name))
 }

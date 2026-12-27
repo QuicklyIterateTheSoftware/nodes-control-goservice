@@ -172,6 +172,9 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 	if err != nil {
 		return err
 	}
+	if err := cleanShares(&report); err != nil {
+		return err
+	}
 	if err := n.contact(ctx, agent); err != nil {
 		return err
 	}
@@ -237,6 +240,9 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 			return err
 		}
 		if err := t.putTests(ctx, agent.id, tests); err != nil {
+			return err
+		}
+		if err := n.takeShares(ctx, t, agent.id, report); err != nil {
 			return err
 		}
 		if self.ListenPort != nil && *self.ListenPort == report.Port {
@@ -369,6 +375,9 @@ func (t *tx) forget(ctx context.Context, node string) error {
 		return err
 	}
 	if err := t.DeleteTestsWith(ctx, node); err != nil {
+		return err
+	}
+	if err := t.forgetShares(ctx, node); err != nil {
 		return err
 	}
 	return t.DeletePathsWith(ctx, node)

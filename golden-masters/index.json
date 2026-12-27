@@ -504,6 +504,66 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -1626,6 +1686,70 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/listShares.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2042,6 +2166,82 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2228,6 +2428,66 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2344,6 +2604,22 @@
           },
           "status": 200,
           "file": "no-nodes-asked-by-an-admin/listSubnets.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "no-nodes-asked-by-an-admin/listShares.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2506,6 +2782,46 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "100.97.0.0/24"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 5
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2593,6 +2909,26 @@
           },
           "status": 404,
           "file": "nodes-without-a-direct-connection-asked-by-an-admin/deleteDirectConnection.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 404,
+          "file": "nodes-without-a-direct-connection-asked-by-an-admin/putShareUse.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -14612,6 +14948,902 @@
             "strings": [],
             "listFilteredTo": null
           }
+        }
+      ]
+    },
+    {
+      "name": "a network that can be shared, asked by an admin about its node",
+      "slug": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform",
+        "other": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node/listShares.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 200,
+          "file": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node/putShare.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.setBy"
+            ],
+            "instants": [
+              "$.setAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node/putShare.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node/deleteShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node without the network to share, asked by an admin about its node",
+      "slug": "a-node-without-the-network-to-share-asked-by-an-admin-about-its-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform",
+        "other": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 409,
+          "file": "a-node-without-the-network-to-share-asked-by-an-admin-about-its-node/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a network to share that another node uses, asked by an admin about its node",
+      "slug": "a-network-to-share-that-another-node-uses-asked-by-an-admin-about-its-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform",
+        "other": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 409,
+          "file": "a-network-to-share-that-another-node-uses-asked-by-an-admin-about-its-node/putShare.json",
+          "frozen": {
+            "ids": [
+              "$.conflicts[*].first.nodes[*].id",
+              "$.conflicts[*].second.nodes[*].id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network that nobody uses, asked by an admin about its node",
+      "slug": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform",
+        "other": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443,
+              8443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 200,
+          "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/putShare.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.setBy"
+            ],
+            "instants": [
+              "$.setAt",
+              "$.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/putShare.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/deleteShare.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a shared network that nobody uses, asked by an admin",
+      "slug": "a-shared-network-that-nobody-uses-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-that-nobody-uses-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 200,
+          "file": "a-shared-network-that-nobody-uses-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.setBy",
+              "$.uses[*].node.id",
+              "$.uses[*].trial",
+              "$.uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.setAt",
+              "$.reportedAt",
+              "$.uses[*].requestedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-shared-network-that-nobody-uses-asked-by-an-admin/putShareUse.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a shared network that a node uses, asked by an admin about its node",
+      "slug": "a-shared-network-that-a-node-uses-asked-by-an-admin-about-its-node",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform",
+        "other": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "ingress",
+            "subnet": "10.0.0.0/24"
+          },
+          "status": 409,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin-about-its-node/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteShare",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin-about-its-node/deleteShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network that a node uses, asked by an admin",
+      "slug": "a-shared-network-that-a-node-uses-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy",
+              "$.shares[*].uses[*].node.id",
+              "$.shares[*].uses[*].trial",
+              "$.shares[*].uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt",
+              "$.shares[*].uses[*].requestedAt",
+              "$.shares[*].uses[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 409,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network whose trial has passed, asked by an admin",
+      "slug": "a-shared-network-whose-trial-has-passed-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy",
+              "$.shares[*].uses[*].node.id",
+              "$.shares[*].uses[*].trial",
+              "$.shares[*].uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt",
+              "$.shares[*].uses[*].requestedAt",
+              "$.shares[*].uses[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 200,
+          "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.setBy",
+              "$.uses[*].node.id",
+              "$.uses[*].trial",
+              "$.uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.setAt",
+              "$.reportedAt",
+              "$.uses[*].requestedAt",
+              "$.uses[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/putShareUse.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a shared network whose trial has expired, asked by an admin",
+      "slug": "a-shared-network-whose-trial-has-expired-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-whose-trial-has-expired-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy",
+              "$.shares[*].uses[*].node.id",
+              "$.shares[*].uses[*].trial",
+              "$.shares[*].uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt",
+              "$.shares[*].uses[*].requestedAt",
+              "$.shares[*].uses[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 409,
+          "file": "a-shared-network-whose-trial-has-expired-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network, and a node that has not joined, asked by an admin",
+      "slug": "a-shared-network-and-a-node-that-has-not-joined-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "spare",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putShare",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "network": "qits-private",
+            "subnet": "10.231.0.0/20",
+            "ports": [
+              443
+            ],
+            "dns": "dev-dns:5300"
+          },
+          "status": 409,
+          "file": "a-shared-network-and-a-node-that-has-not-joined-asked-by-an-admin/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 409,
+          "file": "a-shared-network-and-a-node-that-has-not-joined-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network that overlaps with one of the node, asked by an admin",
+      "slug": "a-shared-network-that-overlaps-with-one-of-the-node-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-that-overlaps-with-one-of-the-node-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy",
+              "$.shares[*].conflicts[*].first.nodes[*].id",
+              "$.shares[*].conflicts[*].second.nodes[*].id"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUse",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/shares/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "trial",
+            "seconds": 600
+          },
+          "status": 409,
+          "file": "a-shared-network-that-overlaps-with-one-of-the-node-asked-by-an-admin/putShareUse.json",
+          "frozen": {
+            "ids": [
+              "$.conflicts[*].first.nodes[*].id",
+              "$.conflicts[*].second.nodes[*].id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a trial of a shared network, asked by the agent of the node",
+      "slug": "a-trial-of-a-shared-network-asked-by-the-agent-of-the-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "trial": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "file": "a-trial-of-a-shared-network-asked-by-the-agent-of-the-node/getAgentPeers.json",
+          "frozen": {
+            "ids": [
+              "$.self.id",
+              "$.self.uses[*].id",
+              "$.peers[*].id",
+              "$.peers[*].direct.caller"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "responseHeaders": {
+            "ETag": "\"6c40c14ecfbeaadfb82709080c694ddf\""
+          }
+        },
+        {
+          "operationId": "putAgentReport",
+          "method": "PUT",
+          "path": "/nodes/api/agent/report",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "port": 27812,
+            "wsl2Nat": false,
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [],
+            "uses": [
+              {
+                "subnet": "10.231.0.0/20",
+                "id": "{trial}",
+                "state": "passed",
+                "problem": null
+              }
+            ]
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-trial-of-a-shared-network-asked-by-the-agent-of-the-node/putAgentReport.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a node that shares a network, asked by its agent",
+      "slug": "a-node-that-shares-a-network-asked-by-its-agent",
+      "params": {
+        "agentToken": "contract-agent-of-laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "file": "a-node-that-shares-a-network-asked-by-its-agent/getAgentPeers.json",
+          "frozen": {
+            "ids": [
+              "$.self.id",
+              "$.peers[*].id",
+              "$.peers[*].direct.caller"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "responseHeaders": {
+            "ETag": "\"64a86ebc6a833535b03bf4a440b348be\""
+          }
+        },
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "file": "a-node-that-shares-a-network-asked-by-its-agent/getAgentContainers.json",
+          "frozen": {
+            "ids": [
+              "$.network.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "responseHeaders": {
+            "ETag": "\"b83b0fe8d0b6dcbe6164451459ad5269\""
+          }
+        },
+        {
+          "operationId": "putAgentReport",
+          "method": "PUT",
+          "path": "/nodes/api/agent/report",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "agentVersion": "2026.1224.93000",
+            "port": 27812,
+            "wsl2Nat": false,
+            "addresses": [
+              {
+                "address": "192.168.1.20",
+                "interface": "enp3s0",
+                "kind": "lan"
+              }
+            ],
+            "paths": [],
+            "shares": [
+              {
+                "subnet": "172.20.0.0/20",
+                "state": "working",
+                "services": 3,
+                "check": "172.20.0.5:443",
+                "problem": null
+              }
+            ]
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-that-shares-a-network-asked-by-its-agent/putAgentReport.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     }
