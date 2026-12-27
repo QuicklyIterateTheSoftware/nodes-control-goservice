@@ -7,6 +7,7 @@ package firewall
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -83,6 +84,17 @@ func (f *Firewall) Forget(peer [4]byte) {
 	}
 }
 
+// ForgetNetwork ends the conversations with a shared network.
+func (f *Firewall) ForgetNetwork(subnet netip.Prefix) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k := range f.flows {
+		if subnet.Contains(netip.AddrFrom4(k.peer)) {
+			delete(f.flows, k)
+		}
+	}
+}
+
 // Dropped is how many packets were not let in.
 func (f *Firewall) Dropped() uint64 { return f.dropped.Load() }
 
@@ -97,7 +109,13 @@ func transport(p []byte) (payload []byte, first bool) {
 }
 
 // Out reports whether a packet of this machine may leave, and remembers what its answer will look like.
-func (f *Firewall) Out(p []byte, now time.Time) bool {
+func (f *Firewall) Out(p []byte, now time.Time) bool { return f.out(p, now, false) }
+
+// OutToShare is Out for a packet to a shared network. It is noted also from an allowed port: that one is open to nodes, and
+// not to what is in a shared network.
+func (f *Firewall) OutToShare(p []byte, now time.Time) bool { return f.out(p, now, true) }
+
+func (f *Firewall) out(p []byte, now time.Time, share bool) bool {
 	t, first := transport(p)
 	switch {
 	case t == nil:
@@ -110,7 +128,7 @@ func (f *Firewall) Out(p []byte, now time.Time) bool {
 		return false
 	}
 	k := flow{p[9] == tcp, [4]byte(p[16:20]), binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:])}
-	if f.allowed(control.Port{TCP: k.tcp, Port: k.local}) {
+	if !share && f.allowed(control.Port{TCP: k.tcp, Port: k.local}) {
 		return true // its packets are let in anyway
 	}
 	f.mu.Lock()
@@ -163,15 +181,32 @@ func (f *Firewall) makeRoom(now time.Time) {
 }
 
 // In reports whether a packet of another node may reach this machine.
-func (f *Firewall) In(p []byte, now time.Time) bool {
-	if f.in(p, now) {
+func (f *Firewall) In(p []byte, now time.Time) bool { return f.judge(p, now, node) }
+
+// InFromShare is In for a packet from the shared network of another node: only answers.
+func (f *Firewall) InFromShare(p []byte, now time.Time) bool { return f.judge(p, now, share) }
+
+// InFromRelay is In for a packet from the network that this node shares: only answers to what is known. Nothing in there can open a
+// connection to the machine, nor try one from before the start.
+func (f *Firewall) InFromRelay(p []byte, now time.Time) bool { return f.judge(p, now, relay) }
+
+type sender int
+
+const (
+	node sender = iota
+	share
+	relay
+)
+
+func (f *Firewall) judge(p []byte, now time.Time, from sender) bool {
+	if f.in(p, now, from) {
 		return true
 	}
 	f.dropped.Add(1)
 	return false
 }
 
-func (f *Firewall) in(p []byte, now time.Time) bool {
+func (f *Firewall) in(p []byte, now time.Time, from sender) bool {
 	t, first := transport(p)
 	if t == nil {
 		return false
@@ -187,8 +222,10 @@ func (f *Firewall) in(p []byte, now time.Time) bool {
 			return false
 		}
 		switch t[0] {
-		case 0, 8: // echo reply, echo. No redirects.
+		case 0: // echo reply. No redirects.
 			return true
+		case 8: // echo
+			return from == node
 		case 3, 11: // unreachable, time exceeded: only about a packet from here to the sender
 			about := t[8:]
 			return len(about) >= 20 && about[0]>>4 == 4 && [4]byte(about[12:16]) == [4]byte(p[16:20]) && [4]byte(about[16:20]) == [4]byte(p[12:16])
@@ -199,20 +236,20 @@ func (f *Firewall) in(p []byte, now time.Time) bool {
 			return false
 		}
 		local := binary.BigEndian.Uint16(t[2:])
-		if f.allowed(control.Port{TCP: true, Port: local}) {
+		if from == node && f.allowed(control.Port{TCP: true, Port: local}) {
 			return true
 		}
 		if t[13]&(syn|ack) == syn {
 			return false
 		}
 		return f.knows(flow{true, [4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}, now) ||
-			t[13]&syn == 0 && now.Sub(f.Began) <= settling
+			from != relay && t[13]&syn == 0 && now.Sub(f.Began) <= settling
 	case udp:
 		if len(t) < 8 {
 			return false
 		}
 		local := binary.BigEndian.Uint16(t[2:])
-		return f.allowed(control.Port{Port: local}) || f.knows(flow{false, [4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}, now)
+		return from == node && f.allowed(control.Port{Port: local}) || f.knows(flow{false, [4]byte(p[12:16]), local, binary.BigEndian.Uint16(t)}, now)
 	}
 	return false
 }

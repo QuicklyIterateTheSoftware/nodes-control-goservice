@@ -1,0 +1,102 @@
+package control
+
+import (
+	"encoding/json"
+	"net/netip"
+	"slices"
+	"time"
+)
+
+const (
+	minShareBits = 16
+	maxShareBits = 28
+	// maxTrial is the longest one that the service gives.
+	maxTrial = time.Hour
+	maxUses  = 253
+)
+
+// shareable are the private ranges without that of the VPNs, 100.64.0.0/10.
+var shareable = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
+
+// Shareable reports whether a subnet can be one that is shared. The service checks the same: with a fault there, a list could else take
+// all of a machine's traffic.
+func Shareable(p netip.Prefix) bool {
+	return p.IsValid() && p.Addr().Is4() && p == p.Masked() && p.Bits() >= minShareBits && p.Bits() <= maxShareBits &&
+		slices.ContainsFunc(shareable, func(in netip.Prefix) bool { return in.Bits() <= p.Bits() && in.Contains(p.Addr()) })
+}
+
+// share reads the shares and the uses. One that cannot be is left out, and nothing else changes.
+func (l *List) share(self wireNode, peers []wireNode) {
+	var all []netip.Prefix
+	read := func(entries []json.RawMessage) (out []Share) {
+		for _, raw := range entries {
+			var w struct {
+				Network string  `json:"network"`
+				Subnet  string  `json:"subnet"`
+				Check   *string `json:"check"`
+			}
+			if json.Unmarshal(raw, &w) != nil {
+				continue
+			}
+			p, err := netip.ParsePrefix(w.Subnet)
+			if err != nil || !Shareable(p) || slices.ContainsFunc(all, p.Overlaps) {
+				continue
+			}
+			s := Share{Network: w.Network, Subnet: p}
+			if w.Check != nil {
+				if at, err := netip.ParseAddrPort(*w.Check); err == nil && p.Contains(at.Addr()) && at.Port() != 0 {
+					s.Check = at
+				}
+			}
+			all, out = append(all, p), append(out, s)
+		}
+		return out
+	}
+	l.Self.Shares = read(self.Shares)
+	shares := map[string][]json.RawMessage{}
+	for _, p := range peers {
+		shares[p.ID] = p.Shares
+	}
+	for i := range l.Peers {
+		l.Peers[i].Shares = read(shares[l.Peers[i].ID])
+	}
+	for _, raw := range self.Uses {
+		var w struct {
+			Subnet  string `json:"subnet"`
+			State   string `json:"state"`
+			ID      string `json:"id"`
+			Seconds int    `json:"seconds"`
+		}
+		if json.Unmarshal(raw, &w) != nil || w.State != "trial" && w.State != "on" || !idForm.MatchString(w.ID) || len(l.Self.Uses) == maxUses {
+			continue
+		}
+		u := Use{ID: w.ID, On: w.State == "on", Time: time.Duration(w.Seconds) * time.Second}
+		if u.Subnet, _ = netip.ParsePrefix(w.Subnet); !slices.Contains(all, u.Subnet) || u.Time <= 0 || u.Time > maxTrial ||
+			slices.ContainsFunc(l.Self.Uses, func(o Use) bool { return o.Subnet == u.Subnet || o.ID == u.ID }) {
+			continue
+		}
+		l.Self.Uses = append(l.Self.Uses, u)
+	}
+}
+
+// Sharer is the node that shares a subnet, and what it shares; nil when nobody does.
+func (l *List) Sharer(subnet netip.Prefix) (*Node, *Share) {
+	for i := range l.Self.Shares {
+		if l.Self.Shares[i].Subnet == subnet {
+			return &l.Self.Node, &l.Self.Shares[i]
+		}
+	}
+	for i := range l.Peers {
+		for j := range l.Peers[i].Shares {
+			if l.Peers[i].Shares[j].Subnet == subnet {
+				return &l.Peers[i].Node, &l.Peers[i].Shares[j]
+			}
+		}
+	}
+	return nil, nil
+}
+
+// Uses reports whether this node is to use a subnet.
+func (l *List) Uses(subnet netip.Prefix) bool {
+	return slices.ContainsFunc(l.Self.Uses, func(u Use) bool { return u.Subnet == subnet })
+}

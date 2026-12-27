@@ -1,0 +1,236 @@
+package mesh
+
+import (
+	"encoding/binary"
+	"net/netip"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+)
+
+// The networks that nodes share. A packet to one of another node goes into the tunnel to that node, which hands it to its relay; one to
+// this node's own goes straight to the relay here. Only answers come back.
+
+const (
+	protocolTCP = 6
+
+	tcpFin, tcpSyn, tcpRst, tcpAck = 0x01, 0x02, 0x04, 0x10
+	tcpHeader                      = 20
+)
+
+// shared is a network that this node uses, or shares itself.
+type shared struct {
+	subnet netip.Prefix
+	n      byte // the last number of the node that shares it
+	own    bool
+	used   bool
+}
+
+func (m *Mesh) shared(a [4]byte) *shared {
+	all, at := m.shares.Load(), netip.AddrFrom4(a)
+	if all == nil {
+		return nil
+	}
+	for i := range *all {
+		if (*all)[i].subnet.Contains(at) {
+			return &(*all)[i]
+		}
+	}
+	return nil
+}
+
+// sharedBy are the networks of a node that this one uses, as more addresses that the node may send from.
+func sharedBy(l *control.List, p *control.Peer) (addrs string) {
+	for _, s := range p.Shares {
+		if l.Uses(s.Subnet) {
+			addrs += " " + s.Subnet.String()
+		}
+	}
+	return addrs
+}
+
+// setShares has m.mu.
+func (m *Mesh) setShares(l *control.List) {
+	now := []shared{}
+	for _, s := range l.Self.Shares {
+		now = append(now, shared{s.Subnet, m.n, true, l.Uses(s.Subnet)})
+	}
+	for _, p := range l.Peers {
+		for _, s := range p.Shares {
+			if l.Uses(s.Subnet) {
+				now = append(now, shared{s.Subnet, p.N(), false, true})
+			}
+		}
+	}
+	before := m.shares.Swap(&now)
+	if before != nil {
+		for _, s := range *before {
+			if !slices.Contains(now, s) {
+				m.firewall.ForgetNetwork(s.subnet)
+			}
+		}
+	}
+	m.keepExit()
+}
+
+// departToShare sends a packet of this machine to a shared network.
+func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
+	if [4]byte(b[12:16]) != m.addr {
+		if s.used {
+			m.reset(b)
+		}
+		m.refused.Add(1)
+		return
+	}
+	// A tunnel that is dialled at an address in there would run in itself.
+	loop := b[9] == protocolUDP && len(b) >= ipHeader+udpHeader && m.o.Port != 0 && binary.BigEndian.Uint16(b[ipHeader:]) == uint16(m.o.Port)
+	if !s.used || loop || b[9] == protocolProbe || !m.firewall.OutToShare(b, now) {
+		m.refused.Add(1)
+		return
+	}
+	if s.own {
+		if m.relay(&m.mine, b) {
+			m.sent.Add(1)
+		}
+		return
+	}
+	if p := m.peers[s.n].Load(); p != nil {
+		m.send(p, b, now)
+	} else {
+		m.refused.Add(1)
+	}
+}
+
+// toRelay takes a packet of another node for the network that this one shares.
+func (m *Mesh) toRelay(b []byte, now time.Time) bool {
+	s, p := m.shared([4]byte(b[16:20])), m.peers[b[15]].Load()
+	if s == nil || !s.own || p == nil || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
+		return false
+	}
+	p.traffic.Store(now.UnixNano())
+	m.relay(&p.share, b)
+	return true
+}
+
+// relay hands a packet to the relay, or drops it when none is there or too many wait.
+func (m *Mesh) relay(owner *share, b []byte) bool {
+	e := m.exit.Load()
+	if e == nil || e.conn.Load() == nil {
+		m.busy.Add(1)
+		return false
+	}
+	q := m.pool.get(owner, len(b))
+	if q == nil {
+		m.busy.Add(1)
+		return false
+	}
+	copy(q.b[:], b)
+	return e.put(q)
+}
+
+// fromRelay takes a packet of the relay, which is at b[offset:].
+func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
+	b := buf[offset:]
+	if !whole(b) || len(b) > MaxMTU || b[9] == protocolProbe {
+		m.refused.Add(1)
+		return
+	}
+	s, to := m.shared([4]byte(b[12:16])), [4]byte(b[16:20])
+	if s == nil || !s.own {
+		m.refused.Add(1)
+		return
+	}
+	if to == m.addr {
+		if m.firewall.InFromRelay(b, now) {
+			m.received.Add(1)
+			_, _ = m.o.TUN.Write([][]byte{buf}, offset)
+		}
+		return
+	}
+	// The other node lets in only what answers it.
+	if p := m.peers[to[3]].Load(); p != nil && p.addr == to {
+		m.send(p, b, now)
+		return
+	}
+	m.refused.Add(1)
+}
+
+// reset ends a connection that began over another way: its packets have the source address of that one, so no answer could find its
+// way back here, and it would hang for minutes.
+func (m *Mesh) reset(b []byte) {
+	if b[9] != protocolTCP || binary.BigEndian.Uint16(b[6:])&0x1fff != 0 || len(b) < ipHeader+tcpHeader {
+		return
+	}
+	t := b[ipHeader:]
+	flags, data := t[13], int(t[12]>>4)*4
+	if flags&tcpRst != 0 || data < tcpHeader || data > len(t) {
+		return
+	}
+	const offset = 16
+	buf := make([]byte, offset+ipHeader+tcpHeader)
+	out := buf[offset:]
+	header(out, len(out), protocolTCP, [4]byte(b[16:20]), [4]byte(b[12:16]))
+	r := out[ipHeader:]
+	copy(r[0:2], t[2:4])
+	copy(r[2:4], t[0:2])
+	r[12] = tcpHeader / 4 << 4
+	if flags&tcpAck != 0 { // as RFC 9293 has it, 3.10.7.1
+		copy(r[4:8], t[8:12])
+		r[13] = tcpRst
+	} else {
+		n := uint32(len(t) - data)
+		if flags&tcpSyn != 0 {
+			n++
+		}
+		if flags&tcpFin != 0 {
+			n++
+		}
+		binary.BigEndian.PutUint32(r[8:], binary.BigEndian.Uint32(t[4:])+n)
+		r[13] = tcpRst | tcpAck
+	}
+	sum := uint32(protocolTCP + tcpHeader)
+	for i := 12; i < len(out); i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(out[i:]))
+	}
+	for sum > 0xffff {
+		sum = sum>>16 + sum&0xffff
+	}
+	binary.BigEndian.PutUint16(r[16:], ^uint16(sum))
+	_, _ = m.o.TUN.Write([][]byte{buf}, offset)
+}
+
+// Reaches reports whether packets for a node, or for the relay here when it is this one, have somewhere to go.
+func (m *Mesh) Reaches(node netip.Addr) bool {
+	if node.As4() == m.addr {
+		up, _ := m.Relay()
+		return up
+	}
+	p := m.peers[node.As4()[3]].Load()
+	if p == nil || p.addr != node.As4() {
+		return false
+	}
+	w := p.now.Load()
+	return w != nil && w.up.Load()
+}
+
+// life is what tells a working Mesh from one that hangs.
+type life struct {
+	departing     atomic.Int64 // since when fromKernel has packets in its hands, 0 while it waits for some
+	watched       atomic.Int64 // the last round of watch, which needs m.mu
+	entered, left atomic.Uint64
+	stuck         uint64 // left, when Alive last found somebody inside
+	since         time.Time
+}
+
+// Alive reports whether the packets of both directions and the paths have moved within the time. Only one may ask at a time.
+func (m *Mesh) Alive(now time.Time, within time.Duration) bool {
+	old := func(at int64) bool { return at != 0 && now.Sub(time.Unix(0, at)) > within }
+	l := &m.life
+	left := l.left.Load() // before entered, or a packet between the two would look stuck
+	if inside := l.entered.Load() != left; !inside || left != l.stuck || l.since.IsZero() {
+		l.stuck, l.since = left, now
+	}
+	return !old(l.departing.Load()) && !old(l.watched.Load()) && now.Sub(l.since) <= within
+}

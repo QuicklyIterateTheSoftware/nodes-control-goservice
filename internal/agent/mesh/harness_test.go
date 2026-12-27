@@ -43,6 +43,9 @@ type node struct {
 	mesh    *Mesh
 	removed bool
 	test    []control.Test // of others, by hand
+	shares  []control.Share
+	uses    []netip.Prefix
+	relay   string // the path of its socket
 }
 
 func newWorld(t testing.TB, delay time.Duration) *world {
@@ -79,11 +82,15 @@ func (w *world) list(a *node) *control.List {
 		Revision: w.lists, Network: netip.MustParsePrefix("100.97.0.0/24"), MTU: MaxMTU,
 		Self: control.Self{Node: a.Node, Ports: a.ports, MemoryMb: int(w.limit >> 20)},
 	}
+	l.Self.Shares = a.shares
+	for _, u := range a.uses {
+		l.Self.Uses = append(l.Self.Uses, control.Use{Subnet: u, ID: u.String(), On: true, Time: time.Minute})
+	}
 	for _, b := range w.nodes {
 		if b == a || b.removed {
 			continue
 		}
-		p := control.Peer{Node: b.Node}
+		p := control.Peer{Node: b.Node, Shares: b.shares}
 		for _, d := range w.directs {
 			if d.caller == a && d.callee == b || d.caller == b && d.callee == a {
 				p.Direct = &control.Direct{Caller: d.caller.ID, At: netip.MustParseAddrPort(d.at)}
@@ -112,7 +119,7 @@ func (w *world) start(nodes ...*node) {
 			bind = a.machine
 		}
 		a.mesh, err = Start(Options{
-			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now,
+			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now, Relay: a.relay,
 			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
 		}, w.list(a))
 		if err != nil {
@@ -122,6 +129,8 @@ func (w *world) start(nodes ...*node) {
 		w.t.Cleanup(m.Close)
 	}
 }
+
+func (w *world) log() *slog.Logger { return slog.New(slog.NewTextHandler(logTo{w.t}, nil)) }
 
 type logTo struct{ t testing.TB }
 

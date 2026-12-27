@@ -53,6 +53,8 @@ type Options struct {
 	Bind conn.Bind
 	// Resolve looks up a gateway's name.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Relay is the path of the socket for the relay of the network that this node shares; "" shares nothing.
+	Relay string
 }
 
 // Mesh is this machine's part of the network.
@@ -79,12 +81,16 @@ type Mesh struct {
 	forwards  atomic.Bool
 	firewall  firewall.Firewall
 	questions *questions
+	shares    atomic.Pointer[[]shared]
+	exit      atomic.Pointer[exit]
+	noExit    string // why there is none, guarded by mu
 
 	mu      sync.Mutex // changes
 	gateway bool
 	events  chan struct{}
 
 	busy, refused, forwarded, sent, received atomic.Uint64
+	life                                     life
 }
 
 // Counts are totals since the start.
@@ -187,6 +193,7 @@ func (m *Mesh) Close() {
 		}
 	}
 	m.outside.close()
+	m.closeExit()
 }
 
 // fromKernel sends what programs on this machine have for other nodes.
@@ -198,6 +205,7 @@ func (m *Mesh) fromKernel() {
 		bufs[i] = make([]byte, offset+2048)
 	}
 	for {
+		m.life.departing.Store(0)
 		n, err := m.o.TUN.Read(bufs, sizes, offset)
 		if err != nil && !errors.Is(err, tun.ErrTooManySegments) {
 			if m.ctx.Err() == nil {
@@ -206,6 +214,7 @@ func (m *Mesh) fromKernel() {
 			return
 		}
 		now := time.Now()
+		m.life.departing.Store(now.UnixNano())
 		for i := range n {
 			m.depart(bufs[i][offset:offset+sizes[i]], now)
 		}
@@ -213,15 +222,25 @@ func (m *Mesh) fromKernel() {
 }
 
 func (m *Mesh) depart(b []byte, now time.Time) {
-	if !whole(b) || len(b) > MaxMTU || [4]byte(b[12:16]) != m.addr {
-		m.refused.Add(1) // IPv6, or a packet of another network that the machine passes on
+	if !whole(b) || len(b) > MaxMTU {
+		m.refused.Add(1) // IPv6
+		return
+	}
+	if s := m.shared([4]byte(b[16:20])); s != nil {
+		m.departToShare(s, b, now)
 		return
 	}
 	p := m.peers[b[19]].Load()
-	if p == nil || p.addr != [4]byte(b[16:20]) || !m.firewall.Out(b, now) {
+	// Another source is a packet of another network that the machine passes on.
+	if [4]byte(b[12:16]) != m.addr || p == nil || p.addr != [4]byte(b[16:20]) || !m.firewall.Out(b, now) {
 		m.refused.Add(1)
 		return
 	}
+	m.send(p, b, now)
+}
+
+// send gives a packet to the tunnel of a node.
+func (m *Mesh) send(p *peer, b []byte, now time.Time) {
 	p.traffic.Store(now.UnixNano())
 	w := p.now.Load()
 	if w == nil || !w.up.Load() { // it would wait in there for a session that may never come
@@ -238,6 +257,8 @@ func (m *Mesh) depart(b []byte, now time.Time) {
 
 // arrived takes what WireGuard decrypted.
 func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
+	m.life.entered.Add(1)
+	defer m.life.left.Add(1)
 	in := make([][]byte, 0, len(bufs))
 	now := time.Now()
 	for _, buf := range bufs {
@@ -247,14 +268,22 @@ func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
 			continue
 		}
 		if [4]byte(b[16:20]) != m.addr {
-			if t.gate != 0 || !m.pass(b) {
+			if !m.toRelay(b, now) && (t.gate != 0 || !m.pass(b)) {
 				m.refused.Add(1)
 			}
 			continue
 		}
 		p := m.peers[b[15]].Load()
 		if p == nil || p.addr != [4]byte(b[12:16]) {
-			m.refused.Add(1) // removed a moment ago
+			// WireGuard ties a shared network to the key of its node.
+			if s := m.shared([4]byte(b[12:16])); s == nil || s.own {
+				m.refused.Add(1) // removed a moment ago
+			} else if m.firewall.InFromShare(b, now) {
+				if p := m.peers[s.n].Load(); p != nil {
+					p.traffic.Store(now.UnixNano())
+				}
+				in = append(in, buf)
+			}
 			continue
 		}
 		if b[9] == protocolProbe {
@@ -324,6 +353,10 @@ func (m *Mesh) watch() {
 			return
 		case now := <-ticks.C:
 			m.mu.Lock()
+			m.life.watched.Store(now.UnixNano())
+			if count%retryExit == 0 {
+				m.keepExit()
+			}
 			for i := range m.peers {
 				if p := m.peers[i].Load(); p != nil {
 					m.step(p, count, now)
@@ -412,15 +445,16 @@ func (m *Mesh) Apply(l *control.List) error {
 		}
 	}
 	for n, w := range want {
-		m.connect(w, gates[n])
+		m.connect(w, gates[n], sharedBy(l, w))
 	}
+	m.setShares(l)
 	m.questions.want(l)
 	m.changed()
 	return nil
 }
 
 // connect sets up the paths to a node, and keeps those that are as before.
-func (m *Mesh) connect(c *control.Peer, gates []byte) {
+func (m *Mesh) connect(c *control.Peer, gates []byte, shares string) {
 	n, now := c.N(), time.Now()
 	p := m.peers[n].Load()
 	added := p == nil
@@ -434,13 +468,13 @@ func (m *Mesh) connect(c *control.Peer, gates []byte) {
 		w := &way{t: m.outside}
 		w.dial(m, c)
 		w.second = c.Direct == nil && c.Gateway && m.gateway && m.n > n
-		ways = append(ways, m.join(p, w, m.outsideAddrs(c)))
+		ways = append(ways, m.join(p, w, m.outsideAddrs(c)+shares))
 	} else {
 		m.outside.remove(c.Key)
 	}
 	for _, g := range gates {
 		w := &way{t: m.via[g].Load(), calls: true, second: m.n > n, places: []place{{at: netip.AddrPortFrom(innerAddr(g, n), innerPort)}}}
-		ways = append(ways, m.join(p, w, ""))
+		ways = append(ways, m.join(p, w, c.Addr.String()+"/32"+shares))
 	}
 	for g := range m.via {
 		if t := m.via[g].Load(); t != nil && !slices.Contains(gates, byte(g)) {
@@ -491,9 +525,6 @@ func (m *Mesh) outsideAddrs(c *control.Peer) string {
 
 // join sets a node in a tunnel, or changes there what is new. A session goes on, whatever changes.
 func (m *Mesh) join(p *peer, w *way, addrs string) *way {
-	if w.t.gate != 0 {
-		addrs = p.Addr.String() + "/32"
-	}
 	config := "replace_allowed_ips=true\n"
 	for a := range strings.FieldsSeq(addrs) {
 		config += "allowed_ip=" + a + "\n"

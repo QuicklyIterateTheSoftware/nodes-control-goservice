@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -209,5 +210,45 @@ func TestTheMemoryOfConversationsIsBounded(t *testing.T) {
 		if len(f.flows) > maxFlows {
 			t.Fatalf("%d conversations", len(f.flows))
 		}
+	}
+}
+
+// What is in a shared network only answers, also where nodes may begin, and what this machine's own relay gives only answers what is
+// known.
+func TestASharedNetworkOnlyAnswers(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	me, vip := [4]byte{100, 97, 0, 2}, [4]byte{10, 231, 7, 33}
+	f := &Firewall{Began: now}
+	f.Allow([]control.Port{{TCP: true, Port: 80}, {Port: 53}})
+	f.Pass(true)
+	both := func(p []byte) (share, relay bool) { return f.InFromShare(p, now), f.InFromRelay(p, now) }
+	for name, p := range map[string][]byte{
+		"a new connection to an allowed port": packet(6, vip, me, 0, segment(443, 80, syn)...),
+		"one to the agent's port":             packet(6, vip, me, 0, segment(443, control.ForwardPort, syn)...),
+		"UDP to an allowed port":              packet(17, vip, me, 0, ports(443, 53)...),
+		"a ping":                              packet(1, vip, me, 0, 8, 0, 0, 0, 0, 0, 0, 0),
+	} {
+		if share, relay := both(p); share || relay {
+			t.Errorf("%s: %v, %v", name, share, relay)
+		}
+	}
+	answer := packet(6, vip, me, 0, segment(443, 80, ack)...)
+	if share, relay := both(answer); !share || relay {
+		t.Errorf("a connection from before the start: %v, %v", share, relay)
+	}
+	f.Began = now.Add(-time.Hour)
+	if !f.OutToShare(packet(6, me, vip, 0, segment(80, 443, syn)...), now) { // also from an allowed port
+		t.Error("nothing goes out")
+	}
+	if share, relay := both(answer); !share || !relay {
+		t.Errorf("the answer: %v, %v", share, relay)
+	}
+	f.ForgetNetwork(netip.MustParsePrefix("10.232.0.0/20"))
+	if share, _ := both(answer); !share {
+		t.Error("another network was forgotten")
+	}
+	f.ForgetNetwork(netip.MustParsePrefix("10.231.0.0/20"))
+	if share, relay := both(answer); share || relay {
+		t.Error("the network was not forgotten")
 	}
 }

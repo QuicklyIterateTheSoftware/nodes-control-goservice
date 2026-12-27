@@ -11,6 +11,44 @@ type Report struct {
 	Addresses    []ReportedAddress `json:"addresses"`
 	Paths        []Path            `json:"paths"`
 	Tests        []TestResult      `json:"tests,omitempty"`
+	Shares       []ReportedShare   `json:"shares,omitempty"`
+	Uses         []ReportedUse     `json:"uses,omitempty"`
+}
+
+// The states of a share.
+const (
+	ShareWaiting = "waiting"
+	ShareWorking = "working"
+	ShareFailed  = "failed"
+)
+
+// ReportedShare is how a network that this node shares does.
+type ReportedShare struct {
+	Subnet   string  `json:"subnet"`
+	State    string  `json:"state"`
+	Services int     `json:"services"`
+	Check    *string `json:"check"` // a service that was reached
+	Problem  *string `json:"problem"`
+}
+
+// The states of a use, as section 19.4 of the contract has them.
+const (
+	UseWaiting   = "waiting"
+	UseTesting   = "testing"
+	UsePassed    = "passed"
+	UseOn        = "on"
+	UseWithdrawn = "withdrawn"
+	UseFailed    = "failed"
+	UseExpired   = "expired"
+	UseStopped   = "stopped"
+)
+
+// ReportedUse is how this node gets along with a share that it is to use.
+type ReportedUse struct {
+	Subnet  string  `json:"subnet"`
+	ID      string  `json:"id"`
+	State   string  `json:"state"`
+	Problem *string `json:"problem"`
 }
 
 // ReportedAddress is an address of this machine.

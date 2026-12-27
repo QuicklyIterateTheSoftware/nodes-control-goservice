@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"time"
 )
 
 const (
@@ -64,6 +65,27 @@ type Self struct {
 	Ports []Port
 	// MemoryMb is the memory that the agent may use, in MiB.
 	MemoryMb int
+	// Shares are the networks of Docker that this node shares, and Uses those that it is to use, of others or its own.
+	Shares []Share
+	Uses   []Use
+}
+
+// Share is a network of Docker whose services other nodes may reach. No two in a list overlap.
+type Share struct {
+	Network string // its name; only of an own one
+	Subnet  netip.Prefix
+	// Check is a service in it that its node has reached, not valid while there is none.
+	Check netip.AddrPort
+}
+
+// Use says that this node is to use a share.
+type Use struct {
+	Subnet netip.Prefix
+	// ID is that of its trial, also once it is On.
+	ID string
+	On bool
+	// Time is how long the trial takes.
+	Time time.Duration
 }
 
 // Node is what is known of every node.
@@ -99,6 +121,7 @@ type Peer struct {
 	Node
 	Direct *Direct
 	Test   *Test
+	Shares []Share
 }
 
 // Direct is a direct connection that somebody defined.
@@ -137,6 +160,9 @@ type wireNode struct {
 		Addresses []string `json:"addresses"`
 		Port      int      `json:"port"`
 	} `json:"test"`
+	// Read one by one: a wrong one closes itself, and not the network.
+	Shares []json.RawMessage `json:"shares"`
+	Uses   []json.RawMessage `json:"uses"`
 }
 
 type wireEndpoint struct {
@@ -229,6 +255,7 @@ func parseList(raw []byte, key string) (*List, error) {
 		seen[p.ID], seen[p.Addr], seen["key "+p.Key] = true, true, true
 		l.Peers = append(l.Peers, p)
 	}
+	l.share(*doc.Self, *doc.Peers)
 	return l, nil
 }
 
