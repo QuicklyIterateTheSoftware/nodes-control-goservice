@@ -36,7 +36,7 @@ const (
 	lookSoon  = time.Second // while something is under way
 	// prove is how long a new relay may take until a connection through it has reached a service.
 	prove = 30 * time.Second
-	// lately is how long ago the one before may have worked last, for the new one to be measured by it. It tests itself every 30 s.
+	// lately is how long ago a relay that works may have worked last. It tests itself every 30 s.
 	lately = 90 * time.Second
 
 	memory = 512 << 20
@@ -239,7 +239,7 @@ func (l *Loop) with(ctx context.Context, w *control.SharedNetwork) (line string,
 	}
 	if c == nil {
 		// Until this is there, the old one works.
-		if c, err = l.make(ctx, w, n, want, key, others, now); err != nil {
+		if c, err = l.make(ctx, w, n, want, key); err != nil {
 			return "", err
 		}
 	}

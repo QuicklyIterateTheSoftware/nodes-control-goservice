@@ -134,7 +134,7 @@ func (w *world) want(shares []control.SharedNetwork) {
 
 func (w *world) eventually(what string, ok func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
 		w.later(20 * time.Millisecond) // or it takes as long as in the real world
 		if time.Now().After(end) {
 			w.mu.Lock()
@@ -353,15 +353,26 @@ func TestAnImageThatIsGone(t *testing.T) {
 	_ = two
 }
 
-// A new relay is not to blame when the one before did not work either.
-func TestWhatIsNoFaultOfTheNewOne(t *testing.T) {
-	w := newWorld(t)
-	w.works(w.runs("one"))
-	w.later(2 * lately)
-	w.update("two")
-	w.runs("two")
-	w.quiet(4 * prove)
-	w.works(w.runs("two"))
+// It has to work also when the one before had stopped working some time ago, or was away: after a restart of the machine together with an update.
+func TestANewRelayIsAlwaysJudged(t *testing.T) {
+	for what, away := range map[string]bool{"it worked last long ago": false, "no container is left": true} {
+		w := newWorld(t)
+		c := w.runs("one")
+		w.works(c)
+		w.end()
+		w.later(2 * lately)
+		if away {
+			w.d.Vanish(c.Name)
+		}
+		w.update("two")
+		w.runs("two")
+		w.eventually(what+": the last one comes back", func() bool {
+			all := w.relays()
+			return len(all) == 1 && w.d.Files(all[0].Config.Image)[programName] == "one"
+		})
+		w.works(w.runs("one"))
+		w.end()
+	}
 }
 
 // A Docker that does not take the new one leaves the old one at work.

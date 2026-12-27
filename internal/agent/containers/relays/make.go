@@ -60,20 +60,10 @@ func (l *Loop) spec() engine.Spec {
 }
 
 // make creates the container, which does not run yet.
-func (l *Loop) make(ctx context.Context, w *control.SharedNetwork, n engine.Network, want *made, key string, others []engine.Container, now time.Time) (*engine.Container, error) {
+func (l *Loop) make(ctx context.Context, w *control.SharedNetwork, n engine.Network, want *made, key string) (*engine.Container, error) {
 	id, err := l.imageOf(ctx, want.Program)
 	if err != nil {
 		return nil, err
-	}
-	if len(others) > 0 {
-		// Only one that takes the place of a relay that worked can be worse than it.
-		next, was := *l.notes, others[0]
-		next.Judged = was.State == engine.StateRunning && now.Sub(l.status(was.Labels[labelRelay]).Worked) < lately
-		if next.Judged != l.notes.Judged {
-			if err := l.write(next); err != nil {
-				return nil, err
-			}
-		}
 	}
 	if err := os.MkdirAll(l.statusDir(key), 0o700); err != nil {
 		return nil, err
@@ -158,7 +148,7 @@ func (l *Loop) judge(ctx context.Context, m *made, c engine.Container, st wire.S
 		l.nextLook = now.Add(lookSoon)
 		return line, nil
 	}
-	if !l.notes.Judged || l.notes.Good == nil || l.notes.Good.id() == m.id() {
+	if l.notes.Good == nil || l.notes.Good.id() == m.id() { // nothing better is known
 		return line, nil
 	}
 	l.log.Error("a new relay reaches no service: the last one that did comes back, and this one is not tried again", "program", short(m.Program), "state", c.State, "problem", st.Problem)
@@ -216,10 +206,8 @@ type notes struct {
 	Version int `json:"version"`
 	// Good is what worked last, nil when nothing ever did.
 	Good *made `json:"good"`
-	// Bad is the id of one that did not work here, though Good did right before.
+	// Bad is the id of one that did not work here, though Good did before.
 	Bad string `json:"bad"`
-	// Judged: the present container took the place of one that worked, so it has to work, too.
-	Judged bool `json:"judged"`
 	// Images are the IDs of Docker's images, by the hash of the program.
 	Images map[string]string `json:"images"`
 }
