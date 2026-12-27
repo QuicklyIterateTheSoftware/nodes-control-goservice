@@ -60,10 +60,12 @@ type Engine struct {
 	volumes    map[string]*volume
 	networks   map[string]*network
 	images     map[string]*image // by "repository:tag" and "repository@digest"
+	nameless   map[*image]bool   // those on the machine that have lost their names
 	registry   map[string]*image
 	pulls      map[string]*pullRule
 	logins     map[string]Login
 	failures   []*failure
+	meanwhile  []*meanwhile
 	calls      []string
 	events     []event
 	listeners  map[*listener]bool
@@ -101,7 +103,7 @@ func New(t testing.TB, options ...Option) *Engine {
 		swarm: "none", swarmID: SwarmID, local: LocalNode, cluster: newSwarm(), addresses: []string{"192.0.2.1 on eth0", "100.97.0.2 on nodes0"}, security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
 		devices: map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true}, paths: map[string]fs.FileMode{"/srv": fs.ModeDir},
 		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
-		registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
+		nameless: map[*image]bool{}, registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
 	close(e.gate)
 	e.setVersion("29.1.0", "1.52")
 	for _, o := range options {
@@ -334,4 +336,16 @@ func (e *Engine) Fail(method, path string, status int, message string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.failures = append(e.failures, &failure{method, path, status, message})
+}
+
+type meanwhile struct {
+	method, path string
+	do           func()
+}
+
+// Meanwhile does something when the next call with this method and this beginning of its path arrives, before it is answered: what somebody else does at that moment.
+func (e *Engine) Meanwhile(method, path string, do func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.meanwhile = append(e.meanwhile, &meanwhile{method, path, do})
 }

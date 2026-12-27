@@ -87,6 +87,7 @@ type container struct {
 	stopTakes     time.Duration
 	hold          chan struct{} // of the removal
 	usage, cache  int64
+	written       int64 // in its own layer
 	log           []entry
 	task          bool // of the swarm
 	remote        bool // on another node
@@ -438,6 +439,9 @@ func (e *Engine) inspectContainer(c call, name string) error {
 			"Devices": h.Devices, "GroupAdd": h.GroupAdd, "Init": h.Init, "ShmSize": h.ShmSize, "CapAdd": h.CapAdd, "CapDrop": h.CapDrop, "SecurityOpt": h.SecurityOpt,
 			"LogConfig": map[string]any{"Type": "json-file", "Config": map[string]string{}}},
 		"NetworkSettings": map[string]any{"Networks": map[string]any{one.networkMode(): map[string]any{"NetworkID": ""}}},
+	}
+	if c.flag("size") {
+		doc["SizeRw"], doc["SizeRootFs"] = one.written, one.written+one.image.size()
 	}
 	raw, _ := json.Marshal(doc) // while the lock is held
 	e.mu.Unlock()

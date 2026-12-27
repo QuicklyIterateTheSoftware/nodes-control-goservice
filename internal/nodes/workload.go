@@ -91,12 +91,16 @@ func (t *tx) lockWorkload(ctx context.Context) error {
 // dockerAway notes that another machine has the node's keys now, or none. Its containers stay: they are the target's, and the
 // Docker that runs them mostly is still there. The node is away until its second process calls with the new keys.
 //
-// What it said of its subnets goes too, and a switch to a swarm that has not ended: that was for the machine from before.
+// What it said of its subnets and of what is unused goes too, and a switch to a swarm that has not ended: that was for the machine from before.
+// What its agent has removed stays, as history.
 func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 	if err := t.DockerAway(ctx, node); err != nil {
 		return err
 	}
 	if _, err := t.DeleteNodeSubnets(ctx, node); err != nil {
+		return err
+	}
+	if err := t.DeleteNodeCleanup(ctx, node); err != nil {
 		return err
 	}
 	switches, err := t.ListOpenSwitchesOf(ctx, node)

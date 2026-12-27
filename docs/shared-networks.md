@@ -474,7 +474,7 @@ reading keeps the list (2.4); the runner's put-back as the first risk (10); log 
 **What building R3 changed:**
 
 - **Only the users get in.** The control service gives the sharing node the list of the nodes that have a use (`self.shares[].users`), and its agent lets no other in and sends no answer to one. A service of before
-  sends no such list: then every node gets in, so a way back of the service cuts nobody off.
+  sends no such list: then every node gets in, so a way back of the service cuts nobody off. A node whose use has ended gets in for two more minutes: it hears of the end over this very way, and would hang for half a minute if the sharing node knew first.
 - **The agent goes back to its own way.** An agent whose first call after a start went through another node stayed with that for as long as the connection lasted. Now it tries its own way again every minute.
 - **A node with a problem stops the update,** also when its new agent has reported: one that starts again and again reports each time.
 - **The buffer from the relay to the agent** is what the machine allows, because the relay has given up its rights: it waits up to 2 s for room instead. The other direction has 4 MiB.

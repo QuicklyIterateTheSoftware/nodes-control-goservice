@@ -356,7 +356,7 @@ func (p *Process) writeStatus() {
 	r, _ := p.loop.Report()
 	p.mu.Lock()
 	defer p.mu.Unlock() // the file has one writer at a time, too
-	st := Status{Version: p.o.Version, WrittenAt: p.o.Now().UTC(), Wanted: len(p.wanted), Service: p.service, LastContact: p.contact}
+	st := Status{Version: p.o.Version, WrittenAt: p.o.Now().UTC(), Wanted: len(p.wanted), Service: p.service, LastContact: p.contact, Cleanup: cleanupStatus(r.Cleanup)}
 	if r.Docker != nil {
 		st.Docker, st.Swarm = r.Docker.Version, r.Docker.Swarm
 	}

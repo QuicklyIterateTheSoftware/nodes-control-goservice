@@ -77,6 +77,33 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupRemoval",
+      "table": "cleanup_removal",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "dto": "NodeCleanupDetails",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "dto": "CleanupOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Container",
       "table": "container",
       "marking": "domain",
@@ -344,10 +371,26 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "dto": "NodeCleanupDetails",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listAgentPins",
           "method": "GET",
           "path": "/nodes/api/pins",
           "dto": "AgentPins",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "dto": "CleanupOverview",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -364,6 +407,33 @@
           "method": "GET",
           "path": "/nodes/api/subnets",
           "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeCleanup",
+      "table": "node_cleanup",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "dto": "NodeCleanupDetails",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "dto": "CleanupOverview",
           "kind": "schema",
           "cardinality": "single"
         }

@@ -344,6 +344,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		theirs  = "containers, asked by the agent of their node"
 		manager = "services, asked by the agent of their manager"
 		swarm   = "a switch to a swarm, asked by the agent of the node"
+		unused  = "a node with unused images, asked by its agent"
 	)
 	rows := []contracts.GoldenRow{
 		{
@@ -463,6 +464,34 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{
 			State: swarm, OperationID: "putAgentContainers", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := report(ctx, base, op)
+				return err
+			},
+		},
+		{
+			State: unused, OperationID: "getAgentContainers", Variant: "(cleanup)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs",
+				"cleanup.remove", "cleanup.unusedForSeconds", "cleanup.imagePrefixes[]", "cleanup.registryPrefix"},
+			Exact: []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err != nil {
+					return err
+				}
+				// ParseWanted gives none when anything in it is not right.
+				if c := l.Cleanup; c == nil || c.Remove || c.RegistryPrefix == "" {
+					return fmt.Errorf("the cleanup is read as %+v", c)
+				}
+				return nil
+			},
+		},
+		{
+			State: unused, OperationID: "putAgentContainers", Variant: "(cleanup)", Consumes: []string{"inspect", "inspectServices"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := report(ctx, base, op)
 				return err

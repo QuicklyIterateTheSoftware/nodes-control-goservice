@@ -118,6 +118,14 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.calls = append(e.calls, r.Method+" "+c.path)
+	do := func() {}
+	for i, m := range e.meanwhile {
+		if m.method == r.Method && strings.HasPrefix(c.path, m.path) {
+			do = m.do
+			e.meanwhile = append(e.meanwhile[:i], e.meanwhile[i+1:]...)
+			break
+		}
+	}
 	var fail *failure
 	for i, f := range e.failures {
 		if f.method == r.Method && strings.HasPrefix(c.path, f.path) {
@@ -127,6 +135,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	e.mu.Unlock()
+	do()
 	switch {
 	case c.version.less(least):
 		answerError(w, refuse(400, "client version %s is too old. Minimum supported API version is %s, please upgrade your client to a newer version", c.version, least))
@@ -184,10 +193,12 @@ func (e *Engine) route(c call) error {
 		return e.removeContainer(c, parts[1])
 	case is("POST", "images", "create"):
 		return e.pullImage(c)
+	case is("GET", "images", "json"):
+		return e.listImages(c)
+	case c.r.Method == "DELETE" && strings.HasPrefix(c.path, "/images/"):
+		return e.deleteImage(c, strings.TrimPrefix(c.path, "/images/"))
 	case c.r.Method == "GET" && strings.HasPrefix(c.path, "/images/") && strings.HasSuffix(c.path, "/json"):
 		return e.inspectImage(c, strings.TrimSuffix(strings.TrimPrefix(c.path, "/images/"), "/json"))
-	case is("DELETE", "images", "*"):
-		return e.deleteImage(c, parts[1])
 	case is("GET", "volumes"):
 		return e.listVolumes(c)
 	case is("POST", "volumes", "create"):

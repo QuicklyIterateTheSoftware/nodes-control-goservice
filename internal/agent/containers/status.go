@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
@@ -27,9 +28,40 @@ type Status struct {
 	ServicesRunning *int `json:"servicesRunning,omitempty"`
 	// Relay is how the relay of the network that this node shares does, empty when it shares none.
 	Relay string `json:"relay,omitempty"`
+	// Cleanup is nil from an agent that knows none.
+	Cleanup *CleanupStatus `json:"cleanup,omitempty"`
 	// Service is how the last question for the list went: ok, or what is wrong.
 	Service     string    `json:"service"`
 	LastContact time.Time `json:"lastContact,omitzero"`
+}
+
+// CleanupStatus is what the cleanup has done.
+type CleanupStatus struct {
+	// LookedAt is zero before the first look.
+	LookedAt time.Time `json:"lookedAt,omitzero"`
+	// Removed is how many things it has removed in the last 30 days, of the newest control.MaxCleanupRemovals, and FreedBytes how much that freed as far as it is known.
+	Removed    int   `json:"removed"`
+	FreedBytes int64 `json:"freedBytes"`
+}
+
+func cleanupStatus(r *control.ReportedCleanup) *CleanupStatus {
+	if r == nil {
+		return nil
+	}
+	st := &CleanupStatus{}
+	if r.LookedAt != nil {
+		st.LookedAt = *r.LookedAt
+	}
+	for _, one := range r.Removals {
+		if one.Problem != nil {
+			continue
+		}
+		st.Removed++
+		if one.FreedBytes != nil {
+			st.FreedBytes += *one.FreedBytes
+		}
+	}
+	return st
 }
 
 // StatusFile is its file in the runtime directory.

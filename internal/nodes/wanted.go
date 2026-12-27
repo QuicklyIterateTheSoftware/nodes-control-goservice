@@ -29,9 +29,9 @@ type TaggedWanted struct {
 }
 
 // wantedList is what the Docker of the agent's node is to run.
-func wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedWanted, err error) {
+func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (out TaggedWanted, err error) {
 	list := apigen.WantedList{Version: wantedVersion, Revision: 0, Network: apigen.WantedNetwork{ID: node, Name: containerNetwork},
-		Containers: []apigen.WantedContainer{}, Services: []apigen.WantedService{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}, NewSwarm: nil}
+		Containers: []apigen.WantedContainer{}, Services: []apigen.WantedService{}, Removals: []apigen.WantedRemoval{}, Logs: []apigen.LogQuestion{}, NewSwarm: nil, Cleanup: n.wantedCleanup()}
 	agent, err := q.GetDockerAgent(ctx, node) // there is one: it has called
 	if err != nil {
 		return out, err
@@ -177,7 +177,7 @@ func (n *Nodes) Wanted(ctx context.Context, agent Agent, known string, wait time
 				return ErrAgentRefused // removed, or replaced by another machine
 			}
 			if err == nil {
-				found, err = wantedList(ctx, q, agent.id)
+				found, err = n.wantedList(ctx, q, agent.id)
 			}
 			return err
 		})
@@ -215,7 +215,7 @@ func (n *Nodes) serve(ctx context.Context, agent Agent) (*TaggedWanted, error) {
 	if err := hold(ctx, q, agent); err != nil {
 		return nil, err
 	}
-	out, err := wantedList(ctx, q, agent.id)
+	out, err := n.wantedList(ctx, q, agent.id)
 	if err != nil {
 		return nil, err
 	}

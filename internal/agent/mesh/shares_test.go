@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -375,9 +376,49 @@ func TestOnlyUsersGetIn(t *testing.T) {
 	eventually(t, "the next user", 5*time.Second, func() bool { return a.host.Dial(vip, 443, time.Second) == nil })
 	let()
 	w.apply()
+	w.apply()
+	if err := c.host.Dial(vip, 443, 5*time.Second); err != nil {
+		t.Errorf("a node hears of the end of its use over this way, and it is closed at once: %v", err)
+	}
+	later := *b.mesh.shares.Load()
+	if left := time.Until(time.Unix(0, later[0].until[c.N()])); left <= 0 || left > parting {
+		t.Errorf("it gets in for %s more", left)
+	}
+	later = slices.Clone(later)
+	later[0].until = [256]int64{}
+	b.mesh.shares.Store(&later)
+	w.apply()
 	closed(t, "a share without users", c.host, vip, 443)
 	// An answer to one who is no user any more stays here.
 	refused = b.mesh.Counts().Refused
 	vip.TUN.Inject(raw(1, service, c.Addr, []byte{0, 0, 0xff, 0xff, 0, 0, 0, 0}))
 	eventually(t, "it is refused", 2*time.Second, func() bool { return b.mesh.Counts().Refused == refused+1 })
+}
+
+// The time after the end of a use is that of one node, not of its number, and nothing makes it longer.
+func TestTheTimeAfterAUse(t *testing.T) {
+	now := time.Now()
+	ids := &[256]string{5: "five", 6: "six"}
+	users := func(n ...byte) *[256]string {
+		out := &[256]string{}
+		for _, i := range n {
+			out[i] = ids[i]
+		}
+		return out
+	}
+	one := shared{subnet: apps, own: true, users: users(5, 6)}
+	two := shared{subnet: apps, own: true, users: users(6)}
+	two.part(&[]shared{one}, ids, now)
+	three := shared{subnet: apps, own: true, users: users()}
+	three.part(&[]shared{two}, ids, now.Add(time.Minute))
+	for n, end := range map[byte]time.Duration{5: parting, 6: time.Minute + parting, 7: 0} {
+		if !three.lets(n, now.Add(end-1)) && end > 0 || three.lets(n, now.Add(end)) {
+			t.Errorf("node %d", n)
+		}
+	}
+	other := shared{subnet: apps, own: true, users: users()}
+	other.part(&[]shared{two}, &[256]string{5: "another", 6: "another"}, now)
+	if other.lets(5, now) || other.lets(6, now) {
+		t.Error("another node with the number gets in")
+	}
 }

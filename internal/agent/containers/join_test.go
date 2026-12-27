@@ -93,6 +93,35 @@ func (l *subnetsLoop) Add(r *control.ContainersReport) {
 	r.Subnets = &control.ReportedSubnets{SwarmRange: &control.ReportedRange{Subnets: []string{"172.16.0.0/20"}, NetworkSize: 24}}
 }
 
+// cleanupLoop is broken in every way that a part can be.
+type cleanupLoop struct {
+	mu    sync.Mutex
+	runs  int
+	taken int
+}
+
+func (l *cleanupLoop) Run(ctx context.Context) error {
+	l.mu.Lock()
+	l.runs++
+	n := l.runs
+	l.mu.Unlock()
+	switch n {
+	case 1:
+		panic("hush-hush")
+	case 2:
+		return errors.New("no")
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func (l *cleanupLoop) Take(*control.WantedList) { l.mu.Lock(); l.taken++; l.mu.Unlock() }
+
+func (l *cleanupLoop) Add(r *control.ContainersReport) {
+	at, freed, no := time.Unix(1_800_000_000, 0).UTC(), int64(5), "no"
+	r.Cleanup = &control.ReportedCleanup{LookedAt: &at, Removals: []control.CleanupRemoval{{FreedBytes: &freed}, {}, {Problem: &no}}}
+}
+
 func (l *servicesLoop) set(f func()) { l.mu.Lock(); f(); l.mu.Unlock(); l.p.Changed() }
 
 // relaysLoop, too. Its first run ends in a fault.
@@ -126,10 +155,14 @@ func joined(t *testing.T) (*machine, *servicesLoop) {
 }
 
 func joinedWith(t *testing.T, subnets *subnetsLoop) (*machine, *servicesLoop) {
+	return joinedAll(t, subnets, &cleanupLoop{runs: 2})
+}
+
+func joinedAll(t *testing.T, subnets *subnetsLoop, cleanup *cleanupLoop) (*machine, *servicesLoop) {
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
 	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets },
-		func(*Process) Relays { return &relaysLoop{} })
+		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup })
 	m.join(laptop)
 	return m, services
 }
@@ -284,6 +317,43 @@ func TestTheSubnetsHaveTrouble(t *testing.T) {
 			t.Errorf("%d runs, %+v, %d looks", subnets.runs, subnets.taken, services.looks)
 		}
 		subnets.mu.Unlock()
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(m.log.String(), "hush") {
+			t.Error(m.log.String())
+		}
+	})
+}
+
+// Trouble with the cleanup neither.
+func TestTheCleanupHasTrouble(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cleanup := &cleanupLoop{}
+		m, services := joinedAll(t, &subnetsLoop{run: func(ctx context.Context, _ int) error { <-ctx.Done(); return nil }}, cleanup)
+		services.knows = true
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		m.service.see(func() {
+			if len(m.service.reports) == 0 {
+				t.Fatal("the containers are not reported")
+			}
+			if c := m.service.reports[0].Cleanup; c == nil || c.LookedAt == nil {
+				t.Errorf("%+v", c)
+			}
+		})
+		if st := m.status().Cleanup; st == nil || st.Removed != 2 || st.FreedBytes != 5 || st.LookedAt.IsZero() {
+			t.Errorf("%+v", st)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		cleanup.mu.Lock()
+		if cleanup.runs != 3 || cleanup.taken != 1 {
+			t.Errorf("%d runs, %d lists", cleanup.runs, cleanup.taken)
+		}
+		cleanup.mu.Unlock()
 		if err := stop(); err != nil {
 			t.Error(err)
 		}

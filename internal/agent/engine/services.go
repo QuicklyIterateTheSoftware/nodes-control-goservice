@@ -93,6 +93,13 @@ func (d ServiceDocument) Labels() map[string]string {
 	return labels
 }
 
+// Image is that of the containers, mostly with a tag and a digest: "app:1@sha256:...". It is "" for a service without containers.
+func (d ServiceDocument) Image() string {
+	var image string
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Image"), &image)
+	return image
+}
+
 // WithLabels takes the place of all labels of the service. An update with nothing else in it replaces no task.
 func (d ServiceDocument) WithLabels(labels map[string]string) (ServiceDocument, error) {
 	if labels == nil {
@@ -547,7 +554,7 @@ func parseService(raw json.RawMessage) (Service, error) {
 	s := Service{ID: doc.ID, Version: doc.Version.Index, CreatedAt: doc.CreatedAt.Time, UpdatedAt: doc.UpdatedAt.Time,
 		Name: doc.Spec.Name(), Labels: doc.Spec.Labels(), Spec: doc.Spec, Raw: raw}
 	s.Replicas, s.Replicated = doc.Spec.Replicas()
-	_ = json.Unmarshal(doc.Spec.at("TaskTemplate", "ContainerSpec", "Image"), &s.Image)
+	s.Image = doc.Spec.Image()
 	if doc.PreviousSpec != nil {
 		s.PreviousSpec, s.PreviousLabels = *doc.PreviousSpec, doc.PreviousSpec.Labels()
 	}

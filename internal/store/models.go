@@ -43,6 +43,16 @@ type Announcement struct {
 	AnnouncedAt time.Time
 }
 
+type CleanupRemoval struct {
+	NodeID     string
+	ID         string
+	Kind       string
+	Name       string
+	At         time.Time
+	FreedBytes *int64
+	Problem    *string
+}
+
 type Container struct {
 	ID                string
 	NodeID            string
@@ -176,6 +186,13 @@ type Node struct {
 	Wsl2Nat          bool
 	SwarmSubnet      *netip.Prefix
 	SwarmNetworkSize *int32
+}
+
+type NodeCleanup struct {
+	NodeID   string
+	LookedAt *time.Time
+	Found    []byte
+	Others   []byte
 }
 
 type NodeResource struct {

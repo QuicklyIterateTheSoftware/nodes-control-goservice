@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -118,8 +119,92 @@ func (i Image) Digest(image string) string {
 
 // familiar is a repository as Docker shows it: without its own registry.
 func familiar(repository string) string {
-	repository = strings.TrimPrefix(repository, "docker.io/")
+	repository = strings.TrimPrefix(strings.TrimPrefix(repository, "index.docker.io/"), "docker.io/")
 	return strings.TrimPrefix(repository, "library/")
+}
+
+// Familiar is the repository as Docker shows it, so that two names of the same one are equal: "docker.io/library/app" and "app".
+func (r Reference) Familiar() string { return familiar(r.Repository) }
+
+// IsImageID reports whether a name is the whole ID of an image, and no name.
+func IsImageID(name string) bool { return imageIDs.MatchString(name) }
+
+// ListedImage is an image in the list of all.
+type ListedImage struct {
+	ID string
+	// RepoTags and RepoDigests are its names, as those of Image. Both are empty for one that has lost its last name. With the containerd store a name that was pulled by its digest is in
+	// RepoTags, and RepoDigests has only one of the repositories; with the other store each has its own.
+	RepoTags, RepoDigests []string
+	Created               time.Time
+	// Size has the layers that other images have too, SharedSize is only those; -1 when Docker does not know it. The containerd store counts the compressed layers in Size and never in
+	// SharedSize: the difference is then more than a removal frees, when layers are shared.
+	Size, SharedSize int64
+}
+
+// Names are all names of the image.
+func (i ListedImage) Names() []string { return slices.Concat(i.RepoTags, i.RepoDigests) }
+
+// Images lists all, without the nameless ones that others were built on.
+func (c *Client) Images(ctx context.Context) ([]ListedImage, error) {
+	var list []struct {
+		ID                    string `json:"Id"`
+		RepoTags, RepoDigests []string
+		Created               int64
+		Size                  int64
+		SharedSize            *int64
+	}
+	if _, err := c.call(ctx, c.within(imagesTimeout), request{op: "list images", method: http.MethodGet, path: "/images/json", query: url.Values{"shared-size": {"1"}}}, maxList, &list); err != nil {
+		return nil, err
+	}
+	// "<none>:<none>" is of API 1.42 and before. A digest without a repository is not a name: the containerd store has it for an image of which nothing is there for this processor.
+	noName := func(name string) bool {
+		return name == "" || strings.HasPrefix(name, "<none>") || IsImageID(name)
+	}
+	out, at := make([]ListedImage, 0, len(list)), map[string]int{}
+	for _, l := range list {
+		one := ListedImage{ID: l.ID, RepoTags: slices.DeleteFunc(l.RepoTags, noName), RepoDigests: slices.DeleteFunc(l.RepoDigests, noName), Created: time.Unix(l.Created, 0).UTC(), Size: l.Size, SharedSize: -1}
+		if l.SharedSize != nil && *l.SharedSize >= 0 {
+			one.SharedSize = *l.SharedSize
+		}
+		n, again := at[l.ID]
+		if !again {
+			at[l.ID] = len(out)
+			out = append(out, one)
+			continue
+		}
+		// Docker 25 with the containerd store lists an image once for each platform that is there, with the same ID and names.
+		before := &out[n]
+		before.Size += one.Size
+		if before.SharedSize < 0 || one.SharedSize < 0 {
+			before.SharedSize = -1
+		} else {
+			before.SharedSize += one.SharedSize
+		}
+	}
+	return out, nil
+}
+
+// RemoveImage takes a name away from an image, or removes the image with its whole ID. It never forces anything, and leaves the images that this one was built on.
+//
+//   - A tag goes, and with the last tag of a repository its digests too. With its last name the image goes.
+//   - Without an error the image can still be there: it has other names, or, without a word, others were built on it.
+//   - 409: it is the last name, or the ID, and a container has the image, also one that does not run. By its ID also when it has names in several repositories, two tags, or, with the containerd
+//     store, any two names.
+//   - A name that is one of several goes though a container has the image, also when the container was created with that name.
+//   - 404: there is no such name.
+func (c *Client) RemoveImage(ctx context.Context, image string) error {
+	const op = "remove image"
+	name := image
+	if !imageIDs.MatchString(image) {
+		ref, err := ParseReference(image)
+		if err != nil {
+			return &Error{Op: op, Message: err.Error()}
+		}
+		// With the tag Docker does not take a short name for the beginning of an ID.
+		name = ref.String()
+	}
+	_, err := c.call(ctx, c.within(workTimeout), request{op: op, method: http.MethodDelete, path: "/images/" + name, query: url.Values{"force": {"0"}, "noprune": {"1"}}}, 0, nil)
+	return err
 }
 
 // Image reads one by its name or its whole ID. 404: it has to be pulled.
@@ -168,16 +253,6 @@ func (c *Client) Import(ctx context.Context, tar []byte, changes ...string) (id 
 			id = m.Status
 		}
 	}
-}
-
-// RemoveImage removes one by its whole ID. 409: a container is of it.
-func (c *Client) RemoveImage(ctx context.Context, id string) error {
-	const op = "remove image"
-	if !imageIDs.MatchString(id) {
-		return &Error{Op: op, Message: fmt.Sprintf("%q is not the ID of an image", clip(id, 100))}
-	}
-	_, err := c.call(ctx, c.within(workTimeout), request{op: op, method: http.MethodDelete, path: "/images/" + id}, 0, nil)
-	return err
 }
 
 // Login is one for a registry. It prints as ***.

@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"cmp"
 	"encoding/binary"
 	"net/netip"
 	"slices"
@@ -26,10 +27,39 @@ type shared struct {
 	n      byte // the last number of the node that shares it
 	own    bool
 	used   bool
-	users  *[256]bool // of its own: by the last number, who may get in; nil is every node
+	users  *[256]string // of its own: by the last number, the id of who may get in; nil is every node
+	until  [256]int64   // of its own: who was a user before gets in until then
+	parted [256]string  // the ids of these
 }
 
-func (s *shared) lets(n byte) bool { return s.users == nil || s.users[n] }
+// parting is how long a node still gets in after its use has ended. It hears of that end over this very way.
+const parting = 2 * time.Minute
+
+func (s *shared) lets(n byte, now time.Time) bool {
+	return s.users == nil || s.users[n] != "" || now.UnixNano() < s.until[n]
+}
+
+// part gives the users of before their time, when they are still the same nodes.
+func (s *shared) part(before *[]shared, ids *[256]string, now time.Time) {
+	if before == nil || s.users == nil {
+		return
+	}
+	for _, was := range *before {
+		if !was.own || was.subnet != s.subnet || was.users == nil {
+			continue
+		}
+		for n, id := range was.users {
+			if id == "" {
+				id = was.parted[n]
+			} else {
+				was.until[n] = now.Add(parting).UnixNano()
+			}
+			if id != "" && ids[n] == id && s.users[n] == "" {
+				s.until[n], s.parted[n] = was.until[n], id
+			}
+		}
+	}
+}
 
 func (m *Mesh) shared(a [4]byte) *shared {
 	all, at := m.shares.Load(), netip.AddrFrom4(a)
@@ -57,15 +87,23 @@ func sharedBy(l *control.List, p *control.Peer) (addrs string) {
 // setShares has m.mu.
 func (m *Mesh) setShares(l *control.List) {
 	now := []shared{}
+	before := m.shares.Load()
+	var ids [256]string
+	ids[m.n] = l.Self.ID
+	for _, p := range l.Peers {
+		ids[p.N()] = p.ID
+	}
 	for _, s := range l.Self.Shares {
 		own := shared{subnet: s.Subnet, n: m.n, own: true, used: l.Uses(s.Subnet)}
 		if s.Users != nil {
-			own.users = &[256]bool{}
+			own.users = &[256]string{}
 			for _, a := range s.Users {
 				if l.Network.Contains(a) {
-					own.users[a.As4()[3]] = true
+					n := a.As4()[3]
+					own.users[n] = cmp.Or(ids[n], "?") // one that is not in the list has no tunnel
 				}
 			}
+			own.part(before, &ids, time.Now())
 		}
 		now = append(now, own)
 	}
@@ -76,7 +114,7 @@ func (m *Mesh) setShares(l *control.List) {
 			}
 		}
 	}
-	before := m.shares.Swap(&now)
+	m.shares.Store(&now)
 	if before != nil {
 		for _, s := range *before {
 			if !slices.ContainsFunc(now, func(o shared) bool { return o.subnet == s.subnet && o.n == s.n && o.own == s.own && o.used == s.used }) {
@@ -118,7 +156,7 @@ func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
 // toRelay takes a packet of another node for the network that this one shares.
 func (m *Mesh) toRelay(b []byte, now time.Time) bool {
 	s, p := m.shared([4]byte(b[16:20])), m.peers[b[15]].Load()
-	if s == nil || !s.own || p == nil || !s.lets(b[15]) || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
+	if s == nil || !s.own || p == nil || !s.lets(b[15], now) || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
 		return false
 	}
 	p.traffic.Store(now.UnixNano())
@@ -162,7 +200,7 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 		return
 	}
 	// The other node lets in only what answers it.
-	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3]) {
+	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3], now) {
 		m.send(p, b, now)
 		return
 	}

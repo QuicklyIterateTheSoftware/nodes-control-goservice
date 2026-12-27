@@ -121,6 +121,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		Log:     log,
 
 		OrphanVolumesFor: cfg.OrphanVolumesFor,
+		RemoveUnused:     cfg.RemoveUnused,
+		UnusedImagesFor:  cfg.UnusedImagesFor,
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
 	if holder != nil {
