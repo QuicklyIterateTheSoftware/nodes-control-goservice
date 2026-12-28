@@ -60,6 +60,7 @@ type BindOptions struct {
 // VolumeOptions are those of a Mount.
 type VolumeOptions struct {
 	Subpath string `json:",omitempty"`
+	NoCopy  bool   `json:",omitempty"`
 }
 
 // Container is one as the tests see it.
@@ -88,6 +89,7 @@ type container struct {
 	hold          chan struct{} // of the removal
 	usage, cache  int64
 	written       int64 // in its own layer
+	processes     [][]string
 	log           []entry
 	task          bool // of the swarm
 	remote        bool // on another node
@@ -774,5 +776,60 @@ func (e *Engine) getStats(c call, name string) error {
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)
+	return nil
+}
+
+func (e *Engine) renameContainer(c call, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	one, err := e.find(name)
+	if err != nil {
+		return err
+	}
+	next := strings.TrimPrefix(c.query("name"), "/")
+	if !containerNames.MatchString(next) {
+		return refuse(400, "Invalid container name (%s), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed", next)
+	}
+	for _, other := range e.containers {
+		if other.name == next {
+			if other == one {
+				return refuse(400, "Renaming a container with the same name as its current name")
+			}
+			return refuse(409, "Conflict. The container name %q is already in use by container %q. You have to remove (or rename) that container to be able to reuse that name.", "/"+next, other.id)
+		}
+	}
+	one.name = next
+	e.tell(one, "rename")
+	c.w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// topContainer gives what SetProcesses has said, whatever columns are asked for.
+func (e *Engine) topContainer(c call, name string) error {
+	e.mu.Lock()
+	one, err := e.find(name)
+	var rows [][]string
+	if err == nil {
+		if rows = slices.Clone(one.processes); !one.state.Running {
+			err = refuse(409, "container %s is not running", one.id)
+		}
+	}
+	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	columns, ok := strings.CutPrefix(c.query("ps_args"), "-eo ")
+	if !ok {
+		return refuse(500, "the fake knows only -eo")
+	}
+	titles := strings.Split(strings.ToUpper(columns), ",")
+	if rows == nil {
+		row := make([]string, len(titles))
+		for i := range row {
+			row[i] = "1"
+		}
+		rows = [][]string{row}
+	}
+	answer(c.w, 200, map[string]any{"Titles": titles, "Processes": rows})
 	return nil
 }

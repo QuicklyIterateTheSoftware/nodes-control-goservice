@@ -50,6 +50,8 @@ type ContainersReport struct {
 	Subnets *ReportedSubnets `json:"subnets,omitempty"`
 	// Cleanup is always there in what this agent sends, too.
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
+	// Mirror is nil until somebody has looked, and from an agent of before.
+	Mirror *ReportedMirror `json:"mirror,omitempty"`
 }
 
 // Docker is the engine of the node.
