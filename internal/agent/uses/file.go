@@ -29,23 +29,21 @@ func File(dir string) string { return filepath.Join(dir, "uses.json") }
 // kept is what is known of a trial, by its id.
 type kept struct {
 	Subnet netip.Prefix `json:"subnet"`
-	// State is trial from its beginning, on once it is confirmed, unlisted when the list has it no more after that, or how it ended: failed,
-	// expired or stopped.
+	// State is trial from its beginning, on once it is confirmed, or how it ended: failed, expired or stopped.
 	State   string `json:"state"`
 	Problem string `json:"problem,omitempty"`
+	// Unlisted is a use that was on when it left the list. It goes on when the control service lists it again, as after an older release there.
+	// It is no State: an older agent, put back after an update, reads this file too and reports what it finds there.
+	Unlisted bool `json:"unlisted,omitempty"`
 	// Key is the WireGuard key of the machine that shares, with which the way was tried.
 	Key string    `json:"key,omitempty"`
 	At  time.Time `json:"at"`
 }
 
-const (
-	trial = "trial"
-	// unlisted is a use that was on. It goes on when the list has it again, as after an older release of the control service.
-	unlisted = "unlisted"
-)
+const trial = "trial"
 
 // inUse reports whether routes may be there for it.
-func (k kept) inUse() bool { return k.State == trial || k.State == control.UseOn }
+func (k kept) inUse() bool { return (k.State == trial || k.State == control.UseOn) && !k.Unlisted }
 
 type document struct {
 	Version int             `json:"version"`
@@ -92,13 +90,13 @@ func Off(dir string, listed []control.Use, now time.Time) (int, error) {
 		all[id] = kept{Subnet: subnet, State: control.UseStopped, Problem: "`nodes-agent use off` at this machine", At: now.UTC()}
 	}
 	for _, u := range listed {
-		if k, known := all[u.ID]; !known || k.inUse() || k.State == unlisted {
+		if k, known := all[u.ID]; !known || k.inUse() || k.Unlisted {
 			end(u.ID, u.Subnet)
 			n++
 		}
 	}
 	for id, k := range all {
-		if k.inUse() || k.State == unlisted {
+		if k.inUse() || k.Unlisted {
 			end(id, k.Subnet)
 		}
 	}
