@@ -117,7 +117,7 @@ func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
-		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), EndKey: e.Ended.end,
+		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
 	})
 	e.Reset(t)
 	e.Outside.service = e.Public(t, nil)
@@ -166,6 +166,7 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "DELETE FROM service")
 	e.Exec(t, "DELETE FROM swarm")
 	e.Exec(t, "DELETE FROM node")
+	e.Exec(t, "DELETE FROM device")
 	e.Exec(t, "UPDATE network SET revision = 0")
 	e.Exec(t, "UPDATE workload SET revision = 0")
 	e.Exec(t, "DELETE FROM service_key")
@@ -329,6 +330,8 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 		return ""
 	case caller == Admin:
 		return e.Idp.Mint(t, caller, "qits:admin")
+	case strings.HasPrefix(caller, "person "): // their id, with no role
+		return e.Idp.mint(t, strings.TrimPrefix(caller, "person "), jwt.MapClaims{"credential_type": "cli"})
 	case strings.HasPrefix(caller, "runner "):
 		return e.Idp.Runner(t, strings.TrimPrefix(caller, "runner "))
 	case strings.HasPrefix(caller, "qits:"):
@@ -529,6 +532,14 @@ func (k *Ended) Take() map[string]time.Time {
 type Events struct {
 	mu   sync.Mutex
 	sent []eventstream.Event
+	err  error
+}
+
+// Fail makes every publishing end with err, until it is nil.
+func (s *Events) Fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
 }
 
 // Publish is that of an event bus. An event that does not say how long it is kept is refused and not recorded.
@@ -538,6 +549,9 @@ func (s *Events) Publish(_ context.Context, e eventstream.Event) (string, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.err != nil {
+		return "", s.err
+	}
 	s.sent = append(s.sent, e)
 	return "", nil
 }

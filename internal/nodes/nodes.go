@@ -59,7 +59,7 @@ func (e *Refusal) Error() string { return e.Message }
 var (
 	ErrUnknownNode     = refusal("unknown-node", "no such node: its target is not known")
 	ErrTokenRefused    = refusal("token-refused", "the join token does not work: make a new one")
-	ErrKeyInUse        = refusal("key-in-use", "another node has one of these public keys: make new keys")
+	ErrKeyInUse        = refusal("key-in-use", "another node or a device has one of these public keys: make new keys")
 	ErrNetworkFull     = refusal("network-full", "the network has no free address")
 	ErrSystem          = refusal("system-unavailable", "the target is not known here, and qits-system cannot be asked now")
 	ErrTooManyGateways = refusal("too-many-gateways", "%d nodes have public addresses already, which is the limit", maxGateways)
@@ -99,6 +99,8 @@ type Nodes struct {
 	Announce func(context.Context, apigen.Suggestion)
 	// Changed tells the platform which nodes are to be read again.
 	Changed func(context.Context, []Changes)
+	// DeviceRemoved tells the platform of a removed device. After an error it is told again.
+	DeviceRemoved func(context.Context, apigen.Device) error
 	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
 	EndKey func(id string, until time.Time)
 
@@ -136,6 +138,7 @@ type tx struct {
 	reported bool       // an agent's report: what it changes can be told later
 	workload bool       // it changed the workload too
 	ended    []EndedKey // the download keys that end at once, told after the commit
+	removals bool       // it removed devices, told after the commit
 }
 
 // change is the revision of this write.
@@ -188,6 +191,11 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	}
 	if changed != nil {
 		n.Changed(ctx, changed)
+	}
+	if t.removals {
+		if err := n.TellRemovals(ctx); err != nil {
+			n.Log.WarnContext(ctx, "the removal of a device cannot be told now; KeepTelling tries again", "error", err)
+		}
 	}
 	return nil
 }

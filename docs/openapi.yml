@@ -52,6 +52,15 @@ x-qits-action-groups:
     summary: "The update of the agents to the newest release, which the runners on the nodes do one after the other."
   nodes suggestions:
     summary: Direct connections that the service found to work and nobody has defined yet.
+  devices:
+    summary: "Phones and WireGuard clients in the network of the project nodes: add, list and remove them. Not used yet: they connect once an admin opens the entrance."
+    notes:
+    - "A person has their own devices; qits:admin, qits:admin-agent and qits:desk-admin have all. Other agents have none."
+    - "`qits network-access peers` lists the devices of the network before this one, where all devices still are."
+  devices entrance:
+    summary: "The one node that devices call, off by default."
+    notes:
+    - "Everybody who is signed in may see it. To set it needs qits:admin, qits:admin-agent or qits:desk-admin."
 components:
   securitySchemes:
     SecurityScheme: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -265,6 +274,11 @@ components:
           maxItems: 253
           description: "How its use of the shared networks of others does. One with another id than the wanted one is ignored."
           items: { $ref: "#/components/schemas/ReportedUse" }
+        devices:
+          type: array
+          maxItems: 254
+          description: "When the entrance last heard of each device. One that is not known, and those of a node that is not the entrance, are ignored."
+          items: { $ref: "#/components/schemas/ReportedDevice" }
     AgentResources:
       type: object
       required: [memory, cpu, fileSystems, unmeasurableMountPoints]
@@ -677,6 +691,82 @@ components:
         name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker. One that is missing is made. Names that begin with nodes- are refused." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
+    Device:
+      type: object
+      required: [id, owner, name, publicKey, address, managed, createdAt, createdBy, lastSeenAt, removedAt, removedBy, removedReason]
+      description: "A phone or a WireGuard client. It is no node: no list of nodes has it, and nothing is placed on one."
+      properties:
+        id: { type: string, format: uuid }
+        owner: { type: string, description: "Whose it is: the subject of a person at the idp, or of an agent with admin rights." }
+        name: { type: string }
+        publicKey: { type: string, description: "Its WireGuard public key. The private one never comes here." }
+        address: { type: string, description: "In 100.99.0.0/24. Of a removed device the one it had, which another one can have now." }
+        managed: { type: boolean, description: "It keeps its config current itself, as the qits app does." }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        lastSeenAt: { type: [string, "null"], format: date-time, description: "When it last answered the entrance. Null: never." }
+        removedAt: { type: [string, "null"], format: date-time, description: "Null: it was not removed." }
+        removedBy: { type: [string, "null"] }
+        removedReason:
+          description: "Null: it was not removed."
+          oneOf:
+          - $ref: "#/components/schemas/DeviceRemovalReason"
+          - type: "null"
+    DeviceConnection:
+      type: object
+      required: [device, address, addressRange, dns, domain, mtu, publicKey, endpoint, allowedIps, config]
+      description: "How a device reaches the platform through the entrance."
+      properties:
+        device: { type: string, format: uuid }
+        address: { type: string, description: "Its own, without a prefix length: it is a /32." }
+        addressRange: { type: string, description: "That of all devices." }
+        dns: { type: string, description: "The resolver, for all names. Its address is in allowedIps." }
+        domain: { type: string, description: "The platform's domain." }
+        mtu: { type: integer, format: int32 }
+        publicKey: { type: string, description: "The key of the entrance." }
+        endpoint: { type: string, description: "Where the device calls, UDP, as <name>:<port>." }
+        allowedIps:
+          type: array
+          items: { type: string }
+        config: { type: string, description: "The same as the text of a WireGuard config. The device puts its own private key in the place of <PRIVATE_KEY>." }
+    DeviceEntrance:
+      type: object
+      required: [node, endpoint, publicKey, setAt, setBy, problem]
+      description: "The one node that devices call."
+      properties:
+        node:
+          description: "Null: the entrance is off, and no device can connect."
+          anyOf: [{ $ref: "#/components/schemas/NodeRef" }, { type: "null" }]
+        endpoint: { type: [string, "null"], description: "Where devices call it, UDP. Null while it is off or cannot be called." }
+        publicKey: { type: [string, "null"] }
+        setAt: { type: [string, "null"], format: date-time }
+        setBy: { type: [string, "null"] }
+        problem: { type: [string, "null"], description: "Why no config can be made now, although it is on: what it needs is gone since. Null: nothing." }
+    DeviceEntranceRequest:
+      type: object
+      required: [node]
+      properties:
+        node: { type: string, description: "The node's target, by its name in qits-system or its id." }
+    DeviceList:
+      type: object
+      required: [devices]
+      properties:
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/Device" }
+    DeviceRemovalReason:
+      type: string
+      enum: [removed, user-deleted]
+      description: "removed: somebody removed it. user-deleted: its owner was deleted."
+    DeviceRequest:
+      type: object
+      required: [name, publicKey]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 63, description: "Lower-case letters, digits and inner hyphens. Each owner has a name once." }
+        publicKey: { type: string, minLength: 44, maxLength: 44, description: "Its WireGuard public key, base64. The device makes the pair and keeps the private one." }
+        owner: { type: string, minLength: 1, maxLength: 128, description: "Whose it is, the subject at the idp. Left out: the caller's. Only an admin may name another one, and a service has to." }
+        id: { type: string, format: uuid, description: "For a device that has an id already, from the network before this one. Left out: a new one." }
+        managed: { type: boolean, description: "It keeps its config current itself. Left out: false." }
     DirectConnection:
       type: object
       required: [caller, callee, address, port, dialledPort, addressState, adminOnly, definedBy, definedAt]
@@ -1137,6 +1227,17 @@ components:
           type: array
           description: "The shared networks that this node is to use. Left out: none."
           items: { $ref: "#/components/schemas/WantedUse" }
+        devices:
+          type: array
+          description: "Only of the node that is the entrance: the devices that it lets in. Left out: none, or this node is not the entrance."
+          items: { $ref: "#/components/schemas/PeerDevice" }
+    PeerDevice:
+      type: object
+      required: [id, address, publicKey]
+      properties:
+        id: { type: string }
+        address: { type: string, description: "The only one that it may send from." }
+        publicKey: { type: string }
     PeerShare:
       type: object
       required: [subnet, check]
@@ -1311,6 +1412,12 @@ components:
       type: string
       enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
       description: "As in ServiceState."
+    ReportedDevice:
+      type: object
+      required: [id, seenAt]
+      properties:
+        id: { type: string, format: uuid }
+        seenAt: { type: string, format: date-time, description: "Its last handshake, by the clock of the node." }
     ReportedShare:
       type: object
       required: [subnet, state, services, check, problem]
@@ -3007,7 +3114,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-manager: the node manages no swarm; no-such-network: its swarm has no such network with this subnet; subnet-conflict: another node uses a part of the subnet; share-in-use: a node uses the present one. Its network and subnet cannot change then, and no port and no dns can be taken away"
+          description: "no-manager: the node manages no swarm; no-such-network: its swarm has no such network with this subnet; subnet-conflict: another node uses a part of the subnet; share-in-use: a node or the devices use the present one. Its network and subnet cannot change then, and no port and no dns can be taken away"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -3041,7 +3148,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "share-in-use: a node uses it"
+          description: "share-in-use: a node or the devices use it"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -3111,6 +3218,326 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/devices:
+    get:
+      summary: The devices of the caller, or of everybody for an admin
+      description: docs/contract.md, section 21, says what a device is.
+      operationId: listDevices
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices list
+        summary: "List your phones and WireGuard clients in the network of the nodes. An admin sees everybody's."
+        examples:
+        - qits devices list
+        - qits devices list --owner me --removed
+        args:
+          owner: { option: --owner }
+          removed: { option: --removed }
+        output:
+          rows: devices
+          columns: &devices [id, name, owner, address, managed, lastSeenAt, createdAt, removedAt, publicKey]
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      parameters:
+      - name: owner
+        in: query
+        description: "Only those of this owner: me, or a subject at the idp. Nobody but an admin sees those of others."
+        schema: { type: string }
+      - name: removed
+        in: query
+        description: "Also those that were removed."
+        schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The devices, by owner and name
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceList" }
+        "400":
+          description: "invalid-request: removed is neither true nor false"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    post:
+      summary: Add a device
+      description: >-
+        It can connect once the entrance is on. The same owner and key again get the device that is there already, whatever name is asked for.
+        A key of a removed device is refused for ever.
+      operationId: createDevice
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices add
+        summary: "Add a phone or a WireGuard client by its public key."
+        notes:
+        - "Make the keys on the device: `wg genkey | tee private.key | wg pubkey`. Give the public one here, and the private one to nobody."
+        - "The key of a removed device is refused for ever: make a new one."
+        - "`qits devices config` then prints its WireGuard config, once the entrance is on."
+        examples:
+        - qits devices add --name macbook --public-key 'bm9kZS1rZXktb2YtYm94LTAwMDAwMDAwMDAwMDAwMDA='
+        args:
+          body.name: { option: --name }
+          body.publicKey: { option: --public-key }
+          body.owner: { option: --owner }
+        output:
+          columns: *devices
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceRequest" }
+      responses:
+        "200":
+          description: The device that the owner has with this key already
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "201":
+          description: The new device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin; owner-refused: only an admin may add a device for somebody else"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "network-full: there is no free address"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/devices/{device}:
+    get:
+      summary: One device
+      operationId: getDevice
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices show
+        summary: "Show one device, also a removed one."
+        examples:
+        - qits devices show 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          device: { position: 1, label: device id, completes: devices list }
+        output:
+          columns: *devices
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      parameters:
+      - name: device
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-device: there is none with this id, or it is somebody else's"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Remove a device for good
+      description: The connection ends at once, and its key never gets in again. Removing it again changes nothing.
+      operationId: removeDevice
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices remove
+        summary: "Remove a device: its connection ends at once, and its key never gets in again."
+        notes:
+        - "To bring it back, add it with a new key."
+        examples:
+        - qits devices remove 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          device: { position: 1, label: device id, completes: devices list }
+        output:
+          columns: *devices
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      parameters:
+      - name: device
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The removed device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-device: there is none with this id, or it is somebody else's"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/devices/{device}/connection:
+    get:
+      summary: How a device connects, also as a WireGuard config
+      operationId: getDeviceConnection
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices config
+        summary: "Print the WireGuard config of a device, without its private key."
+        notes:
+        - "Put the device's private key in the place of <PRIVATE_KEY>. The platform does not know it."
+        - "While the tunnel is on, all names are asked through it. Without the line DNS, the names of the platform work only where the router lets them through."
+        - "It is refused while the entrance is off: see `qits devices entrance show`."
+        examples:
+        - qits devices config 3f2a9c1e-0000-4000-8000-000000000001 > qits.conf
+        args:
+          device: { position: 1, label: device id, completes: devices list }
+        output:
+          text: config
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      parameters:
+      - name: device
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The connection
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceConnection" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-device: there is none with this id, or it is somebody else's"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-entrance: the entrance is off, or cannot be called now; device-removed: the device was removed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/device-entrance:
+    get:
+      summary: The node that devices call
+      operationId: getDeviceEntrance
+      tags: [Devices]
+      x-qits-action:
+        version: 1
+        command: devices entrance show
+        summary: "Show which node devices call, or that the entrance is off."
+        examples:
+        - qits devices entrance show
+        output:
+          columns: &entrance [node.target, endpoint, publicKey, setAt, setBy, problem]
+      x-qits-any-caller: "A device's app asks whether it can connect. It names one node, whose address is in the DNS already, and its public key."
+      responses:
+        "200":
+          description: The entrance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceEntrance" }
+        "401": { description: Not signed in }
+    put:
+      summary: Let devices in at a node
+      description: The node has to have joined, with a public address, and to share a network with DNS. Devices then reach the services in that network, and nothing else.
+      operationId: putDeviceEntrance
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: devices entrance set
+        summary: "Let devices in at a node with a public address that shares a network with DNS."
+        notes:
+        - "The agent of the node has to know devices. One from before lets none in."
+        - "The configs of all devices name this node. To take another one, switch it off first: every device then needs a new config."
+        examples:
+        - qits devices entrance set --node buildbox
+        args:
+          body.node: { option: --node, completes: nodes list }
+        output:
+          columns: *entrance
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceEntranceRequest" }
+      responses:
+        "200":
+          description: The entrance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceEntrance" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-joined: the node is not in the network; no-public-address: nobody can call it from the internet by a name; no-shared-dns: it shares no network with DNS inside 10.231.0.0/16; entrance-elsewhere: another node is the entrance"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Let no device in any more
+      operationId: deleteDeviceEntrance
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: devices entrance off
+        summary: "Let no device in any more: all of them lose their connection. They stay registered."
+        examples:
+        - qits devices entrance off
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      responses:
+        "204": { description: The entrance is off }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
   /nodes/api/cleanups:
     get:
       summary: What is unused on all nodes, and what the agents have removed

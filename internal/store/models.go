@@ -96,6 +96,29 @@ type ContainerVolume struct {
 	Remove          bool
 }
 
+type Device struct {
+	ID            string
+	Owner         string
+	Name          string
+	PublicKey     string
+	Address       netip.Addr
+	Managed       bool
+	CreatedAt     time.Time
+	CreatedBy     string
+	LastSeenAt    *time.Time
+	RemovedAt     *time.Time
+	RemovedBy     *string
+	RemovedReason *string
+	RemovalTold   bool
+}
+
+type DeviceEntrance struct {
+	One    bool
+	NodeID string
+	SetAt  time.Time
+	SetBy  string
+}
+
 type DirectConnection struct {
 	CallerID    string
 	CalleeID    string
