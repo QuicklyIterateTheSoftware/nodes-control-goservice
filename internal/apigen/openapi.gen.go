@@ -1411,8 +1411,8 @@ type DeviceRequest struct {
 	Name string `json:"name"`
 	// Its WireGuard public key, base64. The device makes the pair and keeps the private one.
 	PublicKey string `json:"publicKey"`
-	// Whose it is, the subject at the idp. Left out: the caller's. Only an admin may name another
-	// one, and a service has to.
+	// Whose it is, the subject at the idp. Left out: the caller's. Only qits-idp may name
+	// somebody else, and has to.
 	Owner string `json:"owner,omitempty"`
 	// For a device that has an id already, from the network before this one. Left out: a new one.
 	ID string `json:"id,omitempty"`
@@ -5207,7 +5207,7 @@ func CreateDevice400(body Problem) CreateDeviceAnswer {
 func CreateDevice401() CreateDeviceAnswer { return CreateDeviceAnswer{apicall.Empty(401)} }
 
 // CreateDevice403 answers 403. people-only: the caller is neither a person nor an admin;
-// owner-refused: only an admin may add a device for somebody else; other-device: the token is
+// owner-refused: only qits-idp may add a device for somebody else; other-device: the token is
 // that of a phone (claim peer_id), which adds itself by its id and no other device
 func CreateDevice403(body Problem) CreateDeviceAnswer {
 	return CreateDeviceAnswer{apicall.JSON(403, body)}
