@@ -2,6 +2,7 @@ package uses
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -549,6 +550,151 @@ func TestOffAtTheMachine(t *testing.T) {
 	if n, err := Off(dir, using("one").Self.Uses, time.Now()); n != 1 || err != nil {
 		t.Error(n, err)
 	}
+}
+
+// As in T2 of nodes-15: one is switched off during its trial, one while it is on. Neither counts as in use later.
+func TestTheEndOfAUseIsWrittenDown(t *testing.T) {
+	in(t, func(w *world) {
+		w.service = trying("one")
+		w.start(list())
+		w.u.Apply(trying("one"))
+		w.after(3*time.Second, control.UsePassed, true)
+		w.u.Apply(list())
+		time.Sleep(time.Second)
+		w.set(func() { w.service = using("two") })
+		w.u.Apply(trying("two"))
+		w.after(8*time.Second, control.UseOn, true)
+		w.u.Apply(list())
+		time.Sleep(time.Second)
+		all, err := load(w.dir)
+		if err != nil || len(all) != 2 || all["one"].inUse() || all["two"].inUse() || w.isRouted() {
+			t.Errorf("%+v, %v, routed %v", all, err, w.isRouted())
+		}
+		// `use off` also holds for one that the list has again later.
+		w.crash()
+		if n, err := Off(w.dir, nil, time.Now()); n != 0 || err != nil {
+			t.Error(n, err)
+		}
+		w.start(using("two"))
+		w.after(time.Hour, control.UseStopped, false)
+	})
+	in(t, func(w *world) { // it is gone from the list while its trial is confirmed, or only begins
+		w.start(list())
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		if err := w.u.note(ctx, "one", kept{Subnet: apps, State: control.UseOn}); err == nil || len(w.u.kept) > 0 {
+			t.Error("it is in use after its end", err)
+		}
+	})
+}
+
+// What an older agent has left in the file: `use off` does not count it, and the next list ends it. A list from the disk ends nothing.
+func TestLeftovers(t *testing.T) {
+	in(t, func(w *world) {
+		leave := func() {
+			if err := save(w.dir, map[string]kept{"one": {Subnet: apps, State: trial}, "two": {Subnet: apps, State: control.UseOn, Key: "key one"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		leave()
+		if n, err := Off(w.dir, nil, time.Now()); n != 0 || err != nil {
+			t.Error(n, err)
+		}
+		leave()
+		if n, err := Off(w.dir, using("two").Self.Uses, time.Now()); n != 1 || err != nil {
+			t.Error(n, err)
+		}
+		leave()
+		w.start(list())
+		if all, _ := load(w.dir); !all["one"].inUse() || !all["two"].inUse() {
+			t.Errorf("a list from the disk ended them: %+v", all)
+		}
+		w.u.Apply(using("two"))
+		w.after(3*time.Second, control.UseOn, true)
+		if all, _ := load(w.dir); all["one"].inUse() || !all["two"].inUse() {
+			t.Errorf("%+v", all)
+		}
+		w.crash()
+		w.start(using("two"))
+		w.after(3*time.Second, control.UseOn, true)
+	})
+}
+
+// unlisted brings a node to a use that was on and has left the list.
+func (w *world) unlisted() {
+	w.t.Helper()
+	w.confirmed()
+	w.u.Apply(list())
+	time.Sleep(time.Second)
+	if all, _ := load(w.dir); !all["one"].Unlisted || w.isRouted() {
+		w.t.Fatalf("%+v, routed %v", all, w.isRouted())
+	}
+}
+
+// The agent before the field `unlisted`, put back after an update: it takes State for what it was, and reports each other one as it is.
+func TestAnOlderAgentReadsTheFile(t *testing.T) {
+	in(t, func(w *world) {
+		w.set(func() { w.service = trying("zero") })
+		w.start(list())
+		w.u.Apply(trying("zero"))
+		w.after(3*time.Second, control.UsePassed, true)
+		w.u.Apply(list())
+		w.crash()
+		w.unlisted()
+		raw, err := os.ReadFile(File(w.dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var old struct {
+			Version int
+			Uses    map[string]struct {
+				Subnet netip.Prefix
+				State  string
+				Key    string
+			}
+		}
+		if err := json.Unmarshal(raw, &old); err != nil || old.Version != 1 || len(old.Uses) != 2 {
+			t.Fatal(string(raw), err)
+		}
+		if one := old.Uses["one"]; one.State != "on" || one.Key != "key one" || one.Subnet != apps {
+			t.Errorf("it does not go on with it, and its `use off` does not end it: %+v", one)
+		}
+		if zero := old.Uses["zero"]; zero.State != "stopped" {
+			t.Errorf("%+v", zero)
+		}
+	})
+}
+
+// The contract has no word for it but this one.
+func TestATrialOfWhatWasOn(t *testing.T) {
+	in(t, func(w *world) {
+		w.unlisted()
+		w.u.Apply(trying("one"))
+		w.after(time.Minute, control.UseExpired, false)
+		w.u.Apply(using("one"))
+		w.after(3*time.Second, control.UseOn, true)
+	})
+}
+
+// The list on the disk may be older than the end of the use.
+func TestOnlyTheServiceTakesAUseUpAgain(t *testing.T) {
+	in(t, func(w *world) {
+		w.unlisted()
+		w.crash()
+		w.set(func() { w.service, w.inside = nil, false }) // it is asked as always, not by the routes that are not there
+		w.start(using("one"))
+		w.after(time.Hour, control.UseWaiting, false)
+		w.set(func() { w.service = list() })
+		w.after(time.Hour, control.UseWaiting, false)
+		if all, _ := load(w.dir); !all["one"].Unlisted {
+			t.Errorf("%+v", all)
+		}
+		w.set(func() { w.service = using("one") }) // the very list that is on the disk, so no new one comes
+		w.after(time.Minute, control.UseOn, true)
+		if all, _ := load(w.dir); !all["one"].inUse() || all["one"].Key != "key one" {
+			t.Errorf("%+v", all)
+		}
+	})
 }
 
 // Old trials are forgotten, and never one that is on.

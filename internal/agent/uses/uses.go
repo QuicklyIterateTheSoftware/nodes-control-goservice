@@ -151,6 +151,9 @@ func (u *Uses) Apply(l *control.List) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.list = l
+	if u.fresh {
+		u.forget(l)
+	}
 	before := map[netip.Prefix]*run{}
 	for subnet, r := range u.runs {
 		if !slices.ContainsFunc(l.Self.Uses, func(w control.Use) bool { return w.Subnet == subnet && w.ID == r.id }) {
@@ -171,6 +174,9 @@ func (u *Uses) Apply(l *control.List) {
 		case known && k.State == trial:
 			u.ends(w.ID, w.Subnet, control.UseExpired, "the agent started again during the trial")
 			continue
+		case known && k.Unlisted && !w.On:
+			u.said[w.ID] = said{control.UseExpired, "its trial is over: it was on before"}
+			continue
 		case known && k.State != control.UseOn:
 			u.said[w.ID] = said{k.State, k.Problem}
 			continue
@@ -179,21 +185,71 @@ func (u *Uses) Apply(l *control.List) {
 		r := &run{w.ID, stop, make(chan struct{})}
 		u.runs[w.Subnet] = r
 		u.said[w.ID] = said{state: control.UseWaiting}
-		last := before[w.Subnet]
+		last, fresh := before[w.Subnet], u.fresh
 		u.all.Go(func() {
 			defer close(r.done)
 			defer stop()
 			if last != nil {
 				<-last.done // with its routes
 			}
-			routed := false
-			if known || u.try(ctx, w, &routed) {
+			routed, on := false, known
+			switch {
+			case !known:
+				on = u.try(ctx, w, &routed)
+			case k.Unlisted:
+				on = u.again(ctx, w, k.Key, fresh)
+			}
+			if on {
 				u.keep(ctx, w, &routed)
 			}
 			if routed {
 				u.remove(w.Subnet)
 			}
 		})
+	}
+}
+
+// forget writes down that the control service does not list a use any more. A trial has ended with that. It has u.mu.
+func (u *Uses) forget(l *control.List) {
+	news := false
+	for id, k := range u.kept {
+		if k.inUse() && !slices.ContainsFunc(l.Self.Uses, func(w control.Use) bool { return w.ID == id }) {
+			if k.At = u.o.Now().UTC(); k.State == control.UseOn {
+				k.Unlisted = true
+			} else {
+				k.State, k.Problem = control.UseStopped, "the control service has switched it off during the trial"
+			}
+			u.kept[id] = k
+			delete(u.said, id)
+			news = true
+		}
+	}
+	if !news {
+		return
+	}
+	if err := save(u.o.Dir, u.kept); err != nil {
+		u.o.Log.Error("the end of a use cannot be saved", "error", err)
+	}
+}
+
+// again takes up a use that was on before it left the list. It returns false when ctx has ended. The list from the disk may be older than the
+// end, so with that one the service is asked.
+func (u *Uses) again(ctx context.Context, w control.Use, key string, listed bool) bool {
+	for {
+		if !listed {
+			l, err := u.o.Ask(ctx, false)
+			listed = err == nil && slices.ContainsFunc(l.Self.Uses, func(now control.Use) bool { return now.ID == w.ID && now.Subnet == w.Subnet && now.On })
+		}
+		if listed {
+			err := u.note(ctx, w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: key})
+			if err == nil {
+				return true
+			}
+			u.says(w.ID, control.UseWaiting, err.Error())
+		}
+		if !wait(ctx, u.o.Pace.Check) {
+			return false
+		}
 	}
 }
 
@@ -206,10 +262,14 @@ func (u *Uses) ends(id string, subnet netip.Prefix, state, problem string) {
 	}
 }
 
-// note writes a use down before a route changes. When that fails, the route must not change.
-func (u *Uses) note(id string, k kept) error {
+// note writes a use down before a route changes. When that fails, the route must not change. ctx is that of its run: when it is over, the end
+// may be in the file already.
+func (u *Uses) note(ctx context.Context, id string, k kept) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	before, had := u.kept[id]
 	k.At = u.o.Now().UTC()
 	u.kept[id] = k
@@ -384,7 +444,7 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 	if err != nil {
 		return fail(control.UseFailed, "the address of the control service is not known: "+err.Error())
 	}
-	if err := u.note(w.ID, kept{Subnet: w.Subnet, State: trial, Key: key}); err != nil {
+	if err := u.note(ctx, w.ID, kept{Subnet: w.Subnet, State: trial, Key: key}); err != nil {
 		return fail(control.UseFailed, err.Error())
 	}
 	if err := u.add(w.Subnet, ends); err != nil {
@@ -438,7 +498,7 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 		if over() {
 			break
 		}
-		if err := u.note(w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: key}); err != nil {
+		if err := u.note(ctx, w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: key}); err != nil {
 			return fail(control.UseFailed, err.Error())
 		}
 		u.due(w.Subnet, time.Time{})
@@ -504,7 +564,7 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			if good++; good < proofs {
 				continue
 			}
-			if err := u.note(w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: node.Key}); err != nil {
+			if err := u.note(ctx, w.ID, kept{Subnet: w.Subnet, State: control.UseOn, Key: node.Key}); err != nil {
 				u.says(w.ID, control.UseWaiting, err.Error())
 				continue
 			}
