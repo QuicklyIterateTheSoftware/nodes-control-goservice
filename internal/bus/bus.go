@@ -18,12 +18,14 @@ import (
 const (
 	DeletedConsumerID = "nodes-control-goservice.target-deleted"
 	RenamedConsumerID = "nodes-control-goservice.target-renamed"
+	UserConsumerID    = "nodes-control-goservice.user-deleted"
 )
 
 // The events.
 const (
 	TargetDeleted = "TargetDeleted"
 	TargetRenamed = "TargetRenamed"
+	UserDeleted   = "UserDeleted"
 )
 
 // DirectConnectionSuggested is published for a new suggestion.
@@ -51,6 +53,7 @@ type Publisher interface {
 var keep = map[string]eventstream.Keep{
 	NodesChanged:              eventstream.KeepDays(30),
 	DirectConnectionSuggested: eventstream.KeepDays(30),
+	DeviceRemoved:             eventstream.KeepDays(30),
 }
 
 // publish sends e with how long it is kept. A name that is not in keep is not published.
@@ -105,13 +108,37 @@ func Changed(to Publisher, log *slog.Logger) func(context.Context, []nodes.Chang
 	}
 }
 
+// DeviceRemoved is published for each removed device.
+const DeviceRemoved = "DeviceRemoved"
+
+// removed is its payload (docs/contract.md).
+type removed struct {
+	DeviceID  string `json:"deviceId"`
+	Owner     string `json:"owner"`
+	Name      string `json:"name"`
+	PublicKey string `json:"publicKey"`
+	Address   string `json:"address"`
+	Reason    string `json:"reason"`
+}
+
+// Removed publishes the end of a device. The caller tries again after an error.
+func Removed(to Publisher) func(context.Context, apigen.Device) error {
+	return func(ctx context.Context, d apigen.Device) error {
+		return publish(ctx, to, eventstream.Event{
+			Name: DeviceRemoved, OccurredAt: *d.RemovedAt, Description: fmt.Sprintf("the device %s is removed", d.Name),
+			Payload: removed{DeviceID: d.ID, Owner: d.Owner, Name: d.Name, PublicKey: d.PublicKey, Address: d.Address, Reason: d.RemovedReason.String()},
+		})
+	}
+}
+
 // Nodes is what the events act on.
 type Nodes interface {
 	TargetDeleted(ctx context.Context, id string) error
 	Poke()
+	UserDeleted(ctx context.Context, id string) error
 }
 
-// Listeners delete the node of a deleted target, and read the names again after a rename.
+// Listeners delete the node of a deleted target, read the names again after a rename, and remove the devices of a deleted person.
 func Listeners(nodes Nodes, environment string, log *slog.Logger) []eventstream.Listener {
 	ours := func(f eventstream.Frame) bool { return f.Environment == "" || f.Environment == environment }
 	return []eventstream.Listener{
@@ -136,6 +163,21 @@ func Listeners(nodes Nodes, environment string, log *slog.Logger) []eventstream.
 			Handle: func(context.Context, pgx.Tx, eventstream.Frame) error {
 				nodes.Poke()
 				return nil
+			},
+		},
+		{
+			ConsumerID: UserConsumerID, Names: []string{UserDeleted}, Selects: ours, ReplayFromEpoch: true,
+			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+				var e struct {
+					UserID string `json:"userId"`
+				}
+				err := f.Decode(&e)
+				id, wrong := uuid.Parse(e.UserID)
+				if err != nil || wrong != nil {
+					log.WarnContext(ctx, "a UserDeleted without a user id is settled unhandled", "event", f.ID)
+					return nil
+				}
+				return nodes.UserDeleted(ctx, id.String())
 			},
 		},
 	}

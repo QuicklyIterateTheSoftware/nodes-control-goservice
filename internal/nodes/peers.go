@@ -72,6 +72,9 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 		out.Peers = append(out.Peers, apigen.Peer{ID: node.ID, Name: node.Name, Address: node.Address.String(),
 			PublicKey: *node.PublicKey, Role: role, Endpoints: endpoints, Direct: directs[node.ID], Test: test[node.ID], Revision: node.Revision})
 	}
+	if err := addDevices(ctx, q, &out); err != nil {
+		return none, err
+	}
 	return out, addShares(ctx, q, &out, n.now())
 }
 

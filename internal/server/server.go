@@ -68,29 +68,31 @@ func Register(mux Mux, d Deps) {
 
 	wire := apicall.Options{ContentLength: true} // so that qits-dns sees an answer that was cut short
 	signedIn := apicall.Roles(d.Auth.Middleware, map[apicall.Operation][]string{
-		apigen.OpListNodes:          readers,
-		apigen.OpGetNode:            readers,
-		apigen.OpListAgentPins:      readers,
-		apigen.OpListNodeResources:  readers,
-		apigen.OpRemoveNode:         writers,
-		apigen.OpRevokeJoinToken:    writers,
-		apigen.OpPutPublicAddresses: writers,
-		apigen.OpPutAllowedPorts:    writers,
-		apigen.OpPutMemoryLimit:     writers,
-		apigen.OpCreateJoinToken:    writers,
-		apigen.OpListSubnets:        readers,
-		apigen.OpListCleanups:       readers,
-		apigen.OpGetNodeCleanup:     readers,
-		apigen.OpPutSwarmSubnet:     writers,
-		apigen.OpCreateNodeSwarm:    writers,
-		apigen.OpListShares:         readers,
-		apigen.OpPutShare:           writers,
-		apigen.OpDeleteShare:        writers,
-		apigen.OpPutShareUse:        writers,
-		apigen.OpListNodePaths:      readers,
-		apigen.OpAskAgentUpdate:     {runnerRole},
-		apigen.OpGetAgentRollout:    readers,
-		apigen.OpRetryAgentRollout:  writers,
+		apigen.OpListNodes:            readers,
+		apigen.OpGetNode:              readers,
+		apigen.OpListAgentPins:        readers,
+		apigen.OpListNodeResources:    readers,
+		apigen.OpRemoveNode:           writers,
+		apigen.OpRevokeJoinToken:      writers,
+		apigen.OpPutPublicAddresses:   writers,
+		apigen.OpPutAllowedPorts:      writers,
+		apigen.OpPutMemoryLimit:       writers,
+		apigen.OpCreateJoinToken:      writers,
+		apigen.OpListSubnets:          readers,
+		apigen.OpListCleanups:         readers,
+		apigen.OpGetNodeCleanup:       readers,
+		apigen.OpPutSwarmSubnet:       writers,
+		apigen.OpCreateNodeSwarm:      writers,
+		apigen.OpListShares:           readers,
+		apigen.OpPutDeviceEntrance:    writers,
+		apigen.OpDeleteDeviceEntrance: writers,
+		apigen.OpPutShare:             writers,
+		apigen.OpDeleteShare:          writers,
+		apigen.OpPutShareUse:          writers,
+		apigen.OpListNodePaths:        readers,
+		apigen.OpAskAgentUpdate:       {runnerRole},
+		apigen.OpGetAgentRollout:      readers,
+		apigen.OpRetryAgentRollout:    writers,
 
 		apigen.OpListDirectConnections:  readers,
 		apigen.OpPutDirectConnection:    readers, // they open no port; who says to use any address
@@ -128,6 +130,8 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterServices(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
+	// Each looks itself whose devices the caller may have: a person has their own ones without any role.
+	apigen.RegisterDevices(mux, d, func(_ apicall.Operation, next http.Handler) http.Handler { return d.Auth.Middleware()(next) }, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(signing{mux, d}, d, apicall.Open, d.failed, wire)
@@ -149,6 +153,8 @@ var status = map[string]int{
 	"unknown-service": 404, "unknown-swarm": 404, "update-running": 409, "name-taken": 409, "name-fixed": 409, "swarm-away": 409, "too-large": 409,
 	"platform-host": 409, "in-swarm": 409, "switch-running": 409, "no-subnet": 409, "no-docker": 409, "subnets-unknown": 409, "subnet-conflict": 409,
 	"no-share": 404, "no-manager": 409, "no-such-network": 409, "share-in-use": 409, "not-joined": 409, "already-on": 409, "no-passed-trial": 409,
+	"people-only": 403, "owner-refused": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
+	"no-public-address": 409, "no-shared-dns": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 

@@ -494,6 +494,9 @@ type AgentReport struct {
 	// How its use of the shared networks of others does. One with another id than the wanted one
 	// is ignored.
 	Uses []ReportedUse `json:"uses,omitempty"`
+	// When the entrance last heard of each device. One that is not known, and those of a node
+	// that is not the entrance, are ignored.
+	Devices []ReportedDevice `json:"devices,omitempty"`
 }
 
 // AgentResources: What an agent measured of its machine, whole each time: the newest values
@@ -1283,6 +1286,133 @@ type DefinedVolume struct {
 	// Where it is in the container: absolute, not /, and each path once.
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly"`
+}
+
+// Device: A phone or a WireGuard client. It is no node: no list of nodes has it, and nothing
+// is placed on one.
+type Device struct {
+	ID string `json:"id"`
+	// Whose it is: the subject of a person at the idp, or of an agent with admin rights.
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+	// Its WireGuard public key. The private one never comes here.
+	PublicKey string `json:"publicKey"`
+	// In 100.99.0.0/24. Of a removed device the one it had, which another one can have now.
+	Address string `json:"address"`
+	// It keeps its config current itself, as the qits app does.
+	Managed   bool      `json:"managed"`
+	CreatedAt time.Time `json:"createdAt"`
+	CreatedBy string    `json:"createdBy"`
+	// When it last answered the entrance. Null: never.
+	LastSeenAt *time.Time `json:"lastSeenAt"`
+	// Null: it was not removed.
+	RemovedAt *time.Time `json:"removedAt"`
+	RemovedBy *string    `json:"removedBy"`
+	// Null: it was not removed.
+	RemovedReason *DeviceRemovalReason `json:"removedReason"`
+}
+
+// DeviceConnection: How a device reaches the platform through the entrance.
+type DeviceConnection struct {
+	Device string `json:"device"`
+	// Its own, without a prefix length: it is a /32.
+	Address string `json:"address"`
+	// That of all devices.
+	AddressRange string `json:"addressRange"`
+	// The resolver, for all names. Its address is in allowedIps.
+	Dns string `json:"dns"`
+	// The platform's domain.
+	Domain string `json:"domain"`
+	Mtu    int32  `json:"mtu"`
+	// The key of the entrance.
+	PublicKey string `json:"publicKey"`
+	// Where the device calls, UDP, as <name>:<port>.
+	Endpoint   string   `json:"endpoint"`
+	AllowedIps []string `json:"allowedIps"`
+	// The same as the text of a WireGuard config. The device puts its own private key in the
+	// place of <PRIVATE_KEY>.
+	Config string `json:"config"`
+}
+
+// DeviceEntrance: The one node that devices call.
+type DeviceEntrance struct {
+	// Null: the entrance is off, and no device can connect.
+	Node *NodeRef `json:"node"`
+	// Where devices call it, UDP. Null while it is off or cannot be called.
+	Endpoint  *string    `json:"endpoint"`
+	PublicKey *string    `json:"publicKey"`
+	SetAt     *time.Time `json:"setAt"`
+	SetBy     *string    `json:"setBy"`
+	// Why no config can be made now, although it is on: what it needs is gone since. While it is
+	// off: why the service switched it off itself, as its node was removed or has new keys. Null:
+	// nothing.
+	Problem *string `json:"problem"`
+}
+
+// DeviceEntranceRequest is the document's schema.
+type DeviceEntranceRequest struct {
+	// The node's target, by its name in qits-system or its id.
+	Node string `json:"node"`
+}
+
+// DeviceList is the document's schema.
+type DeviceList struct {
+	Devices []Device `json:"devices"`
+}
+
+// DeviceRemovalReason: removed: somebody removed it. user-deleted: its owner was deleted.
+type DeviceRemovalReason struct{ isDeviceRemovalReason string }
+
+// The values of DeviceRemovalReason. There are no others: the zero DeviceRemovalReason is no value, and is not written.
+var (
+	DeviceRemovalReasonRemoved     = DeviceRemovalReason{"removed"}
+	DeviceRemovalReasonUserDeleted = DeviceRemovalReason{"user-deleted"}
+)
+
+// ParseDeviceRemovalReason is the DeviceRemovalReason that s names, or an *apicall.EnumError.
+func ParseDeviceRemovalReason(s string) (DeviceRemovalReason, error) {
+	switch s {
+	case "removed":
+		return DeviceRemovalReasonRemoved, nil
+	case "user-deleted":
+		return DeviceRemovalReasonUserDeleted, nil
+	}
+	return DeviceRemovalReason{}, &apicall.EnumError{Enum: "DeviceRemovalReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero DeviceRemovalReason.
+func (e DeviceRemovalReason) String() string { return e.isDeviceRemovalReason }
+
+// IsZero reports whether e is no value.
+func (e DeviceRemovalReason) IsZero() bool { return e == DeviceRemovalReason{} }
+
+// MarshalText refuses the zero DeviceRemovalReason.
+func (e DeviceRemovalReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "DeviceRemovalReason"}
+	}
+	return []byte(e.isDeviceRemovalReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *DeviceRemovalReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseDeviceRemovalReason(string(text))
+	return err
+}
+
+// DeviceRequest is the document's schema.
+type DeviceRequest struct {
+	// Lower-case letters, digits and inner hyphens. Each owner has a name once.
+	Name string `json:"name"`
+	// Its WireGuard public key, base64. The device makes the pair and keeps the private one.
+	PublicKey string `json:"publicKey"`
+	// Whose it is, the subject at the idp. Left out: the caller's. Only an admin may name another
+	// one, and a service has to.
+	Owner string `json:"owner,omitempty"`
+	// For a device that has an id already, from the network before this one. Left out: a new one.
+	ID string `json:"id,omitempty"`
+	// It keeps its config current itself. Left out: false.
+	Managed *bool `json:"managed,omitempty"`
 }
 
 // DirectConnection: The caller dials the callee there. Once it is up, traffic flows both
@@ -2199,6 +2329,17 @@ type PeerSelf struct {
 	Shares []OwnShare `json:"shares,omitempty"`
 	// The shared networks that this node is to use. Left out: none.
 	Uses []WantedUse `json:"uses,omitempty"`
+	// Only of the node that is the entrance: the devices that it lets in. Left out: none, or this
+	// node is not the entrance.
+	Devices []PeerDevice `json:"devices,omitempty"`
+}
+
+// PeerDevice is the document's schema.
+type PeerDevice struct {
+	ID string `json:"id"`
+	// The only one that it may send from.
+	Address   string `json:"address"`
+	PublicKey string `json:"publicKey"`
 }
 
 // PeerShare is the document's schema.
@@ -2519,6 +2660,13 @@ func (e ReportedServiceState) MarshalText() ([]byte, error) {
 func (e *ReportedServiceState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseReportedServiceState(string(text))
 	return err
+}
+
+// ReportedDevice is the document's schema.
+type ReportedDevice struct {
+	ID string `json:"id"`
+	// Its last handshake, by the clock of the node.
+	SeenAt time.Time `json:"seenAt"`
 }
 
 // ReportedShare is the document's schema.
@@ -4696,8 +4844,8 @@ func PutShare404(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JS
 
 // PutShare409 answers 409. no-manager: the node manages no swarm; no-such-network: its swarm
 // has no such network with this subnet; subnet-conflict: another node uses a part of the
-// subnet; share-in-use: a node uses the present one. Its network and subnet cannot change
-// then, and no port and no dns can be taken away
+// subnet; share-in-use: a node or the devices use the present one. Its network and subnet
+// cannot change then, and no port and no dns can be taken away
 func PutShare409(body Problem) PutShareAnswer { return PutShareAnswer{apicall.JSON(409, body)} }
 
 // OpDeleteShare is the operation deleteShare.
@@ -4732,7 +4880,7 @@ func DeleteShare404(body Problem) DeleteShareAnswer {
 	return DeleteShareAnswer{apicall.JSON(404, body)}
 }
 
-// DeleteShare409 answers 409. share-in-use: a node uses it
+// DeleteShare409 answers 409. share-in-use: a node or the devices use it
 func DeleteShare409(body Problem) DeleteShareAnswer {
 	return DeleteShareAnswer{apicall.JSON(409, body)}
 }
@@ -4792,6 +4940,336 @@ func PutShareUse404(body Problem) PutShareUseAnswer {
 // and still runs
 func PutShareUse409(body Problem) PutShareUseAnswer {
 	return PutShareUseAnswer{apicall.JSON(409, body)}
+}
+
+// OpListDevices is the operation listDevices.
+var OpListDevices = apicall.Operation{ID: "listDevices", Pattern: "GET /nodes/api/devices"}
+
+// ListDevicesCall is a call of listDevices.
+type ListDevicesCall struct{ isListDevicesCall apicall.Call }
+
+// Owner is the query parameter owner. Only those of this owner: me, or a subject at the idp.
+// Nobody but an admin sees those of others.
+func (c ListDevicesCall) Owner() string { return c.isListDevicesCall.Text("query", "owner") }
+
+// HasOwner reports whether the call has the parameter owner, be it empty.
+func (c ListDevicesCall) HasOwner() bool { return c.isListDevicesCall.Given("query", "owner") }
+
+// Removed is the query parameter removed. Also those that were removed.
+func (c ListDevicesCall) Removed() (*bool, error) {
+	return apicall.Optional(c.isListDevicesCall, "query", "removed", apicall.Bool)
+}
+
+// ListDevicesAnswer is an answer of listDevices. Only the functions below make one.
+type ListDevicesAnswer struct{ isListDevicesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListDevicesAnswer) With(name, value string) ListDevicesAnswer {
+	return ListDevicesAnswer{a.isListDevicesAnswer.With(name, value)}
+}
+
+// ListDevices200 answers 200. The devices, by owner and name
+func ListDevices200(body DeviceList) ListDevicesAnswer {
+	return ListDevicesAnswer{apicall.JSON(200, body)}
+}
+
+// ListDevices400 answers 400. invalid-request: removed is neither true nor false
+func ListDevices400(body Problem) ListDevicesAnswer {
+	return ListDevicesAnswer{apicall.JSON(400, body)}
+}
+
+// ListDevices401 answers 401. Not signed in
+func ListDevices401() ListDevicesAnswer { return ListDevicesAnswer{apicall.Empty(401)} }
+
+// ListDevices403 answers 403. people-only: the caller is neither a person nor an admin
+func ListDevices403(body Problem) ListDevicesAnswer {
+	return ListDevicesAnswer{apicall.JSON(403, body)}
+}
+
+// OpCreateDevice is the operation createDevice.
+var OpCreateDevice = apicall.Operation{ID: "createDevice", Pattern: "POST /nodes/api/devices"}
+
+// CreateDeviceCall is a call of createDevice.
+type CreateDeviceCall struct{ isCreateDeviceCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c CreateDeviceCall) Body(limit int64) (DeviceRequest, error) {
+	return apicall.Body[DeviceRequest](c.isCreateDeviceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c CreateDeviceCall) ContentType() string { return c.isCreateDeviceCall.ContentType() }
+
+// CreateDeviceAnswer is an answer of createDevice. Only the functions below make one.
+type CreateDeviceAnswer struct{ isCreateDeviceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CreateDeviceAnswer) With(name, value string) CreateDeviceAnswer {
+	return CreateDeviceAnswer{a.isCreateDeviceAnswer.With(name, value)}
+}
+
+// CreateDevice200 answers 200. The device that the owner has with this key already
+func CreateDevice200(body Device) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(200, body)}
+}
+
+// CreateDevice201 answers 201. The new device
+func CreateDevice201(body Device) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(201, body)}
+}
+
+// CreateDevice400 answers 400. invalid-request: the message says what is wrong
+func CreateDevice400(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(400, body)}
+}
+
+// CreateDevice401 answers 401. Not signed in
+func CreateDevice401() CreateDeviceAnswer { return CreateDeviceAnswer{apicall.Empty(401)} }
+
+// CreateDevice403 answers 403. people-only: the caller is neither a person nor an admin;
+// owner-refused: only an admin may add a device for somebody else
+func CreateDevice403(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(403, body)}
+}
+
+// CreateDevice409 answers 409. key-removed: a device with this key was removed; key-in-use: a
+// node, a device of another owner or one with another id has this key; id-in-use: another
+// device or a node has or had this id; name-taken: the owner has a device of this name;
+// too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner
+// was deleted
+func CreateDevice409(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(409, body)}
+}
+
+// CreateDevice429 answers 429. too-many-additions: 40 devices were added for the owner within
+// an hour, which is the limit
+func CreateDevice429(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(429, body)}
+}
+
+// CreateDevice503 answers 503. network-full: there is no free address
+func CreateDevice503(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(503, body)}
+}
+
+// OpGetDevice is the operation getDevice.
+var OpGetDevice = apicall.Operation{ID: "getDevice", Pattern: "GET /nodes/api/devices/{device}"}
+
+// GetDeviceCall is a call of getDevice.
+type GetDeviceCall struct{ isGetDeviceCall apicall.Call }
+
+// Device is the path parameter device. Its id, a UUID.
+func (c GetDeviceCall) Device() string { return c.isGetDeviceCall.Text("path", "device") }
+
+// GetDeviceAnswer is an answer of getDevice. Only the functions below make one.
+type GetDeviceAnswer struct{ isGetDeviceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetDeviceAnswer) With(name, value string) GetDeviceAnswer {
+	return GetDeviceAnswer{a.isGetDeviceAnswer.With(name, value)}
+}
+
+// GetDevice200 answers 200. The device
+func GetDevice200(body Device) GetDeviceAnswer { return GetDeviceAnswer{apicall.JSON(200, body)} }
+
+// GetDevice401 answers 401. Not signed in
+func GetDevice401() GetDeviceAnswer { return GetDeviceAnswer{apicall.Empty(401)} }
+
+// GetDevice403 answers 403. people-only: the caller is neither a person nor an admin
+func GetDevice403(body Problem) GetDeviceAnswer { return GetDeviceAnswer{apicall.JSON(403, body)} }
+
+// GetDevice404 answers 404. unknown-device: there is none with this id, or it is somebody
+// else's
+func GetDevice404(body Problem) GetDeviceAnswer { return GetDeviceAnswer{apicall.JSON(404, body)} }
+
+// OpRemoveDevice is the operation removeDevice.
+var OpRemoveDevice = apicall.Operation{ID: "removeDevice", Pattern: "DELETE /nodes/api/devices/{device}"}
+
+// RemoveDeviceCall is a call of removeDevice.
+type RemoveDeviceCall struct{ isRemoveDeviceCall apicall.Call }
+
+// Device is the path parameter device. Its id, a UUID.
+func (c RemoveDeviceCall) Device() string { return c.isRemoveDeviceCall.Text("path", "device") }
+
+// RemoveDeviceAnswer is an answer of removeDevice. Only the functions below make one.
+type RemoveDeviceAnswer struct{ isRemoveDeviceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RemoveDeviceAnswer) With(name, value string) RemoveDeviceAnswer {
+	return RemoveDeviceAnswer{a.isRemoveDeviceAnswer.With(name, value)}
+}
+
+// RemoveDevice200 answers 200. The removed device
+func RemoveDevice200(body Device) RemoveDeviceAnswer {
+	return RemoveDeviceAnswer{apicall.JSON(200, body)}
+}
+
+// RemoveDevice401 answers 401. Not signed in
+func RemoveDevice401() RemoveDeviceAnswer { return RemoveDeviceAnswer{apicall.Empty(401)} }
+
+// RemoveDevice403 answers 403. people-only: the caller is neither a person nor an admin
+func RemoveDevice403(body Problem) RemoveDeviceAnswer {
+	return RemoveDeviceAnswer{apicall.JSON(403, body)}
+}
+
+// RemoveDevice404 answers 404. unknown-device: there is none with this id, or it is somebody
+// else's
+func RemoveDevice404(body Problem) RemoveDeviceAnswer {
+	return RemoveDeviceAnswer{apicall.JSON(404, body)}
+}
+
+// OpGetDeviceConnection is the operation getDeviceConnection.
+var OpGetDeviceConnection = apicall.Operation{ID: "getDeviceConnection", Pattern: "GET /nodes/api/devices/{device}/connection"}
+
+// GetDeviceConnectionCall is a call of getDeviceConnection.
+type GetDeviceConnectionCall struct{ isGetDeviceConnectionCall apicall.Call }
+
+// Device is the path parameter device. Its id, a UUID.
+func (c GetDeviceConnectionCall) Device() string {
+	return c.isGetDeviceConnectionCall.Text("path", "device")
+}
+
+// GetDeviceConnectionAnswer is an answer of getDeviceConnection. Only the functions below make one.
+type GetDeviceConnectionAnswer struct{ isGetDeviceConnectionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetDeviceConnectionAnswer) With(name, value string) GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{a.isGetDeviceConnectionAnswer.With(name, value)}
+}
+
+// GetDeviceConnection200 answers 200. The connection
+func GetDeviceConnection200(body DeviceConnection) GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{apicall.JSON(200, body)}
+}
+
+// GetDeviceConnection401 answers 401. Not signed in
+func GetDeviceConnection401() GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{apicall.Empty(401)}
+}
+
+// GetDeviceConnection403 answers 403. people-only: the caller is neither a person nor an
+// admin
+func GetDeviceConnection403(body Problem) GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{apicall.JSON(403, body)}
+}
+
+// GetDeviceConnection404 answers 404. unknown-device: there is none with this id, or it is
+// somebody else's
+func GetDeviceConnection404(body Problem) GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{apicall.JSON(404, body)}
+}
+
+// GetDeviceConnection409 answers 409. no-entrance: the entrance is off, or cannot be called
+// now; device-removed: the device was removed
+func GetDeviceConnection409(body Problem) GetDeviceConnectionAnswer {
+	return GetDeviceConnectionAnswer{apicall.JSON(409, body)}
+}
+
+// OpGetDeviceEntrance is the operation getDeviceEntrance.
+var OpGetDeviceEntrance = apicall.Operation{ID: "getDeviceEntrance", Pattern: "GET /nodes/api/device-entrance"}
+
+// GetDeviceEntranceCall is a call of getDeviceEntrance.
+type GetDeviceEntranceCall struct{ isGetDeviceEntranceCall apicall.Call }
+
+// GetDeviceEntranceAnswer is an answer of getDeviceEntrance. Only the functions below make one.
+type GetDeviceEntranceAnswer struct{ isGetDeviceEntranceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetDeviceEntranceAnswer) With(name, value string) GetDeviceEntranceAnswer {
+	return GetDeviceEntranceAnswer{a.isGetDeviceEntranceAnswer.With(name, value)}
+}
+
+// GetDeviceEntrance200 answers 200. The entrance
+func GetDeviceEntrance200(body DeviceEntrance) GetDeviceEntranceAnswer {
+	return GetDeviceEntranceAnswer{apicall.JSON(200, body)}
+}
+
+// GetDeviceEntrance401 answers 401. Not signed in
+func GetDeviceEntrance401() GetDeviceEntranceAnswer {
+	return GetDeviceEntranceAnswer{apicall.Empty(401)}
+}
+
+// OpPutDeviceEntrance is the operation putDeviceEntrance.
+var OpPutDeviceEntrance = apicall.Operation{ID: "putDeviceEntrance", Pattern: "PUT /nodes/api/device-entrance"}
+
+// PutDeviceEntranceCall is a call of putDeviceEntrance.
+type PutDeviceEntranceCall struct{ isPutDeviceEntranceCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutDeviceEntranceCall) Body(limit int64) (DeviceEntranceRequest, error) {
+	return apicall.Body[DeviceEntranceRequest](c.isPutDeviceEntranceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutDeviceEntranceCall) ContentType() string { return c.isPutDeviceEntranceCall.ContentType() }
+
+// PutDeviceEntranceAnswer is an answer of putDeviceEntrance. Only the functions below make one.
+type PutDeviceEntranceAnswer struct{ isPutDeviceEntranceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutDeviceEntranceAnswer) With(name, value string) PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{a.isPutDeviceEntranceAnswer.With(name, value)}
+}
+
+// PutDeviceEntrance200 answers 200. The entrance
+func PutDeviceEntrance200(body DeviceEntrance) PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.JSON(200, body)}
+}
+
+// PutDeviceEntrance400 answers 400. invalid-request: the message says what is wrong
+func PutDeviceEntrance400(body Problem) PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.JSON(400, body)}
+}
+
+// PutDeviceEntrance401 answers 401. Not signed in
+func PutDeviceEntrance401() PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.Empty(401)}
+}
+
+// PutDeviceEntrance403 answers 403. The caller has none of the roles
+func PutDeviceEntrance403() PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.Empty(403)}
+}
+
+// PutDeviceEntrance404 answers 404. unknown-node: no target of that name or id is known
+func PutDeviceEntrance404(body Problem) PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.JSON(404, body)}
+}
+
+// PutDeviceEntrance409 answers 409. not-joined: the node is not in the network;
+// no-public-address: nobody can call it from the internet by a name; no-shared-dns: it shares
+// no network with DNS inside 10.231.0.0/16; entrance-elsewhere: another node is the entrance
+func PutDeviceEntrance409(body Problem) PutDeviceEntranceAnswer {
+	return PutDeviceEntranceAnswer{apicall.JSON(409, body)}
+}
+
+// OpDeleteDeviceEntrance is the operation deleteDeviceEntrance.
+var OpDeleteDeviceEntrance = apicall.Operation{ID: "deleteDeviceEntrance", Pattern: "DELETE /nodes/api/device-entrance"}
+
+// DeleteDeviceEntranceCall is a call of deleteDeviceEntrance.
+type DeleteDeviceEntranceCall struct{ isDeleteDeviceEntranceCall apicall.Call }
+
+// DeleteDeviceEntranceAnswer is an answer of deleteDeviceEntrance. Only the functions below make one.
+type DeleteDeviceEntranceAnswer struct{ isDeleteDeviceEntranceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteDeviceEntranceAnswer) With(name, value string) DeleteDeviceEntranceAnswer {
+	return DeleteDeviceEntranceAnswer{a.isDeleteDeviceEntranceAnswer.With(name, value)}
+}
+
+// DeleteDeviceEntrance204 answers 204. The entrance is off
+func DeleteDeviceEntrance204() DeleteDeviceEntranceAnswer {
+	return DeleteDeviceEntranceAnswer{apicall.Empty(204)}
+}
+
+// DeleteDeviceEntrance401 answers 401. Not signed in
+func DeleteDeviceEntrance401() DeleteDeviceEntranceAnswer {
+	return DeleteDeviceEntranceAnswer{apicall.Empty(401)}
+}
+
+// DeleteDeviceEntrance403 answers 403. The caller has none of the roles
+func DeleteDeviceEntrance403() DeleteDeviceEntranceAnswer {
+	return DeleteDeviceEntranceAnswer{apicall.Empty(403)}
 }
 
 // OpListCleanups is the operation listCleanups.
@@ -6902,6 +7380,12 @@ type NodesEndpoints interface {
 	// PutShareUse answers PUT /nodes/api/nodes/{node}/shares/{other}.
 	// Say whether a node uses a shared network
 	PutShareUse(ctx context.Context, call PutShareUseCall) (PutShareUseAnswer, error)
+	// PutDeviceEntrance answers PUT /nodes/api/device-entrance.
+	// Let devices in at a node
+	PutDeviceEntrance(ctx context.Context, call PutDeviceEntranceCall) (PutDeviceEntranceAnswer, error)
+	// DeleteDeviceEntrance answers DELETE /nodes/api/device-entrance.
+	// Let no device in any more
+	DeleteDeviceEntrance(ctx context.Context, call DeleteDeviceEntranceCall) (DeleteDeviceEntranceAnswer, error)
 	// ListCleanups answers GET /nodes/api/cleanups.
 	// What is unused on all nodes, and what the agents have removed
 	ListCleanups(ctx context.Context, call ListCleanupsCall) (ListCleanupsAnswer, error)
@@ -6993,6 +7477,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 		a, err := h.PutShareUse(ctx, PutShareUseCall{c})
 		return a.isPutShareUseAnswer, err
 	}, options...)))
+	mux.Handle(OpPutDeviceEntrance.Pattern, gate(OpPutDeviceEntrance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutDeviceEntrance(ctx, PutDeviceEntranceCall{c})
+		return a.isPutDeviceEntranceAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteDeviceEntrance.Pattern, gate(OpDeleteDeviceEntrance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteDeviceEntrance(ctx, DeleteDeviceEntranceCall{c})
+		return a.isDeleteDeviceEntranceAnswer, err
+	}, options...)))
 	mux.Handle(OpListCleanups.Pattern, gate(OpListCleanups, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListCleanups(ctx, ListCleanupsCall{c})
 		return a.isListCleanupsAnswer, err
@@ -7016,6 +7508,57 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListNodePaths.Pattern, gate(OpListNodePaths, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodePaths(ctx, ListNodePathsCall{c})
 		return a.isListNodePathsAnswer, err
+	}, options...)))
+}
+
+// DevicesEndpoints are the operations of the tag Devices.
+type DevicesEndpoints interface {
+	// ListDevices answers GET /nodes/api/devices.
+	// The devices of the caller, or of everybody for an admin
+	ListDevices(ctx context.Context, call ListDevicesCall) (ListDevicesAnswer, error)
+	// CreateDevice answers POST /nodes/api/devices.
+	// Add a device
+	CreateDevice(ctx context.Context, call CreateDeviceCall) (CreateDeviceAnswer, error)
+	// GetDevice answers GET /nodes/api/devices/{device}.
+	// One device
+	GetDevice(ctx context.Context, call GetDeviceCall) (GetDeviceAnswer, error)
+	// RemoveDevice answers DELETE /nodes/api/devices/{device}.
+	// Remove a device for good
+	RemoveDevice(ctx context.Context, call RemoveDeviceCall) (RemoveDeviceAnswer, error)
+	// GetDeviceConnection answers GET /nodes/api/devices/{device}/connection.
+	// How a device connects, also as a WireGuard config
+	GetDeviceConnection(ctx context.Context, call GetDeviceConnectionCall) (GetDeviceConnectionAnswer, error)
+	// GetDeviceEntrance answers GET /nodes/api/device-entrance.
+	// The node that devices call
+	GetDeviceEntrance(ctx context.Context, call GetDeviceEntranceCall) (GetDeviceEntranceAnswer, error)
+}
+
+// RegisterDevices registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterDevices(mux apicall.Mux, h DevicesEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListDevices.Pattern, gate(OpListDevices, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListDevices(ctx, ListDevicesCall{c})
+		return a.isListDevicesAnswer, err
+	}, options...)))
+	mux.Handle(OpCreateDevice.Pattern, gate(OpCreateDevice, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CreateDevice(ctx, CreateDeviceCall{c})
+		return a.isCreateDeviceAnswer, err
+	}, options...)))
+	mux.Handle(OpGetDevice.Pattern, gate(OpGetDevice, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetDevice(ctx, GetDeviceCall{c})
+		return a.isGetDeviceAnswer, err
+	}, options...)))
+	mux.Handle(OpRemoveDevice.Pattern, gate(OpRemoveDevice, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RemoveDevice(ctx, RemoveDeviceCall{c})
+		return a.isRemoveDeviceAnswer, err
+	}, options...)))
+	mux.Handle(OpGetDeviceConnection.Pattern, gate(OpGetDeviceConnection, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetDeviceConnection(ctx, GetDeviceConnectionCall{c})
+		return a.isGetDeviceConnectionAnswer, err
+	}, options...)))
+	mux.Handle(OpGetDeviceEntrance.Pattern, gate(OpGetDeviceEntrance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetDeviceEntrance(ctx, GetDeviceEntranceCall{c})
+		return a.isGetDeviceEntranceAnswer, err
 	}, options...)))
 }
 

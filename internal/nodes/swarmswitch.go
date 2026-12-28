@@ -35,7 +35,7 @@ type subnetFacts struct {
 
 func (n *Nodes) readSubnets(ctx context.Context, q *store.Queries) (*subnetFacts, error) {
 	f := &subnetFacts{now: n.now(), docker: map[string]store.DockerAgent{}, reported: map[string]store.NodeSubnet{}, swarms: map[string]apigen.NodeSwarm{},
-		switches: map[string]store.SwarmSwitch{}, all: subnetMap{vpns: []vpn{{Project, n.Network.CIDR}, {oldVPN, netip.MustParsePrefix(oldVPNCIDR)}}}}
+		switches: map[string]store.SwarmSwitch{}, all: subnetMap{vpns: []vpn{{Project, n.Network.CIDR}, {oldVPN, netip.MustParsePrefix(oldVPNCIDR)}, {devicesVPN, deviceCIDR}}}}
 	var err error
 	if f.nodes, err = q.ListNodes(ctx); err != nil {
 		return nil, err

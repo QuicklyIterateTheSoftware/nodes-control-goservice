@@ -34,7 +34,7 @@ func Node(name, swarm string, networks []apigen.DockerNetwork, local ...apigen.L
 
 // Subnets are those of nodes in the network of the platform.
 func Subnets(swarms []SwarmRange, all ...SubnetNode) SubnetMap {
-	m := subnetMap{nodes: all, vpns: []vpn{{Project, Default.CIDR}, {oldVPN, netip.MustParsePrefix(oldVPNCIDR)}}}
+	m := subnetMap{nodes: all, vpns: []vpn{{Project, Default.CIDR}, {oldVPN, netip.MustParsePrefix(oldVPNCIDR)}, {devicesVPN, deviceCIDR}}}
 	for _, s := range swarms {
 		m.swarms = append(m.swarms, swarmRange{s.ID, s.Subnets})
 	}
