@@ -36,3 +36,6 @@ SELECT i.image::text AS image, n.target_name, i.reason::text AS reason FROM (
   UNION SELECT s.spec->>'image', w.acting_node, 'PINNED' FROM service s JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running' AND s.spec IS NOT NULL
   UNION SELECT r.image, w.acting_node, 'RUNNING' FROM reported_service r JOIN swarm w ON w.id = r.swarm_id WHERE r.state <> 'gone'
 ) i JOIN node n ON n.id = i.node_id WHERE i.image <> '' ORDER BY image, n.target_name, reason;
+
+-- name: ForgetMirrorReport :exec
+UPDATE node_mirror SET report = NULL WHERE node_id = $1;

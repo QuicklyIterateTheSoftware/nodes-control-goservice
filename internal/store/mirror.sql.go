@@ -19,6 +19,15 @@ func (q *Queries) DeleteMirrorClient(ctx context.Context, clientID string) error
 	return err
 }
 
+const forgetMirrorReport = `-- name: ForgetMirrorReport :exec
+UPDATE node_mirror SET report = NULL WHERE node_id = $1
+`
+
+func (q *Queries) ForgetMirrorReport(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, forgetMirrorReport, nodeID)
+	return err
+}
+
 const getMirrorClient = `-- name: GetMirrorClient :one
 SELECT client_id, node_id, current, sealed, sealed_for, created_at FROM mirror_client WHERE node_id = $1 AND current
 `

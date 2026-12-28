@@ -103,7 +103,7 @@ func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 	if err := t.DeleteNodeCleanup(ctx, node); err != nil {
 		return err
 	}
-	if err := t.PutMirrorReport(ctx, store.PutMirrorReportParams{NodeID: node, Report: nil}); err != nil {
+	if err := t.ForgetMirrorReport(ctx, node); err != nil {
 		return err
 	}
 	switches, err := t.ListOpenSwitchesOf(ctx, node)
