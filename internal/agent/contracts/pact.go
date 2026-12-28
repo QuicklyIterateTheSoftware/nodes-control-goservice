@@ -335,6 +335,24 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 			rows = append(rows, row)
 		}
 	}
+	// The download has no token. The recordings do not have the program itself, which the updater compares with the offer.
+	for _, r := range []struct {
+		state  string
+		status int
+	}{{"a release of the agent", 200}, {"a release of the agent, downloaded too often", 429}, {"no release of the agent", 503}} {
+		rows = append(rows, contracts.GoldenRow{
+			Trigger: updater, State: r.state, OperationID: "getAgentProgram", Client: "internal/agent/control.Client.Program",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				err := client(base, op).Program(ctx, "linux-amd64", io.Discard)
+				if refusal := (&control.Refusal{}); r.status != 200 && (!errors.As(err, &refusal) || refusal.Status != r.status) {
+					return fmt.Errorf("read as %w", err)
+				} else if r.status != 200 {
+					return nil
+				}
+				return err
+			},
+		})
+	}
 	rows = append(rows, containerRows(docker, call, client, refused)...)
 	for i := range rows {
 		if rows[i].Client == call {
