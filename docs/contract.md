@@ -1372,7 +1372,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   them, and its image has the same content as the running one, **the tasks run on** and only the labels of the service change. The result is `healthy` with `kept: true`.
 - **What means the same to Docker replaces no task.** The numbers of `health` that a service leaves out are Docker's defaults, as are those of its other fields, and the agent
   keeps the specification that the tasks run with when nothing but its wording differs. So a service that was taken over and is defined as it is keeps its tasks: `kept` is `true`.
-- **When the registry does not give the image,** as while it is away, and the node of the acting manager has an image of this name, the version is made with that one, and the result says
+- **When the registry does not give the image,** as while it is away, also after three tries in 25 s, and the node of the acting manager has an image of this name, the version is made with that one, and the result says
   `imageLocal: true`. An image that the registry says it does not have is still `image-missing`.
 - **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.
 

@@ -88,7 +88,7 @@ func TestHealthyAndStillWatched(t *testing.T) {
 	defer monitor()
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
 	w.until("Swarm replaces the task", func() bool { return w.service("dev-one").Update == "updating" && w.d.TasksStarted("dev-one") == 2 })
-	w.rests()
+	w.rests2()
 	if r := w.report(one).Result; r == nil || r.Outcome != control.OutcomePending || r.HealthySince != nil {
 		t.Errorf("the task is not healthy yet: %+v", r)
 	}
@@ -133,6 +133,7 @@ func TestWhatADefinitionWouldChange(t *testing.T) {
 	const hush = "a-value-that-nobody-may-see"
 	w := newWorld(t)
 	s := of(one, 1, "app:1")
+	w.rests() // it has looked at the swarm
 	if c := w.compares(s); c.Found || c.ReplacesTasks || len(c.Changes) > 0 || len(c.Problems) > 0 {
 		t.Errorf("there is none yet: %+v", c)
 	}
@@ -147,10 +148,10 @@ func TestWhatADefinitionWouldChange(t *testing.T) {
 		"nothing":          {func(*definition) {}, "", false, ""},
 		"its own label":    {func(d *definition) { d.Labels["route"] = hush }, "added labels route", false, ""},
 		"a variable":       {func(d *definition) { d.Environment = map[string]string{"LOG_LEVEL": hush, "A": hush} }, "added environment A!, changed environment LOG_LEVEL!", true, ""},
-		"the grace period": {func(d *definition) { d.StopGraceSeconds = 11 }, "changed stopGraceSeconds!", true, ""},
+		"the grace period": {func(d *definition) { d.StopGraceSeconds = 11 }, "added stopGraceSeconds!", true, ""},
 		"a missing secret": {func(d *definition) {
 			d.SecretFiles = []control.ServiceSecretFile{{Secret: "tls", Path: "x", UID: "0", GID: "0", Existing: true}}
-		}, "added secretFiles tls!", true, "the secret tls is not there"},
+		}, "added secretFiles x!", true, "the secret tls is not there"},
 		"a missing network": {func(d *definition) { d.Networks = []control.ServiceNetwork{{Name: "none-net"}} }, "added networks none-net!", true, "the network none-net is not there"},
 		"another image":     {func(d *definition) { d.Image = "app:2" }, "changed image!", true, "app:2 is not on the node"},
 	} {

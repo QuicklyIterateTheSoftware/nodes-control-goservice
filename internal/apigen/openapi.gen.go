@@ -2992,8 +2992,8 @@ type ServiceChange struct {
 	// with docker. and is the path in Docker's specification of a service, for example
 	// docker.TaskTemplate.LogDriver.
 	Field string `json:"field"`
-	// Which entry of the field: the name of the variable, the label, the secret or the network,
-	// the path of the volume or the bind, the number and the protocol of the port. Null: the
+	// Which entry of the field: the name of the variable, the label or the network, the path of
+	// the volume, the bind or the secret file, the number and the protocol of the port. Null: the
 	// field has none.
 	Name   *string           `json:"name"`
 	Change ServiceChangeKind `json:"change"`

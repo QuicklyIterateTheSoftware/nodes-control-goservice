@@ -225,7 +225,7 @@ func (n *node) isUpdating(name string, generation int64) {
 // foreignService starts a service as somebody else does, with a secret that nobody told this network of.
 func (n *node) foreignService(name string, labels map[string]string) {
 	n.w.t.Helper()
-	doc, err := engine.ServiceSpec{Name: name, Image: "app:1", Labels: labels, Replicas: 1, Env: []string{"PASSWORD=" + password}}.Document()
+	doc, err := engine.ServiceSpec{Name: name, Image: "app:1", Labels: labels, Replicas: 1, Init: new(bool), Env: []string{"PASSWORD=" + password}}.Document()
 	if err == nil {
 		_, _, err = engine.New(n.d.Socket).CreateService(n.w.t.Context(), doc, nil)
 	}

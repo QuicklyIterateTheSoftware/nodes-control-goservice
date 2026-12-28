@@ -41,7 +41,7 @@ func (w *world) compares(alpha *node, body map[string]any) (c compared) {
 
 func (c compared) fields() (all []string) {
 	for _, one := range c.Changes {
-		if one.Field != "docker.RollbackConfig.Monitor" { // it is no part of a task
+		if !strings.HasPrefix(one.Field, "docker.") { // how tasks are replaced, which no request says in full
 			all = append(all, one.Field+" "+text(one.Name))
 		}
 	}
@@ -57,7 +57,7 @@ func TestATakeoverAndADefinitionReplaceNoTask(t *testing.T) {
 	body := definition(web, "app:1", "d1", map[string]any{"labels": map[string]any{application: "env:web"}, "secrets": map[string]any{"PASSWORD": password}})
 	delete(body, "memoryMb")
 	if c := w.compares(alpha, body); c.Service != nil || !*c.Found || *c.ReplacesTasks || len(c.fields()) != 0 {
-		t.Errorf("%+v", c)
+		t.Errorf("%q %+v", c.fields(), c)
 	}
 	w.ask(201, "POST", servicesPath+"/"+one+"/takeover", map[string]any{"consumer": "tests", "swarm": "alpha", "application": "env:web"}, nil)
 	w.becomes(one, "healthy", 1)
@@ -67,7 +67,7 @@ func TestATakeoverAndADefinitionReplaceNoTask(t *testing.T) {
 	other := maps.Clone(body)
 	other["memoryMb"], other["secrets"] = 128, map[string]any{"PASSWORD": password + "2"}
 	if c := w.compares(alpha, other); !*c.ReplacesTasks || !slices.Equal(c.fields(), []string{"secrets PASSWORD", "memoryMb null"}) && !slices.Equal(c.fields(), []string{"memoryMb null", "secrets PASSWORD"}) {
-		t.Errorf("%+v", c)
+		t.Errorf("%q %+v", c.fields(), c)
 	}
 	w.deploy(200, one, body)
 	if s := w.becomes(one, "healthy", 2); !s.Result.Kept || s.Result.HealthySince == nil || s.Result.ImageLocal == nil {
@@ -89,7 +89,7 @@ func TestTheVersionBeforeRunsAgain(t *testing.T) {
 	if _, ok := alpha.d.SecretData("key-1"); !ok {
 		t.Error("the secret of the version before is gone")
 	}
-	alpha.d.FailPull("app:1", "dial tcp: i/o timeout") // the registry is away, and the image is here
+	alpha.d.FailPull("app:1", "unauthorized: authentication required") // the registry does not give it, and the image is here
 
 	var s deployed
 	w.ask(200, "POST", servicesPath+"/"+one+"/rollback", map[string]any{"deployment": "back"}, &s)

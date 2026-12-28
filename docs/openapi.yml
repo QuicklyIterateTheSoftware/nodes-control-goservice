@@ -1734,7 +1734,7 @@ components:
       description: "A field that a definition would change. Values are never shown, as any could be a secret."
       properties:
         field: { type: string, maxLength: 255, description: "As in ServiceRequest, for example health.timeoutSeconds. What no request can say begins with docker. and is the path in Docker's specification of a service, for example docker.TaskTemplate.LogDriver." }
-        name: { type: [string, "null"], maxLength: 4096, description: "Which entry of the field: the name of the variable, the label, the secret or the network, the path of the volume or the bind, the number and the protocol of the port. Null: the field has none." }
+        name: { type: [string, "null"], maxLength: 4096, description: "Which entry of the field: the name of the variable, the label or the network, the path of the volume, the bind or the secret file, the number and the protocol of the port. Null: the field has none." }
         change: { $ref: "#/components/schemas/ServiceChangeKind" }
         replacesTasks: { type: boolean, description: "This field alone would replace the tasks that run now." }
     ServiceChangeKind:
