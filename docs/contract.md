@@ -839,7 +839,8 @@ has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` 
 
 **After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
-with a later release, whose number is higher and whose agent is the earlier one.
+with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
+gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
 
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 

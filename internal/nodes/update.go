@@ -313,6 +313,11 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			out = toWait(why, args...)
 			return nil
 		}
+		if !ask.own && r.later(self) && watched(row, self) {
+			// The service was put back in the middle of this update: the runner goes on to watch, and puts an agent back that does not report (nodes-78).
+			out = isCurrent(false)
+			return nil
+		}
 		if r.later(self) {
 			return wait("this node has the agent of a later release than %s, the one of this service, and keeps it", newest.Version)
 		}
@@ -514,7 +519,7 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 				v.State = apigen.AgentRolloutNodeStateSkipped
 			case r.under(m):
 				v.State, *all = apigen.AgentRolloutNodeStateInstalling, apigen.AgentRolloutStateRunning
-			case ok && (row.Installed == is.Build || r.later(m)):
+			case ok && (row.Installed == is.Build || r.later(m) && !watched(row, m)):
 				v.State = apigen.AgentRolloutNodeStateCurrent
 			case r.asks(m):
 				v.State, *all = apigen.AgentRolloutNodeStateWaiting, apigen.AgentRolloutStateRunning
