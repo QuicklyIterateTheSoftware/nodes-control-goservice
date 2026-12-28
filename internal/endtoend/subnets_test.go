@@ -324,8 +324,10 @@ func TestTheAgentEndsDuringASwitch(t *testing.T) {
 		id, goOn := alpha.begins(enginetest.InitFault{})
 		w.until("it is running", func() bool { return alpha.subnets().Switch.State == "running" })
 		alpha.stop()
-		alpha.start()
 		w.refused(409, "switch-running", "POST", alpha.swarmPath(), nil)
+		alpha.start()
+		w.until("it says that Docker still works", func() bool { return text(alpha.subnets().SwarmState) == "pending" })
+		w.refused(409, "in-swarm", "POST", alpha.swarmPath(), nil) // of the two reasons this one comes first
 		goOn()
 		alpha.ends(id, "done")
 		alpha.isSwarm()
