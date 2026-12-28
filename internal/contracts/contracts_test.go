@@ -243,8 +243,10 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"a new release of the agent that another node installs first, asked by the runner of a node": func() map[string]any {
 			e.Sync(t, "platform", "laptop")
-			e.Join(t, "platform", "platform")
-			e.Join(t, "laptop", "laptop")
+			for i, name := range []string{"platform", "laptop"} {
+				e.Join(t, name, name)
+				e.Report(t, testkit.ID(i+1), name, 27812, nil)
+			}
 			e.Store.Release(newer)
 			ask(1, testkit.AgentVersion, nil)
 			return asks(testkit.AgentVersion)

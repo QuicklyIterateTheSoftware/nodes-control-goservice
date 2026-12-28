@@ -16,6 +16,8 @@ erDiagram
     uuid node_id PK, FK "not null"
     timestamptz alone_since
     timestamptz asked_at "not null"
+    timestamptz failed_at
+    text failed_build
     text installed "not null"
     timestamptz offered_at
     text offered_build
