@@ -1826,7 +1826,7 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 
 | Call | What it does |
 |---|---|
-| `GET /nodes/api/devices?owner=&removed=` | the devices. `owner` is `me` or a subject at the idp. With `removed=true` also the removed ones |
+| `GET /nodes/api/devices?owner=&removed=` | the devices. `owner` is `me` or a subject at the idp, in `POST` too. With `removed=true` also the removed ones |
 | `POST /nodes/api/devices` | adds one: `201`. The one that this owner has with this key already: `200`, as it is, whatever name and `managed` were sent |
 | `GET /nodes/api/devices/{id}` | one, also a removed one |
 | `DELETE /nodes/api/devices/{id}` | removes it for good: `200` with the device. Again: the same answer, and nothing changes |
@@ -1852,10 +1852,13 @@ Everybody who is signed in may read the entrance. Only the three admin roles set
 
 | Status, `code` | When |
 |---|---|
+| `400` `invalid-request` | also of a `publicKey` that no device makes: its top bit is set, it is 2^255-19 or more (both are another spelling of a key), or it is a weak point such as all zeros |
 | `409` `key-removed` | a device with this key was removed |
 | `409` `key-in-use` | a node, a device of another owner, or one with another id than the sent one has this key |
 | `409` `id-in-use` | another device or a node has or had this id |
 | `409` `name-taken` | the owner has a device of this name |
+| `409` `owner-deleted` | the owner was deleted at the idp, also when their sign-in still lives |
+| `429` `too-many-additions` | 40 devices were added for the owner within the last hour, removed ones included |
 | `409` `too-many-devices` | the owner has 20 devices, whoever added them. Removed ones do not count |
 | `503` `network-full` | all 254 addresses are taken |
 | `409` `no-entrance` | of the connection: the entrance is off, or cannot be called now |
@@ -1875,7 +1878,9 @@ One node at most. `PUT` is refused unless the node fits:
 | `entrance-elsewhere` | another node is the entrance. Switch it off first: every device needs a new config then |
 
 - While it is on, its share cannot be deleted and keeps its `dns` (`share-in-use`, section 19.1).
-- It stays on when the node loses its public address or is removed: then `problem` says why no config can be made. A deleted target takes it along.
+- It stays on when the node loses its public address: then `problem` says why no config can be made.
+- **It goes off by itself when its node is removed, joins with new keys, or is deleted with its target**: the configs of all devices have the key of the machine that was.
+  `node` is null then, `problem` says why, and so does `no-entrance`. It stays off when the node is back, until an admin sets it again, or switches it off, which clears `problem`.
 - Setting it and switching it off tell `NodesChanged` with `settings`.
 
 ### 21.4 In the lists and the report of the agent
@@ -1894,8 +1899,8 @@ One node at most. `PUT` is refused unless the node fits:
 - **Every device may reach what `self.shares` has**, its ports and its `dns`, and nothing else of the node or of the network.
 - **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
 
-The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. A
-`seenAt` more than a minute ahead refuses the report. A device that is not known, an older time than the last one, and what a node reports that is not
+The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. An
+`id` in another form than the usual one of 36 characters, and a `seenAt` more than a minute ahead, refuse the report with `400`. A device that is not known, an older time than the last one, and what a node reports that is not
 the entrance are ignored. It is no new revision, and nobody is told.
 
 ### 21.5 The events
@@ -1909,4 +1914,5 @@ the entrance are ignored. It is no new revision, and nobody is told.
 `reason` is `removed` or `user-deleted`. It comes once as a rule, and again after a crash at the wrong moment: a reader has to bear that. While the event bus
 cannot take it, it is tried again every second. Nobody is told of a new device.
 
-The service reads **`UserDeleted`** of qits-idp and removes the devices whose `owner` is its `userId`.
+The service reads **`UserDeleted`** of qits-idp and removes the devices whose `owner` is its `userId`. It remembers
+the person, so that nobody adds another device for them (`owner-deleted`).

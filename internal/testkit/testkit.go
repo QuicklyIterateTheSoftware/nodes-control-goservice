@@ -167,6 +167,8 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "DELETE FROM swarm")
 	e.Exec(t, "DELETE FROM node")
 	e.Exec(t, "DELETE FROM device")
+	e.Exec(t, "DELETE FROM device_entrance_lost")
+	e.Exec(t, "DELETE FROM deleted_person")
 	e.Exec(t, "UPDATE network SET revision = 0")
 	e.Exec(t, "UPDATE workload SET revision = 0")
 	e.Exec(t, "DELETE FROM service_key")

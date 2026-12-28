@@ -11,12 +11,38 @@ import (
 	"time"
 )
 
+const countDevicesAdded = `-- name: CountDevicesAdded :one
+SELECT count(*) FROM device WHERE owner = $1 AND created_at > $2
+`
+
+type CountDevicesAddedParams struct {
+	Owner string
+	Since time.Time
+}
+
+// Removed ones too.
+func (q *Queries) CountDevicesAdded(ctx context.Context, arg CountDevicesAddedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDevicesAdded, arg.Owner, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteDeviceEntrance = `-- name: DeleteDeviceEntrance :exec
 DELETE FROM device_entrance
 `
 
 func (q *Queries) DeleteDeviceEntrance(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteDeviceEntrance)
+	return err
+}
+
+const deleteLostEntrance = `-- name: DeleteLostEntrance :exec
+DELETE FROM device_entrance_lost
+`
+
+func (q *Queries) DeleteLostEntrance(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteLostEntrance)
 	return err
 }
 
@@ -86,6 +112,22 @@ func (q *Queries) GetDeviceEntrance(ctx context.Context) (DeviceEntrance, error)
 	return i, err
 }
 
+const getLostEntrance = `-- name: GetLostEntrance :one
+SELECT one, target, reason, at FROM device_entrance_lost
+`
+
+func (q *Queries) GetLostEntrance(ctx context.Context) (DeviceEntranceLost, error) {
+	row := q.db.QueryRow(ctx, getLostEntrance)
+	var i DeviceEntranceLost
+	err := row.Scan(
+		&i.One,
+		&i.Target,
+		&i.Reason,
+		&i.At,
+	)
+	return i, err
+}
+
 const insertDevice = `-- name: InsertDevice :one
 INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told
 `
@@ -129,6 +171,17 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Dev
 		&i.RemovalTold,
 	)
 	return i, err
+}
+
+const isDeletedPerson = `-- name: IsDeletedPerson :one
+SELECT EXISTS (SELECT 1 FROM deleted_person WHERE id = $1)
+`
+
+func (q *Queries) IsDeletedPerson(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, isDeletedPerson, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listDevices = `-- name: ListDevices :many
@@ -215,6 +268,20 @@ func (q *Queries) LockUntoldRemovals(ctx context.Context) ([]Device, error) {
 	return items, nil
 }
 
+const putDeletedPerson = `-- name: PutDeletedPerson :exec
+INSERT INTO deleted_person (id, at) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type PutDeletedPersonParams struct {
+	ID string
+	At time.Time
+}
+
+func (q *Queries) PutDeletedPerson(ctx context.Context, arg PutDeletedPersonParams) error {
+	_, err := q.db.Exec(ctx, putDeletedPerson, arg.ID, arg.At)
+	return err
+}
+
 const putDeviceEntrance = `-- name: PutDeviceEntrance :exec
 INSERT INTO device_entrance (node_id, set_at, set_by) VALUES ($1, $2, $3)
 `
@@ -227,6 +294,21 @@ type PutDeviceEntranceParams struct {
 
 func (q *Queries) PutDeviceEntrance(ctx context.Context, arg PutDeviceEntranceParams) error {
 	_, err := q.db.Exec(ctx, putDeviceEntrance, arg.NodeID, arg.SetAt, arg.SetBy)
+	return err
+}
+
+const putLostEntrance = `-- name: PutLostEntrance :exec
+INSERT INTO device_entrance_lost (target, reason, at) VALUES ($1, $2, $3) ON CONFLICT (one) DO UPDATE SET target = excluded.target, reason = excluded.reason, at = excluded.at
+`
+
+type PutLostEntranceParams struct {
+	Target string
+	Reason string
+	At     time.Time
+}
+
+func (q *Queries) PutLostEntrance(ctx context.Context, arg PutLostEntranceParams) error {
+	_, err := q.db.Exec(ctx, putLostEntrance, arg.Target, arg.Reason, arg.At)
 	return err
 }
 

@@ -33,3 +33,22 @@ INSERT INTO device_entrance (node_id, set_at, set_by) VALUES ($1, $2, $3);
 
 -- name: DeleteDeviceEntrance :exec
 DELETE FROM device_entrance;
+
+-- name: CountDevicesAdded :one
+-- Removed ones too.
+SELECT count(*) FROM device WHERE owner = $1 AND created_at > sqlc.arg(since);
+
+-- name: PutDeletedPerson :exec
+INSERT INTO deleted_person (id, at) VALUES ($1, $2) ON CONFLICT DO NOTHING;
+
+-- name: IsDeletedPerson :one
+SELECT EXISTS (SELECT 1 FROM deleted_person WHERE id = $1);
+
+-- name: GetLostEntrance :one
+SELECT * FROM device_entrance_lost;
+
+-- name: PutLostEntrance :exec
+INSERT INTO device_entrance_lost (target, reason, at) VALUES ($1, $2, $3) ON CONFLICT (one) DO UPDATE SET target = excluded.target, reason = excluded.reason, at = excluded.at;
+
+-- name: DeleteLostEntrance :exec
+DELETE FROM device_entrance_lost;

@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -485,4 +487,158 @@ func TestTheNetworkOfDevicesIsFull(t *testing.T) {
 	e.Exec(t, `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by)
 		SELECT gen_random_uuid(), 'somebody', 'd' || n, 'key' || n, '100.99.0.0'::inet + n, false, now(), 'test' FROM generate_series(1, 254) n`)
 	e.Refused(t, 503, "network-full", ann, "POST", devicesPath, theDevice("one-more", nil))
+}
+
+// Somebody's sign-in lives on for some minutes after they were deleted.
+func TestADeletedPersonGetsNoDevice(t *testing.T) {
+	e := testkit.Start(t)
+	addDevice(t, e, ann, "phone", nil)
+	for range 2 { // the event can come again
+		if err := e.Nodes.UserDeleted(t.Context(), annID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Refused(t, 409, "owner-deleted", ann, "POST", devicesPath, theDevice("tablet", nil))
+	for _, owner := range []string{annID, strings.ToUpper(annID), "urn:uuid:" + annID} {
+		e.Refused(t, 409, "owner-deleted", testkit.Admin, "POST", devicesPath, theDevice("tablet", map[string]any{"owner": owner}))
+	}
+	if got := devicesOf(t, e, testkit.Admin, ""); got != "" {
+		t.Errorf("left: %s", got)
+	}
+	addDevice(t, e, bob, "laptop", nil)
+}
+
+func TestKeysThatNoDeviceMakes(t *testing.T) {
+	e := testkit.Start(t)
+	phone := addDevice(t, e, ann, "phone", nil)
+	e.Must(t, ann, "DELETE", devicesPath+"/"+phone.ID, nil, nil)
+	twin, err := base64.StdEncoding.DecodeString(phone.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twin[31] |= 0x80
+	refused := map[string][]byte{"the removed key with its top bit set": twin}
+	// The points of small order: the shared secret with each is known to everybody.
+	for _, weak := range []string{
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"0100000000000000000000000000000000000000000000000000000000000000",
+		"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+		"5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // 9 in another spelling
+	} {
+		if refused[weak], err = hex.DecodeString(weak); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, key := range refused {
+		t.Run(what, func(t *testing.T) {
+			e.Refused(t, 400, "invalid-request", ann, "POST", devicesPath, theDevice("a", map[string]any{"publicKey": base64.StdEncoding.EncodeToString(key)}))
+		})
+	}
+}
+
+// Rows stay for ever, so adding and removing has a bound too.
+func TestDevicesAreNotAddedWithoutEnd(t *testing.T) {
+	e := testkit.Start(t)
+	add := func(n int) dev { return addDevice(t, e, ann, fmt.Sprintf("d%d", n), nil) }
+	first := add(0)
+	e.Must(t, ann, "DELETE", devicesPath+"/"+first.ID, nil, nil)
+	for n := 1; n < 40; n++ {
+		e.Must(t, ann, "DELETE", devicesPath+"/"+add(n).ID, nil, nil)
+	}
+	e.Refused(t, 429, "too-many-additions", ann, "POST", devicesPath, theDevice("more", nil))
+	e.Refused(t, 429, "too-many-additions", testkit.Admin, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
+	addDevice(t, e, bob, "laptop", nil)
+	e.Clock.Add(time.Hour + time.Second)
+	addDevice(t, e, ann, "more", nil)
+	e.Refused(t, 409, "key-removed", ann, "POST", devicesPath, theDevice("d0", nil))
+}
+
+func TestMeIsTheCaller(t *testing.T) {
+	e := testkit.Start(t)
+	if d := addDevice(t, e, ann, "phone", map[string]any{"owner": "me"}); d.Owner != annID {
+		t.Errorf("%+v", d)
+	}
+	mine, named := addDevice(t, e, testkit.Admin, "a", nil), addDevice(t, e, testkit.Admin, "b", map[string]any{"owner": "me"})
+	if named.Owner != mine.Owner || named.Owner == "me" {
+		t.Errorf("%+v", named)
+	}
+	if got := devicesOf(t, e, testkit.Admin, "?owner=me"); got != "a b" {
+		t.Error(got)
+	}
+}
+
+func TestAReportWithAnOddIDIsRefused(t *testing.T) {
+	e, alpha, _ := entrance(t)
+	d := addDevice(t, e, ann, "phone", nil)
+	for _, id := range []string{"urn:uuid:" + d.ID, "{" + d.ID + "}", strings.ReplaceAll(d.ID, "-", ""), "7", ""} {
+		report := testkit.ReportBody(27812, nil)
+		report["devices"] = []any{map[string]any{"id": id, "seenAt": e.Clock.Now()}}
+		status, _, body := e.Call(t, "", "PUT", "/nodes/api/agent/report", report, alpha.headers(t)...)
+		if status != 400 || !strings.Contains(string(body), "invalid-request") {
+			t.Errorf("%q: %d %s", id, status, body)
+		}
+	}
+}
+
+// The configs of the devices have the key of the machine that was the entrance: another one in its place is not it without a word.
+func TestTheEntranceEndsWithItsMachine(t *testing.T) {
+	for what, c := range map[string]struct {
+		says string
+		do   func(t *testing.T, e *testkit.Env)
+	}{
+		"removed": {"alpha was removed", func(t *testing.T, e *testkit.Env) {
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
+		}},
+		"removed, back as new": {"alpha was removed", func(t *testing.T, e *testkit.Env) {
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
+			e.Join(t, "alpha", "new")
+		}},
+		"joined with new keys": {"alpha joined again with new keys", func(t *testing.T, e *testkit.Env) { e.Join(t, "alpha", "new") }},
+		"its target deleted": {"alpha was deleted", func(t *testing.T, e *testkit.Env) {
+			if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			e, _, _ := entrance(t)
+			d := addDevice(t, e, ann, "phone", nil)
+			c.do(t, e)
+			var got door
+			e.Must(t, ann, "GET", entrancePath, nil, &got)
+			if got.Node != nil || got.PublicKey != nil || got.Problem == nil || !strings.Contains(*got.Problem, c.says) {
+				t.Fatalf("%+v", got)
+			}
+			_, _, body := e.Call(t, ann, "GET", devicesPath+"/"+d.ID+"/connection", nil)
+			if !strings.Contains(string(body), "no-entrance") || !strings.Contains(string(body), c.says) {
+				t.Errorf("%s", body)
+			}
+			e.Must(t, testkit.Admin, "DELETE", entrancePath, nil, nil)
+			got = door{}
+			if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Problem != nil {
+				t.Errorf("switched off by an admin: %s", *got.Problem)
+			}
+		})
+	}
+	t.Run("the same machine joins again", func(t *testing.T) {
+		e, _, _ := entrance(t)
+		e.Join(t, "alpha", "alpha")
+		var got door
+		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil {
+			t.Errorf("the entrance is off: %+v", got)
+		}
+	})
+	t.Run("set again", func(t *testing.T) {
+		e, _, _ := entrance(t)
+		e.Join(t, "alpha", "new")
+		e.Must(t, testkit.Admin, "PUT", entrancePath, map[string]any{"node": "alpha"}, nil)
+		var got door
+		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil || got.Problem != nil {
+			t.Errorf("%+v", got)
+		}
+	})
 }

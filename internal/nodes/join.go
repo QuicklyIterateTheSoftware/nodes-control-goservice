@@ -233,6 +233,11 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 		}
 		address = &free
 	}
+	if deref(node.PublicKey) != keys.Tunnel { // the same machine keeps it
+		if err := n.loseEntrance(ctx, t, node, lostNewKeys); err != nil {
+			return err
+		}
+	}
 	revision, err := t.change(ctx)
 	if err != nil {
 		return err

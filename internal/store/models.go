@@ -96,6 +96,11 @@ type ContainerVolume struct {
 	Remove          bool
 }
 
+type DeletedPerson struct {
+	ID string
+	At time.Time
+}
+
 type Device struct {
 	ID            string
 	Owner         string
@@ -117,6 +122,13 @@ type DeviceEntrance struct {
 	NodeID string
 	SetAt  time.Time
 	SetBy  string
+}
+
+type DeviceEntranceLost struct {
+	One    bool
+	Target string
+	Reason string
+	At     time.Time
 }
 
 type DirectConnection struct {

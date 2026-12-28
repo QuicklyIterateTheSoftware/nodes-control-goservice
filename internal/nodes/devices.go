@@ -1,12 +1,16 @@
 package nodes
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +32,8 @@ var (
 	ErrDeviceNameTaken = refusal("name-taken", "the owner has a device of this name already")
 	ErrDeviceRemoved   = refusal("device-removed", "the device was removed")
 	ErrTooManyDevices  = refusal("too-many-devices", "the owner has %d devices, which is the limit: remove one first", maxOwned)
+	ErrTooOften        = refusal("too-many-additions", "%d devices were added for this owner within an hour, which is the limit: try again later", maxAdded)
+	ErrOwnerDeleted    = refusal("owner-deleted", "the owner was deleted, and gets no device any more")
 	ErrEntranceTaken   = refusal("entrance-elsewhere", "another node is the entrance, and the configs of all devices name it: switch it off first")
 )
 
@@ -46,6 +52,9 @@ const maxDevices = 254
 
 // maxOwned is how many devices one owner can have, so that nobody takes all addresses. Removed ones do not count.
 const maxOwned = 20
+
+// maxAdded is how many can be added for one owner within an hour, also removed ones: their rows stay for ever.
+const maxAdded = 2 * maxOwned
 
 // ownerForm is a subject of the idp.
 var ownerForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`)
@@ -149,12 +158,17 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 	if err := c.check(); err != nil {
 		return out, err
 	}
+	if r.Owner == "me" { // as in the list
+		r.Owner = ""
+	}
 	owner := ownerOf(cmp.Or(r.Owner, c.Subject))
 	switch {
 	case !label.MatchString(r.Name):
 		return out, Invalid("name is %.80q, and not 1 to 63 lower-case letters, digits and inner hyphens", r.Name)
 	case !validKey(r.PublicKey):
 		return out, Invalid("publicKey is a WireGuard public key: 44 characters of base64")
+	case !soundKey(r.PublicKey):
+		return out, Invalid("publicKey is no key that WireGuard makes: make a new pair on the device")
 	case !ownerForm.MatchString(owner):
 		return out, Invalid("owner is %.80q, and no subject of the idp", r.Owner)
 	case r.Owner == "" && c.Service:
@@ -170,6 +184,33 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 		r.ID = id.String()
 	}
 	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, PublicKey: r.PublicKey, Managed: r.Managed != nil && *r.Managed, CreatedBy: c.Subject}, nil
+}
+
+// weakKeyTest is any private key: with a public one that is no real one, every private key gives the same secret.
+var weakKeyTest = func() *ecdh.PrivateKey {
+	key, err := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
+
+// soundKey refuses what validKey takes and no device makes: another spelling of a key, with which a removed one would get in again,
+// and the weak points, whose secrets everybody knows. X25519 ignores the top bit and counts from 2^255-19 on as from 0.
+func soundKey(key string) bool {
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(raw) != 32 || raw[31]&0x80 != 0 {
+		return false
+	}
+	if raw[31] == 0x7f && raw[0] >= 0xed && !slices.ContainsFunc(raw[1:31], func(b byte) bool { return b != 0xff }) {
+		return false
+	}
+	public, err := ecdh.X25519().NewPublicKey(raw)
+	if err != nil {
+		return false
+	}
+	_, err = weakKeyTest.ECDH(public)
+	return err == nil
 }
 
 // AddDevice registers a device. The one that its owner has with this key already is answered as it is, so whoever lost an answer
@@ -212,6 +253,13 @@ func (n *Nodes) AddDevice(ctx context.Context, c Caller, r apigen.DeviceRequest)
 
 // mayAdd refuses a device that another one, or a node, is in the way of, and gives the others their id and address.
 func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams) error {
+	if person, err := uuid.Parse(row.Owner); err == nil {
+		if gone, err := t.IsDeletedPerson(ctx, person.String()); err != nil {
+			return err
+		} else if gone {
+			return ErrOwnerDeleted
+		}
+	}
 	if row.ID == "" {
 		id, err := n.newID()
 		if err != nil {
@@ -231,18 +279,17 @@ func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams
 			return ErrDeviceKeyInUse
 		}
 	}
-	devices, err := t.ListDevices(ctx, store.ListDevicesParams{Owner: nil, Removed: true})
+	if _, err := t.GetDevice(ctx, row.ID); err == nil { // also a removed one
+		return ErrDeviceIDInUse
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	devices, err := t.ListDevices(ctx, store.ListDevicesParams{Owner: nil, Removed: false})
 	if err != nil {
 		return err
 	}
 	taken, owned := map[netip.Addr]bool{}, 0
 	for _, d := range devices {
-		if d.ID == row.ID {
-			return ErrDeviceIDInUse
-		}
-		if d.RemovedAt != nil {
-			continue
-		}
 		if d.Owner == row.Owner {
 			owned++
 			if d.Name == row.Name {
@@ -253,6 +300,11 @@ func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams
 	}
 	if owned >= maxOwned {
 		return ErrTooManyDevices
+	}
+	if added, err := t.CountDevicesAdded(ctx, store.CountDevicesAddedParams{Owner: row.Owner, Since: n.now().Add(-time.Hour)}); err != nil {
+		return err
+	} else if added >= maxAdded {
+		return ErrTooOften
 	}
 	free, ok := Network{CIDR: deviceCIDR}.free(taken)
 	if !ok {
@@ -291,9 +343,12 @@ func (n *Nodes) RemoveDevice(ctx context.Context, c Caller, id string) (out apig
 	return out, err
 }
 
-// UserDeleted removes the devices of a person who is gone.
+// UserDeleted removes the devices of a person who is gone, and remembers them: they get no other one.
 func (n *Nodes) UserDeleted(ctx context.Context, id string) error {
 	return n.write(ctx, func(t *tx) error {
+		if err := t.PutDeletedPerson(ctx, store.PutDeletedPersonParams{ID: id, At: n.now()}); err != nil {
+			return err
+		}
 		devices, err := t.ListDevices(ctx, store.ListDevicesParams{Owner: &id, Removed: false})
 		if err != nil {
 			return err
@@ -426,10 +481,53 @@ func (e *entrance) view() apigen.DeviceEntrance {
 func (n *Nodes) Entrance(ctx context.Context) (out apigen.DeviceEntrance, _ error) {
 	err := n.read(ctx, func(q *store.Queries) error {
 		e, err := n.readEntrance(ctx, q)
-		out = e.view()
+		if err != nil {
+			return err
+		}
+		if out = e.view(); e == nil {
+			out.Problem, err = whyLost(ctx, q)
+		}
 		return err
 	})
 	return out, err
+}
+
+// The reasons of device_entrance_lost.
+const (
+	lostRemoved = "removed"
+	lostNewKeys = "new-keys"
+	lostDeleted = "deleted"
+)
+
+// loseEntrance switches the entrance off when its node goes or gets new keys: the configs of all devices have the key of the machine
+// that was. An admin decides whether they come in at the one that is there now.
+func (n *Nodes) loseEntrance(ctx context.Context, t *tx, node store.Node, reason string) error {
+	if here, err := isEntrance(ctx, t.Queries, node.ID); err != nil || !here {
+		return err
+	}
+	n.Log.WarnContext(ctx, "the entrance for devices is off: its node is not the machine that it was", "node", node.ID, "target", node.TargetName, "reason", reason)
+	if err := t.PutLostEntrance(ctx, store.PutLostEntranceParams{Target: node.TargetName, Reason: reason, At: n.now()}); err != nil {
+		return err
+	}
+	if err := t.DeleteDeviceEntrance(ctx); err != nil {
+		return err
+	}
+	return t.entranceChanged(ctx, node.ID)
+}
+
+// whyLost is nil when somebody switched the entrance off, or nobody ever on.
+func whyLost(ctx context.Context, q *store.Queries) (*string, error) {
+	row, err := q.GetLostEntrance(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	what := map[string]string{
+		lostRemoved: "was removed from the network", lostNewKeys: "joined again with new keys", lostDeleted: "was deleted with its target",
+	}[row.Reason]
+	return orNil(fmt.Sprintf("the entrance is off since %s, because %s %s. The configs of before do not work any more: set the entrance again, then every device needs a new one",
+		row.At.UTC().Format(time.RFC3339), row.Target, what)), nil
 }
 
 // OpenEntrance lets the devices in at a node.
@@ -458,6 +556,9 @@ func (n *Nodes) OpenEntrance(ctx context.Context, target, by string) (out apigen
 			return nil
 		}
 		e.row = store.DeviceEntrance{NodeID: node.ID, SetAt: n.now(), SetBy: by}
+		if err := t.DeleteLostEntrance(ctx); err != nil {
+			return err
+		}
 		if err := t.PutDeviceEntrance(ctx, store.PutDeviceEntranceParams{NodeID: node.ID, SetAt: e.row.SetAt, SetBy: by}); err != nil {
 			return err
 		}
@@ -471,6 +572,9 @@ func (n *Nodes) OpenEntrance(ctx context.Context, target, by string) (out apigen
 // CloseEntrance lets no device in any more. They stay registered.
 func (n *Nodes) CloseEntrance(ctx context.Context, by string) error {
 	return n.write(ctx, func(t *tx) error {
+		if err := t.DeleteLostEntrance(ctx); err != nil { // whoever switches it off knows why it is
+			return err
+		}
 		row, err := t.GetDeviceEntrance(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -516,6 +620,11 @@ func (n *Nodes) Connection(ctx context.Context, c Caller, id string) (out apigen
 		case err != nil:
 			return err
 		case e == nil:
+			if why, err := whyLost(ctx, q); err != nil {
+				return err
+			} else if why != nil {
+				return refusal("no-entrance", "no device can connect now: %s", *why)
+			}
 			return refusal("no-entrance", "the entrance for devices is off, so there is nothing to connect to yet. The device stays registered")
 		case e.unfit != nil:
 			return refusal("no-entrance", "no device can connect now: %s", e.unfit.Message)
@@ -560,7 +669,7 @@ func validSeen(now time.Time, in []apigen.ReportedDevice) error {
 		return Invalid("%d devices, more than %d", len(in), maxDevices)
 	}
 	for _, d := range in {
-		if _, err := uuid.Parse(d.ID); err != nil {
+		if _, err := uuid.Parse(d.ID); err != nil || len(d.ID) != len(uuid.Nil.String()) { // the other forms are none to the database
 			return Invalid("%.80q is no id of a device", d.ID)
 		}
 		if !sane(d.SeenAt) || d.SeenAt.After(now.Add(clockSkew)) {

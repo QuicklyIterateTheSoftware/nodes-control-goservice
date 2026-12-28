@@ -1343,7 +1343,8 @@ type DeviceEntrance struct {
 	PublicKey *string    `json:"publicKey"`
 	SetAt     *time.Time `json:"setAt"`
 	SetBy     *string    `json:"setBy"`
-	// Why no config can be made now, although it is on: what it needs is gone since. Null:
+	// Why no config can be made now, although it is on: what it needs is gone since. While it is
+	// off: why the service switched it off itself, as its node was removed or has new keys. Null:
 	// nothing.
 	Problem *string `json:"problem"`
 }
@@ -5034,9 +5035,16 @@ func CreateDevice403(body Problem) CreateDeviceAnswer {
 // CreateDevice409 answers 409. key-removed: a device with this key was removed; key-in-use: a
 // node, a device of another owner or one with another id has this key; id-in-use: another
 // device or a node has or had this id; name-taken: the owner has a device of this name;
-// too-many-devices: the owner has 20 devices, which is the limit
+// too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner
+// was deleted
 func CreateDevice409(body Problem) CreateDeviceAnswer {
 	return CreateDeviceAnswer{apicall.JSON(409, body)}
+}
+
+// CreateDevice429 answers 429. too-many-additions: 40 devices were added for the owner within
+// an hour, which is the limit
+func CreateDevice429(body Problem) CreateDeviceAnswer {
+	return CreateDeviceAnswer{apicall.JSON(429, body)}
 }
 
 // CreateDevice503 answers 503. network-full: there is no free address

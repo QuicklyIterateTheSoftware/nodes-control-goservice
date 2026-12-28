@@ -48,7 +48,7 @@ func (d Deps) CreateDevice(ctx context.Context, call apigen.CreateDeviceCall) (a
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateDeviceAnswer]{
-			400: apigen.CreateDevice400, 403: apigen.CreateDevice403, 409: apigen.CreateDevice409, 503: apigen.CreateDevice503})
+			400: apigen.CreateDevice400, 403: apigen.CreateDevice403, 409: apigen.CreateDevice409, 429: apigen.CreateDevice429, 503: apigen.CreateDevice503})
 	}
 	if !made {
 		return apigen.CreateDevice200(device), nil

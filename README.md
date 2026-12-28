@@ -55,12 +55,13 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Shared networks** (`shares.go`, contract section 19): an admin has a node share one Docker network of its swarm, and switches each other node to use it: first a trial, which
   the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. What the agents do
   with them is in [Shared networks](#shared-networks).
-- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin has those of everybody. One owner can have 20. They are
+- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin has those of everybody. One owner can have 20, and 40 can be added for them within an hour. They are
   no nodes: they have a table of their own, `device`, and addresses of their own, `100.99.0.0/24`. A removed one stays in the table, so that its key never gets in
   again. **The entrance**, the one node that they call, is off by default. While it is off, no agent hears of a device and none can connect. An admin sets
   it with `qits devices entrance set --node <node>`: a node with a public address that shares a network with DNS. Its agent has to know devices, and the one of today does not.
-  Who is a person is in `internal/server/devices.go`. `UserDeleted` of qits-idp removes the devices of that person.
-  A rollback to a release before them ignores both tables: the devices stay, and nobody can see or remove them until the next release.
+  When its node is removed or gets new keys, the entrance goes off by itself and says why.
+  Who is a person is in `internal/server/devices.go`. `UserDeleted` of qits-idp removes the devices of that person, and `deleted_person` keeps them from getting another one.
+  A rollback to a release before them ignores their tables: the devices stay, and nobody can see or remove them until the next release.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.

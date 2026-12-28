@@ -422,6 +422,9 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 		if err := t.tell(ctx, changeRemoved, node.ID); err != nil {
 			return err
 		}
+		if err := n.loseEntrance(ctx, t, node, lostRemoved); err != nil {
+			return err
+		}
 		if err := t.LeaveNode(ctx, node.ID); err != nil {
 			return err
 		}

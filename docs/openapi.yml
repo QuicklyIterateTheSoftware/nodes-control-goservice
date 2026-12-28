@@ -741,7 +741,7 @@ components:
         publicKey: { type: [string, "null"] }
         setAt: { type: [string, "null"], format: date-time }
         setBy: { type: [string, "null"] }
-        problem: { type: [string, "null"], description: "Why no config can be made now, although it is on: what it needs is gone since. Null: nothing." }
+        problem: { type: [string, "null"], description: "Why no config can be made now, although it is on: what it needs is gone since. While it is off: why the service switched it off itself, as its node was removed or has new keys. Null: nothing." }
     DeviceEntranceRequest:
       type: object
       required: [node]
@@ -3317,7 +3317,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name; too-many-devices: the owner has 20 devices, which is the limit"
+          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name; too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner was deleted"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "too-many-additions: 40 devices were added for the owner within an hour, which is the limit"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
