@@ -201,6 +201,76 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Device",
+      "table": "device",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "dto": "PeerList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getDevice",
+          "method": "GET",
+          "path": "/nodes/api/devices/{device}",
+          "dto": "Device",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getDeviceConnection",
+          "method": "GET",
+          "path": "/nodes/api/devices/{device}/connection",
+          "dto": "DeviceConnection",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDevices",
+          "method": "GET",
+          "path": "/nodes/api/devices",
+          "dto": "DeviceList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DeviceEntrance",
+      "table": "device_entrance",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "dto": "PeerList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getDeviceEntrance",
+          "method": "GET",
+          "path": "/nodes/api/device-entrance",
+          "dto": "DeviceEntrance",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.DirectConnection",
       "table": "direct_connection",
       "marking": "domain",

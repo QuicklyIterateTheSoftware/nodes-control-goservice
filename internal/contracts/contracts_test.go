@@ -114,6 +114,8 @@ func start(t *testing.T) (*platform, string) {
 				caller = testkit.Admin
 			case "service-of-qits":
 				caller = serviceOfQits
+			case "person":
+				caller = "person " + personID
 			case "runner-of-laptop":
 				caller = "runner " + testkit.ID(2)
 			case "no-role":
@@ -449,6 +451,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, serviceStates(t, e, laptop))
 	maps.Copy(out, subnetStates(t, e, network))
 	maps.Copy(out, shareStates(t, e, network))
+	maps.Copy(out, deviceStates(t, e, network))
 	maps.Copy(out, cleanupStates(t, laptop))
 	return out
 }
@@ -495,12 +498,22 @@ func golden(env *platform, url string) contracts.GoldenOptions {
 	}
 }
 
+// ofPeople is why a token without any role is not enough for the devices.
+const ofPeople = "a person is known by the kind of their credential, not by a role, and this caller is none"
+
 func TestRoles(t *testing.T) {
 	env, url := start(t)
 	contracts.CheckRoles(t, contracts.RolesOptions{
 		Golden: contracts.GoldenOptions{BaseURL: url, Setup: setUp(env)},
 		Authorization: func(t *testing.T, roles ...string) string {
 			return "Bearer " + env.Idp.Mint(t, "caller", roles...)
+		},
+		Exceptions: map[string]string{
+			"listDevices any token":         ofPeople,
+			"createDevice any token":        ofPeople,
+			"getDevice any token":           ofPeople,
+			"removeDevice any token":        ofPeople,
+			"getDeviceConnection any token": ofPeople,
 		},
 	})
 }
@@ -594,6 +607,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: bus.DeletedConsumerID, Names: []string{bus.TargetDeleted}, ReplayFromEpoch: true},
 				{ConsumerID: bus.RenamedConsumerID, Names: []string{bus.TargetRenamed}},
+				{ConsumerID: bus.UserConsumerID, Names: []string{bus.UserDeleted}, ReplayFromEpoch: true},
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
 		}),
@@ -626,6 +640,10 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				Consumes: []string{"targetId"}, Handle: targetRenamed,
 			},
 		),
+		contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service").EventPact(t, "nodes-control-goservice", contracts.GoldenEvent{
+			Event: bus.UserDeleted, State: "an admin signed in to the CLI", OperationID: "deleteUser", Listener: bus.UserConsumerID,
+			Consumes: []string{"userId"}, Handle: userDeleted,
+		}),
 		contracts.MustReadGoldenMasters(t, certificatesgoldenmasters.FS, "qits-certificates-service").EventPact(t, "nodes-control-goservice",
 			contracts.GoldenEvent{
 				Event: tlscert.EventIssued, Scenario: "a-public-certificate-is-renewed", Listener: certificate.ListenerID,
@@ -709,6 +727,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"cleanup_removal":   entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"swarm_switch":      entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":        entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
+			"device":            entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "getAgentPeers"),
+			"device_entrance":   entitydocs.Domain("getDeviceEntrance", "getAgentPeers"),
 			"share_use":         entitydocs.Domain("listShares", "getAgentPeers"),
 			"log_question":      entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
