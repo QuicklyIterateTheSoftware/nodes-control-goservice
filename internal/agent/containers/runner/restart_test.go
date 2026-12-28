@@ -21,7 +21,22 @@ func (w *world) pausesUntil(id string) (again time.Time) {
 	return again
 }
 
-func (w *world) kick(id string) { w.r.mu.Lock(); defer w.r.mu.Unlock(); w.r.kick(id, true) }
+// whileAsked lets the worker of a container look, and does something while Docker has its question about the container. The worker
+// has to be idle before: one that is busy would take the kick for a change of the list, and not pause.
+func (w *world) whileAsked(id string, do func()) {
+	w.t.Helper()
+	inspect := "/containers/" + w.container(id).ID + "/json"
+	w.until("the worker is idle", func() bool {
+		w.r.mu.Lock()
+		defer w.r.mu.Unlock()
+		if w.r.items[id].busy {
+			return false
+		}
+		w.d.Meanwhile("GET", inspect, do)
+		w.r.kick(id, true)
+		return true
+	})
+}
 
 // The look is between two of its calls while Docker is started anew. So it finds only the new daemon, and the outage is seen by
 // nobody but the worker, whose call breaks off. That does not wait for the end of its pause.
@@ -38,8 +53,7 @@ func TestADaemonRestartThatOnlyAWorkerSees(t *testing.T) {
 	w.mu.Unlock()
 	w.r.ask(true)
 	<-held
-	w.d.Meanwhile("GET", "/containers/"+w.container(one).ID+"/json", w.d.Restart)
-	w.kick(one)
+	w.whileAsked(one, w.d.Restart)
 	again := w.pausesUntil(one)
 	close(release)
 
@@ -61,8 +75,7 @@ func TestAPauseWithTheSameDaemon(t *testing.T) {
 	looks := func() int { return w.count("GET /version") } // each whole look begins with it
 
 	before := looks()
-	w.d.Meanwhile("GET", inspect, func() { panic(http.ErrAbortHandler) })
-	w.kick(one)
+	w.whileAsked(one, func() { panic(http.ErrAbortHandler) })
 	w.pausesUntil(one)
 	asked := w.count("GET " + inspect)
 	w.until("the worker lets the loop look whether Docker is there", func() bool { return looks() > before })
