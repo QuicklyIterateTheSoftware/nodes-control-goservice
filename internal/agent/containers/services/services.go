@@ -59,6 +59,8 @@ type Options struct {
 	Servers func() []string
 	// Socket is the group of Docker's socket, and whether that is there.
 	Socket func() (group int, ok bool)
+	// DaemonStart is when the Docker daemon that runs now started, zero when that is not known.
+	DaemonStart func() time.Time
 	// Sleep waits, and reports whether ctx goes on.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock, and Poll takes the place of pollEvery.
@@ -106,6 +108,7 @@ type item struct {
 	busy, dirty, forced bool // it has a worker; which has to look again; because of the list
 	tried               bool // a worker looked at it
 	failing             bool
+	daemon              time.Time // of failing: the Docker daemon that it was tried with, zero after a fault of the agent
 	again               time.Time // when to look, zero for no time of its own
 	stop                context.CancelFunc
 	stopFor             int64 // the generation whose pull that stops
@@ -140,6 +143,9 @@ func newLoop(h Host, o Options) *Loop {
 	}
 	if o.Socket == nil {
 		o.Socket = groupOf(dockerSocket)
+	}
+	if o.DaemonStart == nil {
+		o.DaemonStart = engine.DaemonStart()
 	}
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait

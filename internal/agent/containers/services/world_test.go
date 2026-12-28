@@ -44,6 +44,7 @@ type world struct {
 	openErr error
 	pauses  []time.Duration
 	servers []string
+	hook    func() // in each look at the swarm, after its last question to Docker
 
 	revision int64
 	want     map[string]control.WantedService
@@ -105,8 +106,17 @@ func newWorld(t *testing.T) *world {
 func (w *world) start() {
 	w.t.Helper()
 	l := newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: 2 * time.Millisecond, Poll: 3 * time.Millisecond,
-		Servers: func() []string { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.servers) },
-		Socket:  func() (int, bool) { return 998, true },
+		DaemonStart: w.d.StartedAt,
+		Servers: func() []string {
+			w.mu.Lock()
+			hook, servers := w.hook, slices.Clone(w.servers)
+			w.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			return servers
+		},
+		Socket: func() (int, bool) { return 998, true },
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			w.mu.Lock()
 			w.pauses = append(w.pauses, d)

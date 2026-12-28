@@ -20,6 +20,8 @@ type result struct {
 	failing bool          // it goes on after the pause only, unless the list changes
 	pause   time.Duration // 0 is until something happens
 	trouble string        // for people
+	silent  bool          // Docker or its swarm did not answer
+	daemon  time.Time     // the Docker daemon of the step, zero for a fault of the agent
 }
 
 // situation is what a step decides by.
@@ -88,10 +90,13 @@ func (l *Loop) rests(ctx context.Context, id string, it *item, res result) bool 
 			return false
 		}
 	}
-	it.busy, it.failing, it.again = false, res.failing, time.Time{}
+	it.busy, it.failing, it.daemon, it.again = false, res.failing, res.daemon, time.Time{}
 	it.dirty, it.forced = false, false
 	if res.pause > 0 {
 		it.again = l.host.Now().Add(res.pause)
+	}
+	if res.silent {
+		l.askNow(2, true) // whether it is there at all. Only now: the look ends the pause when another daemon runs
 	}
 	if it.shown == nil && it.trouble == "" && res.pause == 0 && ctx.Err() == nil {
 		delete(l.items, id)
@@ -101,7 +106,9 @@ func (l *Loop) rests(ctx context.Context, id string, it *item, res result) bool 
 }
 
 // step looks at a service, and does one thing for it.
-func (l *Loop) step(ctx context.Context, id string, it *item) result {
+func (l *Loop) step(ctx context.Context, id string, it *item) (res result) {
+	daemon := l.o.DaemonStart()
+	defer func() { res.daemon = daemon }()
 	l.mu.Lock()
 	s := situation{id: id, it: it, want: l.wanted[id], facts: l.facts}
 	s.remove = s.want == nil && l.removals[id]
@@ -263,8 +270,7 @@ func (l *Loop) blame(ctx context.Context, s *situation, what string, err error) 
 		return result{}
 	}
 	if silent(err) {
-		l.ask(2, true) // whether it is there at all
-		return result{failing: true, pause: tryAgain, trouble: what + ": Docker does not answer"}
+		return result{failing: true, pause: tryAgain, trouble: what + ": Docker does not answer", silent: true}
 	}
 	text := l.redactor(s).Text(engine.Words(err))
 	l.log.Warn("a service has to wait", "service", s.id, "why", what, "error", text)
