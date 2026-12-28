@@ -117,7 +117,7 @@ func newChaos(t *testing.T, seed uint64) *chaos {
 
 func (c *chaos) report(m *box) {
 	m.reports = m.installed
-	c.Exec(c.t, "UPDATE node SET last_contact_at = $2, agent_version = $3 WHERE id = $1", testkit.ID(m.n), c.Clock.Now(), version(m.installed))
+	c.Exec(c.t, "UPDATE node SET last_contact_at = $2, agent_version = $3, reported_at = $2, listen_port = 27812 WHERE id = $1", testkit.ID(m.n), c.Clock.Now(), version(m.installed))
 }
 
 func (c *chaos) once(every int) bool { return !c.calm && c.r.IntN(every) == 0 }

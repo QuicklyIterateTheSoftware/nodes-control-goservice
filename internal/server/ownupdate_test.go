@@ -198,6 +198,8 @@ func TestTheOffersChangeHandsBetweenTwoUpdates(t *testing.T) {
 		t.Errorf("%s", r.states())
 	}
 	m.Must(t, admin, "POST", "/nodes/api/agent-rollout/retry", nil, nil)
+	m.reports("nas", before)
+	m.reports("platform", before)
 	m.updates("nas")
 	m.updates("platform")
 }
@@ -229,7 +231,10 @@ func TestTheRunnerTakesOverFromAnUpdaterThatIsSilent(t *testing.T) {
 	}
 	m.wants("laptop", "wait", "has not worked")
 	m.Must(t, admin, "POST", "/nodes/api/agent-rollout/retry", nil, nil)
-	m.updates("laptop")
+	m.wants("laptop", "install", "")
+	m.installed["laptop"] = testkit.Build(next)
+	m.reports("laptop", next)
+	m.wants("laptop", "current", "")
 
 	// It is back.
 	m.says(m.own("laptop"), "current", "")
@@ -323,7 +328,7 @@ func TestAComputerHoldsUpNobody(t *testing.T) {
 	m.shows("current: laptop current, platform current, nas installing")
 	m.Clock.Add(30 * 24 * time.Hour)
 	m.ask("platform")
-	m.shows("current: laptop unknown, platform current, nas skipped")
+	m.shows("current: laptop current, platform current, nas skipped")
 	m.Refused(t, 409, "not-stopped", admin, "POST", "/nodes/api/agent-rollout/retry", nil)
 	for _, release := range []string{"2026.1226.1", "2026.1227.1"} {
 		m.Store.Release(release)
@@ -406,7 +411,14 @@ ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = ex
 	// Its offer is the runner's, whatever the agents may do now.
 	m.Nodes.OwnUpdates = true
 	m.says(m.own("laptop"), "wait", "the runner of qits-system")
-	m.updates("laptop")
+	m.installed["laptop"] = testkit.Build(next)
+	if u := m.wants("laptop", "current", ""); u.Confirmed {
+		t.Error("the runner does not wait for the report any more")
+	}
+	m.reports("laptop", next)
+	m.wants("laptop", "current", "")
+	m.says(m.own("nas"), "install", "") // its runner has no offer
+	m.wants("nas", "wait", "updates itself")
 }
 
 // Two tasks run while the setting changes: the one of before still leaves the offers to the runners.
