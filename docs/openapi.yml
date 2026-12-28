@@ -937,7 +937,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, proxy, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -959,6 +959,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+        proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
           oneOf:
@@ -1219,6 +1220,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+        proxy: { type: boolean, description: "The agent is to serve the proxy for the programs of its machine. Left out: it is not." }
         shares:
           type: array
           description: "The networks that this node shares. Left out: none."
@@ -1267,6 +1269,15 @@ components:
     Protocol:
       type: string
       enum: [tcp, udp]
+    ProxySwitch:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/ProxyState" }
+    ProxyState:
+      type: string
+      description: "on, or off."
+      enum: ["on", "off"]
     PublicAddress:
       type: object
       required: [address, port]
@@ -2987,6 +2998,53 @@ paths:
       responses:
         "200":
           description: The node with its new limit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/proxy:
+    put:
+      summary: Switch the proxy for the programs of a machine
+      operationId: putProxy
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes proxy
+        summary: Switch the proxy for the programs of a machine on or off.
+        examples:
+        - qits nodes proxy --node buildbox --state on
+        args:
+          node: { option: --node, completes: nodes list }
+          body.state: { option: --state }
+        output:
+          columns: *node
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProxySwitch" }
+      responses:
+        "200":
+          description: The node with its new setting
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }

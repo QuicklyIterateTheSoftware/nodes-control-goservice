@@ -1,0 +1,200 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// proxying is a proxy on a node that uses one network, with a service in it that sends back what it gets.
+type proxying struct {
+	*proxy
+	mu     sync.Mutex
+	asked  []string // the DNS, in order
+	dialed []string
+	names  map[string]string // at the DNS of the shared network
+	here   map[string]string // at this machine's
+	at     string
+}
+
+func newProxying(t *testing.T) *proxying {
+	t.Helper()
+	p := &proxying{names: map[string]string{}, here: map[string]string{}}
+	find := func(where string, names map[string]string, host string) ([]netip.Addr, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.asked = append(p.asked, where)
+		if a, ok := names[strings.TrimSuffix(host, ".")]; ok {
+			return []netip.Addr{netip.MustParseAddr(a)}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	p.proxy = &proxy{
+		domain: "example.org", idle: time.Minute, node: func() (string, string) { return "laptop", "100.97.0.2" },
+		used: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.231.0.0/20")} },
+		ask: func(_ context.Context, at netip.AddrPort, host string) ([]netip.Addr, error) {
+			return find(at.String(), p.names, host)
+		},
+		system: func(_ context.Context, _, host string) ([]netip.Addr, error) { return find("here", p.here, host) },
+		through: func(_ context.Context, network, address string) (net.Conn, error) {
+			p.mu.Lock()
+			p.dialed = append(p.dialed, network+" "+address)
+			p.mu.Unlock()
+			a, b := net.Pipe()
+			go func() { _, _ = io.Copy(b, b) }()
+			return a, nil
+		},
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { p.serve(ctx, ln); close(ended) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the proxy does not end")
+		}
+	})
+	p.at = ln.Addr().String()
+	return p
+}
+
+// says sends raw bytes and gives the status line's code, the rest, and the connection.
+func (p *proxying) says(t *testing.T, raw string) (string, *bufio.Reader, net.Conn) {
+	t.Helper()
+	c, err := net.Dial("tcp4", p.at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(c)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("%.60q: %v", raw, err)
+	}
+	return strings.Fields(line)[1], r, c
+}
+
+func TestWhereTheProxyConnects(t *testing.T) {
+	p := newProxying(t)
+	inside, outside := "10.231.0.5", "93.184.216.34"
+	for _, name := range []string{"qits.example.org", "githost.qits.example.org", "a.b.qits.example.org", "nodes.example.org", "example.org", "www.example.org", "laptop.nodes.example.org", "public.qits.example.com", "xqits.example.org", "qits.example.org.evil.com", "evil.com", "10.231.0.5", "npmjs.org"} {
+		p.names[name], p.here[name] = inside, inside // whoever has the DNS can say what they want
+	}
+	p.names["public.qits.example.org"], p.here["public.qits.example.org"] = outside, outside
+	p.names["beside.qits.example.org"] = "10.231.16.1"
+	p.names["loop.qits.example.org"] = "127.0.0.1"
+	p.here["fallback.qits.example.org"] = inside
+	connect := func(to string) string { return "CONNECT " + to + " HTTP/1.1\r\nHost: " + to + "\r\n\r\n" }
+	for to, want := range map[string]string{
+		"qits.example.org:443": "200", "githost.qits.example.org:443": "200", "a.b.qits.example.org:443": "200", "nodes.example.org:443": "200", "QITS.Example.org:443": "200",
+		"qits.example.org.:443": "200", "fallback.qits.example.org:443": "200",
+		"qits.example.org:80": "403", "qits.example.org:27813": "403", "qits.example.org:0443": "403",
+		"example.org:443": "403", "www.example.org:443": "403", "laptop.nodes.example.org:443": "403", "public.qits.example.com:443": "403", "xqits.example.org:443": "403",
+		"qits.example.org.evil.com:443": "403", "evil.com:443": "403", "npmjs.org:443": "403", ".qits.example.org:443": "403",
+		"10.231.0.5:443": "403", "[::ffff:10.231.0.5]:443": "403", "127.0.0.1:443": "403", "100.97.0.1:443": "403",
+		"public.qits.example.org:443": "403", "beside.qits.example.org:443": "403", "loop.qits.example.org:443": "403", "unknown.qits.example.org:443": "403",
+	} {
+		p.mu.Lock()
+		p.dialed = nil
+		p.mu.Unlock()
+		got, _, _ := p.says(t, connect(to))
+		p.mu.Lock()
+		if got != want || want == "200" && fmt.Sprint(p.dialed) != "[tcp 10.231.0.5:443]" || want != "200" && p.dialed != nil {
+			t.Errorf("%s: %s, dialed %v", to, got, p.dialed)
+		}
+		p.mu.Unlock()
+	}
+	for _, other := range []string{
+		"GET http://qits.example.org/ HTTP/1.1\r\nHost: qits.example.org\r\n\r\n", "GET https://qits.example.org/healthz HTTP/1.1\r\nHost: qits.example.org\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: 127.0.0.1:47813\r\n\r\n", "POST /healthz HTTP/1.1\r\nHost: 127.0.0.1:47813\r\nContent-Length: 0\r\n\r\n",
+		"GET /healthz HTTP/1.1\r\nHost: evil.com:47813\r\n\r\n", "GET /proxy.pac HTTP/1.1\r\nHost: evil.com\r\n\r\n",
+	} {
+		if got, _, _ := p.says(t, other); got != "403" {
+			t.Errorf("%q: %s", other, got)
+		}
+	}
+
+	// The DNS of the shared network comes first, and this machine's only when that one knows nothing.
+	for host, want := range map[string]string{"qits.example.org": "[10.231.0.1:53]", "fallback.qits.example.org": "[10.231.0.1:53 here]"} {
+		p.mu.Lock()
+		p.asked = nil
+		p.mu.Unlock()
+		p.says(t, connect(host+":443"))
+		p.mu.Lock()
+		if fmt.Sprint(p.asked) != want {
+			t.Errorf("%s: asked %v", host, p.asked)
+		}
+		p.mu.Unlock()
+	}
+
+	// The bytes, also those that come with the request.
+	code, r, c := p.says(t, connect("qits.example.org:443")+"early ")
+	if _, err := c.Write([]byte("and late")); err != nil || code != "200" {
+		t.Fatal(code, err)
+	}
+	if _, err := r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	back := make([]byte, len("early and late"))
+	if _, err := io.ReadFull(r, back); err != nil || string(back) != "early and late" {
+		t.Errorf("%q, %v", back, err)
+	}
+}
+
+func TestWhatTheProxySaysOfItself(t *testing.T) {
+	p := newProxying(t)
+	get := func(path string) (string, string) {
+		code, r, _ := p.says(t, "GET "+path+" HTTP/1.1\r\nHost: "+p.at+"\r\nConnection: close\r\n\r\n")
+		rest, _ := io.ReadAll(r)
+		return code, string(rest)
+	}
+	if code, body := get("/healthz"); code != "200" || !strings.Contains(body, `{"address":"100.97.0.2","networks":["10.231.0.0/20"],"node":"laptop"}`) {
+		t.Error(code, body)
+	}
+	if code, body := get("/proxy.pac"); code != "200" || !strings.Contains(body, `dnsDomainIs(host, ".qits.example.org") || host == "qits.example.org" || host == "nodes.example.org"`) || !strings.Contains(body, `"PROXY 127.0.0.1:47813; DIRECT"`) {
+		t.Error(code, body)
+	}
+	p.names["qits.example.org"] = "10.231.0.5"
+	var held []net.Conn
+	for range maxProxied {
+		_, _, c := p.says(t, "CONNECT qits.example.org:443 HTTP/1.1\r\nHost: qits.example.org:443\r\n\r\n")
+		held = append(held, c)
+	}
+	if code, _, _ := p.says(t, "CONNECT qits.example.org:443 HTTP/1.1\r\nHost: qits.example.org:443\r\n\r\n"); code != "503" {
+		t.Errorf("one connection too many: %s", code)
+	}
+	if code, _ := get("/healthz"); code != "200" {
+		t.Errorf("healthz while it is full: %s", code)
+	}
+	_ = held[0].Close()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if code, _, _ := p.says(t, "CONNECT qits.example.org:443 HTTP/1.1\r\nHost: qits.example.org:443\r\n\r\n"); code == "200" {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal("a place is not given back")
+		}
+	}
+
+	p.used = func() []netip.Prefix { return nil }
+	if code, body := get("/healthz"); code != "503" || !strings.Contains(body, "laptop") {
+		t.Error(code, body)
+	}
+}

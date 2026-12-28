@@ -312,6 +312,24 @@
       ],
       "stdin": "json"
     },
+    "nodes proxy": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes remove": {
       "args": [
         {

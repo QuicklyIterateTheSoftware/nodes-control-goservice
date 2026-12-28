@@ -32,10 +32,13 @@ UPDATE node SET revision = $2 WHERE id = $1;
 
 -- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
+  memory_limit_mb = DEFAULT, proxy = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
 
 -- name: SetMemoryLimit :exec
 UPDATE node SET memory_limit_mb = $2 WHERE id = $1;
+
+-- name: SetProxy :exec
+UPDATE node SET proxy = $2 WHERE id = $1;
 
 -- name: SetLastContact :exec
 UPDATE node SET last_contact_at = sqlc.arg(now)::timestamptz

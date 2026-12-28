@@ -438,6 +438,25 @@
           }
         },
         {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putProxy.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listNodePaths",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/paths",
@@ -757,6 +776,47 @@
             {
               "name": "NodesChanged",
               "file": "nodes-asked-by-an-admin/putMemoryLimit.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putProxy.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "nodes-asked-by-an-admin/putProxy.NodesChanged.json",
               "frozen": {
                 "ids": [
                   "$.nodes[*].nodeId"
@@ -1667,6 +1727,22 @@
           }
         },
         {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "body": {
+            "state": "on"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putProxy.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "createJoinToken",
           "method": "POST",
           "path": "/nodes/api/join-tokens",
@@ -2146,6 +2222,25 @@
           }
         },
         {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "createJoinToken",
           "method": "POST",
           "path": "/nodes/api/join-tokens",
@@ -2523,6 +2618,25 @@
           }
         },
         {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "createJoinToken",
           "method": "POST",
           "path": "/nodes/api/join-tokens",
@@ -2882,6 +2996,25 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/putMemoryLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putProxy",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/proxy",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "maybe"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putProxy.json",
           "frozen": {
             "ids": [],
             "instants": [],

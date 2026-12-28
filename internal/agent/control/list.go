@@ -65,6 +65,8 @@ type Self struct {
 	Ports []Port
 	// MemoryMb is the memory that the agent may use, in MiB.
 	MemoryMb int
+	// Proxy switches on the one for the programs of this machine.
+	Proxy bool
 	// Shares are the networks of Docker that this node shares, and Uses those that it is to use, of others or its own.
 	Shares []Share
 	Uses   []Use
@@ -156,6 +158,7 @@ type wireNode struct {
 	Endpoints *[]wireEndpoint   `json:"endpoints"`
 	Ports     *[]map[string]any `json:"allowedPorts"`
 	MemoryMb  *int              `json:"memoryLimitMb"`
+	Proxy     bool              `json:"proxy"`
 	Direct    *struct {
 		Caller  string `json:"caller"`
 		Address string `json:"address"`
@@ -237,6 +240,7 @@ func parseList(raw []byte, key string) (*List, error) {
 			l.Self.Ports = append(l.Self.Ports, port)
 		}
 	}
+	l.Self.Proxy = doc.Self.Proxy
 	l.Self.MemoryMb = DefaultMemoryMb
 	if m := doc.Self.MemoryMb; m != nil {
 		if *m < 64 || *m > 4096 {

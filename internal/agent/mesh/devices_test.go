@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func TestADevice(t *testing.T) {
 	}
 	phone, other := g1.phone(t, w, 3), g1.phone(t, w, 4) // 3 is the last number of the node a, too
 	w.start()
-	vip, _ := agenttest.NewRelay(t, g1.relay, service)
+	vip, leave := agenttest.NewRelay(t, g1.relay, service)
 	for _, port := range []uint16{443, 80, 27813} {
 		vip.Listen(t, port)
 		for _, h := range []*agenttest.Host{a.host, b.host, g1.host, other.Host} {
@@ -87,14 +88,6 @@ func TestADevice(t *testing.T) {
 		phone.TUN.Inject(p)
 		eventually(t, what+" is refused", 2*time.Second, func() bool { return g1.mesh.Counts().Refused > before.Refused })
 	}
-	for what, p := range map[string][]byte{"the address of another device": segment(other.Addr, service, 5000, 443, tcpSyn), "the address of a node": segment(a.Addr, service, 5000, 443, tcpSyn)} {
-		before := g1.mesh.Counts()
-		phone.TUN.Inject(p)
-		time.Sleep(200 * time.Millisecond)
-		if now := g1.mesh.Counts(); now.Received != before.Received || now.Forwarded != before.Forwarded {
-			t.Errorf("%s gets somewhere", what)
-		}
-	}
 	// And from the relay to a device: only what a service or the DNS answers.
 	for what, p := range map[string][]byte{
 		"another port": segment(service, phone.Addr, 80, 5000, tcpAck), "a new connection": segment(service, phone.Addr, 443, 5000, tcpSyn), "no device": segment(service, netip.MustParseAddr("100.99.0.77"), 443, 5000, tcpAck),
@@ -120,6 +113,33 @@ func TestADevice(t *testing.T) {
 	_ = answers.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if _, err := answers.Read(make([]byte, 9)); err != nil || g1.mesh.Counts().Refused != refused {
 		t.Errorf("DNS: %v, refused %d", err, g1.mesh.Counts().Refused-refused)
+	}
+
+	// WireGuard ties the address to the key. A relay that only listens sees what arrives.
+	leave()
+	plain, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: g1.relay, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	eventually(t, "the relay that listens", 3*time.Second, func() bool { up, _, _ := g1.mesh.Relay(); return up })
+	for what, p := range map[string][]byte{"the address of another device": segment(other.Addr, service, 5000, 443, tcpSyn), "the address of a node": segment(a.Addr, service, 5000, 443, tcpSyn)} {
+		phone.TUN.Inject(p)
+		phone.TUN.Inject(segment(phone.Addr, service, 6000, 443, tcpAck))
+		buf := make([]byte, 2000)
+		_ = plain.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for { // the relay may still get something of before
+			n, err := plain.Read(buf)
+			if err != nil {
+				t.Fatalf("after %s: %v", what, err)
+			}
+			if [4]byte(buf[12:16]) != phone.Addr.As4() {
+				t.Errorf("%s gets through", what)
+			}
+			if n > 22 && buf[20] == 6000>>8 && buf[21] == 6000&0xff {
+				break
+			}
+		}
 	}
 	if k := g1.mesh.Clients(); len(k) != 2 || k[0].ID != "device3" || time.Since(k[0].Seen) > time.Minute || k[0].At.Addr().String() != "198.51.100.103" {
 		t.Errorf("%+v", k)

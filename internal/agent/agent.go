@@ -69,6 +69,8 @@ type Options struct {
 	Routes  func(addr netip.Addr) uses.Machine
 	Through func(ctx context.Context, network, address string) (net.Conn, error)
 	Pace    uses.Pace
+	// Proxy listens for the programs of this machine.
+	Proxy func() (net.Listener, error)
 	// Notify tells systemd to end the agent unless it says the same again soon, or to watch it no more, and says whether systemd was told.
 	Notify func(watch bool) bool
 	Alive  time.Duration
@@ -127,6 +129,7 @@ type Status struct {
 	Uses   []control.ReportedUse   `json:"uses,omitempty"`
 	// Devices is nil on every node but the entrance.
 	Devices   *DevicesStatus `json:"devices,omitempty"`
+	Proxy     *ProxyStatus   `json:"proxy,omitempty"` // nil while it is off
 	WrittenAt time.Time      `json:"writtenAt"`
 }
 
@@ -150,6 +153,8 @@ type agent struct {
 	status   Status
 	measured measured
 	clients  []mesh.Client // the devices as they were last written down
+	proxy    *ProxyStatus  // nil while it is off
+	endProxy func()        // the same; only the goroutine of Run has it
 	closed   string        // why nobody can come to control.ForwardPort
 }
 
@@ -175,6 +180,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if o.Routes == nil {
 		o.Routes = func(addr netip.Addr) uses.Machine { return machine.Routes{Addr: addr} }
+	}
+	if o.Proxy == nil {
+		o.Proxy = func() (net.Listener, error) { return net.Listen("tcp4", ProxyAddress) }
 	}
 	if o.Through == nil {
 		o.Through = machine.DialTunnel
@@ -224,6 +232,7 @@ func Run(ctx context.Context, o Options) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer wg.Wait()
 	defer stop()
+	defer func() { a.proxied(ctx, false) }()
 	for first := true; ; first = false {
 		if err := a.connect(memory); err != nil {
 			return err
@@ -240,6 +249,7 @@ func Run(ctx context.Context, o Options) error {
 		if first { // before that nothing works yet
 			wg.Go(func() { a.live(ctx) })
 		}
+		a.proxied(ctx, a.list.Self.Proxy)
 		err := a.serve(ctx, lists)
 		closeUp()
 		a.works.Store(nil)
@@ -423,6 +433,7 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 				return err
 			}
 			a.uses.Apply(l)
+			a.proxied(ctx, l.Self.Proxy)
 			a.keepDevices(false)
 			a.o.Log.Info("new list", "revision", l.Revision, "peers", len(l.Peers), "gateway", l.Self.Gateway)
 			a.writeStatus()
@@ -460,7 +471,7 @@ func (a *agent) writeStatus() {
 	if a.mesh != nil {
 		s.Paths, s.Counts, s.Devices = a.mesh.Paths(), a.mesh.Counts(), a.devicesStatus()
 	}
-	s.Shares, s.Uses = a.shares(), a.used()
+	s.Shares, s.Uses, s.Proxy = a.shares(), a.used(), a.proxy
 	if l, err := a.state.list(); err == nil {
 		s.Node, s.Address, s.Gateway, s.Names = l.Self.String(), l.Self.Addr.String(), l.Self.Gateway, map[string]string{l.Self.ID: l.Self.String()}
 		for _, p := range l.Peers {

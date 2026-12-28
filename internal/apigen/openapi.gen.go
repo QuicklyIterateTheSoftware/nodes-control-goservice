@@ -1783,6 +1783,8 @@ type Node struct {
 	AllowedPorts       []AllowedPort   `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+	// The proxy for the programs of this machine is switched on (docs/contract.md, section 22).
+	Proxy bool `json:"proxy"`
 	// Null until its agent has reported.
 	Report       *NodeReport      `json:"report"`
 	Capabilities NodeCapabilities `json:"capabilities"`
@@ -2325,6 +2327,8 @@ type PeerSelf struct {
 	AllowedPorts []AllowedPort `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+	// The agent is to serve the proxy for the programs of its machine. Left out: it is not.
+	Proxy *bool `json:"proxy,omitempty"`
 	// The networks that this node shares. Left out: none.
 	Shares []OwnShare `json:"shares,omitempty"`
 	// The shared networks that this node is to use. Left out: none.
@@ -2405,6 +2409,51 @@ func (e Protocol) MarshalText() ([]byte, error) {
 // UnmarshalText refuses a value the document lacks.
 func (e *Protocol) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseProtocol(string(text))
+	return err
+}
+
+// ProxySwitch is the document's schema.
+type ProxySwitch struct {
+	State ProxyState `json:"state"`
+}
+
+// ProxyState: on, or off.
+type ProxyState struct{ isProxyState string }
+
+// The values of ProxyState. There are no others: the zero ProxyState is no value, and is not written.
+var (
+	ProxyStateOn  = ProxyState{"on"}
+	ProxyStateOff = ProxyState{"off"}
+)
+
+// ParseProxyState is the ProxyState that s names, or an *apicall.EnumError.
+func ParseProxyState(s string) (ProxyState, error) {
+	switch s {
+	case "on":
+		return ProxyStateOn, nil
+	case "off":
+		return ProxyStateOff, nil
+	}
+	return ProxyState{}, &apicall.EnumError{Enum: "ProxyState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ProxyState.
+func (e ProxyState) String() string { return e.isProxyState }
+
+// IsZero reports whether e is no value.
+func (e ProxyState) IsZero() bool { return e == ProxyState{} }
+
+// MarshalText refuses the zero ProxyState.
+func (e ProxyState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ProxyState"}
+	}
+	return []byte(e.isProxyState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ProxyState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseProxyState(string(text))
 	return err
 }
 
@@ -4753,6 +4802,46 @@ func PutMemoryLimit403() PutMemoryLimitAnswer { return PutMemoryLimitAnswer{apic
 func PutMemoryLimit404(body Problem) PutMemoryLimitAnswer {
 	return PutMemoryLimitAnswer{apicall.JSON(404, body)}
 }
+
+// OpPutProxy is the operation putProxy.
+var OpPutProxy = apicall.Operation{ID: "putProxy", Pattern: "PUT /nodes/api/nodes/{node}/proxy"}
+
+// PutProxyCall is a call of putProxy.
+type PutProxyCall struct{ isPutProxyCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutProxyCall) Node() string { return c.isPutProxyCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutProxyCall) Body(limit int64) (ProxySwitch, error) {
+	return apicall.Body[ProxySwitch](c.isPutProxyCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutProxyCall) ContentType() string { return c.isPutProxyCall.ContentType() }
+
+// PutProxyAnswer is an answer of putProxy. Only the functions below make one.
+type PutProxyAnswer struct{ isPutProxyAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutProxyAnswer) With(name, value string) PutProxyAnswer {
+	return PutProxyAnswer{a.isPutProxyAnswer.With(name, value)}
+}
+
+// PutProxy200 answers 200. The node with its new setting
+func PutProxy200(body Node) PutProxyAnswer { return PutProxyAnswer{apicall.JSON(200, body)} }
+
+// PutProxy400 answers 400. invalid-request: the message says what is wrong
+func PutProxy400(body Problem) PutProxyAnswer { return PutProxyAnswer{apicall.JSON(400, body)} }
+
+// PutProxy401 answers 401. Not signed in
+func PutProxy401() PutProxyAnswer { return PutProxyAnswer{apicall.Empty(401)} }
+
+// PutProxy403 answers 403. The caller has none of the roles
+func PutProxy403() PutProxyAnswer { return PutProxyAnswer{apicall.Empty(403)} }
+
+// PutProxy404 answers 404. unknown-node: no target of that name or id is known
+func PutProxy404(body Problem) PutProxyAnswer { return PutProxyAnswer{apicall.JSON(404, body)} }
 
 // OpListSubnets is the operation listSubnets.
 var OpListSubnets = apicall.Operation{ID: "listSubnets", Pattern: "GET /nodes/api/subnets"}
@@ -7365,6 +7454,9 @@ type NodesEndpoints interface {
 	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
 	// Say how much memory the agent of a node may use
 	PutMemoryLimit(ctx context.Context, call PutMemoryLimitCall) (PutMemoryLimitAnswer, error)
+	// PutProxy answers PUT /nodes/api/nodes/{node}/proxy.
+	// Switch the proxy for the programs of a machine
+	PutProxy(ctx context.Context, call PutProxyCall) (PutProxyAnswer, error)
 	// ListSubnets answers GET /nodes/api/subnets.
 	// The subnets of all nodes, and which of them conflict
 	ListSubnets(ctx context.Context, call ListSubnetsCall) (ListSubnetsAnswer, error)
@@ -7456,6 +7548,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutMemoryLimit.Pattern, gate(OpPutMemoryLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutMemoryLimit(ctx, PutMemoryLimitCall{c})
 		return a.isPutMemoryLimitAnswer, err
+	}, options...)))
+	mux.Handle(OpPutProxy.Pattern, gate(OpPutProxy, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutProxy(ctx, PutProxyCall{c})
+		return a.isPutProxyAnswer, err
 	}, options...)))
 	mux.Handle(OpListSubnets.Pattern, gate(OpListSubnets, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListSubnets(ctx, ListSubnetsCall{c})

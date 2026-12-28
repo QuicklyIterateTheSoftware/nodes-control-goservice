@@ -325,7 +325,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
-		MemoryLimitMb: node.MemoryLimitMb, Report: nil,
+		MemoryLimitMb: node.MemoryLimitMb, Proxy: node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
 	}
 	if node.NameProblem != nil {
@@ -504,6 +504,23 @@ func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by 
 		}
 		n.Log.InfoContext(ctx, "the memory limit of a node is set", "node", node.ID, "target", node.TargetName, "mb", mb, "by", by)
 		if err := t.SetMemoryLimit(ctx, store.SetMemoryLimitParams{ID: node.ID, MemoryLimitMb: mb}); err != nil {
+			return err
+		}
+		return t.tell(ctx, changeSettings, node.ID)
+	})
+}
+
+// PutProxy switches the proxy for the programs of a machine.
+func (n *Nodes) PutProxy(ctx context.Context, target string, on bool, by string) (apigen.Node, error) {
+	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if node.Proxy == on {
+			return nil
+		}
+		if _, err := t.change(ctx); err != nil {
+			return err
+		}
+		n.Log.InfoContext(ctx, "the proxy of a node is switched", "node", node.ID, "target", node.TargetName, "on", on, "by", by)
+		if err := t.SetProxy(ctx, store.SetProxyParams{ID: node.ID, Proxy: on}); err != nil {
 			return err
 		}
 		return t.tell(ctx, changeSettings, node.ID)

@@ -110,12 +110,17 @@ func (f *forward) pass(ctx context.Context, a net.Conn) {
 	if err != nil {
 		return
 	}
-	defer b.Close()
 	small(b)
+	copyBoth(ctx, a, b, f.idle)
+}
+
+// copyBoth copies between the two until one side ends, nothing has come for a while, or ctx ends. It closes both.
+func copyBoth(ctx context.Context, a, b net.Conn, idle time.Duration) {
 	both := func() { _, _ = a.Close(), b.Close() }
+	defer both()
 	defer context.AfterFunc(ctx, both)()
 	touch := func() {
-		until := time.Now().Add(f.idle)
+		until := time.Now().Add(idle)
 		_, _ = a.SetDeadline(until), b.SetDeadline(until)
 	}
 	touch()
@@ -143,11 +148,13 @@ func copyAll(to, from net.Conn, touch func()) {
 }
 
 // small bounds what the kernel holds for a connection.
-func small(c net.Conn) {
+func small(c net.Conn) { holds(c, forwardSocket) }
+
+func holds(c net.Conn, bytes int) {
 	if s, ok := c.(interface {
 		SetReadBuffer(int) error
 		SetWriteBuffer(int) error
 	}); ok {
-		_, _ = s.SetReadBuffer(forwardSocket), s.SetWriteBuffer(forwardSocket)
+		_, _ = s.SetReadBuffer(bytes), s.SetWriteBuffer(bytes)
 	}
 }

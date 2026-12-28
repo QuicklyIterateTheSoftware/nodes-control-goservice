@@ -210,6 +210,7 @@ erDiagram
     integer memory_limit_mb "not null"
     text name UK
     text name_problem
+    boolean proxy "not null"
     text public_key UK
     timestamptz reported_at
     bigint revision "not null"

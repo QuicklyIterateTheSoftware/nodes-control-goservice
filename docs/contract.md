@@ -152,6 +152,7 @@ The answer to a join, and what each agent reads.
 | `allowedPorts[].protocol` | string | `tcp` or `udp` |
 | `allowedPorts[].port` | integer, 1 to 65535 | |
 | `self.memoryLimitMb` | integer, 64 to 4096 | The memory in MiB that the node's agent may use, 128 unless an admin chose another. Only in `self`. The agent (qits-5013) sizes its packet buffers from it and has its service manager enforce it. A smaller value may cost throughput, never correctness. A change is a change of the list. An agent that does not know the field ignores it; one that finds it missing uses 128 |
+| `self.proxy` | boolean, optional | The agent is to serve the proxy for the programs of its machine (section 22). Left out: it is not |
 | `self.shares`, `self.uses`, `peers[].shares` | array, optional | Shared networks, section 19.3 |
 | `peers` | array, 0 to 253 | Every other joined node, sorted by address |
 | `peers[].direct` | object, optional | The direct connection that is defined with this peer (section 8). Without the field there is none |
@@ -794,7 +795,7 @@ do not need it.
 | `joined` | a machine has joined, also in place of another one |
 | `removed` | the node is out of the network. It stays in the list |
 | `deleted` | its target is deleted, and the node with it |
-| `settings` | its allowed ports, public addresses, memory limit or the subnet for its swarm were written, or its switch to a swarm was requested (section 18) |
+| `settings` | its allowed ports, public addresses, memory limit, proxy or the subnet for its swarm were written, or its switch to a swarm was requested (section 18) |
 | `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18) |
 | `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
 | `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
@@ -1924,3 +1925,23 @@ cannot take it, it is tried again every second. Nobody is told of a new device.
 
 The service reads **`UserDeleted`** of qits-idp and removes the devices whose `owner` is its `userId`. It remembers
 the person, so that nobody adds another device for them (`owner-deleted`).
+
+## 22. The proxy of a node
+
+For programs that cannot use the routes to a shared network: a browser on the Windows of a WSL2, or a machine whose router hides private addresses.
+**It is off by default**, for each node. `PUT /nodes/api/nodes/{node}/proxy` `{"state": "on"}` or `"off"` switches it, for whoever may set the memory limit. The answer is
+the node, with its `proxy`. The agent hears of it with `self.proxy` of the peer list. An agent from before this ignores that. A machine that is
+removed loses the setting.
+
+| What | Value |
+|---|---|
+| Address | `127.0.0.1:47813`, and no other. While something else has it, the agent tries again every 3 seconds |
+| `CONNECT` | to port 443 of `qits.<domain>`, `*.qits.<domain>` and `nodes.<domain>`, and only when the name has an address in a shared network whose use is on here (section 19.2) |
+| `GET /healthz` | `200` `{"node", "address", "networks"}`, `503` with the same while no shared network is in use. The companion of qits-network-access has no `node` |
+| `GET /proxy.pac` | the same script as that of the companion |
+| Everything else | `403`: other names and ports, numbers, plain HTTP, and `/healthz` or `/proxy.pac` for another `Host` than `127.0.0.1` or `localhost` |
+
+- A name is asked at the DNS of the shared network first, and at that of the machine when it does not know.
+- It connects through the tunnel, whatever the routes say. So it opens nothing that the shared network does not open to this node anyway.
+- At most 128 connections, `503` beyond that. One without a byte for 15 minutes is closed. `502`: the service does not answer.
+- The agent does not report whether it serves: `sudo nodes-agent status` and `/healthz` on the machine say so.

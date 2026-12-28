@@ -287,6 +287,11 @@ Only the node that is the entrance has devices in its list (contract, section 21
 - **Their packets have a third of the buffers of the other nodes**, one device at most half of that. So they cannot starve the nodes.
 - `devices.json` in the state directory has the place where each was last. An agent that starts calls them there.
 
+### The proxy
+
+`proxy.go` serves `127.0.0.1:47813` while an admin has it on for the node: `qits nodes proxy --node <node> --state on` (contract, section 22). It has the address,
+`/healthz` and `/proxy.pac` of the companion of qits-network-access. While that one runs, it waits for the port. It is strict: HTTPS to the platform's own names, through the tunnel.
+
 ### The second process: containers
 
 `nodes-agent docker` is the same program as a service of its own, `nodes-agent-docker.service`. It takes the node's wanted list

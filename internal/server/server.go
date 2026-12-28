@@ -77,6 +77,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutPublicAddresses:   writers,
 		apigen.OpPutAllowedPorts:      writers,
 		apigen.OpPutMemoryLimit:       writers,
+		apigen.OpPutProxy:             writers,
 		apigen.OpCreateJoinToken:      writers,
 		apigen.OpListSubnets:          readers,
 		apigen.OpListCleanups:         readers,
@@ -277,6 +278,22 @@ func (d Deps) PutAllowedPorts(ctx context.Context, call apigen.PutAllowedPortsCa
 		return refused(err, problems[apigen.PutAllowedPortsAnswer]{400: apigen.PutAllowedPorts400, 404: apigen.PutAllowedPorts404})
 	}
 	return apigen.PutAllowedPorts200(node), nil
+}
+
+func (d Deps) PutProxy(ctx context.Context, call apigen.PutProxyCall) (apigen.PutProxyAnswer, error) {
+	body, err := call.Body(maxBody)
+	var node apigen.Node
+	if err != nil {
+		err = unreadable(err)
+	} else if body.State == (apigen.ProxyState{}) {
+		err = nodes.Invalid("state is missing: on or off")
+	} else {
+		node, err = d.Nodes.PutProxy(ctx, call.Node(), body.State == apigen.ProxyStateOn, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutProxyAnswer]{400: apigen.PutProxy400, 404: apigen.PutProxy404})
+	}
+	return apigen.PutProxy200(node), nil
 }
 
 func (d Deps) PutMemoryLimit(ctx context.Context, call apigen.PutMemoryLimitCall) (apigen.PutMemoryLimitAnswer, error) {

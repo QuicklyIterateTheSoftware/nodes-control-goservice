@@ -2,9 +2,13 @@ package agent_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,4 +78,52 @@ func TestTheEntranceForDevices(t *testing.T) {
 	eventually(t, "the device is out", 10*time.Second, func() bool { return phone.Dial(vip, 443, 250*time.Millisecond) != nil })
 	t.Logf("out %s after the removal", time.Since(start))
 	eventually(t, "its place is forgotten", 10*time.Second, func() bool { _, err := os.Stat(file); return os.IsNotExist(err) && gate.status().Devices == nil })
+}
+
+// The proxy is there while an admin has it on, waits while something else has its port, and reaches the platform through the shared network.
+func TestTheProxyIsSwitched(t *testing.T) {
+	p := newPlatform(t, "platform", "laptop")
+	p.gateway("platform", "203.0.113.7")
+	gate := p.behind(p.box("platform", "10.1.1.1", "203.0.113.7"))
+	defer explain(t, gate)
+	at := fmt.Sprintf("127.0.0.1:%d", agenttest.FreePort(t))
+	var opened atomic.Int64
+	pace := gate.more
+	gate.more = func(o *agent.Options) {
+		pace(o)
+		o.Proxy = func() (net.Listener, error) { opened.Add(1); return net.Listen("tcp4", at) }
+	}
+	gate.join()
+	p.Exec(t, "INSERT INTO node_share (node_id, network, subnet, ports, set_at, set_by) SELECT id, 'apps', '"+platformNet+"', '{443}', now(), 'x' FROM node WHERE target_name = 'platform'")
+	gate.on()
+	eventually(t, "the agent", 20*time.Second, func() bool { return len(gate.status().Shares) == 1 })
+	p.relay(gate).Store(true)
+	health := func() int {
+		res, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}).Get("http://" + at + "/healthz")
+		if err != nil {
+			return 0
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if opened.Load() != 0 || health() != 0 || gate.status().Proxy != nil {
+		t.Error("there is a proxy that nobody switched on")
+	}
+	companion, err := net.Listen("tcp4", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/proxy", map[string]any{"state": "on"}, nil)
+	eventually(t, "it waits for the port", 60*time.Second, func() bool { s := gate.status().Proxy; return s != nil && s.Problem != "" })
+	_ = companion.Close()
+	eventually(t, "it has the port", 10*time.Second, func() bool { return health() == 503 }) // no shared network is in use yet
+	eventually(t, "a share that works", 60*time.Second, func() bool { s := gate.status().Shares; return len(s) == 1 && s[0].State == "working" })
+	p.use("platform", "trial")
+	eventually(t, "a trial that passes", 60*time.Second, p.says("platform", "passed"))
+	p.use("platform", "on")
+	eventually(t, "it is of use", 60*time.Second, func() bool { return health() == 200 })
+	eventually(t, "the status", 60*time.Second, func() bool { s := gate.status().Proxy; return s != nil && s.Problem == "" })
+
+	p.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/proxy", map[string]any{"state": "off"}, nil)
+	eventually(t, "the end of the proxy", 60*time.Second, func() bool { return health() == 0 && gate.status().Proxy == nil })
 }

@@ -494,6 +494,11 @@ func show(out io.Writer, st *agent.Status) {
 	if d := st.Devices; d != nil {
 		fmt.Fprintf(out, "devices that come in here: %d, connected: %d\n", d.Registered, d.Connected)
 	}
+	if p := st.Proxy; p != nil && p.Problem != "" {
+		fmt.Fprintf(out, "proxy for the programs of this machine: not at %s yet: %s\n", p.Address, p.Problem)
+	} else if p != nil {
+		fmt.Fprintf(out, "proxy for the programs of this machine: %s\n", p.Address)
+	}
 	c := st.Counts
 	fmt.Fprintf(out, "packets: %d sent, %d received, %d forwarded, %d blocked by the allowed ports, %d refused, %d lost\n", c.Sent, c.Received, c.Forwarded, c.Blocked, c.Refused, c.Busy)
 	showResources(out, st, time.Now())

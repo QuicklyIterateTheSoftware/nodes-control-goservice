@@ -221,6 +221,7 @@ type Node struct {
 	Wsl2Nat          bool
 	SwarmSubnet      *netip.Prefix
 	SwarmNetworkSize *int32
+	Proxy            bool
 }
 
 type NodeCleanup struct {

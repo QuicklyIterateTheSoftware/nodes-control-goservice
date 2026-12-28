@@ -67,6 +67,9 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 		Self: apigen.PeerSelf{ID: self.ID, Name: self.Name, Address: self.Address.String(), PublicKey: *self.PublicKey,
 			Role: role, Endpoints: endpoints, AllowedPorts: own, MemoryLimitMb: self.MemoryLimitMb},
 	}
+	if self.Proxy {
+		out.Self.Proxy = &self.Proxy
+	}
 	for _, node := range slices.Delete(joined, at, at+1) {
 		role, endpoints := n.endpoints(node, addresses)
 		out.Peers = append(out.Peers, apigen.Peer{ID: node.ID, Name: node.Name, Address: node.Address.String(),
