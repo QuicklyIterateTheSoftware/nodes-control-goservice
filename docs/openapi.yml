@@ -657,13 +657,14 @@ components:
     DefinedSecretFile:
       type: object
       required: [secret, path, mode, uid, gid, labels]
-      description: "Its content is in sealed."
+      description: "Its content is in sealed, but for one that is existing."
       properties:
         secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
         path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
         mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
         uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
         gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
+        existing: { type: boolean, description: "The request had no content, so the secret has to be there. Left out: it had one." }
         labels: { type: object, additionalProperties: { type: string }, description: "Of the Docker secret, when the agent makes it. At most 1000." }
     DefinedUpdate:
       type: object
@@ -1354,6 +1355,22 @@ components:
       type: string
       enum: [pulling, starting, running, restarting, stopping, stopped, exited, failed, gone]
       description: "As in ContainerState."
+    ReportedComparison:
+      type: object
+      required: [found, changes, replacesTasks, problems, problem]
+      properties:
+        found: { type: boolean }
+        changes:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ServiceChange" }
+        replacesTasks: { type: boolean }
+        problems:
+          type: array
+          maxItems: 1000
+          description: "The service keeps the first 1000 characters of each, in one line."
+          items: { type: string }
+        problem: { type: [string, "null"], description: "Why there is no comparison. The rest means nothing then. The service keeps the first 1000 characters, in one line." }
     ReportedFailedTask:
       type: object
       required: [id, nodeId, state, error, exitCode, log]
@@ -1425,6 +1442,8 @@ components:
           items: { $ref: "#/components/schemas/ReportedFailedTask" }
         imageDigest: { type: [string, "null"], maxLength: 512 }
         at: { type: [string, "null"], format: date-time, description: "When it was decided." }
+        healthySince: { type: [string, "null"], format: date-time, description: "As in ServiceResult. Left out: they are not healthy, or the agent is from before nodes-72." }
+        imageLocal: { type: [boolean, "null"], description: "As in ServiceResult. Left out: the agent is from before nodes-72, or has not come to it yet." }
     ReportedServiceState:
       type: string
       enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
@@ -1486,6 +1505,11 @@ components:
           type: array
           maxItems: 16
           description: "The DNS servers of this machine, by address."
+          items: { type: string, maxLength: 64 }
+        abilities:
+          type: array
+          maxItems: 64
+          description: "What the agent can do with services beyond its first version: see Swarm. Left out by an agent from before nodes-72."
           items: { type: string, maxLength: 64 }
         revision: { type: integer, format: int64, minimum: 0, description: "As the revision of the report, for the services: ended, released and the removals of services are carried out." }
         unmanaged:
@@ -1555,7 +1579,7 @@ components:
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
     Service:
       type: object
-      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, reportedAt, tasks]
+      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, versionBefore, reportedAt, tasks]
       description: "A swarm service that a consumer requested or took over. What the acting manager reports counts only for the present generation: until then running, problem and update are null."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
@@ -1595,6 +1619,11 @@ components:
           description: "What became of this generation."
           oneOf:
           - $ref: "#/components/schemas/ServiceResult"
+          - type: "null"
+        versionBefore:
+          description: "What rollBackService puts back. Null: there is none."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceVersion"
           - type: "null"
         reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the acting manager." }
         tasks:
@@ -1699,6 +1728,37 @@ components:
         stopGraceSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 10, description: "How long a task may take to end by itself." }
         timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 180, description: "How long one task may take to get healthy. Each further replica adds the time of its health check." }
         volatile: { $ref: "#/components/schemas/DefinedVolatile" }
+    ServiceChange:
+      type: object
+      required: [field, name, change, replacesTasks]
+      description: "A field that a definition would change. Values are never shown, as any could be a secret."
+      properties:
+        field: { type: string, maxLength: 255, description: "As in ServiceRequest, for example health.timeoutSeconds. What no request can say begins with docker. and is the path in Docker's specification of a service, for example docker.TaskTemplate.LogDriver." }
+        name: { type: [string, "null"], maxLength: 4096, description: "Which entry of the field: the name of the variable, the label, the secret or the network, the path of the volume or the bind, the number and the protocol of the port. Null: the field has none." }
+        change: { $ref: "#/components/schemas/ServiceChangeKind" }
+        replacesTasks: { type: boolean, description: "This field alone would replace the tasks that run now." }
+    ServiceChangeKind:
+      type: string
+      enum: [added, removed, changed]
+    ServiceComparison:
+      type: object
+      required: [swarm, name, service, found, changes, replacesTasks, problems, problem]
+      description: "What a definition would change in the service that is there. Nothing was changed."
+      properties:
+        swarm: { type: string, description: "The id of the swarm." }
+        name: { type: string }
+        service: { type: [string, "null"], description: "The id of the service with this name here. Null: it was neither requested nor taken over." }
+        found: { type: [boolean, "null"], description: "Docker has a service of this name, whoever started it. When not, everything is new and changes is empty. Null with a problem." }
+        changes:
+          type: array
+          description: "Empty when the service is as the definition says. What means the same to Docker is not in it."
+          items: { $ref: "#/components/schemas/ServiceChange" }
+        replacesTasks: { type: [boolean, "null"], description: "The tasks that run now would be replaced, or ended. False: they run on, also when changes is not empty. Null: not known, see problem." }
+        problems:
+          type: array
+          description: "For people: what would let the definition fail now, for example a secret that is not there, and what could not be seen."
+          items: { type: string }
+        problem: { type: [string, "null"], description: "Why there is no comparison, for people." }
     ServiceDns:
       type: object
       description: "Either servers or a resolver."
@@ -1886,9 +1946,18 @@ components:
       type: object
       properties:
         deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, each call is a restart." }
+    ServiceQuestion:
+      type: object
+      required: [id, service]
+      description: "Somebody waits to hear what a definition would change. The agent answers with putAgentServiceComparison, and changes nothing."
+      properties:
+        id: { type: string }
+        service:
+          description: "As if it was requested. Its id is that of the service with this name, or one that nobody has."
+          $ref: "#/components/schemas/WantedService"
     ServiceResult:
       type: object
-      required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at]
+      required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at, healthySince, imageLocal, returnsTo]
       properties:
         generation: { type: integer, format: int64, minimum: 1 }
         operation: { $ref: "#/components/schemas/ServiceOperation" }
@@ -1905,14 +1974,21 @@ components:
         requestedAt: { type: string, format: date-time }
         requestedBy: { type: string, description: "The subject of who sent it." }
         at: { type: [string, "null"], format: date-time, description: "When it was decided. Null while pending." }
+        healthySince: { type: [string, "null"], format: date-time, description: "Since when all tasks run this version and are healthy, also while the outcome is pending because Swarm still watches them. Null while they are not, after rolled-back and failed, and when the agent does not have the ability healthy-since." }
+        imageLocal: { type: [boolean, "null"], description: "The registry did not give the image, and the node had it: the version was made with that. Null until the image was looked at, and when the agent does not have the ability image-here." }
+        returnsTo: { type: [integer, "null"], format: int64, description: "The generation whose definition this one brings back: see rollBackService. Null for every other one." }
+    ServiceRollback:
+      type: object
+      properties:
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, each call goes back." }
     ServiceSecretFile:
       type: object
-      required: [secret, path, content]
+      required: [secret, path]
       description: "A Docker secret as a file in the container."
       properties:
         secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
         path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
-        content: { type: string, minLength: 1, description: "What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in no answer." }
+        content: { type: string, minLength: 1, description: "What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in no answer. Left out: the secret is there already. When it is not, the version fails with not-found and the name of the secret." }
         mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
         uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
         gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
@@ -1973,6 +2049,14 @@ components:
         state: { type: string, maxLength: 64, description: "Docker's word, for example updating, completed or rollback_completed." }
         startedAt: { type: [string, "null"], format: date-time }
         message: { type: [string, "null"] }
+    ServiceVersion:
+      type: object
+      required: [generation, deployment, image]
+      description: "A definition that was healthy before the present one."
+      properties:
+        generation: { type: integer, format: int64, minimum: 1, description: "The one that brought it." }
+        deployment: { type: string, description: "The word of the caller for it." }
+        image: { type: string }
     ServiceVolatile:
       type: object
       description: "What differs in every version and means nothing to the program. When nothing else differs, the tasks run on."
@@ -2163,7 +2247,7 @@ components:
       enum: [open, accepted, dismissed]
     Swarm:
       type: object
-      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged]
+      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged, abilities]
       properties:
         id: { type: string, description: "The one that Docker gives it." }
         actingManager:
@@ -2180,6 +2264,10 @@ components:
         upstreamDns:
           type: array
           description: "The DNS servers of the acting manager's machine."
+          items: { type: string }
+        abilities:
+          type: array
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -2294,6 +2382,10 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+        comparisons:
+          type: array
+          description: "Definitions that somebody waits to have compared. Only for an agent that has the ability compare. Left out: none."
+          items: { $ref: "#/components/schemas/ServiceQuestion" }
         newSwarm:
           description: "A switch that has not ended. Null: none."
           oneOf:
@@ -2369,6 +2461,10 @@ components:
         settled: { type: boolean, description: "The service has the result of this generation. It is not applied any more, but for recreate." }
         begun: { type: boolean, description: "Some manager reported that it has begun this generation." }
         recreate: { type: boolean, description: "The definition got healthy, so the service is made again when it is gone." }
+        keepSecrets:
+          type: array
+          description: "Docker secrets that the definition does not name and that stay all the same: the version before has them. Left out: none."
+          items: { type: string }
         dataNodes:
           type: array
           description: "The machines of the swarm that have all volumes of the definition, by their ids in it. Empty without volumes."
@@ -4777,6 +4873,54 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/comparison:
+    post:
+      summary: "What a definition would change"
+      description: >-
+        It takes the request that putService would get, and changes nothing. The acting manager compares it with the service of this name that Docker has: one that was requested or taken over here, and also one that nobody has taken over yet. Nothing is pulled and nothing is made. It takes up to 20 seconds.
+      operationId: compareService
+      tags: [Services]
+      x-qits-no-action: "For consumers such as qits-deployments, not people: it takes the whole definition of a service."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRequest" }
+      responses:
+        "200":
+          description: "The names of the fields that differ, never their values"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceComparison" }
+        "400":
+          description: "invalid-request: the message says what is wrong. It never repeats a value of the request that is secret"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm, or unknown-node: the request names one that is not known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the acting manager has not called for 60 s, or there is none"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: "no-answer: it has not answered in time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/services/{service}:
     get:
       summary: "One service, with its tasks and its inspect document"
@@ -5014,6 +5158,64 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to restart; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/rollback:
+    post:
+      summary: "Put the version before back"
+      description: >-
+        The last definition that was healthy before the present one is requested again, with its secrets, which nobody has to send. It is a new generation with a result of its own. A call after it was healthy does not go further back: there is no version before then, until the next definition. A service that was only taken over has none.
+      operationId: rollBackService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services roll-back
+        summary: "Put the version before of a swarm service back: Swarm replaces its tasks one after the other."
+        notes:
+        - "`qits nodes services show -o json` says in versionBefore what that is, and `qits nodes services results` what came of it."
+        - "With --deployment the same call again changes nothing."
+        - "The next version that its consumer requests replaces it again."
+        examples:
+        - qits nodes services roll-back 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          body.deployment: { option: --deployment }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRollback" }
+      responses:
+        "200":
+          description: "The service"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-version-before: no definition was healthy before the present one, or it was put back already; update-running: the present generation has no result yet; too-large: the definitions in this swarm would be together larger than its agent reads; ended: it is removed or handed back"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5557,6 +5759,52 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-service: the last report of the node does not have it, or the node is not the acting manager"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/service-comparisons/{question}:
+    put:
+      summary: "The answer to a question about a definition"
+      description: >-
+        At most 1 MiB.
+      operationId: putAgentServiceComparison
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: question
+        in: path
+        required: true
+        description: "The id of the question in the wanted list."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportedComparison" }
+      responses:
+        "204": { description: Whoever asked gets it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-question: nobody waits for it any more"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

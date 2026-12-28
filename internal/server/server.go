@@ -123,6 +123,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutService:           writers,
 		apigen.OpRemoveService:        writers,
 		apigen.OpRestartService:       writers,
+		apigen.OpRollBackService:      writers,
+		apigen.OpCompareService:       writers,
 		apigen.OpPutServiceReplicas:   writers,
 		apigen.OpTakeOverService:      writers,
 		apigen.OpHandBackService:      writers,
@@ -156,7 +158,7 @@ var status = map[string]int{
 	"platform-host": 409, "in-swarm": 409, "switch-running": 409, "no-subnet": 409, "no-docker": 409, "subnets-unknown": 409, "subnet-conflict": 409,
 	"no-share": 404, "no-manager": 409, "no-such-network": 409, "share-in-use": 409, "not-joined": 409, "already-on": 409, "no-passed-trial": 409,
 	"people-only": 403, "owner-refused": 403, "other-device": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
-	"no-public-address": 409, "no-shared-dns": 409,
+	"no-version-before": 409, "agent-too-old": 409, "no-public-address": 409, "no-shared-dns": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 

@@ -262,8 +262,8 @@ func validSecretFiles(r apigen.ServiceRequest) error {
 			return Invalid("the path of the secret %s is not relative and in its shortest form", f.Secret)
 		case paths[f.Path]:
 			return Invalid("two secrets are at the path of the secret %s", f.Secret)
-		case f.Content == "" || len(f.Content) > maxSecretContent:
-			return Invalid("the content of the secret %s is not 1 to %d bytes", f.Secret, maxSecretContent)
+		case len(f.Content) > maxSecretContent:
+			return Invalid("the content of the secret %s has more than %d bytes", f.Secret, maxSecretContent)
 		case again && before != f.Content:
 			return Invalid("the secret %s has two contents", f.Secret)
 		case f.Mode != nil && (*f.Mode < 0 || *f.Mode > 0o777):
@@ -390,7 +390,11 @@ func define(r apigen.ServiceRequest, swarm string, node *string) apigen.ServiceD
 		d.Binds = append(d.Binds, apigen.DefinedBind{Source: b.Source, Path: b.Path, ReadOnly: is(b.ReadOnly)})
 	}
 	for _, f := range r.SecretFiles {
-		v := apigen.DefinedSecretFile{Secret: f.Secret, Path: f.Path, Mode: or(f.Mode, defaultSecretMode), Uid: f.Uid, Gid: f.Gid, Labels: all(f.Labels)}
+		v := apigen.DefinedSecretFile{Secret: f.Secret, Path: f.Path, Mode: or(f.Mode, defaultSecretMode), Uid: f.Uid, Gid: f.Gid, Labels: all(f.Labels), Existing: nil}
+		if f.Content == "" {
+			existing := true
+			v.Existing = &existing
+		}
 		if v.Uid == "" {
 			v.Uid = "0"
 		}

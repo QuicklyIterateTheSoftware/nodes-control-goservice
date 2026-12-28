@@ -75,6 +75,10 @@ func cleanSwarm(r *apigen.AgentContainerReport) error {
 		}
 		seen[m.ID] = true
 	}
+	s.Abilities = slices.DeleteFunc(s.Abilities, func(word string) bool { return !printable(word, maxSwarmWord) })
+	slices.Sort(s.Abilities)
+	s.Abilities = slices.Compact(s.Abilities)
+	s.Abilities = s.Abilities[:min(len(s.Abilities), maxAbilities)]
 	for i := range s.UpstreamDns {
 		s.UpstreamDns[i] = shortened(s.UpstreamDns[i], maxSwarmWord)
 	}
@@ -132,6 +136,7 @@ func cleanService(v *apigen.ReportedService) error {
 		return Invalid("the result of the service %s has no outcome, or a negative generation", v.ID)
 	}
 	r.Reason, r.Problem, r.ImageDigest, r.At = oneLine(r.Reason, maxSwarmWord), oneLine(r.Problem, maxContainerProblem), oneLine(r.ImageDigest, 512), moment(r.At)
+	r.HealthySince = moment(r.HealthySince)
 	r.FailedTasks = list(r.FailedTasks[:min(len(r.FailedTasks), maxFailedTasks)])
 	for i := range r.FailedTasks {
 		t := &r.FailedTasks[i]
@@ -226,14 +231,14 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 		id = was.SwarmNodeID // Swarm does not answer: it is where it was
 	}
 	to := store.SetDockerSwarmParams{NodeID: node, SwarmNodeID: id, SwarmAnswers: false, ServicesRevision: was.ServicesRevision,
-		VolumeNames: list(r.VolumeNames), UpstreamDns: list(was.UpstreamDns)}
+		VolumeNames: list(r.VolumeNames), UpstreamDns: list(was.UpstreamDns), ServiceAbilities: list(was.ServiceAbilities)}
 	var facts *apigen.ReportedSwarm
 	if manager && id != nil && r.Swarm != nil {
 		facts = r.Swarm
 		if facts.Revision > was.WantedRevision {
 			facts.Revision = 0 // of a list that this database never made
 		}
-		to.SwarmAnswers, to.ServicesRevision, to.UpstreamDns = true, facts.Revision, facts.UpstreamDns
+		to.SwarmAnswers, to.ServicesRevision, to.UpstreamDns, to.ServiceAbilities = true, facts.Revision, facts.UpstreamDns, list(facts.Abilities)
 	}
 	if err := w.SetDockerSwarm(ctx, to); err != nil {
 		return nil, err
@@ -418,8 +423,12 @@ func (n *Nodes) takeProgress(ctx context.Context, w *work, s store.Service, v ap
 		}
 		news = true
 	}
-	if r == nil || r.Outcome == apigen.ServiceOutcomePending {
+	if r == nil {
 		return news, nil
+	}
+	if r.Outcome == apigen.ServiceOutcomePending {
+		_, err := w.SetServiceProgress(ctx, store.SetServiceProgressParams{ServiceID: s.ID, Generation: r.Generation, HealthySince: r.HealthySince, ImageLocal: r.ImageLocal})
+		return news, err
 	}
 	healthy := r.Outcome == apigen.ServiceOutcomeHealthy
 	taken := healthy && s.Name == nil && r.Generation == s.Generation
@@ -443,15 +452,23 @@ func (n *Nodes) takeProgress(ctx context.Context, w *work, s store.Service, v ap
 	if r.At != nil {
 		at = *r.At
 	}
+	since := r.HealthySince
+	if !healthy {
+		since = nil
+	}
 	settled, err := w.SettleService(ctx, store.SettleServiceParams{ServiceID: s.ID, Generation: r.Generation, Outcome: r.Outcome.String(), Kept: r.Kept,
-		Reason: r.Reason, Problem: r.Problem, FailedTasks: failed, ImageDigest: r.ImageDigest, At: at})
+		Reason: r.Reason, Problem: r.Problem, FailedTasks: failed, ImageDigest: r.ImageDigest, At: at, HealthySince: since, ImageLocal: r.ImageLocal})
 	if err != nil || settled == 0 { // it is decided already, and stays what it is
 		return news, err
 	}
 	n.Log.InfoContext(ctx, "a generation of a service is decided", "service", s.ID, "swarm", s.SwarmID, "name", v.Name, "generation", r.Generation,
 		"outcome", r.Outcome, "kept", r.Kept, "reason", deref(r.Reason))
 	if healthy && s.SpecGeneration != nil && *s.SpecGeneration == r.Generation {
-		if err := w.SetServiceHealthy(ctx, s.ID); err != nil {
+		result, err := w.GetServiceResult(ctx, store.GetServiceResultParams{ServiceID: s.ID, Generation: r.Generation})
+		if err != nil {
+			return false, err
+		}
+		if err := w.versionHealthy(ctx, s, result, r.Kept); err != nil {
 			return false, err
 		}
 	}
