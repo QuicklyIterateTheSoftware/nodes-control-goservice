@@ -95,6 +95,9 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 	if s := shareOf(shares, node); s != nil {
 		list.Shares = wantedShares(*s)
 	}
+	if list.Mirror, err = n.wantedMirror(ctx, q, node); err != nil {
+		return out, err
+	}
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)
 	out.List, out.Tag = list, `"`+hex.EncodeToString(sum[:16])+`"`

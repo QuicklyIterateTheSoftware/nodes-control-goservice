@@ -12,17 +12,19 @@ type Volume struct {
 	Name, Driver, Mountpoint string
 	Labels                   map[string]string
 	CreatedAt                time.Time
+	// Directory is the one of the machine that it is, "" for one of Docker's own.
+	Directory string
 }
 
 type volumeBody struct {
 	Name, Driver, Mountpoint string
-	Labels                   map[string]string
+	Labels, Options          map[string]string
 	CreatedAt                moment
 	UsageData                *struct{ Size, RefCount int64 }
 }
 
 func (b volumeBody) volume() Volume {
-	return Volume{Name: b.Name, Driver: b.Driver, Mountpoint: b.Mountpoint, Labels: b.Labels, CreatedAt: b.CreatedAt.Time}
+	return Volume{Name: b.Name, Driver: b.Driver, Mountpoint: b.Mountpoint, Labels: b.Labels, CreatedAt: b.CreatedAt.Time, Directory: b.Options["device"]}
 }
 
 // Volumes lists them. Each label is "name" or "name=value"; a volume has to have all of them.
@@ -56,6 +58,10 @@ func (c *Client) Volume(ctx context.Context, name string) (Volume, error) {
 // CreateVolume makes a local volume. When there is one of that name already, Docker answers with that one and changes nothing: only
 // the labels of the answer tell whose it is.
 func (c *Client) CreateVolume(ctx context.Context, name string, labels map[string]string) (Volume, error) {
+	return c.createVolume(ctx, name, labels, nil)
+}
+
+func (c *Client) createVolume(ctx context.Context, name string, labels, options map[string]string) (Volume, error) {
 	const op = "create volume"
 	if err := checkWhole(op, name); err != nil {
 		return Volume{}, err
@@ -63,10 +69,17 @@ func (c *Client) CreateVolume(ctx context.Context, name string, labels map[strin
 	body := struct {
 		Name, Driver string
 		Labels       map[string]string `json:",omitempty"`
-	}{name, "local", labels}
+		DriverOpts   map[string]string `json:",omitempty"`
+	}{name, "local", labels, options}
 	var doc volumeBody
 	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodPost, path: "/volumes/create", body: body}, maxInspect, &doc)
 	return doc.volume(), err
+}
+
+// CreateDirectoryVolume makes a local volume that is a directory of the machine, which has to be there when a container that mounts the volume starts. One of that name stays as it is, as with
+// CreateVolume: Volume.Directory tells what it is.
+func (c *Client) CreateDirectoryVolume(ctx context.Context, name, directory string, labels map[string]string) (Volume, error) {
+	return c.createVolume(ctx, name, labels, map[string]string{"type": "none", "o": "bind", "device": directory})
 }
 
 // RemoveVolume removes a volume with everything in it. 409: a container mounts it, also one that does not run.

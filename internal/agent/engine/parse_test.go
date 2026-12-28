@@ -37,7 +37,7 @@ func TestParseDetails(t *testing.T) {
 	}
 	s := d.State
 	if d.Name != "funny_chatelet" || d.Image != "debian:12" || !strings.HasPrefix(d.ImageID, "sha256:7229") || !d.TTY || d.RestartCount != 2 || d.Restart != (RestartPolicy{"on-failure", 4}) ||
-		d.Memory != 64<<20 || d.NetworkMode != "nodes-containers" || !slices.Equal(d.Mounts, []MountPoint{{"volume", "work", "/w", true}}) || d.Labels["a"] != "b" {
+		d.Memory != 64<<20 || d.NetworkMode != "nodes-containers" || !slices.Equal(d.Mounts, []MountPoint{{Type: "volume", Name: "work", Source: "/var/lib/docker/volumes/work/_data", Destination: "/w", RW: true}}) || d.Labels["a"] != "b" {
 		t.Errorf("%+v %+v", d.Name, d.Mounts)
 	}
 	if s.Status != StateExited || !s.OOMKilled || s.ExitCode != 137 || s.Health != "unhealthy" || s.StartedAt.Nanosecond() != 123456789 || s.FinishedAt.UTC().Hour() != 16 {

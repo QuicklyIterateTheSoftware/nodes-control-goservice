@@ -200,6 +200,15 @@ type LogQuestion struct {
 	Answer      []byte
 }
 
+type MirrorClient struct {
+	ClientID  string
+	NodeID    string
+	Current   bool
+	Sealed    []byte
+	SealedFor string
+	CreatedAt time.Time
+}
+
 type Network struct {
 	One      bool
 	Revision int64
@@ -234,6 +243,17 @@ type NodeCleanup struct {
 	LookedAt *time.Time
 	Found    []byte
 	Others   []byte
+}
+
+type NodeMirror struct {
+	NodeID        string
+	Manager       string
+	Version       *string
+	SwitchedAt    *time.Time
+	ResetGit      int64
+	ResetPackages int64
+	ResetImages   int64
+	Report        []byte
 }
 
 type NodeResource struct {

@@ -52,6 +52,8 @@ type ContainersReport struct {
 	Subnets *ReportedSubnets `json:"subnets,omitempty"`
 	// Cleanup is always there in what this agent sends, too.
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
+	// Mirror is nil until somebody has looked, and from an agent of before.
+	Mirror *ReportedMirror `json:"mirror,omitempty"`
 }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux

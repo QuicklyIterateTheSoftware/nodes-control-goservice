@@ -151,3 +151,9 @@ func (e *Engine) SetWritten(name string, bytes int64) {
 	e.t.Helper()
 	e.with(name, func(c *container) { c.written = bytes })
 }
+
+// SetProcesses is what docker top says of it: rows with the columns that the caller asks for. Without it there is one process.
+func (e *Engine) SetProcesses(name string, rows ...[]string) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.processes = rows })
+}

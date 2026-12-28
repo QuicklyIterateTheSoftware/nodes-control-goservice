@@ -25,6 +25,7 @@ import (
 	agentcontracts "qits.wohlben.eu/nodes-control-goservice/internal/agent/contracts"
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
+	"qits.wohlben.eu/nodes-control-goservice/internal/idp"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
@@ -465,6 +466,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, shareStates(t, e, network))
 	maps.Copy(out, deviceStates(t, e, network))
 	maps.Copy(out, cleanupStates(t, laptop))
+	maps.Copy(out, mirrorStates(t, laptop))
 	return out
 }
 
@@ -606,6 +608,24 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			},
 		}
 	}
+	client := func(state, operation, variant string, body []byte, call func(context.Context, *idp.Client, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
+		kind := ""
+		if body != nil {
+			kind = "application/json"
+		}
+		return contracts.GoldenRow{
+			Trigger: contracts.OnSchedule("every 10 seconds"), State: state, OperationID: operation, Variant: variant, Consumes: consumes, Client: "internal/idp.Client.call",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"}, Body: body, BodyType: kind,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r := http.Request{Header: http.Header{"Authorization": {op.Params["authorization"]}}}
+				id, secret, _ := r.BasicAuth()
+				return call(ctx, &idp.Client{Base: base + "/idp", ID: id, Secret: secret, HTTP: http.DefaultClient}, op)
+			},
+		}
+	}
+	ends := func(ctx context.Context, c *idp.Client, op contracts.Operation) error {
+		return c.Decommission(ctx, op.Params["clientId"])
+	}
 	list := row("a declared target", "listTargets", func(ctx context.Context, c *system.Client, _ contracts.Operation) error {
 		got, err := c.Targets(ctx)
 		if err == nil && (len(got) == 0 || got[0].ID == "" || got[0].Name == "") {
@@ -620,6 +640,15 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint, Grant: auth.PactGrant,
 			IntrospectToken: auth.PactIntrospectToken, IntrospectSession: auth.PactIntrospectSession,
 		}),
+		contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service").Pact(t, "nodes-control-goservice", nil,
+			client("a service client with the system role", "commissionClient", "(node-mirror)", []byte(`{"contextId":"dev","contextKind":"node-mirror"}`),
+				func(ctx context.Context, c *idp.Client, _ contracts.Operation) error {
+					_, _, err := c.Commission(ctx, "dev")
+					return err
+				}, "clientId", "secret"),
+			client("a commissioned client", "decommissionClient", "", nil, ends),
+			client("no commissioned client with the given id", "decommissionClient", "(gone already)", nil, ends),
+		),
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody, Newest: eventstream.PactNewest,
@@ -690,6 +719,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
 		"internal/agent/engine.Client.exchange": "asks the Docker of the same machine at its unix socket: Docker's own API, and no service of the platform. " +
 			"internal/agent/engine/enginetest holds the client to it",
+		"internal/agent/containers/mirror.ready": "asks the mirror of the same machine whether a part is ready, and reads only the status: a probe, and no operation",
 	}})
 }
 
@@ -700,7 +730,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":            entitydocs.Domain("getAgentPeers", "join"),
-			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup"),
+			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listMirrors", "getNodeMirror"),
 			"reported_address":   view,
 			"path":               entitydocs.Domain("listNodePaths"),
 			"direct_connection":  entitydocs.Domain("listDirectConnections", "putDirectConnection"),
@@ -745,6 +775,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"node_subnets":         entitydocs.Domain("listSubnets"),
 			"node_cleanup":         entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"cleanup_removal":      entitydocs.Domain("listCleanups", "getNodeCleanup"),
+			"node_mirror":          entitydocs.Domain("listMirrors", "getNodeMirror", "listImagePins", "getAgentContainers"),
+			"mirror_client":        entitydocs.Domain("getAgentContainers"),
 			"swarm_switch":         entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":           entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
 			"device":               entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "getAgentPeers"),

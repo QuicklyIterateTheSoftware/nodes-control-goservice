@@ -77,6 +77,13 @@ type wanted struct {
 		Cursor        *string
 		Limit         int
 	}
+	Mirror *struct {
+		Manager, Image    string
+		Environment       map[string]string
+		SecretNames       []string
+		Sealed, SealedFor *string
+		Resets            struct{ Git, Packages, Images int }
+	}
 }
 
 type wantedDirectory struct {
@@ -108,6 +115,7 @@ type machine struct {
 	old        bool    // its agent is from before directories
 	subnets    any     // nil for an agent from before nodes-12
 	cleanup    any     // nil for an agent from before nodes-16
+	mirror     any     // nil for an agent from before nodes-18
 	memory     any     // nil for an agent from before nodes-64
 }
 
@@ -160,6 +168,9 @@ func (m *machine) body() map[string]any {
 	}
 	if m.cleanup != nil {
 		out["cleanup"] = m.cleanup
+	}
+	if m.mirror != nil {
+		out["mirror"] = m.mirror
 	}
 	if m.memory != nil {
 		out["memory"] = m.memory

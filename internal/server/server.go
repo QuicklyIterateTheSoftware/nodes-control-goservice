@@ -86,6 +86,11 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListSubnets:          readers,
 		apigen.OpListCleanups:         readers,
 		apigen.OpGetNodeCleanup:       readers,
+		apigen.OpListMirrors:          readers,
+		apigen.OpGetNodeMirror:        readers,
+		apigen.OpPutNodeMirror:        writers,
+		apigen.OpResetNodeMirror:      writers,
+		apigen.OpListImagePins:        readers,
 		apigen.OpPutSwarmSubnet:       writers,
 		apigen.OpCreateNodeSwarm:      writers,
 		apigen.OpListShares:           readers,
@@ -162,6 +167,7 @@ var status = map[string]int{
 	"no-share": 404, "no-manager": 409, "no-such-network": 409, "share-in-use": 409, "not-joined": 409, "already-on": 409, "no-passed-trial": 409,
 	"people-only": 403, "owner-refused": 403, "other-device": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
 	"no-public-address": 409, "no-shared-dns": 409,
+	"no-mirror": 409, "not-managed": 409,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 

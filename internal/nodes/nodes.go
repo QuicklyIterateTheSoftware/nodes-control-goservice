@@ -114,6 +114,10 @@ type Nodes struct {
 	// LogWait is how long a question about logs waits for its answer. 0 is 20 s.
 	LogWait time.Duration
 
+	// MirrorVersion is the release of the mirror that agents run, and MirrorClients makes what they read with. Without the latter no agent gets a mirror to run.
+	MirrorVersion string
+	MirrorClients MirrorClients
+
 	changes  changes
 	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
 	live     atomic.Pointer[liveContainers]

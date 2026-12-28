@@ -195,7 +195,7 @@ func TestDirectories(t *testing.T) {
 	details := inspect(t, c, id)
 	// The image has a volume of its own.
 	binds := slices.DeleteFunc(slices.Clone(details.Mounts), func(m engine.MountPoint) bool { return m.Type == "volume" })
-	if !slices.Equal(binds, []engine.MountPoint{{Type: "bind", Destination: "/a"}, {Type: "bind", Destination: "/c", RW: true}}) {
+	if !slices.Equal(binds, []engine.MountPoint{{Type: "bind", Source: "/srv/a", Destination: "/a"}, {Type: "bind", Source: "/srv/b/c", Destination: "/c", RW: true}}) {
 		t.Errorf("%+v", details.Mounts)
 	}
 	d.SetDirectories("/srv")
