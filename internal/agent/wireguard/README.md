@@ -16,7 +16,7 @@ offline peers took 0.9 to 1.5 GiB within 10 s.
 |---|---|
 | All packet buffers of all devices | set at the start, from the memory limit (`device.NewBuffers`) |
 | One buffer | 2 KiB: a tunnel packet has at most 1500 bytes |
-| Waiting for a peer without a session | 2 batches. The agent sends only where an answer came within the last seconds, so almost nothing waits |
+| Waiting for a peer without a session | 2 batches. The agent sends only where an answer came within the last seconds, or where a session is alive, so almost nothing waits |
 | Each queue of a peer, and of the workers | 128 batches |
 | Handshakes that wait | 128; from 16 on, WireGuard asks for a cookie, which is its own protection |
 

@@ -761,6 +761,9 @@ themselves: `allowedPorts` do not apply, and no machine sees them.
 - Every 500 ms while the pair had traffic in the last 30 s, otherwise every 5 s.
 - Three questions without an answer: dead. Ten answers in a row: the path has proved itself, and a dead one has to do
   it again. When the path in use is dead and no other has proved itself, one answer is enough.
+- When no other path answers, a trickle of packets, about 1 Mbit/s, still goes over the dead one while its WireGuard session
+  is alive, up to 3 minutes: a full line loses questions or delays the answers for longer than they count, and still
+  carries a part of the packets. Not all of them, or the node that fills the line would keep it full.
 - The called side of a direct connection asks only after it has heard the caller.
 - While its path is dead, the caller starts a new handshake every 5 s, and tries the peer's next address (`direct`,
   then `endpoints`, then `host`).
