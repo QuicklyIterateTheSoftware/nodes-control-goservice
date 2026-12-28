@@ -65,9 +65,12 @@ func runOf(d *engine.Details) run { return run{d.ID, d.State.StartedAt} }
 
 func bytesOf(w *control.WantedContainer) int64 { return w.MemoryMb << 20 }
 
+// withSwap is the memory and the swap together, as Docker counts it.
+func withSwap(w *control.WantedContainer) int64 { return (w.MemoryMb + w.Spec.SwapMb) << 20 }
+
 // limited reports whether a container has the wanted limit. Docker writes -1 for the swap when the kernel has no limit for it.
 func limited(d *engine.Details, w *control.WantedContainer) bool {
-	return d.Memory == bytesOf(w) && (d.MemorySwap == d.Memory || d.MemorySwap == -1)
+	return d.Memory == bytesOf(w) && (d.MemorySwap == withSwap(w) || d.MemorySwap == -1)
 }
 
 // decide says what comes next for one container.

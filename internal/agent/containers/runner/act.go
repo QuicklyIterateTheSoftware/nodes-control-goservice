@@ -150,7 +150,7 @@ func (r *Runner) remove(ctx context.Context, s *situation, all []engine.Details)
 
 func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.Details) result {
 	want := bytesOf(s.want)
-	warnings, err := r.docker.UpdateMemory(ctx, d.ID, want, want)
+	warnings, err := r.docker.UpdateMemory(ctx, d.ID, want, withSwap(s.want))
 	if engine.IsNoContainer(err) {
 		return result{more: true}
 	}

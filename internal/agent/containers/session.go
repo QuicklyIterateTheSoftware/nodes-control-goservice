@@ -152,7 +152,7 @@ func (s *session) report(ctx context.Context) {
 		}
 		r, ok := p.loop.Report()
 		if ok {
-			r.AgentVersion, r.SealingKey, r.Directories = p.o.Version, p.key.name(), true
+			r.AgentVersion, r.SealingKey, r.Directories, r.Abilities = p.o.Version, p.key.name(), true, control.Abilities()
 			ok = !refused || digest(r) != bad
 		}
 		if ok {

@@ -34,42 +34,43 @@ type Engine struct {
 	t   testing.TB
 	now func() time.Time
 
-	mu         sync.Mutex
-	server     *http.Server
-	served     chan struct{}
-	epoch      int // rises at each end of the daemon: what it had begun is void
-	started    time.Time
-	gate       chan struct{} // closed while it answers
-	restarts   time.Duration
-	version    string
-	api        apiVersion
-	least      apiVersion
-	swarmID    string
-	local      string // the ID of this node in it
-	swarm      string
-	cluster    *swarm
-	state      string // of a node whose part in a swarm does not work, else ""
-	stateError string
-	addresses  []string
-	inits      []json.RawMessage
-	faults     []InitFault
-	security   []string
-	devices    map[string]bool
-	paths      map[string]fs.FileMode // see SetPath
-	containers map[string]*container
-	volumes    map[string]*volume
-	networks   map[string]*network
-	unseen     int               // see ShowNetworksLate
-	images     map[string]*image // by "repository:tag" and "repository@digest"
-	nameless   map[*image]bool   // those on the machine that have lost their names
-	registry   map[string]*image
-	pulls      map[string]*pullRule
-	logins     map[string]Login
-	failures   []*failure
-	meanwhile  []*meanwhile
-	calls      []string
-	events     []event
-	listeners  map[*listener]bool
+	mu          sync.Mutex
+	server      *http.Server
+	served      chan struct{}
+	epoch       int // rises at each end of the daemon: what it had begun is void
+	started     time.Time
+	gate        chan struct{} // closed while it answers
+	restarts    time.Duration
+	version     string
+	api         apiVersion
+	least       apiVersion
+	swarmID     string
+	local       string // the ID of this node in it
+	swarm       string
+	cluster     *swarm
+	state       string // of a node whose part in a swarm does not work, else ""
+	stateError  string
+	addresses   []string
+	inits       []json.RawMessage
+	faults      []InitFault
+	security    []string
+	noSwapLimit bool
+	devices     map[string]bool
+	paths       map[string]fs.FileMode // see SetPath
+	containers  map[string]*container
+	volumes     map[string]*volume
+	networks    map[string]*network
+	unseen      int               // see ShowNetworksLate
+	images      map[string]*image // by "repository:tag" and "repository@digest"
+	nameless    map[*image]bool   // those on the machine that have lost their names
+	registry    map[string]*image
+	pulls       map[string]*pullRule
+	logins      map[string]Login
+	failures    []*failure
+	meanwhile   []*meanwhile
+	calls       []string
+	events      []event
+	listeners   map[*listener]bool
 }
 
 // Option changes an Engine before it listens.
@@ -163,6 +164,13 @@ func (e *Engine) SetSwarm(role string) {
 		e.swarmNetworks()
 		e.kick()
 	}
+}
+
+// NoSwapLimit makes the machine one whose kernel cannot limit swap.
+func (e *Engine) NoSwapLimit() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.noSwapLimit = true
 }
 
 // SetAppArmor says whether the machine has it, as it does at first.

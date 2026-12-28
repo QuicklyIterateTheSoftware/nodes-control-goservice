@@ -98,8 +98,12 @@ type ContainerSpec struct {
 	DropCapabilities   bool          `json:"dropCapabilities"`
 	NoNewPrivileges    bool          `json:"noNewPrivileges"`
 	ImageBuilds        bool          `json:"imageBuilds"`
-	Volumes            []Mount       `json:"volumes"`
-	SharedVolumes      []Mount       `json:"sharedVolumes"`
+	// ProcessSandbox is only with ImageBuilds.
+	ProcessSandbox bool    `json:"processSandbox"`
+	SwapMb         int64   `json:"swapMb"` // beside the memory
+	Tmpfs          []Tmpfs `json:"tmpfs"`
+	Volumes        []Mount `json:"volumes"`
+	SharedVolumes  []Mount `json:"sharedVolumes"`
 	// Directories are nil from a control service that knows none.
 	Directories []Directory `json:"directories"`
 }
@@ -128,6 +132,12 @@ type Directory struct {
 	ReadOnly bool   `json:"readOnly"`
 	// Create lets Docker make it when it is missing. Without it that is a failure.
 	Create bool `json:"create"`
+}
+
+// Tmpfs is a directory in memory.
+type Tmpfs struct {
+	Path   string `json:"path"`
+	SizeMb int64  `json:"sizeMb"`
 }
 
 // Removal is of something that nobody has a place for any more.
@@ -342,6 +352,20 @@ func (s *ContainerSpec) check() error {
 	}
 	if s.ImageBuilds && (!builderForm.MatchString(s.User) || !s.DropCapabilities || s.NoNewPrivileges) {
 		return errors.New("it builds images without what makes that safe")
+	}
+	if s.ProcessSandbox && !s.ImageBuilds {
+		return errors.New("it wants a process sandbox and builds no images")
+	}
+	if s.SwapMb < 0 || s.SwapMb > 1<<20 {
+		return fmt.Errorf("it may use %d MiB of swap", s.SwapMb)
+	}
+	if len(s.Tmpfs) > maxEntries {
+		return fmt.Errorf("it has %d tmpfs", len(s.Tmpfs))
+	}
+	for _, m := range s.Tmpfs {
+		if !absolute(m.Path) || m.SizeMb < 1 || m.SizeMb > 1<<20 {
+			return fmt.Errorf("its tmpfs at %.80q has %d MiB", m.Path, m.SizeMb)
+		}
 	}
 	if len(s.Volumes) > maxEntries || len(s.SharedVolumes) > maxEntries {
 		return errors.New("it has too many volumes")

@@ -55,7 +55,7 @@ func (e *Engine) Containers() []Container {
 }
 
 func (c *container) view() Container {
-	v := Container{ID: c.id, Name: c.name, Config: c.config, State: c.state, RestartCount: c.restartCount}
+	v := Container{ID: c.id, Name: c.name, Config: c.config, Body: c.body, State: c.state, RestartCount: c.restartCount}
 	v.State.Status = c.status()
 	v.Config.HostConfig.Mounts = slices.Clone(v.Config.HostConfig.Mounts)
 	return v
