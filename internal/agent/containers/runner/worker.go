@@ -63,9 +63,23 @@ func (r *Runner) work(ctx context.Context, id string, it *item) {
 		if res.more && steps >= maxSteps {
 			res = result{failing: true, pause: lookEvery, trouble: "it does not get to what is wanted"}
 		}
-		if r.rests(ctx, id, it, res) {
+		if r.rests(ctx, id, it, s, res) {
 			return
 		}
+	}
+}
+
+// stage is where the runner is in learning the list. The lock is held.
+func (r *Runner) stage() int {
+	switch {
+	case r.settled:
+		return 3
+	case r.list == nil:
+		return 0
+	case r.noNotes:
+		return 2
+	default:
+		return 1
 	}
 }
 
@@ -74,8 +88,8 @@ func (r *Runner) goal(id string, it *item) situation {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	it.dirty, it.forced = false, false
-	s := situation{leaving: map[string]bool{}}
-	s.sure = r.settled || r.list == nil || r.noNotes
+	s := situation{leaving: map[string]bool{}, stage: r.stage()}
+	s.sure = s.stage != 1
 	if !r.settled { // the notes are not ready for the list
 		return s
 	}
@@ -95,15 +109,30 @@ func (r *Runner) leaves(volume string) bool {
 }
 
 // rests ends the worker, unless there is more to do.
-func (r *Runner) rests(ctx context.Context, id string, it *item, res result) bool {
+func (r *Runner) rests(ctx context.Context, id string, it *item, s situation, res result) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() == nil {
+		if s.stage != r.stage() {
+			if r.settled || r.noNotes || it.forced || it.dirty {
+				return false
+			}
+			it.busy, it.failing, it.daemon, it.again = false, false, time.Time{}, time.Time{}
+			if res.silent {
+				r.askNow(true)
+			}
+			if it.shown == nil && it.listed == nil && it.trouble == "" {
+				delete(r.items, id)
+				r.askNow(false)
+			}
+			r.lookedAtAll()
+			return true
+		}
 		if it.trouble != res.trouble {
 			it.trouble = res.trouble
 			r.host.Changed()
 		}
-		if res.failing {
+		if res.failing && s.sure {
 			it.tried = true
 		}
 		if res.more || it.forced || it.dirty && !res.failing {
@@ -291,6 +320,9 @@ func (r *Runner) publish(ctx context.Context, id string, it *item, s *situation,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if s.stage != r.stage() {
+		return
+	}
 	if s.sure {
 		it.tried, it.listed = true, nil
 	}

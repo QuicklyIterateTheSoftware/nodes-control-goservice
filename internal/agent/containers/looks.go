@@ -17,10 +17,10 @@ type Looks struct {
 	due      bool // the look that runs was due by the clock
 }
 
-// Begin is called before each look, and before it is known whether there is one: asked says that somebody asked for it. It reports whether one is due by the clock.
-func (l *Looks) Begin(now time.Time, asked bool) (due bool) {
+// Begin is called before each look, and before it is known whether there is one: whole says that a whole look was asked for. It reports whether one is due by the clock.
+func (l *Looks) Begin(now time.Time, whole bool) (due bool) {
 	l.due = !now.Before(l.Next)
-	if l.due || asked && l.Failures == 0 { // in case that the look panics
+	if l.due || whole && l.Failures == 0 { // in case that the look panics
 		l.Next = now.Add(LookEvery)
 	}
 	return l.due
