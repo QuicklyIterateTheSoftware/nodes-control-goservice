@@ -3675,7 +3675,7 @@ type UploadLimit struct {
 
 // UploadLimitRequest is the document's schema.
 type UploadLimitRequest struct {
-	// The limit in Mbit/s, 5 to 10000. 0 is no limit.
+	// The limit in Mbit/s, 10 to 10000. 0 is no limit.
 	Mbit int32 `json:"mbit"`
 	// How long it is there, for example for a measurement. Left out: it stays.
 	Seconds *int32 `json:"seconds,omitempty"`

@@ -1645,7 +1645,7 @@ subnet. Without a setting the lists of the agents are what they were before.
 | `GET /nodes/api/shares` | all shared networks, how they do, who uses them, and what overlaps with them |
 | `PUT /nodes/api/nodes/<node>/share` `{"network": "apps", "subnet": "172.20.0.0/20", "ports": [443], "dns": "dns:5300"}` | shares a network, or changes its ports and DNS |
 | `DELETE /nodes/api/nodes/<node>/share` | shares it no longer |
-| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes behind one internet address send into it together (nodes-47): 5 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays |
+| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes behind one internet address send into it together (nodes-47): 10 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays |
 | `PUT /nodes/api/nodes/<node>/shares/<other>` `{"state": "trial", "seconds": 600}` | says whether `<node>` uses what `<other>` shares |
 
 The roles are those of section 18. Read again after a `NodesChanged` with `settings` or `report`, which names the sharing node or the one that uses it.

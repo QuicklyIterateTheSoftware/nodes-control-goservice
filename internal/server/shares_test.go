@@ -637,7 +637,7 @@ func TestAnUploadLimit(t *testing.T) {
 	path := sharePath("alpha") + "/upload-limit"
 	e.Refused(t, 404, "no-share", testkit.Admin, "PUT", path, map[string]any{"mbit": 60})
 	putShare(t, e, nil)
-	for _, bad := range []map[string]any{{"mbit": 4}, {"mbit": 10001}, {"mbit": -1}, {"mbit": 60, "seconds": 0}, {"mbit": 60, "seconds": 86401}} {
+	for _, bad := range []map[string]any{{"mbit": 9}, {"mbit": 10001}, {"mbit": -1}, {"mbit": 60, "seconds": 0}, {"mbit": 60, "seconds": 86401}} {
 		e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", path, bad)
 	}
 	listed := func() *uploadLimit {
