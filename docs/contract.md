@@ -984,7 +984,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 | `403` | `directory-refused` | the request has a directory that is not of the caller's project, or the caller's token names no project: section 14.7. Without this code it is the sign-in check: the caller has none of the roles |
 | `404` | `unknown-container`, `unknown-node`, `unknown-volume` | there is none. A container is also unknown when it was given up and is gone |
 | `409` | `no-space` | no node has the memory: section 14.3. Try again later, or ask for less |
-| `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why. It also comes when the request has directories and the node's agent is from before them: update it |
+| `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why. It also comes when the request has something that the node's agent does not know yet: section 14.11 |
 | `409` | `ended` | a container with this id was given up. Take a new id |
 | `409` | `secrets-lost` | only from `start`: section 14.6. Request it again, with its secrets |
 | `409` | `volume-in-use` | the request mounts the volume and `wanted` is not `stopped`: call `stop` first, also when the container has ended by itself |
@@ -1026,11 +1026,10 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 
 ### 14.3 Which node gets it
 
-**The only limit is memory.** `memoryMb` is the most that the container may use, swap included. There is no limit of processors.
+**The only limit is memory.** `memoryMb` is the most that the container may use, with what is in its `tmpfs`. Swap comes on top, only with `swapMb`, and does not count here (section 14.9). There is no limit of processors.
 
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
-  Docker answers, and that has `/dev/kvm` when the request asks for it. For a request with directories its agent has to know them: one from before
-  nodes-32 would run the container without them.
+  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.11.
 - **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
@@ -1067,8 +1066,9 @@ refused with `no-space`.
 - `memoryInForce` is `null` when the limit is not known: the container does not run in this generation, or the node's agent is from before nodes-68 or cannot tell, as when Docker
   has not answered. `change` in it is `null` when the agent does not know which change set the limit, for example when somebody changed it with Docker. Both mean "not in force yet".
 - **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
-  needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with directories, when the node's agent
-  is from before them.
+  needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with something that the node's agent does not know (section 14.11).
+- **The swap stays as it was asked for:** with `swapMb` 2048, a container of 4096 MiB that gets 6000 may use 6000 MiB and 2048 MiB of swap. Another `swapMb` is a new generation.
+- The memory can become less than the size of a `tmpfs`. Then the container is killed for memory before that is full.
 
 ### 14.5 Logs
 
@@ -1175,6 +1175,37 @@ another volume.
 - **`imageBuilds: true`** gives what a rootless BuildKit in the container needs: two capabilities (`SETUID`, `SETGID`), a seccomp profile that
   allows user namespaces, and no AppArmor profile. It needs a numeric `user` other than 0 and `dropCapabilities`, and does not
   go with `noNewPrivileges`. Its group is the number of the user. It never makes a container privileged. Leave it out where nothing is built.
+- **`processSandbox: true`** goes with `imageBuilds` only, and is for a BuildKit that several builds share: it runs each build step in PID and mount namespaces of its own, so no step sees or ends the processes of
+  another one. See below for what it opens.
+- **`tmpfs`** are directories in memory, `[{"path": "/go-tmp", "sizeMb": 2048}]`, up to 64:
+  - Every user can write there, and **programs in it can be run**, which Docker forbids in `/dev/shm`. Set-user-ID bits and device files do nothing in it.
+  - It is empty at each start of the container, also when Docker starts it again by the restart policy. It takes memory only for what is in it, and **that counts as memory of the container**, so a full one can get it killed.
+  - `sizeMb` is at most `memoryMb`. Several together may be larger, as long as they are not full at the same time. More than the size gives "no space left on device".
+  - `path` follows the rules of the volumes, and each path is there once over all of them. What is in `/proc`, `/sys` or `/dev` is refused; the size of `/dev/shm` is `sharedMemoryMb`.
+- **`swapMb`** is how much swap the container may use beside `memoryMb`. Left out or 0 it is none.
+
+**What a node does with `swapMb`.** Whether a machine has swap can change at any time, so this is never a reason to refuse a request or to choose a node, and nothing fails:
+
+| The machine | The container |
+|---|---|
+| has swap | may use up to `swapMb` of it. The kernel decides when. It is not reserved: when others have used it up, there is none |
+| has no swap | runs, and has its memory only, as without `swapMb`. When somebody gives the machine swap, the allowance counts from then on |
+| has a kernel that cannot limit swap | runs, and may use **any** swap of the machine, with `swapMb` and without it. Docker sets only the limit of the memory then, and warns in the log of the agent. `memoryInForce` is there all the same: it is about the memory |
+
+**What `processSandbox` opens.** For a new `/proc` in a new PID namespace the kernel wants two things, and these are all that a container with it has beyond `imageBuilds`:
+
+1. **New PID namespaces:** its seccomp profile allows `clone` and `unshare` with `CLONE_NEWPID` too. New network namespaces stay forbidden. A program can hide processes from others in the container this way,
+   not from the machine, and gets no right outside of it.
+2. **All of `/proc`, as the user sees it:** Docker's masks are gone there, and nothing in it is read-only. The kernel's own checks of the user are what is left:
+   - *Any user in it can read* what Docker hides because it is about the whole machine, such as `/proc/interrupts`, `/proc/scsi`, `/proc/acpi`, `/proc/asound` and, in `/proc/keys`, the keys that this user may see.
+   - *Its user cannot write* `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` or `/proc/bus`, nor read `/proc/kcore`: these belong to root of the machine, and root of a user namespace, as in a build step, is not that.
+   - **A program that becomes user 0 of the container itself can take over the machine.** It is root of the machine for these files, also without any capability: it can write `/proc/sys/kernel/core_pattern`, which names a program that
+     the kernel then runs as root, or restart the machine with `/proc/sysrq-trigger`. Without `processSandbox` these are read-only. The way there is a program with the set-user-ID bit in the image, or with the capability to change its
+     user, which has a hole or lets the user through, such as `sudo` without a password. So **use it only with an image whose set-user-ID programs you know**, and never with one that others choose. What the build steps run is
+     not meant: they are in a user namespace, where these bits give nothing outside of it.
+
+The masks in `/sys` stay (`/sys/firmware`, `/sys/devices/virtual/powercap`), but newer versions of Docker also hide `/sys/devices/system/cpu/cpu<n>/thermal_throttle`, which can be read then. It is still far less than
+`--privileged`, which gives every capability and every device, no seccomp profile, and a writable `/sys`.
 
 ### 14.10 The live stream
 
@@ -1202,6 +1233,22 @@ data:{"kind":"container","id":"<id>","gone":true}
   During a deployment two tasks serve streams, and each tells what is written through the other.
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
   containers that ended meanwhile; `Container.InForce` is the rule of section 14.4.
+
+### 14.11 Which agent can what
+
+The agents are updated one after the other. One that does not know a field would run the container without it, and say nothing. So such a request is refused with `409` `node-unfit`, and the message
+names what is missing. That holds for `PUT` and for `start`, also while the node is away.
+
+| Field of the request | Ability that the agent has to report (section 15.2) |
+|---|---|
+| `tmpfs`, unless it is empty | `tmpfs` |
+| `swapMb`, unless it is 0 | `swap` |
+| `processSandbox: true` | `process-sandbox` |
+| `directories` | none: `directories` of the report |
+
+- **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. For
+  `directories` alone it is `no-space`.
+- An agent updates itself, so the same request works soon. A request without these fields needs no ability.
 
 ## 15. Containers: what the agent calls
 
@@ -1252,6 +1299,9 @@ the node from the first one's state, and goes through another node as that does 
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
 and each start of the container, and refuses a symlink in any part of it.
 
+**Tmpfs, swap, process sandbox:** `spec.tmpfs` (each with `path` and `sizeMb`), `spec.swapMb` and `spec.processSandbox` are left out when the request has none of it, so the list of such a container is the same as before
+nodes-70, and so is what the agent sends to Docker. A list only has them for an agent that reported the ability.
+
 **What is not in the list is left alone while it runs.** Only `wanted: ended` and `removals` end something. So an empty list, from a
 database that was lost, stops nothing. What is stopped and in no list goes with the cleanup, where that removes (section 20). Volumes that are in no list always stay.
 
@@ -1262,7 +1312,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 - When a container ended together with its machine or its Docker, it starts the same one again.
 - `stopped`: it stops it, also when Docker has started it again by a restart policy.
 - `ended`: it stops and removes it. Its volumes stay.
-- Another `memoryMb` of the same generation is set while the container runs.
+- Another `memoryMb` of the same generation is set while the container runs, with the swap of `spec.swapMb` beside it.
 - **A generation on the machine that is newer than the wanted one is left alone**, with a `problem`: the control service has an older database then.
 
 **Labels** on everything that it makes: `qits.nodes.id` (the container's, the volume's or the network's id), and on containers also `qits.nodes.generation`,
@@ -1283,6 +1333,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
+| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.11). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |

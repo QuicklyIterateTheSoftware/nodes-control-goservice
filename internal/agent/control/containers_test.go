@@ -25,7 +25,7 @@ const wantedList = `{ "version": 1, "revision": 17,
   "containers": [ { "id": "11111111-0000-4000-8000-000000000001", "generation": 3, "wanted": "running", "consumer": "qits-workspaces", "memoryMb": 4096,
     "spec": { "image": "registry.example.org/a/b:1@sha256:00", "entrypoint": ["sh", "-c"], "command": ["sleep 1"], "workingDirectory": "/workspace", "user": "1000", "groups": ["27"],
       "environment": {"A": "b", "EMPTY": ""}, "network": null, "devices": ["/dev/kvm"], "restart": {"policy": "on-failure", "maximumRetries": 3}, "init": true,
-      "sharedMemoryMb": 64, "stopTimeoutSeconds": 0, "dropCapabilities": true, "noNewPrivileges": false, "imageBuilds": true,
+      "sharedMemoryMb": 64, "stopTimeoutSeconds": 0, "dropCapabilities": true, "noNewPrivileges": false, "imageBuilds": true, "processSandbox": true, "swapMb": 2048, "tmpfs": [ {"path": "/go-tmp", "sizeMb": 1024} ],
       "volumes": [ {"id": "22222222-0000-4000-8000-000000000001", "name": "work", "dockerName": "nodes-11111111-0000-4000-8000-000000000001-work", "path": "/workspace", "readOnly": false, "subpath": null} ],
       "sharedVolumes": [ {"id": "22222222-0000-4000-8000-000000000002", "name": "qits_m2", "path": "/m2", "readOnly": true, "subpath": "a/b"} ],
       "directories": [ {"source": "/srv/qits", "path": "/all", "readOnly": true, "create": false}, {"source": "/srv/qits/workspaces/17", "path": "/w", "readOnly": false, "create": true} ] },
@@ -48,6 +48,9 @@ func TestTheWantedList(t *testing.T) {
 	}
 	if d := c.Spec.Directories; !slices.Equal(d, []control.Directory{{Source: "/srv/qits", Path: "/all", ReadOnly: true}, {Source: "/srv/qits/workspaces/17", Path: "/w", Create: true}}) {
 		t.Errorf("%+v", d)
+	}
+	if s := c.Spec; !s.ProcessSandbox || s.SwapMb != 2048 || !slices.Equal(s.Tmpfs, []control.Tmpfs{{Path: "/go-tmp", SizeMb: 1024}}) {
+		t.Errorf("%+v", s)
 	}
 	if again, err := json.Marshal(l); err != nil {
 		t.Error(err)
@@ -73,6 +76,8 @@ func TestTheWantedList(t *testing.T) {
 		}
 	}
 	for name, doc := range map[string]string{
+		"a tmpfs at no path": change(`"/go-tmp"`, `"go-tmp"`), "a tmpfs without a size": change(`"sizeMb": 1024`, `"sizeMb": 0`), "swap below nothing": change(`"swapMb": 2048`, `"swapMb": -1`),
+		"a sandbox alone":        change(`"imageBuilds": true`, `"imageBuilds": false`),
 		"a directory at no path": change(`"/w"`, `"w"`), "too many directories": change(`"directories": [`, `"directories": [`+strings.Repeat(`{"source": "/srv/a", "path": "/a"},`, 1000)),
 		"another version": change(`"version": 1`, `"version": 2`), "no revision": change(`"revision": 17,`, ""), "a negative revision": change(`17`, `-17`),
 		"no removals": change(`"removals"`, `"others"`), "no containers": change(`"containers"`, `"others"`), "no logs": change(`"logs"`, `"others"`), "no network": change(`"network": {`, `"other": {`),

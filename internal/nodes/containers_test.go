@@ -199,11 +199,11 @@ func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
 	}
 }
 
-// A request from before directories is known again: its mark is an HMAC of this JSON.
+// A request from before directories, tmpfs, swap and the process sandbox is known again: its mark is an HMAC of this JSON.
 func TestDirectoriesLeaveOldMarksAlone(t *testing.T) {
 	r := apigen.ContainerRequest{Consumer: "tests", Image: "alpine", MemoryMb: 100}
 	for _, none := range [][]apigen.ContainerDirectory{nil, {}} {
-		r.Directories = none
+		r.Directories, r.Tmpfs, r.SwapMb, r.ProcessSandbox = none, nil, nil, nil
 		if raw, err := json.Marshal(r); err != nil || string(raw) != `{"consumer":"tests","memoryMb":100,"image":"alpine"}` {
 			t.Errorf("%v %s", err, raw)
 		}

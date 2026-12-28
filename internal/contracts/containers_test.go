@@ -60,6 +60,21 @@ func withDirectory(r map[string]any) {
 	r["directories"] = []any{map[string]any{"source": "/srv/qits/workspaces/17", "path": "/data", "readOnly": false, "create": true}}
 }
 
+// builderRequest has what a container gets that only an agent with these abilities can make. The index has the same one.
+func builderRequest() map[string]any {
+	return map[string]any{
+		"consumer": "qits-release", "reference": "image builder", "memoryMb": 4096, "swapMb": 2048, "image": "registry.example.org/tools:1", "user": "1001", "init": true,
+		"dropCapabilities": true, "imageBuilds": true, "processSandbox": true, "tmpfs": []any{map[string]any{"path": "/go-tmp", "sizeMb": 2048}},
+	}
+}
+
+// able has laptop's agent know what the builder needs.
+func (d *docker) able(t *testing.T) {
+	t.Helper()
+	d.member = map[string]any{"abilities": []any{"tmpfs", "swap", "process-sandbox"}}
+	d.report(t)
+}
+
 // docker is the second process of laptop's agent.
 type docker struct {
 	*platform
@@ -251,6 +266,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			laptop()
 			return params(service)
 		},
+		"a node whose agent knows the process sandbox, asked by a service of the project qits": func() map[string]any {
+			laptop().able(t)
+			return params(service)
+		},
 		"a running container" + byAdmin: func() map[string]any {
 			running()
 			return params(admin, "node", "laptop", "volume", "work")
@@ -347,6 +366,12 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			out := of(agent)
 			out["node"] = testkit.ID(2) // the network of the list has its id
 			return out
+		},
+		"a builder of images, asked by the agent of its node": func() map[string]any {
+			d := laptop()
+			d.able(t)
+			d.Must(t, serviceOfQits, "PUT", containersPath+"/"+containerID, builderRequest(), nil)
+			return map[string]any{"agentToken": agent, "container": containerID, "node": testkit.ID(2)}
 		},
 		byAgent + " that has the list already": func() map[string]any {
 			d := running()
