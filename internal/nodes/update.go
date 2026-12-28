@@ -168,8 +168,12 @@ func pending(row store.AgentUpdate, m store.Node) bool {
 
 // watched reports whether a runner has installed what it was offered, and waits for the report of the new agent.
 func watched(row store.AgentUpdate, m store.Node) bool {
-	return row.OfferedBuild != nil && row.Problem == nil && row.Installed == *row.OfferedBuild && owner(row) == byRunner && !row.Silent &&
-		older(deref(m.AgentVersion), *row.OfferedVersion)
+	return installedBy(row, byRunner) && !row.Silent && older(deref(m.AgentVersion), *row.OfferedVersion)
+}
+
+// installedBy reports whether the last offer was the one of by, and is installed.
+func installedBy(row store.AgentUpdate, by string) bool {
+	return row.OfferedBuild != nil && row.Problem == nil && row.Installed == *row.OfferedBuild && owner(row) == by
 }
 
 // busy reports whether a node may be at an update to another build than the newest. Between two releases of the service it can be, and the next node waits
@@ -181,7 +185,8 @@ func (r *rollout) busy(m store.Node) bool {
 	if row.AloneSince != nil && row.AloneSince.After(heard) {
 		heard = *row.AloneSince
 	}
-	return r.ownUpdates && pending(row, m) && *row.OfferedBuild != r.newest.Build && row.SkippedAt == nil && r.now.Sub(heard) < lately
+	gone := row.SkippedAt != nil && !heard.After(*row.SkippedAt) // the others were to go on without it, and it has not been back since
+	return r.ownUpdates && pending(row, m) && *row.OfferedBuild != r.newest.Build && !gone && r.now.Sub(heard) < lately
 }
 
 // rests reports whether the newest build has failed on the computer of a person within a day. Another build may have been offered there since.
@@ -346,7 +351,11 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 				return wait("%s may still be at the update to %s", m.TargetName, *r.rows[m.ID].OfferedVersion)
 			}
 		}
-		for _, m := range r.nodes[:slices.IndexFunc(r.nodes, func(m store.Node) bool { return m.ID == self.ID })] {
+		before := r.nodes[:slices.IndexFunc(r.nodes, func(m store.Node) bool { return m.ID == self.ID })]
+		if holder != nil {
+			before = nil // it has the offer, and all others wait for it: also one before it that was away until now
+		}
+		for _, m := range before {
 			switch {
 			case r.personal(m):
 			case r.asks(m):
@@ -449,6 +458,9 @@ func (n *Nodes) hear(row store.AgentUpdate, known bool, m store.Node, ask Update
 		}
 		row.OtherAskedAt = &now
 		free := ask.own == n.OwnUpdates && (!pending(row, m) || owner(row) == by)
+		if ask.own && installedBy(row, byRunner) && now.Sub(row.AskedAt) < lately {
+			free = false // the runner may not know yet that the new agent has reported. It hands over with its next question
+		}
 		if !free && now.Sub(*row.AloneSince) < atMost {
 			return row, other, true
 		}

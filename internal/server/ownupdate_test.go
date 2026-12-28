@@ -187,10 +187,11 @@ func TestTheOffersChangeHandsBetweenTwoUpdates(t *testing.T) {
 	m.says(m.own("laptop"), "wait", "the runner of qits-system") // and may put the old one back
 	m.says(m.own("nas"), "wait", "laptop was told")
 	m.reports("laptop", next)
-	m.says(m.own("laptop"), "current", "")
+	m.says(m.own("laptop"), "wait", "the runner of qits-system") // which has not heard of the report
 	if u := m.wants("laptop", "current", ""); !u.Confirmed {
 		t.Error("the runner waits for something")
 	}
+	m.says(m.own("laptop"), "current", "")
 
 	// A runner that asks is at no update, and the other one gets the offer.
 	m.Nodes.OwnUpdates = false
@@ -265,6 +266,8 @@ func TestTheRunnerTakesOverFromAnUpdaterThatIsSilent(t *testing.T) {
 	m.wants("laptop", "current", "")
 
 	// It is back.
+	m.says(m.own("laptop"), "wait", "the runner of qits-system")
+	m.wants("laptop", "current", "")
 	m.says(m.own("laptop"), "current", "")
 	m.Store.Release("2026.1226.1")
 	m.wants("laptop", "wait", "updates itself")
@@ -345,6 +348,39 @@ func TestAMachineThatIsBackInTheMiddleOfAnUpdate(t *testing.T) {
 	m.says(m.own("nas"), "wait", "laptop may still be at the update to "+next)
 	m.Clock.Add(16 * time.Minute)
 	m.says(m.own("nas"), "install", "") // not for ever
+}
+
+// The same with one that an admin has skipped meanwhile: nobody waits for it while it is off, and all do when it goes on.
+func TestASkippedMachineThatIsBackInTheMiddleOfAnUpdate(t *testing.T) {
+	m := ownFleet(t)
+	m.Store.Release(next)
+	m.says(m.own("laptop"), "install", "")
+	m.Clock.Add(16 * time.Minute)
+	m.skip()
+	m.Store.Release("2026.1226.1")
+	m.own("nas")
+	m.reports("nas", before)
+	m.says(m.own("nas"), "install", "")
+	m.Clock.Add(time.Minute)
+	m.says(m.check("laptop"), "wait", "not proven itself")
+	m.says(m.own("nas"), "wait", "laptop may still be at the update to "+next)
+	m.says(m.own("laptop"), "wait", "nas was told")
+	m.says(m.own("nas"), "install", "") // although laptop is before it
+}
+
+// The runner has installed a build, and the agent has reported it: the runner hears so with its next question, and hands over with it.
+func TestTheUpdaterWaitsForTheEndOfTheRunnersWatch(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	m.wants("laptop", "install", "")
+	m.installed["laptop"] = testkit.Build(next)
+	m.wants("laptop", "current", "")
+	m.reports("laptop", next)
+	m.Nodes.OwnUpdates = true
+	m.Store.Release("2026.1226.1")
+	m.says(m.own("laptop"), "wait", "the runner of qits-system")
+	m.wants("laptop", "wait", "updates itself")
+	m.says(m.own("laptop"), "install", "")
 }
 
 // withComputer is ownFleet with nas as the computer of a person.

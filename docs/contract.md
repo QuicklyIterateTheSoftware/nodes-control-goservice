@@ -867,7 +867,7 @@ agent, which ends one that hangs after 30 seconds, counts as well. While the run
 `/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
 
 **The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
-to install holds up all others until its agent has reported the new version. Nobody waits for a node whose runner has
+to install holds up all others until its agent has reported the new version, also one before it that was away until then. Nobody waits for a node whose runner has
 not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may
 have the agent of a later release, which stays.
 
@@ -940,7 +940,8 @@ now, and **only that one gets offers**. The other one gets `wait` (the runner `c
 
 - with a question of the one that does it now, when the other one is wanted. Whoever asks is at no update, and is told to wait in the same moment. A runner
   that waits for the report of the new agent keeps it until then. An updater gets it only when it has asked within 15 minutes, so a node without one stays with its runner;
-- with a question of the other one, when it is wanted and no offer is open;
+- with a question of the other one, when it is wanted and no offer is open. A runner that has installed its last offer and has asked within 15 minutes is waited
+  for: it may not know yet that the new agent has reported;
 - when only the other one has asked for an hour without a pause of 15 minutes, as when somebody has switched the updater off. No update takes that long.
 
 An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
