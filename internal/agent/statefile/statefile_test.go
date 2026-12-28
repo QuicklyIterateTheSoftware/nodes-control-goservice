@@ -1,8 +1,11 @@
 package statefile_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -60,5 +63,120 @@ func TestNoLinkIsFollowed(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("it waits at a pipe")
+	}
+}
+
+func TestWriteOnce(t *testing.T) {
+	top := t.TempDir()
+	dir := filepath.Join(top, "etc")
+	path := filepath.Join(dir, "control.json")
+
+	created, err := statefile.WriteOnce(path, []byte("first"))
+	if err != nil || !created {
+		t.Fatalf("first WriteOnce: created=%t err=%v", created, err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode: %v %v", info, err)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Errorf("file mode: %v %v", info, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("leftover temp files: %v", entries)
+	}
+
+	// Second call must not overwrite.
+	created, err = statefile.WriteOnce(path, []byte("second"))
+	if err != nil || created {
+		t.Fatalf("second WriteOnce: created=%t err=%v", created, err)
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != "first" {
+		t.Errorf("overwritten: %q", raw)
+	}
+
+	// Existing symlink at target (both to a victim and dangling) must not be followed or overwritten.
+	victim := filepath.Join(top, "victim")
+	_ = os.WriteFile(victim, []byte("secret"), 0o600)
+	for _, target := range []string{victim, filepath.Join(top, "dangling")} {
+		linkDir := t.TempDir()
+		linkPath := filepath.Join(linkDir, "control.json")
+		if err := os.Symlink(target, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		created, err := statefile.WriteOnce(linkPath, []byte("payload"))
+		if err != nil || created {
+			t.Errorf("symlink to %s: created=%t err=%v", target, created, err)
+		}
+		if raw, _ := os.ReadFile(victim); string(raw) != "secret" {
+			t.Fatalf("wrote through symlink: %q", raw)
+		}
+		if _, err := os.Lstat(filepath.Join(top, "dangling")); err == nil {
+			t.Error("created dangling symlink target")
+		}
+		if info, err := os.Lstat(linkPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("symlink replaced: %v %v", info, err)
+		}
+		if entries, _ := os.ReadDir(linkDir); len(entries) != 1 {
+			t.Errorf("leftover temp files: %v", entries)
+		}
+	}
+
+	// Symlinked parent directory must be refused.
+	realDir := filepath.Join(top, "real")
+	_ = os.Mkdir(realDir, 0o700)
+	symDir := filepath.Join(top, "symdir")
+	if err := os.Symlink(realDir, symDir); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := statefile.WriteOnce(filepath.Join(symDir, "control.json"), []byte("x")); err == nil || created {
+		t.Errorf("symlinked parent dir was accepted: created=%t err=%v", created, err)
+	}
+	if entries, _ := os.ReadDir(realDir); len(entries) != 0 {
+		t.Errorf("wrote into symlinked dir: %v", entries)
+	}
+}
+
+func TestWriteOnceConcurrent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "etc")
+	path := filepath.Join(dir, "control.json")
+	const workers = 32
+	start := make(chan struct{})
+	var wins atomic.Int32
+	var winner atomic.Value
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			payload := fmt.Sprintf(`{"version":1,"url":"https://nodes.worker-%02d.example"}`, i)
+			created, err := statefile.WriteOnce(path, []byte(payload))
+			if err != nil {
+				errs <- err
+				return
+			}
+			if created {
+				wins.Add(1)
+				winner.Store(payload)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent WriteOnce error: %v", err)
+	}
+	if wins.Load() != 1 {
+		t.Fatalf("expected exactly 1 creator, got %d", wins.Load())
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := winner.Load().(string); string(got) != want {
+		t.Errorf("file content %q does not match winner %q", got, want)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("leftover temp files: %v", entries)
 	}
 }

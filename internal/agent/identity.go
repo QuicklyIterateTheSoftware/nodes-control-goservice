@@ -26,9 +26,14 @@ type Identity struct {
 	key           ed25519.PrivateKey
 }
 
-// LoadIdentity reads it from the agent's state directory. It is ErrNotJoined before the first join.
-func LoadIdentity(dir string) (*Identity, error) {
-	s, err := Load(dir)
+// LoadIdentity reads the node's key and identity from stateDir, and the control service's address and audience from
+// the root-only controlFile (migrating it once from state.json if absent on a node that joined before).
+// It is ErrNotJoined before the first join.
+func LoadIdentity(stateDir, controlFile string) (*Identity, error) {
+	if controlFile == "" {
+		return nil, errors.New("the control file path is empty")
+	}
+	s, err := Load(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotJoined
 	}
@@ -39,7 +44,11 @@ func LoadIdentity(dir string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Identity{ID: l.Self.ID, Name: l.Self.Name, Addresses: s.Addresses, url: s.URL, audience: s.audience(), key: ed25519.NewKeyFromSeed(s.Signing)}, nil
+	ctrl, err := EnsureControl(stateDir, controlFile)
+	if err != nil {
+		return nil, err
+	}
+	return &Identity{ID: l.Self.ID, Name: l.Self.Name, Addresses: s.Addresses, url: ctrl.URL, audience: ctrl.audience(), key: ed25519.NewKeyFromSeed(s.Signing)}, nil
 }
 
 // Same reports whether both make the same calls. The agent writes its state often, and mostly for other reasons.
