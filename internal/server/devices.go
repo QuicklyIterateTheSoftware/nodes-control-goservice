@@ -13,13 +13,23 @@ import (
 // and agents, desks, runners and services have none.
 const ofPerson = "cli"
 
+// ofIdp is the client of qits-idp, after the environment.
+const ofIdp = "-qits-idp-goservice"
+
+// isIdp says whether claims are of the token that qits-idp has for itself, and that of nobody it acts for.
+func (d Deps) isIdp(claims *auth.Claims) bool {
+	client := d.Environment + ofIdp
+	return d.Environment != "" && claims.Subject == client && len(claims.Act) == 0 && claims.HasRole(auth.RoleSystem) && claims.HasRole("clients/"+client)
+}
+
 // owner is the caller of an operation about devices. A person needs no role.
-func owner(ctx context.Context) nodes.Caller {
+func (d Deps) owner(ctx context.Context) nodes.Caller {
 	claims := auth.ClaimsFrom(ctx)
 	person := claims.CredentialType == ofPerson && claims.ContextKind == ""
 	return nodes.Caller{
 		Subject: claims.Subject, Phone: claimOf(claims, "peer_id"), Person: person, Service: !person && claims.HasRole(auth.RoleSystem),
-		Admin: slices.ContainsFunc(append([]string{auth.RoleSystem}, writers...), claims.HasRole),
+		Admin:     slices.ContainsFunc(append([]string{auth.RoleSystem}, writers...), claims.HasRole),
+		ForOthers: d.isIdp(claims),
 	}
 }
 
@@ -29,7 +39,7 @@ func (d Deps) ListDevices(ctx context.Context, call apigen.ListDevicesCall) (api
 	if err != nil {
 		err = nodes.Invalid("removed is true or false")
 	} else {
-		list, err = d.Nodes.Devices(ctx, owner(ctx), call.Owner(), removed != nil && *removed)
+		list, err = d.Nodes.Devices(ctx, d.owner(ctx), call.Owner(), removed != nil && *removed)
 	}
 	if err != nil {
 		return refused(err, problems[apigen.ListDevicesAnswer]{400: apigen.ListDevices400, 403: apigen.ListDevices403})
@@ -44,7 +54,7 @@ func (d Deps) CreateDevice(ctx context.Context, call apigen.CreateDeviceCall) (a
 	if err != nil {
 		err = unreadable(err)
 	} else {
-		device, made, err = d.Nodes.AddDevice(ctx, owner(ctx), body)
+		device, made, err = d.Nodes.AddDevice(ctx, d.owner(ctx), body)
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateDeviceAnswer]{
@@ -57,7 +67,7 @@ func (d Deps) CreateDevice(ctx context.Context, call apigen.CreateDeviceCall) (a
 }
 
 func (d Deps) GetDevice(ctx context.Context, call apigen.GetDeviceCall) (apigen.GetDeviceAnswer, error) {
-	device, err := d.Nodes.Device(ctx, owner(ctx), call.Device())
+	device, err := d.Nodes.Device(ctx, d.owner(ctx), call.Device())
 	if err != nil {
 		return refused(err, problems[apigen.GetDeviceAnswer]{403: apigen.GetDevice403, 404: apigen.GetDevice404})
 	}
@@ -65,7 +75,7 @@ func (d Deps) GetDevice(ctx context.Context, call apigen.GetDeviceCall) (apigen.
 }
 
 func (d Deps) RemoveDevice(ctx context.Context, call apigen.RemoveDeviceCall) (apigen.RemoveDeviceAnswer, error) {
-	device, err := d.Nodes.RemoveDevice(ctx, owner(ctx), call.Device())
+	device, err := d.Nodes.RemoveDevice(ctx, d.owner(ctx), call.Device())
 	if err != nil {
 		return refused(err, problems[apigen.RemoveDeviceAnswer]{403: apigen.RemoveDevice403, 404: apigen.RemoveDevice404})
 	}
@@ -73,7 +83,7 @@ func (d Deps) RemoveDevice(ctx context.Context, call apigen.RemoveDeviceCall) (a
 }
 
 func (d Deps) GetDeviceConnection(ctx context.Context, call apigen.GetDeviceConnectionCall) (apigen.GetDeviceConnectionAnswer, error) {
-	connection, err := d.Nodes.Connection(ctx, owner(ctx), call.Device())
+	connection, err := d.Nodes.Connection(ctx, d.owner(ctx), call.Device())
 	if err != nil {
 		return refused(err, problems[apigen.GetDeviceConnectionAnswer]{
 			403: apigen.GetDeviceConnection403, 404: apigen.GetDeviceConnection404, 409: apigen.GetDeviceConnection409})

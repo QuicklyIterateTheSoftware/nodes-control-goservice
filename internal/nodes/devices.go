@@ -24,7 +24,7 @@ import (
 // The refusals of devices. What belongs to somebody else is not there, for everybody but an admin.
 var (
 	ErrPeopleOnly      = refusal("people-only", "devices belong to people: only a signed-in person or an admin may ask")
-	ErrOwnerRefused    = refusal("owner-refused", "only an admin may add a device for somebody else")
+	ErrOwnerRefused    = refusal("owner-refused", "only qits-idp may add a device for somebody else: its owner adds it")
 	ErrOtherDevice     = refusal("other-device", "the token is that of a phone, which adds itself by its id and no other device: use the browser")
 	ErrUnknownDevice   = refusal("unknown-device", "no such device")
 	ErrKeyRemoved      = refusal("key-removed", "the device with this key was removed, and the key never gets in again: make a new pair on the device")
@@ -63,8 +63,10 @@ var ownerForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`)
 // Caller is who asks about devices.
 type Caller struct {
 	Subject string
-	// Admin has the devices of everybody. Service is one that is no person: what it adds has to belong to somebody else.
+	// Admin has the devices of everybody, and adds none for them. Service is one that is no person: what it adds has to belong to somebody else.
 	Admin, Service bool
+	// ForOthers may add devices for somebody else: qits-idp, for whoever it connects.
+	ForOthers bool
 	// Person has their own ones. Who is neither has none.
 	Person bool
 	// Phone is the id of the phone whose qits app has the token, "" for every other token.
@@ -176,7 +178,7 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 		return out, Invalid("owner is %.80q, and no subject of the idp", r.Owner)
 	case r.Owner == "" && c.Service:
 		return out, Invalid("owner is missing: a service has no devices of its own")
-	case owner != c.Subject && !c.Admin:
+	case owner != c.Subject && !c.ForOthers:
 		return out, ErrOwnerRefused
 	}
 	if r.ID != "" {

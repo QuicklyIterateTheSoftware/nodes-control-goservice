@@ -112,6 +112,8 @@ func start(t *testing.T) (*platform, string) {
 			switch caller {
 			case "qits:admin":
 				caller = testkit.Admin
+			case "qits:idp":
+				caller = testkit.QitsIdp
 			case "service-of-qits":
 				caller = serviceOfQits
 			case "app-of-the-phone":
