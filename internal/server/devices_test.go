@@ -86,7 +86,7 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 	}
 
 	one := devicesPath + "/" + phone.ID
-	for caller, want := range map[string]string{ann: "phone", bob: "phone", testkit.Admin: "phone phone", "qits:admin-agent": "phone phone", "qits:desk-admin": "phone phone", "dev-qits-idp": "phone phone"} {
+	for caller, want := range map[string]string{ann: "phone", bob: "phone", testkit.Admin: "phone phone", "qits:admin-agent": "phone phone", "qits:desk-admin": "phone phone", testkit.QitsIdp: "phone phone"} {
 		if got := devicesOf(t, e, caller, ""); got != want {
 			t.Errorf("%s sees %q", caller, got)
 		}
@@ -114,14 +114,22 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 		}
 	}
 
-	// An admin adds for anybody, and is the owner without a word. A service has to say whose it is.
-	if d := addDevice(t, e, testkit.Admin, "tablet", map[string]any{"owner": strings.ToUpper(annID)}); d.Owner != annID || d.CreatedBy == annID {
+	// Only the idp adds for others, and has to say for whom. An admin is the owner of what they add.
+	forAnn := theDevice("tablet", map[string]any{"owner": annID})
+	for _, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin", "qits:system", "dev-qits-ci", "dev-qits-idp", "prod-qits-idp-goservice", "acting " + testkit.QitsIdp} {
+		e.Refused(t, 403, "owner-refused", caller, "POST", devicesPath, forAnn)
+	}
+	e.Refused(t, 403, "people-only", "qits:agent", "POST", devicesPath, forAnn)
+	if d := addDevice(t, e, testkit.QitsIdp, "tablet", map[string]any{"owner": strings.ToUpper(annID)}); d.Owner != annID || d.CreatedBy != testkit.QitsIdp {
 		t.Errorf("%+v", d)
 	}
 	if d := addDevice(t, e, "qits:admin-agent", "box", nil); d.Owner != "a-qits:admin-agent" {
 		t.Errorf("%+v", d)
 	}
-	e.Refused(t, 400, "invalid-request", "dev-qits-idp", "POST", devicesPath, theDevice("new", nil))
+	e.Refused(t, 400, "invalid-request", testkit.QitsIdp, "POST", devicesPath, theDevice("new", nil))
+	for _, service := range []string{testkit.QitsIdp, "dev-qits-ci"} { // a service has none, also when it names itself
+		e.Refused(t, 400, "invalid-request", service, "POST", devicesPath, theDevice("own", map[string]any{"owner": service}))
+	}
 	e.Must(t, ann, "DELETE", one, nil, nil)
 	if got := devicesOf(t, e, ann, "") + "|" + devicesOf(t, e, ann, "?removed=true"); got != "tablet|phone tablet" {
 		t.Error(got)
@@ -149,14 +157,14 @@ func TestDevicesThatAreRefused(t *testing.T) {
 		"a bad id":           {400, "invalid-request", theDevice("a", map[string]any{"id": "7"})},
 		"a bad owner":        {400, "invalid-request", theDevice("a", map[string]any{"owner": "a b"})},
 		"the name again":     {409, "name-taken", theDevice("phone", map[string]any{"publicKey": testkit.Key("second"), "owner": annID})},
-		"another's key":      {409, "key-in-use", theDevice("phone", map[string]any{"owner": "somebody"})},
 		"the key, other id":  {409, "key-in-use", theDevice("phone", map[string]any{"owner": annID, "id": testkit.ID(90)})},
 		"the id of a device": {409, "id-in-use", theDevice("a", map[string]any{"id": phone.ID})},
 		"the id of a node":   {409, "id-in-use", theDevice("a", map[string]any{"id": testkit.ID(1)})},
 		"the key of a node":  {409, "key-in-use", theDevice("a", map[string]any{"publicKey": testkit.Key("alpha")})},
 	} {
-		t.Run(what, func(t *testing.T) { e.Refused(t, c.status, c.code, testkit.Admin, "POST", devicesPath, c.body) })
+		t.Run(what, func(t *testing.T) { e.Refused(t, c.status, c.code, ann, "POST", devicesPath, c.body) })
 	}
+	e.Refused(t, 409, "key-in-use", testkit.QitsIdp, "POST", devicesPath, theDevice("phone", map[string]any{"owner": "somebody"}))
 	e.Refused(t, 400, "invalid-request", ann, "GET", devicesPath+"?removed=perhaps", nil)
 	e.Refused(t, 404, "unknown-device", ann, "GET", devicesPath+"/phone", nil)
 	e.Refused(t, 404, "unknown-device", testkit.Admin, "DELETE", devicesPath+"/"+testkit.ID(1), nil)
@@ -462,15 +470,15 @@ func TestAnOwnerHasTwentyDevicesAtMost(t *testing.T) {
 	var first dev
 	for n := range 20 {
 		caller, more := ann, map[string]any(nil)
-		if n%2 == 1 { // what an admin adds for them counts for them
-			caller, more = testkit.Admin, map[string]any{"owner": annID}
+		if n%2 == 1 { // what the idp adds for them counts for them
+			caller, more = testkit.QitsIdp, map[string]any{"owner": annID}
 		}
 		if d := addDevice(t, e, caller, fmt.Sprintf("d%d", n), more); n == 0 {
 			first = d
 		}
 	}
 	e.Refused(t, 409, "too-many-devices", ann, "POST", devicesPath, theDevice("more", nil))
-	e.Refused(t, 409, "too-many-devices", testkit.Admin, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
+	e.Refused(t, 409, "too-many-devices", testkit.QitsIdp, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
 	addDevice(t, e, ann, "d0", nil) // one that is there already
 	addDevice(t, e, bob, "bobs", nil)
 	e.Must(t, ann, "DELETE", devicesPath+"/"+first.ID, nil, nil)
@@ -500,7 +508,7 @@ func TestADeletedPersonGetsNoDevice(t *testing.T) {
 	}
 	e.Refused(t, 409, "owner-deleted", ann, "POST", devicesPath, theDevice("tablet", nil))
 	for _, owner := range []string{annID, strings.ToUpper(annID), "urn:uuid:" + annID} {
-		e.Refused(t, 409, "owner-deleted", testkit.Admin, "POST", devicesPath, theDevice("tablet", map[string]any{"owner": owner}))
+		e.Refused(t, 409, "owner-deleted", testkit.QitsIdp, "POST", devicesPath, theDevice("tablet", map[string]any{"owner": owner}))
 	}
 	if got := devicesOf(t, e, testkit.Admin, ""); got != "" {
 		t.Errorf("left: %s", got)
@@ -550,7 +558,7 @@ func TestDevicesAreNotAddedWithoutEnd(t *testing.T) {
 		e.Must(t, ann, "DELETE", devicesPath+"/"+add(n).ID, nil, nil)
 	}
 	e.Refused(t, 429, "too-many-additions", ann, "POST", devicesPath, theDevice("more", nil))
-	e.Refused(t, 429, "too-many-additions", testkit.Admin, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
+	e.Refused(t, 429, "too-many-additions", testkit.QitsIdp, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
 	addDevice(t, e, bob, "laptop", nil)
 	e.Clock.Add(time.Hour + time.Second)
 	addDevice(t, e, ann, "more", nil)

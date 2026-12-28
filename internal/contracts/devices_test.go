@@ -10,8 +10,8 @@ const (
 	person = bearer + "person"
 	// The qits app on the device phone, signed in as the person.
 	app = bearer + "app-of-the-phone"
-	// What a service with the role qits:system asks for a person, as the idp does.
-	systemRole = bearer + "qits-system"
+	// qits-idp, which alone adds devices for others.
+	theIdp = bearer + "qits-idp"
 
 	personID       = "0a000000-0000-4000-8000-00000000000a"
 	otherPersonID  = "0a000000-0000-4000-8000-00000000000b"
@@ -22,7 +22,7 @@ const (
 // deviceStates are the provider states of the devices. The person has the device phone, and laptop is the node of the entrance.
 func deviceStates(t *testing.T, e *platform, network func()) map[string]func() map[string]any {
 	add := func(owner string) {
-		e.Must(t, testkit.Admin, "POST", "/nodes/api/devices", map[string]any{"name": "phone", "publicKey": testkit.Key("phone"), "owner": owner, "id": deviceID, "managed": true}, nil)
+		e.Must(t, "person "+owner, "POST", "/nodes/api/devices", map[string]any{"name": "phone", "publicKey": testkit.Key("phone"), "owner": owner, "id": deviceID, "managed": true}, nil)
 	}
 	fits := func() {
 		network()
@@ -46,7 +46,7 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 		"a person without devices" + byPerson:                                        as(person, network),
 		"a device of a person" + byPerson:                                            as(person, func() { network(); add(personID) }),
 		"a device of a person" + byAdmin:                                             as(admin, func() { network(); add(personID) }),
-		"a device of a person" + byService:                                           as(systemRole, func() { network(); add(personID) }),
+		"a device of a person" + byService:                                           as(theIdp, func() { network(); add(personID) }),
 		"a device of another person, asked by a person":                              as(person, func() { network(); add(otherPersonID) }),
 		"a device of a person, asked by the person who adds another one of its name": as(person, func() { network(); add(personID) }),
 		"a device of a person, asked by an admin who adds another one with its id":   as(admin, func() { network(); add(personID) }),
@@ -88,7 +88,7 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 		}),
 		"an entrance for devices" + byPerson:                    as(person, open),
 		"an entrance for devices" + byAdmin:                     as(admin, open),
-		"an entrance for devices" + byService:                   as(systemRole, open),
+		"an entrance for devices" + byService:                   as(theIdp, open),
 		"a node that can be the entrance for devices" + byAdmin: as(admin, fits),
 		"devices, asked by an admin with wrong values":          as(admin, network),
 		"devices, asked by an agent of the platform":            as(robot, func() { network(); add(personID) }),

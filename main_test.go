@@ -307,6 +307,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 	person := idp.Mint(t, "a-person", "qits:admin")
 	host := map[string]string{"Host": servedHost}
 	peers := "/nodes/api/agent/peers"
+	device := `{"name":"phone","owner":"somebody","publicKey":"` + testkit.Key("phone") + `"}`
 	for _, tc := range []struct {
 		name, method, url, token string
 		headers                  map[string]string
@@ -323,6 +324,8 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		{"another name over TLS", "GET", secure + "/nodes/q/health/ready", "", map[string]string{"Host": "other.qits.example.test"}, 421, ""},
 		{"a node's list, unsigned", "GET", secure + peers, "", host, 401, "agent-refused"},
 		{"a token with qits-system away", "POST", plain + "/nodes/api/join-tokens", person, map[string]string{"X-Body": `{"target":"laptop"}`}, 503, "system-unavailable"},
+		{"a device for somebody else by an admin", "POST", plain + "/nodes/api/devices", person, map[string]string{"X-Body": device}, 403, "owner-refused"},
+		{"a device for somebody else by the idp", "POST", plain + "/nodes/api/devices", idp.Mint(t, testkit.QitsIdp, "qits:system", "clients/"+testkit.QitsIdp), map[string]string{"X-Body": device}, 201, `"owner":"somebody"`},
 	} {
 		if code, body := call(t, client, tc.method, tc.url, tc.token, tc.headers, tc.headers["X-Body"]); code != tc.want || !strings.Contains(string(body), tc.body) {
 			t.Errorf("%s = %d %s, want %d with %s", tc.name, code, body, tc.want, tc.body)
