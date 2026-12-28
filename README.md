@@ -47,7 +47,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
-  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
+  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. It can also ask what a definition would change, which changes nothing,
+  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task. The agent of
   one manager per swarm, the acting manager, carries it out.
 - **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and

@@ -133,8 +133,12 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 	}
 	patiently := func(what string, is func() bool) {
 		t.Helper()
-		for end := time.Now().Add(8 * time.Minute); !is(); time.Sleep(500 * time.Millisecond) {
+		for end := time.Now().Add(2 * time.Minute); !is(); time.Sleep(500 * time.Millisecond) {
 			if time.Now().After(end) {
+				all, _ := c.Tasks(ctx)
+				for _, one := range all {
+					t.Logf("task %s of %s: wanted %s, is %s, %s %s", one.ID, one.ServiceID, one.DesiredState, one.State, one.Message, one.Err)
+				}
 				t.Fatalf("not so: %s", what)
 			}
 		}
@@ -192,19 +196,25 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 		kinds := slices.DeleteFunc(slices.Sorted(maps.Keys(all)), func(kind string) bool { return strings.HasSuffix(kind, "-updated") != updated })
 		t.Run([]string{"created", "updated"}[round], func(t *testing.T) {
 			w := &world{t: t, d: &enginetest.Engine{Socket: socket}, dir: filepath.Join(t.TempDir(), "state"), secrets: map[string]containers.ServiceSecrets{}, want: map[string]control.WantedService{},
-				patience: 8 * time.Minute}
-			docs, before, number, id := map[string]engine.ServiceDocument{}, map[string][]string{}, map[string]int{}, map[string]string{}
+				patience: 2 * time.Minute}
+			docs, noTask, before, number, id := map[string]engine.ServiceDocument{}, map[string]bool{}, map[string][]string{}, map[string]int{}, map[string]string{}
 			for i, kind := range kinds {
 				docs[kind], id[kind] = filled(all[kind]), fmt.Sprintf("11111111-0000-4000-8000-%012d", i+1)
+				first := docs[kind]
 				if updated {
-					create(filled(all[strings.TrimSuffix(kind, "-updated")]))
-				} else {
-					create(docs[kind])
+					first = filled(all[strings.TrimSuffix(kind, "-updated")])
+					// Swarm never starts a second task beside one with the same port of the node, so this one has its first task with the second version.
+					if strings.Contains(string(first), `"PublishMode": "host"`) && strings.Contains(string(docs[kind]), `"Order": "start-first"`) {
+						first, noTask[kind] = engine.ServiceDocument(strings.Replace(string(first), `"Replicas": 1`, `"Replicas": 0`, 1)), true
+					}
 				}
+				create(first)
 			}
 			for _, kind := range kinds {
 				name := docs[kind].Name()
-				runs(name)
+				if !noTask[kind] {
+					runs(name)
+				}
 				if updated {
 					was, _, _ := tasks(name)
 					s, err := c.Service(ctx, name)

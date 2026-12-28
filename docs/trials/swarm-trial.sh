@@ -2,13 +2,18 @@
 # The promise of nodes-72 with a real Swarm: a service of qits-deployments keeps its tasks when the agent takes it over and gets the same definition. It runs
 # TestARealSwarmKeepsTheTasks (internal/agent/containers/services) in a virtual machine with a Docker of its own. It needs no root and no /dev/kvm, and says PASS or FAIL.
 #
-#   docs/trials/swarm-trial.sh <directory>
+#   docs/trials/swarm-trial.sh <directory> [created|updated]
+#
+# Each half takes about five minutes: services as they were created, and services that had a second version. Without a second argument it is both. A half that
+# takes longer than ten minutes is ended.
 #
 # The directory keeps the downloads for the next time, the same as those of vm-trial.sh. It needs Go, curl, dpkg-deb, 2 GB of memory and an amd64 machine with
 # Debian 12, as in the containers of the agents.
 set -u
 
-[ $# = 1 ] || { echo "usage: $0 <directory for the downloads>"; exit 2; }
+case "${2:-}" in ''|created|updated) ;; *) set -- ;; esac
+[ $# = 1 ] || [ $# = 2 ] || { echo "usage: $0 <directory for the downloads> [created|updated]"; exit 2; }
+half=${2:-.*}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1" && dir=$(cd "$1" && pwd) || exit 2
 while read -r sum part url; do
@@ -64,15 +69,15 @@ cat > "$work/seed/user-data" <<'EOF'
 runcmd:
   - [sh, -c, "mkdir -p /seed && mount -o ro /dev/disk/by-label/CIDATA /seed; bash /seed/inside.sh > /dev/ttyS1 2>&1; poweroff"]
 EOF
-cat > "$work/seed/inside.sh" <<'EOF'
+cat > "$work/seed/inside.sh" <<EOF
 systemctl disable --now systemd-resolved # it has port 53, as one of the services wants
 mkdir -p /root/trial && cp -r /seed/shell /seed/services /seed/testdata /root/trial/ && chmod +x /root/trial/shell /root/trial/services
 dpkg -i /seed/vm/*.deb > /root/dpkg.log 2>&1 || { echo "Docker cannot be installed"; tail -n 20 /root/dpkg.log; }
 docker info > /dev/null 2>&1 || systemctl start docker
 docker version --format 'Docker {{.Server.Version}}'
-docker swarm init --advertise-addr "$(ip -4 -o addr show scope global | awk '{print $4; exit}' | cut -d/ -f1)" > /dev/null || echo "no swarm"
-cd /root/trial && NODES_REAL_SWARM=/root/trial/shell ./services -test.run '^TestARealSwarmKeepsTheTasks$' -test.v -test.timeout 50m
-echo "RESULT: $?"
+docker swarm init --advertise-addr "\$(ip -4 -o addr show scope global | awk '{print \$4; exit}' | cut -d/ -f1)" > /dev/null || echo "no swarm"
+cd /root/trial && NODES_REAL_SWARM=/root/trial/shell ./services -test.run '^TestARealSwarmKeepsTheTasks\$/^$half\$' -test.v -test.timeout 20m
+echo "RESULT: \$?"
 docker service ls
 EOF
 "$work/qemu/usr/bin/qemu-img" create -q -f qcow2 -F qcow2 -b "$image" "$work/disk" || exit 2
@@ -82,7 +87,10 @@ EOF
   -drive "file.driver=vvfat,file.dir=$work/seed,file.label=CIDATA,format=raw,if=virtio,read-only=on" -nic user,model=virtio > "$work/qemu.log" 2>&1 &
 machine=$!
 echo "The machine starts: $work/log"
+(sleep $([ $# = 2 ] && echo 600 || echo 1200) && kill $machine) 2>/dev/null &
+clock=$!
 wait $machine
 machine=
+pkill -P $clock 2>/dev/null
 grep -aE '^(Docker |no swarm|RESULT)|^ *(---|[a-z_]+\.go:)' "$work/log" | cut -c1-600
 if grep -aq '^RESULT: 0' "$work/log" && grep -aq '^--- PASS: TestARealSwarm' "$work/log"; then passed=yes; echo PASS; else echo FAIL; exit 1; fi
