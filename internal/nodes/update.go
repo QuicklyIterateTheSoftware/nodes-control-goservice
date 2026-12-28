@@ -173,10 +173,22 @@ func watched(row store.AgentUpdate, m store.Node) bool {
 }
 
 // busy reports whether a node may be at an update to another build than the newest. Between two releases of the service it can be, and the next node waits
-// until its updater has asked again. While the runners update, it is as it was before nodes-17: nobody waits for that.
+// until its updater has asked again. A machine that was off goes on when it is back, and there the other one of the two may ask first. While the runners
+// update, it is as it was before nodes-17: nobody waits for that.
 func (r *rollout) busy(m store.Node) bool {
 	row := r.rows[m.ID]
-	return r.ownUpdates && pending(row, m) && *row.OfferedBuild != r.newest.Build && row.SkippedAt == nil && r.now.Sub(row.AskedAt) < lately
+	heard := row.AskedAt
+	if row.AloneSince != nil && row.AloneSince.After(heard) {
+		heard = *row.AloneSince
+	}
+	return r.ownUpdates && pending(row, m) && *row.OfferedBuild != r.newest.Build && row.SkippedAt == nil && r.now.Sub(heard) < lately
+}
+
+// rests reports whether the newest build has failed on the computer of a person within a day. Another build may have been offered there since.
+func (r *rollout) rests(m store.Node) bool {
+	row := r.rows[m.ID]
+	return r.personal(m) && row.FailedBuild != nil && *row.FailedBuild == r.newest.Build && row.Installed != r.newest.Build &&
+		r.now.Sub(*row.FailedAt) < personalAgain
 }
 
 // skipped reports whether the others go on without a node that was told to install the newest build.
@@ -321,6 +333,9 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 		if r.later(self) {
 			return wait("this node has the agent of a later release than %s, the one of this service, and keeps it", newest.Version)
 		}
+		if self.AgentVersion == nil && now.Sub(*self.JoinedAt) < lately {
+			return wait("the agent of this node has not reported since the node has joined") // it may be a later one, which stays
+		}
 		holder, why := r.holder()
 		if holder != nil && holder.ID != self.ID {
 			stopped, failed = holder, why
@@ -344,8 +359,8 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			}
 		}
 		switch told := r.under(self); {
-		case told && r.personal(self) && row.SkippedAt != nil && now.Sub(*row.SkippedAt) < personalAgain:
-			return wait("%s has failed here, and is tried again after %s", newest.Version, row.SkippedAt.Add(personalAgain).UTC().Format(time.RFC3339))
+		case r.rests(self):
+			return wait("%s has failed here, and is tried again after %s", newest.Version, row.FailedAt.Add(personalAgain).UTC().Format(time.RFC3339))
 		case told && !r.skipped(self) && owner(row) != ask.by(): // the other one had it, and it has not come to a good end
 			return wait("the last update of this node has not worked. `qits nodes update retry` tries again")
 		}
@@ -451,6 +466,9 @@ func (n *Nodes) hear(row store.AgentUpdate, known bool, m store.Node, ask Update
 	}
 	row.Installed = ask.Installed
 	if ask.Failed != nil && row.OfferedAt != nil && row.OfferedAt.Equal(ask.Failed.OfferedAt) && owner(row) == by { // not of an earlier offer
+		if row.Problem == nil {
+			row.FailedBuild, row.FailedAt = row.OfferedBuild, &now
+		}
 		row.Problem = &ask.Failed.Reason
 		if n.personal(m) && row.SkippedAt == nil {
 			row.SkippedAt = &now
@@ -515,7 +533,7 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 				all = new(apigen.AgentRolloutState)
 			}
 			switch {
-			case r.skipped(m), r.personal(m) && r.under(m) && r.fault(m) != "":
+			case r.skipped(m), r.rests(m), r.personal(m) && r.under(m) && r.fault(m) != "":
 				v.State = apigen.AgentRolloutNodeStateSkipped
 			case r.under(m):
 				v.State, *all = apigen.AgentRolloutNodeStateInstalling, apigen.AgentRolloutStateRunning

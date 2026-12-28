@@ -226,6 +226,24 @@ func TestALaterAgentThatNobodyWasToldToInstallStays(t *testing.T) {
 	m.shows("current: laptop current, nas current, platform current")
 }
 
+// A node that has joined anew may have the agent of a later release too. Nothing is known of it until it reports, which takes seconds.
+func TestANodeThatHasJoinedReportsBeforeItUpdates(t *testing.T) {
+	m := fleet(t)
+	m.deploy(before, published{{next, next}, {before, before}})
+	m.Join(t, "laptop", "laptop")
+	m.installed["laptop"] = testkit.Build(next)
+	m.wants("laptop", "wait", "has not reported since")
+	m.reports("laptop", next)
+	m.wants("laptop", "wait", "later release")
+
+	// One that never reports is not left without an update.
+	m.Join(t, "nas", "nas")
+	m.installed["nas"] = testkit.Build("2026.1201.1")
+	m.wants("nas", "wait", "has not reported since")
+	m.Clock.Add(16 * time.Minute)
+	m.wants("nas", "install", "")
+}
+
 // The program that failed stops the update until another service is there, and not until a release of its revert is published.
 func TestAHeldRevertDoesNotGoOnWithAStoppedUpdate(t *testing.T) {
 	m := fleet(t)

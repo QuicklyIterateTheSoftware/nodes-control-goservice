@@ -32,6 +32,8 @@ type AgentUpdate struct {
 	OtherAskedAt   *time.Time
 	AloneSince     *time.Time
 	OwnOfferedAt   *time.Time
+	FailedBuild    *string
+	FailedAt       *time.Time
 }
 
 type AllowedPort struct {

@@ -314,10 +314,11 @@ func (c *chaos) step() {
 	}
 	switch {
 	case c.once(150):
-		if c.latest++; c.r.IntN(6) == 0 {
-			c.latest = max(1, c.newest-1) // the service is put back
+		next := c.latest + 1
+		if c.r.IntN(6) == 0 {
+			next = max(1, c.newest-1) // the service is put back
 		}
-		c.newest, c.latest = c.latest, max(c.latest, c.newest)
+		c.newest, c.latest = next, max(c.latest, next)
 		c.stopped = 0
 		for _, m := range c.machines {
 			m.skipped = false

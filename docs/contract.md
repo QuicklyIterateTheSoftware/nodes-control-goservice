@@ -868,7 +868,8 @@ agent, which ends one that hangs after 30 seconds, counts as well. While the run
 
 **The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
 to install holds up all others until its agent has reported the new version. Nobody waits for a node whose runner has
-not asked for 15 minutes, unless it was told to install.
+not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may
+have the agent of a later release, which stays.
 
 **The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
 goes on as below, and not by a report of the agent: when the old program could not be put back, the new one may start again
@@ -949,10 +950,11 @@ new one an offer of its own. With `runner`, a node whose runner is there works e
 - Without a release to offer the updater gets `wait`, not `503`: after a refusal it would ask only every 30 minutes.
 - A node whose agent is there and whose updater has not asked is waited for 35 minutes, for the same reason.
 - When the build changes while an updater may be at the one before, no other node begins until it has asked again, for 15 minutes at most.
+  When its machine was off meanwhile, these 15 minutes begin with the first question after that, whoever of the two asks.
 
 **The computers of people** come after all nodes that are present, and wait while one of them updates or has stopped the update. They wait for no other
 computer, and nobody waits for them. A failure there is shown as `skipped`, never as `stoppedBy`, and says nothing of the state of the whole. The same build is
-offered there again after 24 hours.
+offered there again after 24 hours, also when the service has offered another one meanwhile.
 
 **The answers to an old updater.** A computer can have been off for a year, and has no runner. So this call, its answer and the download keep
 working for the oldest agent that has an updater (`internal/server/oldestupdater_test.go`, `cmd/nodes-agent/oldestupdater_test.go`).

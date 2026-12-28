@@ -325,6 +325,28 @@ func TestANewBuildInTheMiddleOfAnUpdate(t *testing.T) {
 	m.says(m.own("laptop"), "install", "")
 }
 
+// A machine is switched off in the middle of an update by its runner. When it is back, its updater asks first, and the runner may go on where it was.
+func TestAMachineThatIsBackInTheMiddleOfAnUpdate(t *testing.T) {
+	m := ownFleet(t)
+	m.Clock.Add(16 * time.Minute) // the runners were asked last, and nothing is open: they do it now
+	m.Nodes.OwnUpdates = false
+	for _, name := range []string{"platform", "laptop", "nas"} {
+		m.ask(name)
+	}
+	m.Store.Release(next)
+	m.wants("laptop", "install", "")
+	m.Nodes.OwnUpdates = true
+	m.Store.Release("2026.1226.1")
+	m.says(m.own("nas"), "wait", "laptop may still be at the update to "+next)
+	m.Clock.Add(40 * time.Minute)
+	m.ask("nas")
+	m.reports("nas", before)
+	m.says(m.own("laptop"), "wait", "the runner of qits-system")
+	m.says(m.own("nas"), "wait", "laptop may still be at the update to "+next)
+	m.Clock.Add(16 * time.Minute)
+	m.says(m.own("nas"), "install", "") // not for ever
+}
+
 // withComputer is ownFleet with nas as the computer of a person.
 func withComputer(t *testing.T) *machines {
 	t.Helper()
@@ -394,6 +416,36 @@ func TestAComputerHoldsUpNobody(t *testing.T) {
 	if again := m.says(m.own("nas"), "install", ""); !again.OfferedAt.After(*u.OfferedAt) {
 		t.Error("the new offer has the name of the one that failed")
 	}
+}
+
+// The day counts also when the service has offered another build meanwhile, and is put back.
+func TestAComputerGetsTheBuildThatFailedOnlyADayLater(t *testing.T) {
+	m := withComputer(t)
+	m.Store.Release(next)
+	m.ownUpdate("laptop")
+	m.ownUpdate("platform")
+	m.fails("nas", m.says(m.own("nas"), "install", ""), "it ended by itself")
+	delete(m.failed, "nas")
+	const later = "2026.1226.1"
+	m.Store.Release(later)
+	m.own("platform")
+	for _, name := range []string{"laptop", "platform"} {
+		m.says(m.own(name), "install", "")
+		m.installed[name] = testkit.Build(later)
+		m.reports(name, later)
+		m.says(m.own(name), "current", "")
+	}
+	m.says(m.own("nas"), "install", "") // so the offer that failed is gone
+	m.Clock.Add(time.Hour)
+	m.Store.Release(next)
+	m.own("laptop")
+	m.own("platform")
+	m.says(m.own("nas"), "wait", "has failed here")
+	m.shows("current: laptop current, platform current, nas skipped")
+	m.Clock.Add(23 * time.Hour)
+	m.own("laptop")
+	m.own("platform")
+	m.says(m.own("nas"), "install", "")
 }
 
 func TestTheDoorOfTheUpdater(t *testing.T) {
