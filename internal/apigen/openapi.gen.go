@@ -131,6 +131,9 @@ type AgentContainerReport struct {
 	// Taken over also while docker is null. Left out by an agent from before nodes-16, which
 	// removes nothing.
 	Cleanup *ReportedCleanup `json:"cleanup"`
+	// Taken over also while docker is null. Null or left out until the agent has looked, and by
+	// one from before nodes-18, which runs no mirror.
+	Mirror *ReportedMirror `json:"mirror"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -475,6 +478,73 @@ type AgentPins struct {
 	GeneratedAt time.Time `json:"generatedAt"`
 	// One entry for each version
 	Pins []AgentPin `json:"pins"`
+}
+
+// ImagePins: The images that the agents run, in the form of qits-system's GET
+// /system/api/pins.
+type ImagePins struct {
+	GeneratedAt time.Time `json:"generatedAt"`
+	// One entry for each image and version
+	Pins []ImagePin `json:"pins"`
+}
+
+// ImagePin is the document's schema.
+type ImagePin struct {
+	// Without the registry of this platform: qits/qits-mirror-node-go. One of another registry
+	// has its whole name.
+	Image string `json:"image"`
+	// The tag, or the digest of an image that was named by it. Without either it is latest.
+	Version string `json:"version"`
+	// The nodes that need it, by name
+	Targets []ImagePinTarget `json:"targets"`
+}
+
+// ImagePinTarget is the document's schema.
+type ImagePinTarget struct {
+	// The name of the node's target. For a service of a swarm it is the manager that acts for the
+	// swarm.
+	Name   string         `json:"name"`
+	Reason ImagePinReason `json:"reason"`
+}
+
+// ImagePinReason: PINNED: the node is to run it. RUNNING: its agent last said that it does.
+type ImagePinReason struct{ isImagePinReason string }
+
+// The values of ImagePinReason. There are no others: the zero ImagePinReason is no value, and is not written.
+var (
+	ImagePinReasonPinned  = ImagePinReason{"PINNED"}
+	ImagePinReasonRunning = ImagePinReason{"RUNNING"}
+)
+
+// ParseImagePinReason is the ImagePinReason that s names, or an *apicall.EnumError.
+func ParseImagePinReason(s string) (ImagePinReason, error) {
+	switch s {
+	case "PINNED":
+		return ImagePinReasonPinned, nil
+	case "RUNNING":
+		return ImagePinReasonRunning, nil
+	}
+	return ImagePinReason{}, &apicall.EnumError{Enum: "ImagePinReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ImagePinReason.
+func (e ImagePinReason) String() string { return e.isImagePinReason }
+
+// IsZero reports whether e is no value.
+func (e ImagePinReason) IsZero() bool { return e == ImagePinReason{} }
+
+// MarshalText refuses the zero ImagePinReason.
+func (e ImagePinReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ImagePinReason"}
+	}
+	return []byte(e.isImagePinReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ImagePinReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseImagePinReason(string(text))
+	return err
 }
 
 // AgentReport: What an agent says of its machine, whole each time.
@@ -1855,6 +1925,268 @@ type NodeCapabilities struct {
 	Architecture string `json:"architecture"`
 }
 
+// MirrorAddresses: For containers of the node, on every network of it.
+type MirrorAddresses struct {
+	// The base of the repositories: http://<address>:47380/git/.
+	Git string `json:"git"`
+	// The registry of packages: http://<address>:47380/artifacts/registry/.
+	Packages string `json:"packages"`
+	// The registry of images: http://<address>:47381.
+	Images string `json:"images"`
+}
+
+// MirrorFailure is the document's schema.
+type MirrorFailure struct {
+	Image string `json:"image"`
+	// It is not tried again before.
+	Until time.Time `json:"until"`
+	// For people.
+	Why string `json:"why"`
+}
+
+// MirrorHolder: Whose container is there. runner: that of the runner of qits-system. other:
+// somebody else has taken the name of the mirror, and it is left alone.
+type MirrorHolder struct{ isMirrorHolder string }
+
+// The values of MirrorHolder. There are no others: the zero MirrorHolder is no value, and is not written.
+var (
+	MirrorHolderAgent  = MirrorHolder{"agent"}
+	MirrorHolderRunner = MirrorHolder{"runner"}
+	MirrorHolderNone   = MirrorHolder{"none"}
+	MirrorHolderOther  = MirrorHolder{"other"}
+)
+
+// ParseMirrorHolder is the MirrorHolder that s names, or an *apicall.EnumError.
+func ParseMirrorHolder(s string) (MirrorHolder, error) {
+	switch s {
+	case "agent":
+		return MirrorHolderAgent, nil
+	case "runner":
+		return MirrorHolderRunner, nil
+	case "none":
+		return MirrorHolderNone, nil
+	case "other":
+		return MirrorHolderOther, nil
+	}
+	return MirrorHolder{}, &apicall.EnumError{Enum: "MirrorHolder", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero MirrorHolder.
+func (e MirrorHolder) String() string { return e.isMirrorHolder }
+
+// IsZero reports whether e is no value.
+func (e MirrorHolder) IsZero() bool { return e == MirrorHolder{} }
+
+// MarshalText refuses the zero MirrorHolder.
+func (e MirrorHolder) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "MirrorHolder"}
+	}
+	return []byte(e.isMirrorHolder), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *MirrorHolder) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseMirrorHolder(string(text))
+	return err
+}
+
+// MirrorManager: Who is to run the mirror. runner: the runner of qits-system, as on every
+// node that was never switched.
+type MirrorManager struct{ isMirrorManager string }
+
+// The values of MirrorManager. There are no others: the zero MirrorManager is no value, and is not written.
+var (
+	MirrorManagerAgent  = MirrorManager{"agent"}
+	MirrorManagerRunner = MirrorManager{"runner"}
+)
+
+// ParseMirrorManager is the MirrorManager that s names, or an *apicall.EnumError.
+func ParseMirrorManager(s string) (MirrorManager, error) {
+	switch s {
+	case "agent":
+		return MirrorManagerAgent, nil
+	case "runner":
+		return MirrorManagerRunner, nil
+	}
+	return MirrorManager{}, &apicall.EnumError{Enum: "MirrorManager", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero MirrorManager.
+func (e MirrorManager) String() string { return e.isMirrorManager }
+
+// IsZero reports whether e is no value.
+func (e MirrorManager) IsZero() bool { return e == MirrorManager{} }
+
+// MarshalText refuses the zero MirrorManager.
+func (e MirrorManager) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "MirrorManager"}
+	}
+	return []byte(e.isMirrorManager), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *MirrorManager) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseMirrorManager(string(text))
+	return err
+}
+
+// MirrorPart is the document's schema.
+type MirrorPart struct{ isMirrorPart string }
+
+// The values of MirrorPart. There are no others: the zero MirrorPart is no value, and is not written.
+var (
+	MirrorPartGit      = MirrorPart{"git"}
+	MirrorPartPackages = MirrorPart{"packages"}
+	MirrorPartImages   = MirrorPart{"images"}
+)
+
+// ParseMirrorPart is the MirrorPart that s names, or an *apicall.EnumError.
+func ParseMirrorPart(s string) (MirrorPart, error) {
+	switch s {
+	case "git":
+		return MirrorPartGit, nil
+	case "packages":
+		return MirrorPartPackages, nil
+	case "images":
+		return MirrorPartImages, nil
+	}
+	return MirrorPart{}, &apicall.EnumError{Enum: "MirrorPart", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero MirrorPart.
+func (e MirrorPart) String() string { return e.isMirrorPart }
+
+// IsZero reports whether e is no value.
+func (e MirrorPart) IsZero() bool { return e == MirrorPart{} }
+
+// MarshalText refuses the zero MirrorPart.
+func (e MirrorPart) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "MirrorPart"}
+	}
+	return []byte(e.isMirrorPart), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *MirrorPart) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseMirrorPart(string(text))
+	return err
+}
+
+// MirrorParts: Which parts are ready.
+type MirrorParts struct {
+	Git      bool `json:"git"`
+	Packages bool `json:"packages"`
+	Images   bool `json:"images"`
+}
+
+// MirrorReplacement: A change that waits for a moment in which no step of a release runs on
+// the node.
+type MirrorReplacement struct {
+	Image string    `json:"image"`
+	Since time.Time `json:"since"`
+	// From then on no step begins until it is done. Null: it waits for something else.
+	Until *time.Time `json:"until"`
+	// For what, for people.
+	Waits string `json:"waits"`
+}
+
+// MirrorReset is the document's schema.
+type MirrorReset struct {
+	Part MirrorPart `json:"part"`
+}
+
+// MirrorResets: How often each part was emptied, or is to be.
+type MirrorResets struct {
+	Git      int64 `json:"git"`
+	Packages int64 `json:"packages"`
+	Images   int64 `json:"images"`
+}
+
+// MirrorState: serves: all parts are ready. partly: some are. starting: none is yet, a moment
+// after its start. down: none is. absent: there is none. unknown: Docker does not answer.
+type MirrorState struct{ isMirrorState string }
+
+// The values of MirrorState. There are no others: the zero MirrorState is no value, and is not written.
+var (
+	MirrorStateServes   = MirrorState{"serves"}
+	MirrorStatePartly   = MirrorState{"partly"}
+	MirrorStateStarting = MirrorState{"starting"}
+	MirrorStateDown     = MirrorState{"down"}
+	MirrorStateAbsent   = MirrorState{"absent"}
+	MirrorStateUnknown  = MirrorState{"unknown"}
+)
+
+// ParseMirrorState is the MirrorState that s names, or an *apicall.EnumError.
+func ParseMirrorState(s string) (MirrorState, error) {
+	switch s {
+	case "serves":
+		return MirrorStateServes, nil
+	case "partly":
+		return MirrorStatePartly, nil
+	case "starting":
+		return MirrorStateStarting, nil
+	case "down":
+		return MirrorStateDown, nil
+	case "absent":
+		return MirrorStateAbsent, nil
+	case "unknown":
+		return MirrorStateUnknown, nil
+	}
+	return MirrorState{}, &apicall.EnumError{Enum: "MirrorState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero MirrorState.
+func (e MirrorState) String() string { return e.isMirrorState }
+
+// IsZero reports whether e is no value.
+func (e MirrorState) IsZero() bool { return e == MirrorState{} }
+
+// MarshalText refuses the zero MirrorState.
+func (e MirrorState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "MirrorState"}
+	}
+	return []byte(e.isMirrorState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *MirrorState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseMirrorState(string(text))
+	return err
+}
+
+// MirrorSwitch is the document's schema.
+type MirrorSwitch struct {
+	Manager MirrorManager `json:"manager"`
+	// The release of qits/qits-mirror-node-go for this node alone, such as 2026.1228.125425. Null
+	// or left out: the one that this service is released with.
+	Version *string `json:"version"`
+}
+
+// NodeMirror is the document's schema.
+type NodeMirror struct {
+	Node NodeRef `json:"node"`
+	// Who is to run it. reported.manager is who does.
+	Manager MirrorManager `json:"manager"`
+	// What the agent runs, or would.
+	Image string `json:"image"`
+	// That of the node's own switch, null without one.
+	Version *string `json:"version"`
+	// The last switch. Null: never.
+	SwitchedAt *time.Time `json:"switchedAt"`
+	// How often each part was to be emptied by the agent. reported.resets is what is done.
+	Resets MirrorResets `json:"resets"`
+	// All parts are ready, and the agent said so within the last minute.
+	Serves bool `json:"serves"`
+	// When the agent for Docker of the node last called.
+	LastCallAt *time.Time `json:"lastCallAt"`
+	// What the agent last said. Null: nothing yet, or it is from before nodes-18.
+	Reported *ReportedMirror `json:"reported"`
+}
+
 // NodeCleanup is the document's schema.
 type NodeCleanup struct {
 	Node NodeRef `json:"node"`
@@ -2485,6 +2817,36 @@ type ReportedAddress struct {
 	// The name of its network interface, 1 to 64 characters.
 	Interface string      `json:"interface"`
 	Kind      AddressKind `json:"kind"`
+}
+
+// ReportedMirror: The mirror of the node as its agent sees it, whoever runs it.
+type ReportedMirror struct {
+	Manager MirrorHolder `json:"manager"`
+	State   MirrorState  `json:"state"`
+	// Its name in Docker.
+	Container string  `json:"container"`
+	Image     *string `json:"image"`
+	// Null when it does not run.
+	StartedAt *time.Time `json:"startedAt"`
+	// The client of qits-idp that a mirror of the agent reads with.
+	Client *string `json:"client"`
+	// Null while the networks are missing whose gateways they are.
+	Addresses *MirrorAddresses `json:"addresses"`
+	Serves    MirrorParts      `json:"serves"`
+	// The Docker volume with release-waits and mirror-stopped. A container for releases mounts it
+	// read-only at /run/qits-node-mirror.
+	StatusVolume string `json:"statusVolume"`
+	// Where the machine has the repositories.
+	Directory   string             `json:"directory"`
+	Replacement *MirrorReplacement `json:"replacement"`
+	// An image that did not serve. The one before runs again.
+	Failed *MirrorFailure `json:"failed"`
+	// Those that the agent has done.
+	Resets MirrorResets `json:"resets"`
+	// Why a reset is not done yet, for people.
+	ResetWaits *string `json:"resetWaits"`
+	// For people.
+	Problem *string `json:"problem"`
 }
 
 // ReportedCleanup: What the agent finds unused on the machine, and what it has removed. It
@@ -4179,6 +4541,9 @@ type WantedList struct {
 	// What the agent looks for by itself. Left out by a control service from before nodes-16: the
 	// agent removes nothing then.
 	Cleanup WantedCleanup `json:"cleanup"`
+	// Left out for a node that was never switched, and by a control service from before nodes-18:
+	// the agent changes nothing of the mirror then.
+	Mirror *WantedMirror `json:"mirror,omitempty"`
 }
 
 // WantedCleanup is the document's schema.
@@ -4202,6 +4567,22 @@ type WantedDirectory struct {
 	// Docker makes the source when it is missing. Without it a missing source fails the
 	// container.
 	Create bool `json:"create"`
+}
+
+// WantedMirror: The mirror of the node as its agent is to run it (docs/contract.md, section
+// 23).
+type WantedMirror struct {
+	Manager MirrorManager `json:"manager"`
+	Image   string        `json:"image"`
+	// Without the addresses and directories, which the agent knows, and without the secrets.
+	Environment map[string]string `json:"environment"`
+	SecretNames []string          `json:"secretNames"`
+	// As in WantedContainer. Null until the service has a client for the mirror and knows the
+	// sealingKey of the node.
+	Sealed *string `json:"sealed"`
+	// The sealingKey that it is sealed with.
+	SealedFor *string      `json:"sealedFor"`
+	Resets    MirrorResets `json:"resets"`
 }
 
 // WantedMount is the document's schema.
@@ -4475,6 +4856,31 @@ func ListAgentPins401() ListAgentPinsAnswer { return ListAgentPinsAnswer{apicall
 
 // ListAgentPins403 answers 403. The caller has none of the roles
 func ListAgentPins403() ListAgentPinsAnswer { return ListAgentPinsAnswer{apicall.Empty(403)} }
+
+// OpListImagePins is the operation listImagePins.
+var OpListImagePins = apicall.Operation{ID: "listImagePins", Pattern: "GET /nodes/api/pins/images"}
+
+// ListImagePinsCall is a call of listImagePins.
+type ListImagePinsCall struct{ isListImagePinsCall apicall.Call }
+
+// ListImagePinsAnswer is an answer of listImagePins. Only the functions below make one.
+type ListImagePinsAnswer struct{ isListImagePinsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListImagePinsAnswer) With(name, value string) ListImagePinsAnswer {
+	return ListImagePinsAnswer{a.isListImagePinsAnswer.With(name, value)}
+}
+
+// ListImagePins200 answers 200. Every image in use
+func ListImagePins200(body ImagePins) ListImagePinsAnswer {
+	return ListImagePinsAnswer{apicall.JSON(200, body)}
+}
+
+// ListImagePins401 answers 401. Not signed in
+func ListImagePins401() ListImagePinsAnswer { return ListImagePinsAnswer{apicall.Empty(401)} }
+
+// ListImagePins403 answers 403. The caller has none of the roles
+func ListImagePins403() ListImagePinsAnswer { return ListImagePinsAnswer{apicall.Empty(403)} }
 
 // OpGetNode is the operation getNode.
 var OpGetNode = apicall.Operation{ID: "getNode", Pattern: "GET /nodes/api/nodes/{node}"}
@@ -5509,6 +5915,168 @@ func GetNodeCleanup403() GetNodeCleanupAnswer { return GetNodeCleanupAnswer{apic
 // GetNodeCleanup404 answers 404. unknown-node: no such target
 func GetNodeCleanup404(body Problem) GetNodeCleanupAnswer {
 	return GetNodeCleanupAnswer{apicall.JSON(404, body)}
+}
+
+// OpListMirrors is the operation listMirrors.
+var OpListMirrors = apicall.Operation{ID: "listMirrors", Pattern: "GET /nodes/api/mirrors"}
+
+// ListMirrorsCall is a call of listMirrors.
+type ListMirrorsCall struct{ isListMirrorsCall apicall.Call }
+
+// ListMirrorsAnswer is an answer of listMirrors. Only the functions below make one.
+type ListMirrorsAnswer struct{ isListMirrorsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListMirrorsAnswer) With(name, value string) ListMirrorsAnswer {
+	return ListMirrorsAnswer{a.isListMirrorsAnswer.With(name, value)}
+}
+
+// ListMirrors200 answers 200. Every node, in the order and with the nodes of listNodes
+func ListMirrors200(body []NodeMirror) ListMirrorsAnswer {
+	return ListMirrorsAnswer{apicall.JSON(200, body)}
+}
+
+// ListMirrors401 answers 401. Not signed in
+func ListMirrors401() ListMirrorsAnswer { return ListMirrorsAnswer{apicall.Empty(401)} }
+
+// ListMirrors403 answers 403. The caller has none of the roles
+func ListMirrors403() ListMirrorsAnswer { return ListMirrorsAnswer{apicall.Empty(403)} }
+
+// OpGetNodeMirror is the operation getNodeMirror.
+var OpGetNodeMirror = apicall.Operation{ID: "getNodeMirror", Pattern: "GET /nodes/api/nodes/{node}/mirror"}
+
+// GetNodeMirrorCall is a call of getNodeMirror.
+type GetNodeMirrorCall struct{ isGetNodeMirrorCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c GetNodeMirrorCall) Node() string { return c.isGetNodeMirrorCall.Text("path", "node") }
+
+// GetNodeMirrorAnswer is an answer of getNodeMirror. Only the functions below make one.
+type GetNodeMirrorAnswer struct{ isGetNodeMirrorAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetNodeMirrorAnswer) With(name, value string) GetNodeMirrorAnswer {
+	return GetNodeMirrorAnswer{a.isGetNodeMirrorAnswer.With(name, value)}
+}
+
+// GetNodeMirror200 answers 200. The node with its mirror
+func GetNodeMirror200(body NodeMirror) GetNodeMirrorAnswer {
+	return GetNodeMirrorAnswer{apicall.JSON(200, body)}
+}
+
+// GetNodeMirror401 answers 401. Not signed in
+func GetNodeMirror401() GetNodeMirrorAnswer { return GetNodeMirrorAnswer{apicall.Empty(401)} }
+
+// GetNodeMirror403 answers 403. The caller has none of the roles
+func GetNodeMirror403() GetNodeMirrorAnswer { return GetNodeMirrorAnswer{apicall.Empty(403)} }
+
+// GetNodeMirror404 answers 404. unknown-node: no such target
+func GetNodeMirror404(body Problem) GetNodeMirrorAnswer {
+	return GetNodeMirrorAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutNodeMirror is the operation putNodeMirror.
+var OpPutNodeMirror = apicall.Operation{ID: "putNodeMirror", Pattern: "PUT /nodes/api/nodes/{node}/mirror"}
+
+// PutNodeMirrorCall is a call of putNodeMirror.
+type PutNodeMirrorCall struct{ isPutNodeMirrorCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutNodeMirrorCall) Node() string { return c.isPutNodeMirrorCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutNodeMirrorCall) Body(limit int64) (MirrorSwitch, error) {
+	return apicall.Body[MirrorSwitch](c.isPutNodeMirrorCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutNodeMirrorCall) ContentType() string { return c.isPutNodeMirrorCall.ContentType() }
+
+// PutNodeMirrorAnswer is an answer of putNodeMirror. Only the functions below make one.
+type PutNodeMirrorAnswer struct{ isPutNodeMirrorAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutNodeMirrorAnswer) With(name, value string) PutNodeMirrorAnswer {
+	return PutNodeMirrorAnswer{a.isPutNodeMirrorAnswer.With(name, value)}
+}
+
+// PutNodeMirror200 answers 200. The node with its mirror, which changes hands later
+func PutNodeMirror200(body NodeMirror) PutNodeMirrorAnswer {
+	return PutNodeMirrorAnswer{apicall.JSON(200, body)}
+}
+
+// PutNodeMirror400 answers 400. invalid-request: the message says what is wrong
+func PutNodeMirror400(body Problem) PutNodeMirrorAnswer {
+	return PutNodeMirrorAnswer{apicall.JSON(400, body)}
+}
+
+// PutNodeMirror401 answers 401. Not signed in
+func PutNodeMirror401() PutNodeMirrorAnswer { return PutNodeMirrorAnswer{apicall.Empty(401)} }
+
+// PutNodeMirror403 answers 403. The caller has none of the roles
+func PutNodeMirror403() PutNodeMirrorAnswer { return PutNodeMirrorAnswer{apicall.Empty(403)} }
+
+// PutNodeMirror404 answers 404. unknown-node: no such target
+func PutNodeMirror404(body Problem) PutNodeMirrorAnswer {
+	return PutNodeMirrorAnswer{apicall.JSON(404, body)}
+}
+
+// PutNodeMirror409 answers 409. no-mirror: the agent of the node says nothing of its mirror,
+// as it is too old, or the node has no Docker
+func PutNodeMirror409(body Problem) PutNodeMirrorAnswer {
+	return PutNodeMirrorAnswer{apicall.JSON(409, body)}
+}
+
+// OpResetNodeMirror is the operation resetNodeMirror.
+var OpResetNodeMirror = apicall.Operation{ID: "resetNodeMirror", Pattern: "POST /nodes/api/nodes/{node}/mirror/resets"}
+
+// ResetNodeMirrorCall is a call of resetNodeMirror.
+type ResetNodeMirrorCall struct{ isResetNodeMirrorCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ResetNodeMirrorCall) Node() string { return c.isResetNodeMirrorCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c ResetNodeMirrorCall) Body(limit int64) (MirrorReset, error) {
+	return apicall.Body[MirrorReset](c.isResetNodeMirrorCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ResetNodeMirrorCall) ContentType() string { return c.isResetNodeMirrorCall.ContentType() }
+
+// ResetNodeMirrorAnswer is an answer of resetNodeMirror. Only the functions below make one.
+type ResetNodeMirrorAnswer struct{ isResetNodeMirrorAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ResetNodeMirrorAnswer) With(name, value string) ResetNodeMirrorAnswer {
+	return ResetNodeMirrorAnswer{a.isResetNodeMirrorAnswer.With(name, value)}
+}
+
+// ResetNodeMirror200 answers 200. The node with its mirror, whose part is emptied later
+func ResetNodeMirror200(body NodeMirror) ResetNodeMirrorAnswer {
+	return ResetNodeMirrorAnswer{apicall.JSON(200, body)}
+}
+
+// ResetNodeMirror400 answers 400. invalid-request: the message says what is wrong
+func ResetNodeMirror400(body Problem) ResetNodeMirrorAnswer {
+	return ResetNodeMirrorAnswer{apicall.JSON(400, body)}
+}
+
+// ResetNodeMirror401 answers 401. Not signed in
+func ResetNodeMirror401() ResetNodeMirrorAnswer { return ResetNodeMirrorAnswer{apicall.Empty(401)} }
+
+// ResetNodeMirror403 answers 403. The caller has none of the roles
+func ResetNodeMirror403() ResetNodeMirrorAnswer { return ResetNodeMirrorAnswer{apicall.Empty(403)} }
+
+// ResetNodeMirror404 answers 404. unknown-node: no such target
+func ResetNodeMirror404(body Problem) ResetNodeMirrorAnswer {
+	return ResetNodeMirrorAnswer{apicall.JSON(404, body)}
+}
+
+// ResetNodeMirror409 answers 409. not-managed: the runner of qits-system has the mirror of
+// this node
+func ResetNodeMirror409(body Problem) ResetNodeMirrorAnswer {
+	return ResetNodeMirrorAnswer{apicall.JSON(409, body)}
 }
 
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
@@ -7519,6 +8087,9 @@ type NodesEndpoints interface {
 	// ListAgentPins answers GET /nodes/api/pins.
 	// The versions of the agent that nodes run
 	ListAgentPins(ctx context.Context, call ListAgentPinsCall) (ListAgentPinsAnswer, error)
+	// ListImagePins answers GET /nodes/api/pins/images.
+	// The images that the agents run
+	ListImagePins(ctx context.Context, call ListImagePinsCall) (ListImagePinsAnswer, error)
 	// GetNode answers GET /nodes/api/nodes/{node}.
 	// One node
 	GetNode(ctx context.Context, call GetNodeCall) (GetNodeAnswer, error)
@@ -7580,6 +8151,18 @@ type NodesEndpoints interface {
 	// GetNodeCleanup answers GET /nodes/api/nodes/{node}/cleanup.
 	// What is unused on a node, and what its agent has removed
 	GetNodeCleanup(ctx context.Context, call GetNodeCleanupCall) (GetNodeCleanupAnswer, error)
+	// ListMirrors answers GET /nodes/api/mirrors.
+	// The mirrors of all nodes
+	ListMirrors(ctx context.Context, call ListMirrorsCall) (ListMirrorsAnswer, error)
+	// GetNodeMirror answers GET /nodes/api/nodes/{node}/mirror.
+	// The mirror of a node
+	GetNodeMirror(ctx context.Context, call GetNodeMirrorCall) (GetNodeMirrorAnswer, error)
+	// PutNodeMirror answers PUT /nodes/api/nodes/{node}/mirror.
+	// Say who runs the mirror of a node
+	PutNodeMirror(ctx context.Context, call PutNodeMirrorCall) (PutNodeMirrorAnswer, error)
+	// ResetNodeMirror answers POST /nodes/api/nodes/{node}/mirror/resets.
+	// Empty a part of the mirror of a node
+	ResetNodeMirror(ctx context.Context, call ResetNodeMirrorCall) (ResetNodeMirrorAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -7608,6 +8191,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListAgentPins.Pattern, gate(OpListAgentPins, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListAgentPins(ctx, ListAgentPinsCall{c})
 		return a.isListAgentPinsAnswer, err
+	}, options...)))
+	mux.Handle(OpListImagePins.Pattern, gate(OpListImagePins, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListImagePins(ctx, ListImagePinsCall{c})
+		return a.isListImagePinsAnswer, err
 	}, options...)))
 	mux.Handle(OpGetNode.Pattern, gate(OpGetNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetNode(ctx, GetNodeCall{c})
@@ -7688,6 +8275,22 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpGetNodeCleanup.Pattern, gate(OpGetNodeCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetNodeCleanup(ctx, GetNodeCleanupCall{c})
 		return a.isGetNodeCleanupAnswer, err
+	}, options...)))
+	mux.Handle(OpListMirrors.Pattern, gate(OpListMirrors, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListMirrors(ctx, ListMirrorsCall{c})
+		return a.isListMirrorsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetNodeMirror.Pattern, gate(OpGetNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetNodeMirror(ctx, GetNodeMirrorCall{c})
+		return a.isGetNodeMirrorAnswer, err
+	}, options...)))
+	mux.Handle(OpPutNodeMirror.Pattern, gate(OpPutNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutNodeMirror(ctx, PutNodeMirrorCall{c})
+		return a.isPutNodeMirrorAnswer, err
+	}, options...)))
+	mux.Handle(OpResetNodeMirror.Pattern, gate(OpResetNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ResetNodeMirror(ctx, ResetNodeMirrorCall{c})
+		return a.isResetNodeMirrorAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})

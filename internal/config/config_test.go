@@ -1,6 +1,7 @@
 package config
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
-		SystemURL: "https://system.qits.example.test/system", StoreURL: "https://registry.qits.example.test/artifacts",
+		SystemURL: "https://system.qits.example.test/system", IdpURL: "https://idp.qits.example.test/idp", StoreURL: "https://registry.qits.example.test/artifacts",
 		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: true, UnusedImagesFor: 24 * time.Hour,
 	}
 	if c != want {
@@ -63,6 +64,12 @@ func TestTheCleanup(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_UNUSED_IMAGES_FOR") {
 			t.Errorf("%s: %v", wrong, err)
 		}
+	}
+}
+
+func TestTheMirrorIsPinned(t *testing.T) {
+	if v := MirrorVersion(); !regexp.MustCompile(`^\d{4}\.\d+\.\d+$`).MatchString(v) {
+		t.Errorf("Dockerfile.pins has the version %q", v)
 	}
 }
 

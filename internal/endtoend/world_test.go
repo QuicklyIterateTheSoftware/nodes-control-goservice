@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/cleanup"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/mirror"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/relays"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
@@ -92,7 +93,8 @@ func (w *world) redeploy(set func(*nodes.Nodes)) {
 	w.t.Helper()
 	was := w.Nodes
 	next := &nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
-		Announce: was.Announce, Changed: was.Changed, EndKey: was.EndKey}
+		Announce: was.Announce, Changed: was.Changed, EndKey: was.EndKey,
+		MirrorVersion: was.MirrorVersion, MirrorClients: was.MirrorClients}
 	set(next)
 	w.Nodes = nodes.New(next)
 	w.URL = w.Serve(w.t, w.Nodes, server.NewLimits())
@@ -377,7 +379,8 @@ func (n *node) start() {
 					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),
 				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),
 				relays.New(relays.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
-				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}))})
+				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
+				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}))})
 	}()
 	n.end = func() {
 		cancel()
