@@ -6,6 +6,7 @@
 package statefile
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -90,6 +91,68 @@ func Replace(path string, mode fs.FileMode, content func(io.Writer) error) (err 
 		_ = d.Close()
 	}
 	return nil
+}
+
+// WriteOnce creates path with content if it does not exist yet, atomically and without following symlinks.
+// It reports whether this call created the file; when path already exists it leaves it untouched and returns (false, nil).
+func WriteOnce(path string, content []byte) (created bool, err error) {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return false, err
+	}
+	dir, err := open(parent, true)
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	if os.Geteuid() == 0 {
+		info, err := dir.Stat(".")
+		if err != nil {
+			return false, err
+		}
+		if owner, ok := info.Sys().(*syscall.Stat_t); ok && owner.Uid != 0 {
+			return false, fmt.Errorf("%s does not belong to root", parent)
+		}
+	}
+	name := filepath.Base(path)
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return false, err
+	}
+	tmp := fmt.Sprintf("%s.%x%s", name, nonce, TempSuffix)
+	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return false, err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+		_ = dir.Remove(tmp)
+	}()
+	if _, err = f.Write(content); err != nil {
+		return false, err
+	}
+	if err = f.Sync(); err != nil {
+		return false, err
+	}
+	closed = true
+	if err = f.Close(); err != nil {
+		return false, err
+	}
+	if err = dir.Link(tmp, name); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	// This makes the link last. A file system that cannot sync a directory is not an error.
+	if d, err := dir.Open("."); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return true, nil
 }
 
 // Read reads a file of at most so many bytes.

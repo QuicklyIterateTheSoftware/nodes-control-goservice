@@ -219,7 +219,7 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 		}
 		return err
 	}
-	list, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, HTTP: client, Before: before})
+	list, err := agent.Join(ctx, agent.Joining{StateDir: s.StateDir(), ControlFile: s.ControlFile(), URL: strings.TrimSuffix(url, "/"), Audience: audience, Token: token, HTTP: client, Before: before})
 	switch {
 	case err != nil && !stopped && joined:
 		return fmt.Errorf("%w\nThe node goes on as it was", err)
@@ -400,6 +400,9 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 		if restore, err = s.Backup(); err != nil {
 			return err
 		}
+	}
+	if _, err := agent.EnsureControl(s.StateDir(), s.ControlFile()); err != nil {
+		return err
 	}
 	since := time.Now()
 	if err := s.Install(program); err != nil {

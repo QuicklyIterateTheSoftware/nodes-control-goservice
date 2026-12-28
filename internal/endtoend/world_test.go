@@ -316,10 +316,10 @@ func (w *world) join(target string, freeMb int64, prepare ...func(*enginetest.En
 		do(n.d)
 	}
 	w.nodes = append(w.nodes, n)
-	if _, err := agent.Join(w.t.Context(), agent.Joining{StateDir: n.path("agent"), URL: "https://nodes." + testkit.Domain, Token: w.Token(w.t, target), HTTP: n.line.client()}); err != nil {
+	if _, err := agent.Join(w.t.Context(), agent.Joining{StateDir: n.path("agent"), ControlFile: agent.ControlFile(n.path("etc")), URL: "https://nodes." + testkit.Domain, Token: w.Token(w.t, target), HTTP: n.line.client()}); err != nil {
 		w.t.Fatal(err)
 	}
-	id, err := agent.LoadIdentity(n.path("agent"))
+	id, err := agent.LoadIdentity(n.path("agent"), agent.ControlFile(n.path("etc")))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func (n *node) start() {
 	client := n.line.client()
 	go func() {
 		ended <- containers.Run(ctx, containers.Options{StateDir: n.path("own"), RuntimeDir: n.path("run"), AgentStateDir: n.path("agent"), AgentRuntimeDir: n.path("agent-run"),
-			Version: testkit.AgentVersion, Log: slog.New(slog.NewTextHandler(&n.log, nil)), Now: n.w.now, HTTP: client,
+			ControlFile: agent.ControlFile(n.path("etc")), Version: testkit.AgentVersion, Log: slog.New(slog.NewTextHandler(&n.log, nil)), Now: n.w.now, HTTP: client,
 			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Memory: func() (int64, error) { return 0, nil }, Tick: 5 * time.Millisecond}),
 				services.New(services.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Servers: func() []string { return []string{"192.0.2.53"} },
 					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),

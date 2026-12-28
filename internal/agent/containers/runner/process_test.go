@@ -48,8 +48,9 @@ func (s *controlService) RoundTrip(r *http.Request) (*http.Response, error) {
 		out, _ = json.Marshal(s.list)
 	case strings.HasSuffix(r.URL.Path, "/agent/containers"):
 		status, out = http.StatusOK, []byte(`{"inspect":["`+one+`"]}`)
-		s.last = control.ContainersReport{} // the test still reads the lists of the one before
-		_ = json.Unmarshal(body, &s.last)
+		var last control.ContainersReport
+		_ = json.Unmarshal(body, &last)
+		s.last = last
 		if len(s.list.Containers) == 0 {
 			key, _ := base64.StdEncoding.DecodeString(s.last.SealingKey)
 			raw, _ := box.SealAnonymous(nil, []byte(`{"secrets":{"TOKEN":"hush-hush"},"registryLogin":{"username":"u","password":"pass-word"}}`), (*[32]byte)(key), rand.Reader)
@@ -81,7 +82,7 @@ func TestInTheProcess(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() {
 		ended <- containers.Run(ctx, containers.Options{StateDir: filepath.Join(top, "own"), RuntimeDir: filepath.Join(top, "run"), AgentStateDir: filepath.Join(top, "agent"),
-			AgentRuntimeDir: filepath.Join(top, "agent-run"), Version: "dev", Log: slog.New(slog.NewTextHandler(&log, nil)), HTTP: &http.Client{Transport: service},
+			AgentRuntimeDir: filepath.Join(top, "agent-run"), ControlFile: agent.ControlFile(filepath.Join(top, "etc")), Version: "dev", Log: slog.New(slog.NewTextHandler(&log, nil)), HTTP: &http.Client{Transport: service},
 			Loop: New(Options{Docker: engine.New(d.Socket), DaemonStart: d.StartedAt, Tick: 5 * time.Millisecond})})
 	}()
 	defer func() {
