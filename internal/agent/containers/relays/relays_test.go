@@ -253,6 +253,7 @@ func TestTheServicesStay(t *testing.T) {
 	w := newWorld(t)
 	c := w.runs("one")
 	w.works(c)
+	w.eventually("the services", func() bool { w.later(lookEvery); return len(w.list().Services) == 2 })
 	before := w.list()
 	stays := func(what string) {
 		t.Helper()
@@ -454,4 +455,46 @@ func TestANetworkThatTakesNoContainers(t *testing.T) {
 	defer w.end()
 	w.want(share())
 	w.eventually("it says so", func() bool { return strings.Contains(w.l.Line(), "--attachable") })
+}
+
+// Replacing or removing a running relay sends SIGTERM via Docker stop before removing the container,
+// and still removes the container if stop fails (nodes-54).
+func TestRemoveStopsBeforeDeleting(t *testing.T) {
+	w := newWorld(t)
+	first := w.runs("one")
+	w.works(first)
+
+	// Replace with a new program: old relay is stopped before it is removed and before the new one starts.
+	w.update("two")
+	second := w.runs("two")
+	calls := w.d.Calls()
+	stopFirst := slices.Index(calls, "POST /containers/"+first.ID+"/stop")
+	delFirst := slices.Index(calls, "DELETE /containers/"+first.ID)
+	startSecond := slices.Index(calls, "POST /containers/"+second.ID+"/start")
+	if stopFirst < 0 || delFirst < 0 || startSecond < 0 || !(stopFirst < delFirst && delFirst < startSecond) {
+		t.Fatalf("replace order: stopFirst=%d delFirst=%d startSecond=%d\ncalls: %v", stopFirst, delFirst, startSecond, calls)
+	}
+
+	// End the share: running relay is stopped before it is removed.
+	w.want(nil)
+	w.eventually("second is gone", func() bool { return len(w.relays()) == 0 })
+	calls = w.d.Calls()
+	stopSecond := slices.Index(calls, "POST /containers/"+second.ID+"/stop")
+	delSecond := slices.Index(calls, "DELETE /containers/"+second.ID)
+	if stopSecond < 0 || delSecond < 0 || !(stopSecond < delSecond) {
+		t.Fatalf("remove order: stopSecond=%d delSecond=%d\ncalls: %v", stopSecond, delSecond, calls)
+	}
+
+	// If stop fails, the container is still removed so replacement is never blocked.
+	w.want(share())
+	third := w.runs("two")
+	w.d.Fail("POST", "/containers/"+third.ID+"/stop", 500, "stuck")
+	w.want(nil)
+	w.eventually("third is still removed after stop failure", func() bool { return len(w.relays()) == 0 })
+	calls = w.d.Calls()
+	stopThird := slices.Index(calls, "POST /containers/"+third.ID+"/stop")
+	delThird := slices.Index(calls, "DELETE /containers/"+third.ID)
+	if stopThird < 0 || delThird < 0 || !(stopThird < delThird) {
+		t.Fatalf("remove after stop failure: stopThird=%d delThird=%d\ncalls: %v", stopThird, delThird, calls)
+	}
 }

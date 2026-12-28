@@ -266,30 +266,34 @@ func (f *Forwarder) TCP(req *tcp.ForwarderRequest) {
 	sl := f.admit("tcp", src.Addr())
 	if sl == nil {
 		refuse()
-		flow.End(flowlog.Shed)
+		if f.isClosed() {
+			flow.End(flowlog.Reset)
+		} else {
+			flow.End(flowlog.Shed)
+		}
 		return
 	}
 	defer f.release(sl)
-	ctx := context.Background()
+	ctx := f.context()
 	target, err := f.Resolve(ctx, "tcp", dst)
 	if target.Alias != "" {
 		flow.Alias(target.Alias)
 	}
 	if err != nil {
 		refuse()
-		flow.End(resultOf(err))
+		flow.End(sl.result(resultOf(err)))
 		return
 	}
 	upstream, err := f.dial(ctx, "tcp", target)
 	if err != nil {
 		refuse()
-		flow.End(classify(err))
+		flow.End(sl.result(classify(err)))
 		return
 	}
 	if tc, ok := upstream.(*net.TCPConn); ok {
 		_ = tc.SetReadBuffer(upstreamBuffer)
 	}
-	peer, ok := f.acceptPeer(req, src, dst)
+	peer, ok := f.acceptPeer(ctx, req, src, dst)
 	if !ok {
 		upstream.Close()
 		flow.End(flowlog.Reset)
@@ -329,18 +333,23 @@ type peerConn interface {
 }
 
 // acceptPeer completes the peer's handshake, in the kernel or in gVisor.
-func (f *Forwarder) acceptPeer(req *tcp.ForwarderRequest, src, dst netip.AddrPort) (peerConn, bool) {
+func (f *Forwarder) acceptPeer(ctx context.Context, req *tcp.ForwarderRequest, src, dst netip.AddrPort) (peerConn, bool) {
 	if f.Kernel != nil {
 		taken := false
-		c, err := f.Kernel.Open(src, dst, func() { taken = true; req.Complete(false) })
+		c, err := f.Kernel.Open(ctx, src, dst, func() { taken = true; req.Complete(false) })
 		if err != nil {
 			if !taken {
+				f.Kernel.Discard(src, dst)
 				req.Complete(true)
 			}
 			return nil, false
 		}
 		c.Watch(keepaliveIdle, keepaliveInterval, keepaliveCount, userTimeout)
 		return kernelPeer{c}, true
+	}
+	if ctx.Err() != nil {
+		req.Complete(true)
+		return nil, false
 	}
 	var wq waiter.Queue
 	ep, tcpErr := req.CreateEndpoint(&wq)
@@ -449,7 +458,9 @@ func (f *Forwarder) UDP(req *udp.ForwarderRequest) {
 	}
 	sl := f.admit("udp", src.Addr())
 	if sl == nil {
-		f.Flows.Start("udp", src, dst).End(flowlog.Shed)
+		if !f.isClosed() {
+			f.Flows.Start("udp", src, dst).End(flowlog.Shed)
+		}
 		return
 	}
 	var wq waiter.Queue
@@ -471,7 +482,7 @@ func (f *Forwarder) UDP(req *udp.ForwarderRequest) {
 func (f *Forwarder) relayDNS(peer *gonet.UDPConn, dst netip.AddrPort, flow *flowlog.Flow, sl *slot, dns *dnsSession) {
 	defer f.release(sl)
 	defer peer.Close()
-	ctx := context.Background()
+	ctx := f.context()
 	target, err := f.Resolve(ctx, "udp", dst)
 	if target.Alias != "" {
 		flow.Alias(target.Alias)

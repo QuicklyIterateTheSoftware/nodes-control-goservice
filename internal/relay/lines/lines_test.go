@@ -347,6 +347,38 @@ func TestNobodyWaitsWhileMemoryIsShort(t *testing.T) {
 	})
 }
 
+// When Run stops, every connection waiting on the upload limit is released at once (nodes-54).
+func TestRunReleasesWaitersOnDone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+		done := make(chan struct{})
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			l.Run(done)
+		}()
+		l.Set(Limit{Mbit: 8})
+		l.Flow(tunnel(2)).Sent(100 << 20) // holds the line
+		var released atomic.Bool
+		f := used(l, 1)
+		go func() {
+			f.Sent(100 << 20)
+			released.Store(true)
+		}()
+		synctest.Wait()
+		if released.Load() {
+			t.Fatal("waiter did not block")
+		}
+		began := time.Now()
+		close(done)
+		synctest.Wait()
+		<-exited
+		if !released.Load() || time.Since(began) != 0 {
+			t.Fatalf("released=%v after %v", released.Load(), time.Since(began))
+		}
+	})
+}
+
 // The log says who shares a line, and while it brakes whom, how much and how many wait.
 func TestTheLogSaysWhoIsBraked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

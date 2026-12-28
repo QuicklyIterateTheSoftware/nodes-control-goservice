@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"slices"
@@ -38,6 +39,9 @@ const (
 	// DefaultMaxEachTCP is half of all. On 2026-12-28 the jobs of one machine opened 400 connections to the registry within 1.3 s, and with 256
 	// a part of them was refused. A busy connection held up to 460 KB in a trial: 512 of them stay below what memory pressure allows.
 	DefaultMaxEachTCP = DefaultMaxTCP / 2
+
+	// closeWait bounds how long Close waits for aborted flow goroutines to finish and emit their records.
+	closeWait = time.Second
 )
 
 // Stats are the forwarder's load now.
@@ -62,8 +66,10 @@ type slot struct {
 	last    atomic.Int64 // unix nanoseconds of the last byte
 	blocked atomic.Int64 // unix nanoseconds a write to the peer began, or 0
 	shed    atomic.Bool
+	closing atomic.Bool
 	mu      sync.Mutex
 	abort   func()
+	aborted bool
 	queued  func() (int64, bool)
 	// answered is when the last open query of a DNS session was answered, in
 	// unix nanoseconds, or 0: another flow, or a query waits.
@@ -105,7 +111,29 @@ func (b *blockWatch) CloseWrite() error {
 func (s *slot) attach(abort func(), queued func() (bytes int64, stalled bool)) {
 	s.mu.Lock()
 	s.abort, s.queued = abort, queued
+	run := s.closing.Load() && !s.aborted && s.abort != nil
+	if run {
+		s.aborted = true
+	}
 	s.mu.Unlock()
+	if run {
+		abort()
+	}
+}
+
+// close aborts the slot once, now if attached or as soon as attach runs.
+func (s *slot) close() {
+	s.closing.Store(true)
+	s.mu.Lock()
+	var fn func()
+	if !s.aborted && s.abort != nil {
+		s.aborted = true
+		fn = s.abort
+	}
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // attachYield makes a DNS session closable as soon as it is answered.
@@ -118,10 +146,85 @@ func (s *slot) attachYield(yield func() bool) {
 type table struct {
 	mu            sync.Mutex
 	open          map[*slot]struct{}
+	closed        bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	done          chan struct{}
 	tcp, udp      int
 	each          map[share]int
 	shed, refused atomic.Uint64
 	warned        atomic.Int64
+}
+
+func (f *Forwarder) context() context.Context {
+	t := &f.table
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ctx == nil {
+		t.ctx, t.cancel = context.WithCancel(context.Background())
+		if t.closed {
+			t.cancel()
+		}
+	}
+	return t.ctx
+}
+
+func (f *Forwarder) isClosed() bool {
+	t := &f.table
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
+}
+
+// Close stops accepting new flows, cancels in-flight dials and handshakes,
+// aborts every open flow, and waits briefly for their goroutines to finish.
+// It returns how many TCP flows were open.
+func (f *Forwarder) Close() int {
+	t := &f.table
+	t.mu.Lock()
+	if t.closed {
+		done := t.done
+		t.mu.Unlock()
+		if done != nil {
+			f.waitDone(done)
+		}
+		return 0
+	}
+	t.closed = true
+	if t.cancel != nil {
+		t.cancel()
+	}
+	slots := make([]*slot, 0, len(t.open))
+	tcpFlows := 0
+	for s := range t.open {
+		slots = append(slots, s)
+		if s.proto == "tcp" {
+			tcpFlows++
+		}
+	}
+	var done chan struct{}
+	if len(t.open) > 0 {
+		done = make(chan struct{})
+		t.done = done
+	}
+	t.mu.Unlock()
+
+	for _, s := range slots {
+		s.close()
+	}
+	if done != nil {
+		f.waitDone(done)
+	}
+	return tcpFlows
+}
+
+func (f *Forwarder) waitDone(done <-chan struct{}) {
+	timer := time.NewTimer(closeWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (f *Forwarder) limit(proto string) int {
@@ -196,6 +299,9 @@ func (f *Forwarder) shedIdle() time.Duration {
 // admit takes a slot for a new flow, or returns nil: the flow is refused.
 func (f *Forwarder) admit(proto string, node netip.Addr) *slot {
 	t := &f.table
+	if f.isClosed() {
+		return nil
+	}
 	if f.Pressure != nil && f.Pressure() {
 		t.refused.Add(1)
 		f.warn("refused a new flow: the heap is near the memory limit")
@@ -203,6 +309,10 @@ func (f *Forwarder) admit(proto string, node netip.Addr) *slot {
 	}
 	for tries := 0; tries < 2; {
 		t.mu.Lock()
+		if t.closed {
+			t.mu.Unlock()
+			return nil
+		}
 		bounds := f.bounds(proto, node)
 		full := slices.IndexFunc(bounds, func(b bound) bool { return b.open >= b.most })
 		if full < 0 {
@@ -255,6 +365,10 @@ func (f *Forwarder) release(s *slot) {
 		t.tcp--
 	} else {
 		t.udp--
+	}
+	if t.closed && len(t.open) == 0 && t.done != nil {
+		close(t.done)
+		t.done = nil
 	}
 }
 
@@ -315,9 +429,13 @@ func (f *Forwarder) shed(proto string, of netip.Prefix, n int) int {
 			break
 		}
 		c.s.mu.Lock()
-		abort := c.s.abort
+		var abort func()
+		if c.s.abort != nil && !c.s.aborted && !c.s.closing.Load() && !c.s.shed.Swap(true) {
+			c.s.aborted = true
+			abort = c.s.abort
+		}
 		c.s.mu.Unlock()
-		if abort == nil || c.s.shed.Swap(true) {
+		if abort == nil {
 			continue
 		}
 		abort()
@@ -390,10 +508,13 @@ func (f *Forwarder) Run(done <-chan struct{}) {
 	}
 }
 
-// result is a flow's result, shed when the relay closed it.
+// result is a flow's result: shed when closed for load, reset when the relay stopped.
 func (s *slot) result(r string) string {
 	if s.shed.Load() {
 		return flowlog.Shed
+	}
+	if s.closing.Load() && s.proto == "tcp" {
+		return flowlog.Reset
 	}
 	return r
 }
