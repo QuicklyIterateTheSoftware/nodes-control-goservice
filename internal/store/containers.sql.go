@@ -302,6 +302,30 @@ func (q *Queries) HoldAgent(ctx context.Context, arg HoldAgentParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const holdLimit = `-- name: HoldLimit :exec
+UPDATE reported_container SET limit_mb = greatest(limit_mb, $3::integer), limit_change = 0
+WHERE node_id = $1 AND id = $2 AND limit_mb IS NOT NULL AND coalesce(limit_change, 0) < $4::bigint
+`
+
+type HoldLimitParams struct {
+	NodeID string
+	ID     string
+	Before int32
+	Change int64
+}
+
+// The wanted limit before has not come into force, and still can: until its node says more the larger of the two may be there. 0 is the
+// number of no change. A node that never said a limit has none to hold.
+func (q *Queries) HoldLimit(ctx context.Context, arg HoldLimitParams) error {
+	_, err := q.db.Exec(ctx, holdLimit,
+		arg.NodeID,
+		arg.ID,
+		arg.Before,
+		arg.Change,
+	)
+	return err
+}
+
 const insertContainer = `-- name: InsertContainer :exec
 INSERT INTO container (id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for,
   salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, owner)
@@ -649,7 +673,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
 `
 
@@ -662,6 +686,7 @@ type ListLoadsRow struct {
 	State              *string
 	ReportedGeneration *int64
 	MemoryUsedBytes    *int64
+	LimitMb            *int32
 }
 
 // What decides how much memory each container still takes.
@@ -683,6 +708,7 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 			&i.State,
 			&i.ReportedGeneration,
 			&i.MemoryUsedBytes,
+			&i.LimitMb,
 		); err != nil {
 			return nil, err
 		}

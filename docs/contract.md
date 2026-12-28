@@ -1022,6 +1022,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 - `reportedAt` says how old all this is. `startedAt`, `exitCode`, `problem` and the like are always those of the present
   generation, and `null` until the node has reported it.
 - **`memoryMb` is the wanted limit, and `memoryInForce` the one that is set on the machine**, with the number of the change that set it. Section 14.4 has the rule.
+- **`memoryWaits` is why the limit in force is still larger than the wanted one,** for a page: `reason` is one sentence, and `countedMb` the limit that counts for the node meanwhile. `null` when nothing waits (section 14.4).
 - `inspect` is Docker's own document. It is there soon after `running`, and `null` before. Its form is Docker's, not this contract's.
   A very large one is shortened; the field `qits.nodes.cut` in it says so.
 
@@ -1035,8 +1036,9 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 - **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
-  - **A limit** counts whole, from the answer to the request on until the node says that the container has ended, whatever the container uses. Another `memoryMb` counts from
-    its answer on, a lower one too. So nothing waits for a measurement.
+  - **A limit** counts whole, from the answer to the request on until the node says that the container has ended, whatever the container uses. A larger `memoryMb` counts from
+    its answer on. **With a lower one the larger limit counts until the lower one is in force** (section 14.4), also while nobody knows which one is, as after a start of the agent. The same holds for a new generation with less, while the old
+    container still runs. An agent from before nodes-68 never says what is in force: there the lower one counts from its answer on.
   - **Everything else** is the machine itself, Swarm's tasks, and containers that are not from here. It is measured: `memory` of section 15.2. For an agent that does not send that, it is
     `memory.usedBytes` of section 4.6 less the `memoryUsedBytes` of its containers, which are not of the same moment.
 - `GET /nodes/api/resources` has all of it as `containerMemory`: `usableBytes`, `limitsBytes`, `othersBytes` and `freeBytes`, which is never below 0.
@@ -1059,9 +1061,21 @@ refused with `no-space`.
 
 - **Stop** works while the node is away too: it stops when the node is back. The stopped container stays, for its logs. It gets
   `stopTimeoutSeconds` (10 by default) to end by itself. A stopped container stays stopped after a reboot.
-- **Memory:** more than the node has free is refused with `no-space`, and nothing changes. When the machine cannot set a
-  lower limit, because the container uses more, it runs on with the old one: `problem` says so, and the agent tries again every
-  5 minutes.
+- **Memory:** more than the node has free is refused with `no-space`, and nothing changes. What the container still has is never refused, however little is free. When Docker does not take a limit, the container runs on with the old one: `problem` says so, and the
+  agent tries again every 5 minutes.
+- **A lower limit is set only once that kills nothing.** With cgroup v2 Docker does not refuse one that is too low: the kernel kills. So the agent looks first at what the whole container uses. What the kernel cannot take back
+  has to fit with 32 MiB to spare (a quarter of the limit when that is less), and file pages that are not on disk yet count as in use. When it does not fit, or cannot be read within 8 s, the larger limit stays, and the agent looks again after 3 s and then
+  every 15 s. Between the look and the new limit the container can still grow: the 32 MiB are for that.
+- **Meanwhile** `memoryInForce` has the larger limit, which counts for the node, and `memoryWaits` says why. `problem` has the same sentence and is no fault then. `memoryWaits` is there a moment after the call, not in its answer, and
+  `null` when nothing waits. There is no end to the wait but the container's own, another limit, or that it fits.
+- **More memory never waits for that.** A higher limit ends the wait and a look that is under way.
+
+```json
+{ "memoryMb": 128, "memoryChange": 2, "memoryInForce": { "memoryMb": 1408, "change": 1 },
+  "memoryWaits": { "countedMb": 1408,
+    "reason": "its memory limit goes down to 128 MiB once that kills nothing: 930 MiB are in use that cannot be taken back, and 32 MiB more have to stay free" } }
+```
+
 - **When a limit is in force:** each request that sets another limit gives the container the next `memoryChange`, and the answer has it. The limit
   is in force when `memoryInForce` is there and its `change` is that number or a higher one. Compare the number, never `memoryMb` alone: of
   6000, 128 and 6000 the first and the last look the same. The same limit again is no change and gets no new number.
@@ -1274,7 +1288,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 - When a container ended together with its machine or its Docker, it starts the same one again.
 - `stopped`: it stops it, also when Docker has started it again by a restart policy.
 - `ended`: it stops and removes it. Its volumes stay.
-- Another `memoryMb` of the same generation is set while the container runs.
+- Another `memoryMb` of the same generation is set while the container runs, a lower one only once it fits (section 14.4). Until then `limitMb` is the larger one, and `problem` says why.
 - **A generation on the machine that is newer than the wanted one is left alone**, with a `problem`: the control service has an older database then.
 
 **Labels** on everything that it makes: `qits.nodes.id` (the container's, the volume's or the network's id), and on containers also `qits.nodes.generation`,
@@ -1293,7 +1307,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
-| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
+| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |

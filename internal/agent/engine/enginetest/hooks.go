@@ -92,10 +92,25 @@ func (e *Engine) SetHealth(name, health string) {
 	})
 }
 
-// SetMemory is what it uses now, and how much of that is file cache which can be dropped. It stays over restarts.
+// SetMemory is what it uses now, and how much of that is file cache which can be dropped. It stays over restarts. As with cgroup v2 a limit that
+// the rest does not fit in kills it.
 func (e *Engine) SetMemory(name string, usage, inactiveFile int64) {
 	e.t.Helper()
 	e.with(name, func(c *container) { c.usage, c.cache = usage, inactiveFile })
+}
+
+// SetUnwritten is how much of its file cache is not on disk yet.
+func (e *Engine) SetUnwritten(name string, bytes int64) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.unwritten = bytes })
+}
+
+// HoldStats lets the next measurement of a container last until release is called.
+func (e *Engine) HoldStats(name string) (release func()) {
+	e.t.Helper()
+	hold := make(chan struct{})
+	e.with(name, func(c *container) { c.holdStats = hold })
+	return sync.OnceFunc(func() { close(hold) })
 }
 
 // SetTTY gives it a terminal: its log is then one stream without frames.

@@ -181,5 +181,5 @@ func liveView(c apigen.Container) apigen.LiveContainer {
 	return apigen.LiveContainer{ID: c.ID, Consumer: c.Consumer, Reference: c.Reference, Node: c.Node, Generation: c.Generation, Wanted: c.Wanted,
 		State: c.State, LastState: c.LastState, StateSince: c.StateSince, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ExitCode: c.ExitCode,
 		OutOfMemory: c.OutOfMemory, Health: c.Health, Problem: c.Problem, ImageDigest: c.ImageDigest,
-		MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange, MemoryInForce: c.MemoryInForce}
+		MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange, MemoryInForce: c.MemoryInForce, MemoryWaits: c.MemoryWaits}
 }

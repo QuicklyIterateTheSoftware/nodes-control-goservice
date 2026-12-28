@@ -417,7 +417,7 @@ components:
         sizeBytes: { type: integer, format: int64, minimum: 0, description: "The sum of their sizes. Layers that several share count for each." }
     Container:
       type: object
-      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt, memoryChange, memoryInForce]
+      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt, memoryChange, memoryInForce, memoryWaits]
       description: "A placement with one container in it. What the agent reports counts only for the present generation: until then those fields are null."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
@@ -454,7 +454,7 @@ components:
         exitCode: { type: [integer, "null"], format: int32 }
         outOfMemory: { type: boolean, description: "It ended because it needed more than memoryMb." }
         health: { $ref: "#/components/schemas/ContainerHealth" }
-        problem: { type: [string, "null"], description: "Why it failed, for people." }
+        problem: { type: [string, "null"], description: "Why it failed, for people. Of one that runs: what does not go on, which is no fault while memoryWaits is there." }
         pull:
           description: "How far the pull of the image is, while pulling."
           oneOf:
@@ -468,6 +468,11 @@ components:
           description: "The limit that Docker holds the container to now. Null: it does not run, or that is not known, as with an agent from before nodes-68."
           oneOf:
           - $ref: "#/components/schemas/MemoryInForce"
+          - type: "null"
+        memoryWaits:
+          description: "Why the limit is still a larger one than memoryMb: it goes down only once that kills nothing in the container. Null: nothing waits."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryWaits"
           - type: "null"
         inspect:
           x-qits-raw: true
@@ -919,7 +924,7 @@ components:
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
     LiveContainer:
       type: object
-      required: [id, consumer, reference, node, generation, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, imageDigest, memoryMb, memoryChange, memoryInForce]
+      required: [id, consumer, reference, node, generation, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, imageDigest, memoryMb, memoryChange, memoryInForce, memoryWaits]
       description: "The row of a frame of the kind container: what a consumer waits for. Each field is that of Container, and getContainer has the rest."
       properties:
         id: { type: string }
@@ -946,6 +951,11 @@ components:
         memoryInForce:
           oneOf:
           - $ref: "#/components/schemas/MemoryInForce"
+          - type: "null"
+        memoryWaits:
+          description: "Why the limit is still a larger one than memoryMb: it goes down only once that kills nothing in the container. Null: nothing waits."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryWaits"
           - type: "null"
     LiveNode:
       type: object
@@ -999,6 +1009,13 @@ components:
         totalBytes: { type: integer, format: int64, minimum: 0 }
         availableBytes: { type: integer, format: int64, minimum: 0 }
         usedBytes: { type: integer, format: int64, minimum: 0 }
+    MemoryWaits:
+      type: object
+      required: [countedMb, reason]
+      description: "A lower memory limit of a container that is not set yet. The agent looks again every 15 s, and more memory is given at once meanwhile."
+      properties:
+        countedMb: { type: integer, format: int32, minimum: 1, description: "The larger limit, in MiB, which counts for the free memory of the node until then." }
+        reason: { type: string, description: "For people, one sentence. It is also in problem." }
     Name:
       type: object
       required: [name, exposure, target]

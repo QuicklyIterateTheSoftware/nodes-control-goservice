@@ -91,7 +91,9 @@ type container struct {
 	updating      chan struct{} // closed once the kernel has the last change of the limits
 	limit         int64         // the memory limit that the kernel has, 0 for none
 	usage, cache  int64
-	written       int64 // in its own layer
+	unwritten     int64         // of the cache
+	holdStats     chan struct{} // of HoldStats
+	written       int64         // in its own layer
 	processes     [][]string
 	log           []entry
 	task          bool // of the swarm
@@ -705,6 +707,11 @@ func (e *Engine) updateContainer(c call, name string) error {
 	kernel := func() { // the lock is held
 		if one.runs == run && one.state.Running && !one.state.Restarting && body.Memory != 0 {
 			one.limit = body.Memory
+			if one.usage-(one.cache-one.unwritten) > one.limit { // what the kernel cannot take back
+				one.state.OOMKilled = true
+				e.tell(one, "oom")
+				e.end(one, 137, true)
+			}
 		}
 		e.tell(one, "update")
 		close(done)
@@ -806,6 +813,15 @@ func (e *Engine) getStats(c call, name string) error {
 		e.mu.Unlock()
 		return err
 	}
+	if hold := one.holdStats; hold != nil {
+		one.holdStats = nil
+		e.mu.Unlock()
+		select {
+		case <-hold:
+		case <-c.r.Context().Done():
+		}
+		e.mu.Lock()
+	}
 	doc := map[string]any{"id": one.id, "name": "/" + one.name, "os_type": "linux", "read": "0001-01-01T00:00:00Z", "preread": "0001-01-01T00:00:00Z",
 		"cpu_stats": map[string]any{"cpu_usage": map[string]any{"total_usage": 0}}, "memory_stats": map[string]any{}, "pids_stats": map[string]any{}}
 	if one.state.Running && !one.state.Restarting {
@@ -815,7 +831,7 @@ func (e *Engine) getStats(c call, name string) error {
 		}
 		doc["read"] = stamp(e.now())
 		doc["memory_stats"] = map[string]any{"usage": one.usage, "limit": limit,
-			"stats": map[string]int64{"anon": one.usage - one.cache, "file": one.cache, "active_file": 0, "inactive_file": one.cache}}
+			"stats": map[string]int64{"anon": one.usage - one.cache, "file": one.cache, "active_file": 0, "inactive_file": one.cache, "file_dirty": one.unwritten, "file_writeback": 0}}
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)

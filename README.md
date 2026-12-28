@@ -36,7 +36,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   works out the tests and the open suggestions again.
 - **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
   fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
-  on the machine uses. It never moves. Each node has a wanted list
+  on the machine uses. A limit that goes down counts with the larger value until the node says that the lower one is in force (`heldlimit.go`), as the agent lowers it only once
+  that kills nothing (`internal/agent/containers/runner/shrink.go`). It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit that may change a container or the free memory of a node wakes one read, and the open
   streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.

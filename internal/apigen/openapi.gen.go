@@ -802,7 +802,8 @@ type Container struct {
 	// It ended because it needed more than memoryMb.
 	OutOfMemory bool            `json:"outOfMemory"`
 	Health      ContainerHealth `json:"health"`
-	// Why it failed, for people.
+	// Why it failed, for people. Of one that runs: what does not go on, which is no fault while
+	// memoryWaits is there.
 	Problem *string `json:"problem"`
 	// How far the pull of the image is, while pulling.
 	Pull *ContainerPull `json:"pull"`
@@ -818,6 +819,9 @@ type Container struct {
 	// The limit that Docker holds the container to now. Null: it does not run, or that is not
 	// known, as with an agent from before nodes-68.
 	MemoryInForce *MemoryInForce `json:"memoryInForce"`
+	// Why the limit is still a larger one than memoryMb: it goes down only once that kills
+	// nothing in the container. Null: nothing waits.
+	MemoryWaits *MemoryWaits `json:"memoryWaits"`
 	// Only in getContainer: Docker's inspect document of the present generation, an object, with
 	// *** for each secret value. Null until it came.
 	Inspect json.RawMessage `json:"inspect,omitempty"`
@@ -1721,6 +1725,9 @@ type LiveContainer struct {
 	MemoryMb      int32           `json:"memoryMb"`
 	MemoryChange  int64           `json:"memoryChange"`
 	MemoryInForce *MemoryInForce  `json:"memoryInForce"`
+	// Why the limit is still a larger one than memoryMb: it goes down only once that kills
+	// nothing in the container. Null: nothing waits.
+	MemoryWaits *MemoryWaits `json:"memoryWaits"`
 }
 
 // LiveNode: The row of a frame of the kind node.
@@ -1786,6 +1793,15 @@ type MemoryUsage struct {
 	TotalBytes     int64 `json:"totalBytes"`
 	AvailableBytes int64 `json:"availableBytes"`
 	UsedBytes      int64 `json:"usedBytes"`
+}
+
+// MemoryWaits: A lower memory limit of a container that is not set yet. The agent looks again
+// every 15 s, and more memory is given at once meanwhile.
+type MemoryWaits struct {
+	// The larger limit, in MiB, which counts for the free memory of the node until then.
+	CountedMb int32 `json:"countedMb"`
+	// For people, one sentence. It is also in problem.
+	Reason string `json:"reason"`
 }
 
 // Name is the document's schema.

@@ -26,6 +26,10 @@ type news struct {
 	MemoryMb      int64
 	MemoryChange  int64
 	MemoryInForce *struct{ MemoryMb, Change int64 }
+	MemoryWaits   *struct {
+		CountedMb int64
+		Reason    string
+	}
 }
 
 // listener is a service that hears of its containers by GET /nodes/api/live, and asks for nothing.
@@ -185,6 +189,46 @@ func TestALimitIsKnownWithinASecond(t *testing.T) {
 	w.asks("POST", containersPath+"/"+one+"/start", nil, nil)
 	l.hears("its start", func() bool { return l.of[one].State == "running" })
 	t.Logf("a start: %v", time.Since(at).Round(time.Millisecond))
+}
+
+// A step has left something behind, so the lower limit has to wait. The next step gets its memory as fast as always.
+func TestALowerLimitWaits(t *testing.T) {
+	w := newWorld(t, "alpha")
+	alpha := w.join("alpha", 8000)
+	alpha.d.Load("app:1", enginetest.Image{})
+	l, _ := w.listens(w.URL)
+	w.asks("PUT", containersPath+"/"+one, request("app:1", 6000), nil)
+	w.view(one)
+	l.hears("its first limit", l.inForce(one, 1))
+	alpha.d.SetMemory("nodes-"+one, 1000*mebi, 0)
+	waits := func() bool {
+		c := l.of[one]
+		return c.MemoryInForce != nil && c.MemoryInForce.MemoryMb == 6000 && c.MemoryWaits != nil && c.MemoryWaits.CountedMb == 6000 && strings.Contains(c.MemoryWaits.Reason, "1000 MiB are in use")
+	}
+	var took []time.Duration
+	for range 10 {
+		w.changes(one, 128)
+		l.hears("why it waits", waits)
+		at := time.Now()
+		change := w.changes(one, 7000)
+		l.hears("more", l.inForce(one, change))
+		took = append(took, time.Since(at))
+		change = w.changes(one, 6000)
+		l.hears("less, which fits", l.inForce(one, change))
+	}
+	t.Logf("from the call to the news of more memory, while a lower limit waits: %s", worst(took))
+	if slices.Sort(took); took[len(took)*9/10] >= time.Second {
+		t.Errorf("it takes too long: %v", took)
+	}
+	last := w.changes(one, 128)
+	l.hears("why it waits", waits)
+	w.refused(409, "no-space", "PUT", containersPath+"/"+two, request("app:1", 3000))
+	alpha.d.SetMemory("nodes-"+one, 90*mebi, 0)
+	l.hears("the lower limit", l.inForce(one, last))
+	w.asks("PUT", containersPath+"/"+two, request("app:1", 3000), nil)
+	if c := alpha.of(one); !c.State.Running || c.State.OOMKilled {
+		t.Errorf("something was killed: %+v", c.State)
+	}
 }
 
 // A node with ten releases, and a hundred changes in a few seconds, which is far more than in a minute.

@@ -70,6 +70,15 @@ type Container struct {
 	MemoryChange int64 `json:"memoryChange"`
 	// MemoryInForce is the limit that Docker holds the container to. Nil: it does not run, or that is not known.
 	MemoryInForce *Limit `json:"memoryInForce"`
+	// MemoryWaits is why the limit is still larger than MemoryMb. Nil: nothing waits. It is no fault, and Problem has the same text
+	// then: the limit goes down once that kills nothing in the container, and InForce tells when. A raise does not wait for it.
+	MemoryWaits *Waits `json:"memoryWaits"`
+}
+
+// Waits is a lower limit that is not set yet.
+type Waits struct {
+	CountedMb int    `json:"countedMb"` // the larger limit, which counts for the node until then
+	Reason    string `json:"reason"`    // for people
 }
 
 // InForce reports whether the change of memory with this number is in force, or a later one.

@@ -141,6 +141,7 @@ type item struct {
 	digest   string
 	digestOf string
 
+	stopLook  context.CancelFunc // of mayShrink
 	stopPull  context.CancelFunc
 	pullOf    string // the image that it waits for
 	pull      *pull
@@ -164,6 +165,9 @@ type held struct {
 	sure      bool  // it is that one: Docker has answered the last change, or the start
 }
 
+// known reports whether anything is known of this container.
+func (h held) known(d *engine.Details) bool { return h.container == d.ID && h.most > 0 }
+
 // is reports whether the limit that Docker shows is the one that the kernel has.
 func (h held) is(d *engine.Details) bool { return h.sure && h.container == d.ID && h.most == d.Memory }
 
@@ -173,12 +177,13 @@ type limit struct {
 	bytes, change int64
 }
 
-// refusal is of a limit of the memory.
+// refusal is of a limit of the memory: Docker did not take it, or it would kill something now.
 type refusal struct {
 	container string
 	bytes     int64
-	until     time.Time
+	until     time.Time // when it is tried again
 	text      string
+	looks     int // how often mayShrink refused it
 }
 
 type lock struct {
@@ -359,6 +364,9 @@ func (r *Runner) Take(l *control.WantedList) {
 	for id := range changed {
 		if it := r.items[id]; it != nil && it.stopPull != nil && !stillPulls(wanted[id], it.pullOf) {
 			it.stopPull()
+		}
+		if it := r.items[id]; it != nil && it.stopLook != nil {
+			it.stopLook()
 		}
 		if r.settled {
 			r.kick(id, true)

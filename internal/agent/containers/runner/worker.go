@@ -241,9 +241,10 @@ func (r *Runner) observe(ctx context.Context, id string, it *item, s *situation)
 	s.exitSeen = it.exitSeen
 	s.outlived = it.outlived.is(runOf(d)) && it.survived.Equal(s.daemon)
 	s.held = it.held
-	if w := s.want; w != nil && it.refused.container == d.ID && it.refused.bytes == bytesOf(w) && s.now.Before(it.refused.until) {
-		s.refused = it.refused.text
+	if w := s.want; w != nil && (it.refused.container != d.ID || it.refused.bytes != bytesOf(w)) {
+		it.refused = refusal{} // of another wish
 	}
+	s.refused = it.refused
 	return nil
 }
 

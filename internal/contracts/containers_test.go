@@ -282,6 +282,13 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			d.says(t, "pulling", map[string]any{"pull": map[string]any{"layers": 7, "layersDone": 3, "bytes": 104857600, "bytesDone": 52428800}})
 			return params(admin)
 		},
+		"a running container whose lower memory limit waits" + byAdmin: func() map[string]any {
+			d := running()
+			d.Must(t, testkit.Admin, "PUT", containersPath+"/"+containerID+"/memory", map[string]any{"memoryMb": 128}, nil)
+			d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20, "limitMb": 2048, "limitChange": d.change,
+				"problem": "its memory limit goes down to 128 MiB once that kills nothing: 430 MiB are in use that cannot be taken back, and 32 MiB more have to stay free"})
+			return params(admin)
+		},
 		"a container that its node has not heard of" + byAdmin: func() map[string]any {
 			laptop().request(t, nil)
 			return params(admin)

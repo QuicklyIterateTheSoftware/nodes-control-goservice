@@ -179,7 +179,7 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if need.directories && !is(room.Directories) {
 		return room, nodeUnfit(room.TargetName, noDirectories)
 	}
-	if takes(own) && memoryMb <= c.MemoryMb {
+	if takes(own) && int64(memoryMb)*mib <= counted(own) {
 		return room, nil
 	}
 	if why := unfit(room, need, now); why != "" {
