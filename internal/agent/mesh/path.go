@@ -44,6 +44,7 @@ type peer struct {
 	key   string
 	addr  [4]byte
 	share share
+	relay share                  // its part of share for the shared network, leaving room for probes
 	ways  atomic.Pointer[[]*way] // in their order
 	now   atomic.Pointer[way]    // where its packets go
 	// traffic is when the last packet of a program went either way, in Unix nanoseconds.
