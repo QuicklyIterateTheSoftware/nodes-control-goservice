@@ -21,6 +21,7 @@ type Services interface {
 	// Look asks for a look at the swarm soon: the node may have another role. It never waits.
 	Look()
 	ServiceInspector
+	ServiceComparer
 }
 
 // Subnets reads which ranges of addresses are in use on this node, and makes it a swarm when that is wanted. It is called as a Loop is.
@@ -50,6 +51,11 @@ type Cleanup interface {
 // ServiceInspector gives the inspect documents of services, as Loop.Inspect does for containers, with at most control.MaxServiceInspect bytes.
 type ServiceInspector interface {
 	InspectService(ctx context.Context, id string) (document []byte, hash string, err error)
+}
+
+// ServiceComparer says what a definition of a service would change, and changes nothing. What goes wrong is a Problem of the answer, and ctx ends when nobody waits any more.
+type ServiceComparer interface {
+	Compare(ctx context.Context, q control.ServiceQuestion) control.ServiceComparison
 }
 
 const (
@@ -154,6 +160,10 @@ func (j *joint) Report() (control.ContainersReport, bool) {
 		ok = ok && (r.Docker == nil || !waits)
 	}
 	return r, ok
+}
+
+func (j *joint) Compare(ctx context.Context, q control.ServiceQuestion) control.ServiceComparison {
+	return j.services.Compare(ctx, q)
 }
 
 func (j *joint) InspectService(ctx context.Context, id string) ([]byte, string, error) {

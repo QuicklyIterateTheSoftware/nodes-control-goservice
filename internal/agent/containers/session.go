@@ -27,13 +27,13 @@ type session struct {
 	c         *control.Client
 	wg        sync.WaitGroup
 	inspect   chan control.Inspects // what the last answer to a report asks for
-	answering chan struct{}         // the questions about logs that are worked on
+	answering chan struct{}         // the questions that are worked on
 }
 
 func wantedFile(dir string) string { return filepath.Join(dir, "wanted.list") }
 
 // loadWanted reads the last good list of a node: the first line is its ETag, and the rest the document as it came. Nobody
-// waits for its questions about logs any more.
+// waits for its questions any more.
 func loadWanted(dir, node string) (*control.WantedList, string, error) {
 	raw, err := statefile.Read(wantedFile(dir), 17<<20)
 	if err != nil {
@@ -47,14 +47,14 @@ func loadWanted(dir, node string) (*control.WantedList, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	l.Logs = nil
+	l.Logs, l.Comparisons = nil, nil
 	return l, string(etag), nil
 }
 
 // follow asks for the wanted list for ever, as the agent asks for the peer list, and hands on each new one after it is saved.
 func (s *session) follow(ctx context.Context) {
 	p := s.p
-	seen := map[string]bool{} // the questions about logs
+	seen := map[string]bool{} // the questions about logs and definitions
 	pause, patience := time.Duration(0), time.Duration(0)
 	said := ""
 	for ctx.Err() == nil {
@@ -87,8 +87,8 @@ func (s *session) follow(ctx context.Context) {
 		if err := statefile.Write(wantedFile(p.o.StateDir), []byte(etag+"\n"), raw); err != nil {
 			p.o.Log.Error("the list of containers cannot be saved; after a restart the last one counts", "error", err)
 		}
-		questions := l.Logs
-		l.Logs = nil
+		questions, comparisons := l.Logs, l.Comparisons
+		l.Logs, l.Comparisons = nil, nil
 		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "services", len(l.Services), "removals", len(l.Removals))
 		if l.Revision < p.revision {
 			// The service has an older database, or an empty one. Until it knows what is here, it gives a container that is
@@ -103,6 +103,12 @@ func (s *session) follow(ctx context.Context) {
 			seen[q.ID] = true
 			if !before[q.ID] {
 				s.wg.Go(func() { s.answer(ctx, q) })
+			}
+		}
+		for _, q := range comparisons {
+			seen[q.ID] = true
+			if !before[q.ID] {
+				s.wg.Go(func() { s.compare(ctx, q) })
 			}
 		}
 		if same {
@@ -284,25 +290,55 @@ func (s *session) answer(ctx context.Context, q control.LogQuestion) {
 		return
 	}
 	a := s.p.loop.Logs(ctx, q)
+	if s.send(ctx, "logs of the container "+q.Container, func() error { return s.c.PutLogs(ctx, q.ID, a) }) {
+		problem := "the page is too large: ask for fewer lines"
+		a = control.LogAnswer{Problem: &problem}
+		s.send(ctx, "logs of the container "+q.Container, func() error { return s.c.PutLogs(ctx, q.ID, a) })
+	}
+}
+
+// compare finds out what a definition would change, and says so while somebody waits.
+func (s *session) compare(ctx context.Context, q control.ServiceQuestion) {
+	ctx, cancel := context.WithTimeout(ctx, answerWithin)
+	defer cancel()
+	l, ok := s.p.loop.(ServiceComparer)
+	if !ok {
+		return
+	}
+	select {
+	case s.answering <- struct{}{}:
+		defer func() { <-s.answering }()
+	case <-ctx.Done():
+		return
+	}
+	a := l.Compare(ctx, q)
+	if s.send(ctx, "comparison of the service "+q.Service.Name, func() error { return s.c.PutComparison(ctx, q.ID, a) }) {
+		problem := "the comparison is too large"
+		a = control.ServiceComparison{Problem: &problem}
+		s.send(ctx, "comparison of the service "+q.Service.Name, func() error { return s.c.PutComparison(ctx, q.ID, a) })
+	}
+}
+
+// send puts an answer until it has arrived or nobody waits for it any more. tooLarge: the control service never takes it.
+func (s *session) send(ctx context.Context, what string, put func() error) (tooLarge bool) {
 	for ctx.Err() == nil {
-		err := s.c.PutLogs(ctx, q.ID, a)
+		err := put()
 		var refusal *control.Refusal
 		wait := time.Second
 		switch {
 		case err == nil:
-			return
+			return false
 		case errors.Is(err, control.ErrTooLarge):
-			problem := "the page is too large: ask for fewer lines"
-			a = control.LogAnswer{Problem: &problem}
-			continue
+			return true
 		case errors.As(err, &refusal) && refusal.Status < 500 && refusal.Status != http.StatusTooManyRequests:
 			if refusal.Status != http.StatusNotFound { // else nobody waits any more
-				s.p.o.Log.Warn("the control service does not take the logs of a container", "container", q.Container, "error", err)
+				s.p.o.Log.Warn("the control service does not take an answer", "answer", what, "error", err)
 			}
-			return
+			return false
 		case refusal != nil:
 			wait = max(wait, refusal.RetryAfter)
 		}
 		agent.Wait(ctx, wait)
 	}
+	return false
 }

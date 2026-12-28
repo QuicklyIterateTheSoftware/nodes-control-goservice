@@ -47,6 +47,8 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []Removal       `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// Comparisons are the questions about definitions. One that cannot be answered is left out.
+	Comparisons []ServiceQuestion `json:"-"`
 	// NewSwarm is nil unless this node is to become the only manager of a new swarm, and from a control service that knows none.
 	NewSwarm *WantedSwarm `json:"newSwarm"`
 	// Shares are the networks of its swarm that this node shares, one for now. One that cannot be is left out.
@@ -174,6 +176,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Logs       *[]LogQuestion     `json:"logs"`
 		NewSwarm   *WantedSwarm       `json:"newSwarm"`
 		Shares     []json.RawMessage  `json:"shares"`
+		Compare    json.RawMessage    `json:"comparisons"`
 		Cleanup    json.RawMessage    `json:"cleanup"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -185,7 +188,8 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup)}
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup),
+		Comparisons: serviceQuestions(doc.Compare)}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}
