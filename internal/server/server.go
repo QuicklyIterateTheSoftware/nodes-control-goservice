@@ -79,6 +79,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpPutPublicAddresses:   writers,
 		apigen.OpPutAllowedPorts:      writers,
 		apigen.OpPutMemoryLimit:       writers,
+		apigen.OpPutUsableMemory:      writers,
+		apigen.OpDeleteUsableMemory:   writers,
 		apigen.OpPutProxy:             writers,
 		apigen.OpCreateJoinToken:      writers,
 		apigen.OpListSubnets:          readers,
@@ -317,6 +319,28 @@ func (d Deps) PutMemoryLimit(ctx context.Context, call apigen.PutMemoryLimitCall
 		return refused(err, problems[apigen.PutMemoryLimitAnswer]{400: apigen.PutMemoryLimit400, 404: apigen.PutMemoryLimit404})
 	}
 	return apigen.PutMemoryLimit200(node), nil
+}
+
+func (d Deps) PutUsableMemory(ctx context.Context, call apigen.PutUsableMemoryCall) (apigen.PutUsableMemoryAnswer, error) {
+	body, err := call.Body(maxBody)
+	var node apigen.Node
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		node, err = d.Nodes.PutUsableMemory(ctx, call.Node(), &body.UsableMemoryMb, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutUsableMemoryAnswer]{400: apigen.PutUsableMemory400, 404: apigen.PutUsableMemory404})
+	}
+	return apigen.PutUsableMemory200(node), nil
+}
+
+func (d Deps) DeleteUsableMemory(ctx context.Context, call apigen.DeleteUsableMemoryCall) (apigen.DeleteUsableMemoryAnswer, error) {
+	node, err := d.Nodes.PutUsableMemory(ctx, call.Node(), nil, by(ctx))
+	if err != nil {
+		return refused(err, problems[apigen.DeleteUsableMemoryAnswer]{404: apigen.DeleteUsableMemory404})
+	}
+	return apigen.DeleteUsableMemory200(node), nil
 }
 
 func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCall) (apigen.CreateJoinTokenAnswer, error) {

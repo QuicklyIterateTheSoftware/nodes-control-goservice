@@ -5025,6 +5025,7 @@
               "swarmNodeId": null,
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "subnets": {
@@ -5203,6 +5204,10 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": {
+              "ownBytes": 536870912,
+              "usedBytes": 2962407424
+            },
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": null,
@@ -5374,6 +5379,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": {
@@ -5636,6 +5642,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": null,
@@ -5872,6 +5879,7 @@
               "swarmNodeId": null,
               "version": "29.1"
             },
+            "memory": null,
             "revision": 0,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "subnets": {
@@ -6029,6 +6037,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": null,
@@ -6216,6 +6225,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "no key",
             "swarm": null,
@@ -6374,6 +6384,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": {
@@ -6790,6 +6801,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": null,
@@ -6979,6 +6991,7 @@
               "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
               "version": "29.1"
             },
+            "memory": null,
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": null,

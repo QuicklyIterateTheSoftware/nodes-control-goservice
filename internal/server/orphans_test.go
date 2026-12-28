@@ -100,7 +100,7 @@ func TestALostDatabaseLeavesEverythingAlone(t *testing.T) {
 	if list := alpha.take(t); len(list.Containers) != 0 || len(list.Removals) != 0 {
 		t.Fatalf("%+v", list)
 	}
-	alpha.free(t, 1000)
+	alpha.measures(t, 4000, 3000)
 	alpha.report(t)
 	o := orphansOf(t, e)
 	if len(o) != 3 || o[0].ID != cid(1) || o[0].State != "running" || o[1].ID != cid(2) || o[1].State != "stopped" || o[2].ID != volume.ID || o[2].State != "kept" {

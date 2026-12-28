@@ -14,6 +14,8 @@ type Stats struct {
 	At       time.Time
 	// MemoryUsed is what docker stats shows: the usage without the file cache that the kernel can drop at once.
 	MemoryUsed int64
+	// MemoryHeld is the usage without every file cache and what else the kernel can take back, as MemAvailable of /proc/meminfo counts it.
+	MemoryHeld int64
 	// MemoryLimit is the machine's memory when the container has none.
 	MemoryLimit int64
 }
@@ -48,14 +50,16 @@ func (b statsBody) stats() Stats {
 	if b.Memory.Usage == nil {
 		return Stats{}
 	}
-	used := *b.Memory.Usage
-	// v1 has both names, and there inactive_file is without the groups below.
-	cache, v1 := b.Memory.Stats["total_inactive_file"]
-	if !v1 {
-		cache = b.Memory.Stats["inactive_file"]
+	// v1 has both names, and there those without total_ are without the groups below.
+	prefix := ""
+	if _, v1 := b.Memory.Stats["total_inactive_file"]; v1 {
+		prefix = "total_"
 	}
-	if cache < used {
-		used -= cache
+	inactive, active, slab := b.Memory.Stats[prefix+"inactive_file"], b.Memory.Stats[prefix+"active_file"], b.Memory.Stats["slab_reclaimable"]
+	used, held := *b.Memory.Usage, *b.Memory.Usage
+	if inactive < used {
+		used -= inactive
 	}
-	return Stats{Measured: true, At: b.Read.Time, MemoryUsed: int64(used), MemoryLimit: int64(b.Memory.Limit)}
+	held -= min(held, inactive+active+slab)
+	return Stats{Measured: true, At: b.Read.Time, MemoryUsed: int64(used), MemoryHeld: int64(held), MemoryLimit: int64(b.Memory.Limit)}
 }

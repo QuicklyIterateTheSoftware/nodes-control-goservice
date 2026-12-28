@@ -25,11 +25,12 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/resources"
 )
 
 const (
 	lookEvery    = containers.LookEvery
-	measureEvery = 30 * time.Second
+	measureEvery = 15 * time.Second
 	sizesEvery   = 15 * time.Minute
 	// ownAfter is how long a daemon has to go on after an exit until that counts as the container's own.
 	ownAfter = 30 * time.Second
@@ -62,6 +63,8 @@ type Options struct {
 	Device func(path string) (group int, ok bool)
 	// Lstat looks at a path of the machine without following a link at its end.
 	Lstat func(path string) (fs.FileInfo, error)
+	// Memory is what is in use on the machine, without the files that Linux only keeps in memory.
+	Memory func() (used int64, err error)
 	// Sleep waits, and reports whether ctx goes on.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock.
@@ -111,6 +114,8 @@ type Runner struct {
 	looks     containers.Looks
 	measured  time.Time
 	sized     time.Time
+	machine   *control.MachineMemory // the last good measurement, at machineAt
+	machineAt time.Time
 	measuring bool
 	sizing    bool
 	clearing  bool
@@ -174,6 +179,12 @@ func newRunner(h Host, o Options) (*Runner, error) {
 	}
 	if o.Lstat == nil {
 		o.Lstat = os.Lstat
+	}
+	if o.Memory == nil {
+		o.Memory = func() (int64, error) {
+			m, err := (&resources.Reader{}).Memory()
+			return m.UsedBytes, err
+		}
 	}
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait
@@ -349,6 +360,10 @@ func (r *Runner) Report() (control.ContainersReport, bool) {
 	if r.engine != nil && r.seen {
 		d := *r.engine
 		out.Docker = &d
+	}
+	if r.machine != nil && r.host.Now().Sub(r.machineAt) < machineFor {
+		m := *r.machine
+		out.Memory = &m
 	}
 	for id, it := range r.items {
 		if c, ok := it.report(id); ok {

@@ -53,18 +53,19 @@ func TestParseStats(t *testing.T) {
 	for what, test := range map[string]struct {
 		raw  string
 		want int64
+		held int64
 		is   bool
 	}{
-		"v2":          {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":6000,"limit":8000,"stats":{"anon":4000,"inactive_file":1500,"active_file":10}}}`, 4500, true},
-		"v1":          {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":6000,"max_usage":7000,"limit":8000,"stats":{"inactive_file":1,"total_inactive_file":2000}}}`, 4000, true},
-		"odd cache":   {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":60,"limit":8000,"stats":{"inactive_file":61}}}`, 60, true},
-		"not running": {`{"id":"x","name":"/x","os_type":"linux","read":"0001-01-01T00:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":0}},"memory_stats":{},"pids_stats":{}}`, 0, false},
+		"v2":          {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":6000,"limit":8000,"stats":{"anon":4000,"inactive_file":1500,"active_file":10,"slab_reclaimable":90}}}`, 4500, 4400, true},
+		"v1":          {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":6000,"max_usage":7000,"limit":8000,"stats":{"inactive_file":1,"total_inactive_file":2000,"active_file":2,"total_active_file":500}}}`, 4000, 3500, true},
+		"odd cache":   {`{"read":"2025-01-16T13:55:22.165243637Z","memory_stats":{"usage":60,"limit":8000,"stats":{"inactive_file":61}}}`, 60, 0, true},
+		"not running": {`{"id":"x","name":"/x","os_type":"linux","read":"0001-01-01T00:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":0}},"memory_stats":{},"pids_stats":{}}`, 0, 0, false},
 	} {
 		var b statsBody
 		if err := json.Unmarshal([]byte(test.raw), &b); err != nil {
 			t.Fatal(err)
 		}
-		if s := b.stats(); s.MemoryUsed != test.want || s.Measured != test.is || s.At.IsZero() == test.is {
+		if s := b.stats(); s.MemoryUsed != test.want || s.MemoryHeld != test.held || s.Measured != test.is || s.At.IsZero() == test.is {
 			t.Errorf("%s: %+v", what, s)
 		}
 	}

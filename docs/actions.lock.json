@@ -728,6 +728,35 @@
         }
       ]
     },
-    "nodes update show": {}
+    "nodes update show": {},
+    "nodes usable-memory clear": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes usable-memory set": {
+      "args": [
+        {
+          "names": [
+            "--memory"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
   }
 }

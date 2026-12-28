@@ -35,8 +35,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   a direct connection that passed in one direction is suggested. The same roles accept or dismiss it. Every write
   works out the tests and the open suggestions again.
 - **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
-  fit node with the most free memory (`placement.go`), or `no-space`. It never moves. Each node has a wanted list
+  fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
+  on the machine uses. It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
+  `qits nodes memory`. It stays when the node is removed.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
@@ -282,7 +285,9 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **An upload limit** (nodes-47): a big upload of one node at home fills the internet line, and the router there cuts off the other nodes behind it.
   `qits nodes shares upload-limit --node <the one that shares> --mbit 60 --seconds 600` has the nodes behind one internet address share a rate for what they send into the shared network. Without
   `--seconds` it stays, `--mbit 0` ends it, and there is none at first. The agent tells the relay the limit and where each node comes from, over the socket (`wire.Uploads`), and the relay
-  (`internal/relay/lines`, but for the devices the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. The first MB of each connection is free, a node alone behind its address
+  (`internal/relay/lines`, but for the devices the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. Every byte counts, but nobody
+  waits for the first 16 KiB of a connection, a handshake or a small call: those who wait make up for them (nodes-57). New connections are quick for 256 KiB more, all of a line's nodes together (and
+  128 KiB again each second), so many short uploads are busy ones like a large one. A node alone behind its address
   has no limit, and while memory is short nobody waits. **Devices** behind the same address count, too (nodes-55; only here, not in the gateway): while both send, the nodes have three quarters, however many
   connections a device opens. A device that changes its network counts for the new address within about a second; until its address is known, it waits at the line with the most nodes. Without a node at its
   address it has no limit. Only nodes that the sharing node hears itself count: not those whose packets come through another gateway.

@@ -38,6 +38,8 @@ type ContainersReport struct {
 	Docker     *Docker             `json:"docker"`
 	Containers []ReportedContainer `json:"containers"`
 	Volumes    []ReportedVolume    `json:"volumes"`
+	// Memory is nil until it was measured, and when it could not be for a while.
+	Memory *MachineMemory `json:"memory"`
 	// VolumeNames are those of all volumes of a node in a swarm, without the ones that Docker named itself; empty outside of a swarm.
 	VolumeNames []string `json:"volumeNames"`
 	// TaskContainers are the containers of Swarm's tasks here.
@@ -52,6 +54,13 @@ type ContainersReport struct {
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
 	// Mirror is nil until somebody has looked, and from an agent of before.
 	Mirror *ReportedMirror `json:"mirror,omitempty"`
+}
+
+// MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
+// only keeps in memory.
+type MachineMemory struct {
+	UsedBytes int64 `json:"usedBytes"`
+	OwnBytes  int64 `json:"ownBytes"`
 }
 
 // Docker is the engine of the node.

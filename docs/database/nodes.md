@@ -147,6 +147,7 @@ erDiagram
     text docker_version
     boolean kvm "not null"
     timestamptz last_call_at
+    bigint memory_others_bytes
     bytea report_hash
     timestamptz reported_at
     text sealing_key
@@ -228,6 +229,7 @@ erDiagram
     integer swarm_network_size
     cidr swarm_subnet
     text target_name "not null"
+    integer usable_memory_mb
     boolean wsl2_nat "not null"
   }
   %% node_cleanup: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeCleanup (service)

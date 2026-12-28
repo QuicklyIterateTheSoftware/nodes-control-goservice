@@ -267,15 +267,9 @@ func (r *Runner) measure(ctx context.Context) {
 	}
 	if !r.measuring && now.Sub(r.measured) >= measureEvery {
 		r.measuring, r.measured = true, now
-		all := map[string]*item{}
-		for _, it := range r.items {
-			if it.running != "" {
-				all[it.running] = it
-			}
-		}
 		r.spawn(func() {
 			defer func() { r.mu.Lock(); r.measuring = false; r.mu.Unlock() }()
-			r.guard("the memory of the containers", func() { r.measureMemory(ctx, all) })
+			r.guard("the memory of the containers", func() { r.measureMemory(ctx) })
 		})
 	}
 	if !r.sizing && now.Sub(r.sized) >= sizesEvery {
@@ -284,23 +278,6 @@ func (r *Runner) measure(ctx context.Context) {
 			defer func() { r.mu.Lock(); r.sizing = false; r.mu.Unlock() }()
 			r.guard("the sizes of the volumes", func() { r.measureVolumes(ctx) })
 		})
-	}
-}
-
-func (r *Runner) measureMemory(ctx context.Context, all map[string]*item) {
-	for docker, it := range all {
-		st, err := r.docker.Stats(ctx, docker)
-		if err != nil && silent(err) || ctx.Err() != nil {
-			return
-		}
-		r.mu.Lock()
-		if it.running == docker && err == nil {
-			it.used = nil
-			if used := st.MemoryUsed; st.Measured {
-				it.used = &used
-			}
-		}
-		r.mu.Unlock()
 	}
 }
 
