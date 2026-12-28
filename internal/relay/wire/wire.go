@@ -46,6 +46,9 @@ const (
 	maxProblem = 200
 )
 
+// Devices is the network of the phones and WireGuard clients of people. It is none of the nodes'.
+var Devices = netip.MustParsePrefix("100.99.0.0/24")
+
 // Share is the network, and what of it is open.
 type Share struct {
 	Subnet netip.Prefix `json:"subnet"`

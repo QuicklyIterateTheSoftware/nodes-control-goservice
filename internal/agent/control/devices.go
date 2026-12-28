@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/netip"
 	"slices"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
 // Devices is the network of the phones and WireGuard clients of people. It is none of the nodes', so none can pass as a node.
-var Devices = netip.MustParsePrefix("100.99.0.0/24")
+var Devices = wire.Devices
 
 const maxDevices = 254
 

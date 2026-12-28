@@ -208,3 +208,67 @@ func TestTheShareOfANode(t *testing.T) {
 		t.Error("what ended still counts")
 	}
 }
+
+// Devices have a quarter of the flows, however many they are and whatever they do, and no flow of a node makes room for theirs.
+func TestTheShareOfAllDevices(t *testing.T) {
+	for _, proto := range []string{"tcp", "udp"} {
+		f := &Forwarder{Limits: Limits{MaxTCP: 40, MaxUDP: 40, ShedIdle: time.Millisecond}}
+		closed := map[netip.Addr]int{}
+		take := func(from netip.Addr) *slot {
+			s := f.admit(proto, from)
+			if s != nil {
+				s.attach(func() { closed[from]++ }, func() (int64, bool) { return 0, false })
+			}
+			return s
+		}
+		busy := func(s *slot) { s.last.Store(time.Now().Add(time.Hour).UnixNano()) }
+		device := func(n byte) netip.Addr { return netip.AddrFrom4([4]byte{100, 99, 0, n}) }
+		idle := take(node) // the longest idle one of all
+		time.Sleep(5 * time.Millisecond)
+		had := map[byte]int{}
+		var one *slot
+		for range 30 {
+			for _, n := range []byte{1, 2, 3} {
+				if s := take(device(n)); s != nil {
+					busy(s)
+					had[n]++
+					one = s
+				}
+			}
+		}
+		if had[1]+had[2]+had[3] != 10 || idle.shed.Load() {
+			t.Errorf("%s: the devices have %v of 40; closed %v", proto, had, closed)
+		}
+		single := &Forwarder{Limits: Limits{MaxTCP: 40, MaxUDP: 40}}
+		n := 0
+		for single.admit(proto, device(1)) != nil {
+			n++
+		}
+		if n != 5 {
+			t.Errorf("%s: one device has %d of 40", proto, n)
+		}
+		for i := range 29 { // with the idle one, all that the devices left
+			s := take(netip.AddrFrom4([4]byte{100, 97, 0, byte(10 + i)}))
+			if s == nil {
+				t.Fatalf("%s: a node is refused with %d open", proto, i+11)
+			}
+			if i > 0 {
+				busy(s)
+			}
+		}
+		// Now everything is full. A device gets nothing of it even when one of its own ended elsewhere, and a node closes what idles.
+		f.release(one)
+		if s := take(node); s == nil {
+			t.Errorf("%s: the place of a device is not for a node", proto)
+		} else {
+			busy(s)
+		}
+		time.Sleep(5 * time.Millisecond)
+		if take(device(9)) != nil || len(closed) != 0 {
+			t.Errorf("%s: a device took the place of a node: %v", proto, closed)
+		}
+		if take(node) == nil || closed[node] != 1 {
+			t.Errorf("%s: an idle flow makes no room for a node: %v", proto, closed)
+		}
+	}
+}

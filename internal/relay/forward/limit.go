@@ -3,12 +3,14 @@ package forward
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/flowlog"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
 // Limits bound the flows the relay holds at once (qits-3554). When a limit
@@ -132,10 +134,43 @@ func (f *Forwarder) limit(proto string) int {
 	return DefaultMaxUDP
 }
 
-// share is what one node has of the flows of a kind.
+// share is what one node, or all devices together, have of the flows of a kind.
 type share struct {
 	proto string
-	node  netip.Addr
+	of    netip.Prefix
+}
+
+// bound is a limit, and whose flows count and make room for a new one.
+type bound struct {
+	of         netip.Prefix // the zero one is everybody
+	open, most int
+}
+
+// bounds are those of a new flow. All devices together have a quarter, and one device half of that. Only their own flows make room for
+// theirs, so whatever they do, the nodes keep the rest. It has t.mu.
+func (f *Forwarder) bounds(proto string, node netip.Addr) []bound {
+	t, most := &f.table, f.limit(proto)
+	all := bound{open: t.udp, most: most}
+	if proto == "tcp" {
+		all.open = t.tcp
+	}
+	own := bound{of: alone(node), open: t.each[share{proto, alone(node)}], most: f.most()}
+	if !wire.Devices.Contains(node) {
+		return []bound{own, all}
+	}
+	own.most, all.of = min(own.most, max(1, most/8)), wire.Devices
+	return []bound{own, {of: wire.Devices, open: t.each[share{proto, wire.Devices}], most: max(1, most/4)}, all}
+}
+
+func alone(node netip.Addr) netip.Prefix { return netip.PrefixFrom(node, node.BitLen()) }
+
+// shares are those that a flow counts in.
+func (s *slot) shares() []share {
+	out := []share{{s.proto, alone(s.node)}}
+	if wire.Devices.Contains(s.node) {
+		out = append(out, share{s.proto, wire.Devices})
+	}
+	return out
 }
 
 func (f *Forwarder) most() int {
@@ -162,40 +197,31 @@ func (f *Forwarder) admit(proto string, node netip.Addr) *slot {
 	}
 	for tries := 0; tries < 2; {
 		t.mu.Lock()
-		own := share{proto, node}
-		if t.each[own] >= f.most() {
-			t.mu.Unlock()
-			// Only its own flows make room for it.
-			if proto == "udp" && f.yieldDNS(node) {
-				continue
-			}
-			if f.shed(proto, node, 1) == 0 {
-				break
-			}
-			tries++
-			continue
-		}
-		count := &t.udp
-		if proto == "tcp" {
-			count = &t.tcp
-		}
-		if *count < f.limit(proto) {
-			*count++
+		bounds := f.bounds(proto, node)
+		full := slices.IndexFunc(bounds, func(b bound) bool { return b.open >= b.most })
+		if full < 0 {
 			s := &slot{proto: proto, node: node}
 			s.touch()
 			if t.open == nil {
 				t.open, t.each = map[*slot]struct{}{}, map[share]int{}
 			}
 			t.open[s] = struct{}{}
-			t.each[own]++
+			for _, own := range s.shares() {
+				t.each[own]++
+			}
+			if proto == "tcp" {
+				t.tcp++
+			} else {
+				t.udp++
+			}
 			t.mu.Unlock()
 			return s
 		}
 		t.mu.Unlock()
-		if proto == "udp" && f.yieldDNS(netip.Addr{}) {
+		if proto == "udp" && f.yieldDNS(bounds[full].of) {
 			continue // another flow may have taken the slot: look again
 		}
-		if f.shed(proto, netip.Addr{}, 1) == 0 {
+		if f.shed(proto, bounds[full].of, 1) == 0 {
 			break
 		}
 		tries++
@@ -214,10 +240,10 @@ func (f *Forwarder) release(s *slot) {
 		return
 	}
 	delete(t.open, s)
-	if own := (share{s.proto, s.node}); t.each[own] > 1 {
-		t.each[own]--
-	} else {
-		delete(t.each, own)
+	for _, own := range s.shares() {
+		if t.each[own]--; t.each[own] == 0 {
+			delete(t.each, own)
+		}
 	}
 	if s.proto == "tcp" {
 		t.tcp--
@@ -227,9 +253,9 @@ func (f *Forwarder) release(s *slot) {
 }
 
 // yieldDNS closes the DNS session that was answered longest ago, and returns
-// false when there is none; with a node, only one of that node. The client has its answers, so this is a normal
+// false when there is none; with a prefix, only one from there. The client has its answers, so this is a normal
 // end of the flow: it is not logged or counted as shed.
-func (f *Forwarder) yieldDNS(node netip.Addr) bool {
+func (f *Forwarder) yieldDNS(of netip.Prefix) bool {
 	t := &f.table
 	type cand struct {
 		s        *slot
@@ -238,7 +264,7 @@ func (f *Forwarder) yieldDNS(node netip.Addr) bool {
 	var done []cand
 	t.mu.Lock()
 	for s := range t.open {
-		if a := s.answered.Load(); a != 0 && (!node.IsValid() || s.node == node) {
+		if a := s.answered.Load(); a != 0 && (!of.IsValid() || of.Contains(s.node)) {
 			done = append(done, cand{s, a})
 		}
 	}
@@ -256,9 +282,9 @@ func (f *Forwarder) yieldDNS(node netip.Addr) bool {
 	return false
 }
 
-// shed closes up to n flows of proto ("" is any) and node (the zero one is any) that are idle for at least
+// shed closes up to n flows of proto ("" is any) and from a prefix (the zero one is any) that are idle for at least
 // ShedIdle, the longest idle first. It returns how many it closed.
-func (f *Forwarder) shed(proto string, node netip.Addr, n int) int {
+func (f *Forwarder) shed(proto string, of netip.Prefix, n int) int {
 	t := &f.table
 	cutoff := time.Now().Add(-f.shedIdle()).UnixNano()
 	type cand struct {
@@ -268,7 +294,7 @@ func (f *Forwarder) shed(proto string, node netip.Addr, n int) int {
 	var idle []cand
 	t.mu.Lock()
 	for s := range t.open {
-		if proto != "" && s.proto != proto || node.IsValid() && s.node != node {
+		if proto != "" && s.proto != proto || of.IsValid() && !of.Contains(s.node) {
 			continue
 		}
 		if l := s.last.Load(); l <= cutoff && !s.shed.Load() {
@@ -352,7 +378,7 @@ func (f *Forwarder) Run(done <-chan struct{}) {
 		case <-tick.C:
 			if f.Pressure != nil && f.Pressure() {
 				st := f.Stats()
-				f.shed("", netip.Addr{}, max(1, (st.TCP+st.UDP)/10))
+				f.shed("", netip.Prefix{}, max(1, (st.TCP+st.UDP)/10))
 			}
 		}
 	}
