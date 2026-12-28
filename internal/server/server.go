@@ -44,6 +44,8 @@ type Deps struct {
 	Outside  Outside
 	Probes   *health.Registry
 	Log      *slog.Logger
+	// Environment is the first part of the ids of the platform's clients.
+	Environment string
 }
 
 // Mux takes the routes: *http.ServeMux, or the recorder of the contract tests.

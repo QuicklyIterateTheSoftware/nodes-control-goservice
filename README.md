@@ -57,7 +57,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Shared networks** (`shares.go`, contract section 19): an admin has a node share one Docker network of its swarm, and switches each other node to use it: first a trial, which
   the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. What the agents do
   with them is in [Shared networks](#shared-networks).
-- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin has those of everybody. One owner can have 20, and 40 can be added for them within an hour. They are
+- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin sees and removes those of everybody. Only qits-idp adds one for somebody else. One owner can have 20, and 40 can be added for them within an hour. They are
   no nodes: they have a table of their own, `device`, and addresses of their own, `100.99.0.0/24`. A removed one stays in the table, so that its key never gets in
   again. **The entrance**, the one node that they call, is off by default. While it is off, no agent hears of a device and none can connect. An admin sets
   it with `qits devices entrance set --node <node>`: a node with a public address that shares a network with DNS. Its agent has to be of the same release or a later one: one from before lets no device in.
@@ -185,7 +185,7 @@ Consumers build their pacts from the golden masters only. So each answer of `doc
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`,
-`Bearer contract-service-of-qits` is a service of the project `qits`, and
+`Bearer contract-service-of-qits` is a service of the project `qits`, `Bearer contract-qits-idp` is qits-idp itself, and
 `contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers and services may be in the requests of the
 index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 

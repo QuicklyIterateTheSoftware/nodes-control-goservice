@@ -16974,8 +16974,7 @@
           },
           "body": {
             "name": "tablet",
-            "publicKey": "dGFibGV0ICAgICAgICAgICAgICAgICAgICAgICAgICA=",
-            "owner": "{owner}"
+            "publicKey": "dGFibGV0ICAgICAgICAgICAgICAgICAgICAgICAgICA="
           },
           "status": 201,
           "file": "a-device-of-a-person-asked-by-an-admin/createDevice.json",
@@ -17061,7 +17060,7 @@
       "name": "a device of a person, asked by a service",
       "slug": "a-device-of-a-person-asked-by-a-service",
       "params": {
-        "authorization": "Bearer contract-qits-system",
+        "authorization": "Bearer contract-qits-idp",
         "device": "00000000-0000-4000-8000-000000000001",
         "node": "laptop",
         "other": "platform",
@@ -17620,7 +17619,7 @@
       "name": "an entrance for devices, asked by a service",
       "slug": "an-entrance-for-devices-asked-by-a-service",
       "params": {
-        "authorization": "Bearer contract-qits-system",
+        "authorization": "Bearer contract-qits-idp",
         "device": "00000000-0000-4000-8000-000000000001",
         "node": "laptop",
         "other": "platform",
