@@ -55,7 +55,8 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	back := r.silent
-	r.silent, r.everUp, r.failures, r.noNotes = false, true, 0, l != nil && !settles
+	r.looks.Good(r.host.Now())
+	r.silent, r.everUp, r.noNotes = false, true, l != nil && !settles
 	if !slices.EqualFunc(r.volumes, volumes, func(a, b engine.Volume) bool { return a.Name == b.Name && a.Labels[labelID] == b.Labels[labelID] }) {
 		r.host.Changed()
 	}
@@ -200,12 +201,7 @@ func (r *Runner) down(ctx context.Context, err error) {
 		r.host.Changed()
 	}
 	r.engine, r.silent = nil, true
-	wait := lookEvery
-	if r.everUp { // it is soon back, most of the time
-		wait = min(wait, time.Second<<min(r.failures, 6))
-	}
-	r.failures++
-	r.nextLook = r.host.Now().Add(wait)
+	r.looks.Failed(r.host.Now(), r.everUp) // one that was there is soon back, most of the time
 }
 
 // follow wakes the worker of each container of which Docker tells something.
