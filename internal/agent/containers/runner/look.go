@@ -74,10 +74,11 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 			}
 		}
 	}
-	if !r.settled && !wasNoNotes && r.noNotes {
+	noNotesNow := !r.settled && !wasNoNotes && r.noNotes
+	if noNotesNow {
 		whole = true
 	}
-	r.kickAll(there, whole, back || settledNow, daemon)
+	r.kickAll(there, whole, back || settledNow || noNotesNow, daemon)
 	r.lookedAtAll()
 	if !r.clearing {
 		leaving := slices.DeleteFunc(slices.Clone(volumes), func(v engine.Volume) bool {

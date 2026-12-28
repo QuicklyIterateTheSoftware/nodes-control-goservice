@@ -360,6 +360,139 @@ func TestTakeDuringPreListInspect(t *testing.T) {
 			t.Errorf("stale trouble remained: %s", p)
 		}
 	})
+
+	blockNotes := func(t *testing.T, w *world) func() {
+		t.Helper()
+		_ = os.Remove(filepath.Join(w.dir, "containers.state"))
+		blocked := filepath.Join(w.dir, "containers.state.tmp")
+		if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = os.RemoveAll(blocked) }
+	}
+
+	assertNoNotesFirstReport := func(t *testing.T, w *world) {
+		t.Helper()
+		var got control.ContainersReport
+		w.until("the first report without notes arrives", func() bool {
+			r, ok := w.r.Report()
+			if !ok {
+				return false
+			}
+			got = r
+			return true
+		})
+		states := map[string]string{}
+		for _, c := range got.Containers {
+			states[c.ID] = c.State
+		}
+		if states[one] != control.StateRunning || states[two] != control.StateExited {
+			t.Fatalf("first report without notes: %s", show(got))
+		}
+	}
+
+	t.Run("before notes fail", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		unblock := blockNotes(t, w)
+		t.Cleanup(unblock)
+		taken := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLook) }) }
+		t.Cleanup(release)
+
+		w.d.Meanwhile("GET", inspectTwo, func() {
+			w.d.Meanwhile("GET", "/volumes", func() { <-releaseLook })
+			w.r.Take(list)
+			close(taken)
+		})
+		w.start()
+		<-taken
+
+		// Let the pre-list worker finish publish/rests in stage 1 (list there, notes not ready).
+		w.until("the pre-list worker finishes", func() bool {
+			w.r.mu.Lock()
+			defer w.r.mu.Unlock()
+			it := w.r.items[two]
+			return it == nil || !it.busy
+		})
+		w.r.mu.Lock()
+		stage := w.r.stage()
+		it := w.r.items[two]
+		tried := it != nil && it.tried
+		w.r.mu.Unlock()
+		if stage != 1 {
+			t.Fatalf("stage = %d, want 1", stage)
+		}
+		if tried {
+			t.Fatal("the pre-list worker marked the container tried after Take")
+		}
+
+		release()
+		assertNoNotesFirstReport(t, w)
+
+		// Once notes can be written again, settling updates two to stopped.
+		unblock()
+		w.r.ask(false)
+		w.reaches(two, control.StateStopped, 1)
+	})
+
+	t.Run("after notes fail", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		unblock := blockNotes(t, w)
+		t.Cleanup(unblock)
+		checked := make(chan struct{})
+		w.d.Meanwhile("GET", inspectTwo, func() {
+			w.r.Take(list)
+			w.until("notes fail and one finishes", func() bool {
+				w.r.mu.Lock()
+				defer w.r.mu.Unlock()
+				return w.r.noNotes && !w.r.settled && w.r.items[one] != nil && w.r.items[one].tried && !w.r.items[one].busy
+			})
+			if r, ok := w.r.Report(); ok {
+				t.Errorf("report became ready while two was still in pre-list inspect: %s", show(r))
+			}
+			w.d.Meanwhile("GET", inspectTwo, func() {
+				if r, ok := w.r.Report(); ok {
+					t.Errorf("stale pre-list publish made report ready: %s", show(r))
+				}
+				close(checked)
+			})
+		})
+		w.start()
+		<-checked
+		assertNoNotesFirstReport(t, w)
+	})
+
+	t.Run("paused before notes fail", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		unblock := blockNotes(t, w)
+		t.Cleanup(unblock)
+		w.d.Fail("GET", inspectTwo, 500, "transient")
+		w.start()
+		var again time.Time
+		w.until("two pauses after a pre-list failure", func() bool {
+			w.r.mu.Lock()
+			defer w.r.mu.Unlock()
+			it := w.r.items[two]
+			if it == nil || !it.failing || it.busy {
+				return false
+			}
+			again = it.again
+			return true
+		})
+		w.r.Take(list)
+		assertNoNotesFirstReport(t, w)
+		if !w.Now().Before(again) {
+			t.Error("entering noNotes waited for the end of the pause")
+		}
+		if p := problem(w.report(two)); p != "" {
+			t.Errorf("stale trouble remained: %s", p)
+		}
+	})
 }
 
 // Lists that come during the look for the first one, and change no container, get a look at once: that look was not for them,

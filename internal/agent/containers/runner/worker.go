@@ -114,7 +114,7 @@ func (r *Runner) rests(ctx context.Context, id string, it *item, s situation, re
 	defer r.mu.Unlock()
 	if ctx.Err() == nil {
 		if s.stage != r.stage() {
-			if r.settled || it.forced || it.dirty {
+			if r.settled || r.noNotes || it.forced || it.dirty {
 				return false
 			}
 			it.busy, it.failing, it.daemon, it.again = false, false, time.Time{}, time.Time{}
