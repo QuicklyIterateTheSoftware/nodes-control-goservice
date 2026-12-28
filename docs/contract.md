@@ -365,7 +365,7 @@ below the limit of section 4.4.
 `GET /nodes/api/resources`, for the roles that may read the nodes, has the last values of every node, in the order and
 with the nodes of `GET /nodes/api/nodes`: `state` is `current` when they are at most 60 s old by the clock of the
 service, `out-of-date` when older, and `missing` when none came since the last join; `ageSeconds` counts whole seconds
-since `receivedAt`. A removal and a join delete the values, and so does the deletion of the target. They are no change of
+since `receivedAt`. `containerMemory` says how the memory is given to containers now (section 14.3). A removal and a join delete the values, and so does the deletion of the target. They are no change of
 section 11: no `NodesChanged` tells of them.
 
 ## 5. Joining: `POST /join`
@@ -1028,13 +1028,23 @@ the request, not a check.
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
   Docker answers, and that has `/dev/kvm` when the request asks for it. For a request with directories its agent has to know them: one from before
   nodes-32 would run the container without them.
-- **Free** is the memory that Linux says is available there, less what the containers on it may still take up to their limits. So
-  a container counts with its whole limit from the answer to its request on.
+- **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
+  - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
+    the total has no effect.
+  - **A limit** counts whole, from the answer to the request on until the node says that the container has ended, whatever the container uses. Another `memoryMb` counts from
+    its answer on, a lower one too. So nothing waits for a measurement.
+  - **Everything else** is the machine itself, Swarm's tasks, and containers that are not from here. It is measured: `memory` of section 15.2. For an agent that does not send that, it is
+    `memory.usedBytes` of section 4.6 less the `memoryUsedBytes` of its containers, which are not of the same moment.
+- `GET /nodes/api/resources` has all of it as `containerMemory`: `usableBytes`, `limitsBytes`, `othersBytes` and `freeBytes`, which is never below 0.
+- **The setting** is for a machine that reports more memory than it has, or that has to keep more for itself: `PUT /nodes/api/nodes/<name or id>/usable-memory`
+  `{"usableMemoryMb": 40960}`, and `DELETE` for none, for the admin roles. It counts from then on for new containers, starts and more memory. **It stops nothing that runs**, also when less than
+  is given away is left. It stays when the node is removed, as it is about the machine.
 - **The fit node with the most free memory gets it.** A place never moves: each later generation is on the same node.
 - **A consumer may choose the node** with `node`, for speed too, for example the one where its data is. Only that node is looked at then.
   Without `node` the placement is automatic, which is the default.
 
-**`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has.
+**`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has,
+and when the setting for the usable memory of a node is the reason: without it, the container would have got its place there.
 With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
 caller tries again. It also comes when the requests on one node are together larger than 3 MiB of JSON; its message says so.
 
@@ -1236,6 +1246,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
+| `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
 
@@ -1271,6 +1282,9 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `others` | how many other images there are, and their sizes: `mirrored`, whose names all begin with `registryPrefix`, and `foreign`, all the rest. **Only numbers: the name of such an image never leaves the machine.** `null`: not known yet |
 | `removals` | what was removed or could not be, at most 200, the newest first. `kind` is `image` or `container`, and `id` a UUID that the agent makes. A thing that cannot be removed keeps its `id`; `at` and `problem` are those of the last try. Once it is removed, `problem` is `null` |
 
+- **`memory`** is measured every 15 s, both numbers **at one moment**: `usedBytes` is `MemTotal` less `MemAvailable`, read before and after the containers, and `ownBytes` the sum of their usage
+  without the file cache and the slabs that the kernel can take back. When a container starts or ends meanwhile, or the memory in use moves by more than 64 MiB, the agent measures again, up to three times. A running container
+  that is in no list is not in `ownBytes`. When what the rest of the machine uses has changed by 256 MiB, the report comes at once.
 - **`cleanup`** is always there, also when nothing was found, and changes only with a look and with a removal. It is taken over also with `docker: null`. A removal that is
   older than 30 days, or more than 5 minutes ahead of the clock of the control service, is left out.
 - **With `docker: null` nothing of the containers and volumes is taken over.** Nobody knows then what is there, so nothing counts as gone. `subnets` is

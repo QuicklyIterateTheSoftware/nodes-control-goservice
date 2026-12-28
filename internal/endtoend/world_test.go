@@ -360,7 +360,7 @@ func (n *node) measure() error {
 	n.mu.Lock()
 	free := n.free
 	n.mu.Unlock()
-	return n.first.Resources(context.Background(), control.Resources{Memory: control.Memory{TotalBytes: 64 << 30, AvailableBytes: free * mebi, UsedBytes: 1 << 30}, CPU: control.CPU{Cores: 4}})
+	return n.first.Resources(context.Background(), control.Resources{Memory: control.Memory{TotalBytes: (free + 2048) * mebi, AvailableBytes: (free + 2048) * mebi}, CPU: control.CPU{Cores: 4}})
 }
 
 // start starts the second process, as systemd does.
@@ -372,7 +372,7 @@ func (n *node) start() {
 	go func() {
 		ended <- containers.Run(ctx, containers.Options{StateDir: n.path("own"), RuntimeDir: n.path("run"), AgentStateDir: n.path("agent"), AgentRuntimeDir: n.path("agent-run"),
 			Version: testkit.AgentVersion, Log: slog.New(slog.NewTextHandler(&n.log, nil)), Now: n.w.now, HTTP: client,
-			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Tick: 5 * time.Millisecond}),
+			Loop: containers.Join(runner.New(runner.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Lstat: n.d.Lstat, Memory: func() (int64, error) { return 0, nil }, Tick: 5 * time.Millisecond}),
 				services.New(services.Options{Docker: engine.New(n.d.Socket), DaemonStart: n.d.StartedAt, Servers: func() []string { return []string{"192.0.2.53"} },
 					Socket: func() (int, bool) { return 998, true }, Tick: 5 * time.Millisecond, Poll: 10 * time.Millisecond}),
 				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),

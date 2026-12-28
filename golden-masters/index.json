@@ -471,6 +471,41 @@
           }
         },
         {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "usableMemoryMb": 6144
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putUsableMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteUsableMemory",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteUsableMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putProxy",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/proxy",
@@ -838,6 +873,69 @@
               }
             }
           ]
+        },
+        {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "usableMemoryMb": 6144
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putUsableMemory.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "nodes-asked-by-an-admin/putUsableMemory.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "deleteUsableMemory",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/deleteUsableMemory.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         },
         {
           "operationId": "putProxy",
@@ -1780,6 +1878,35 @@
           }
         },
         {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "body": {
+            "usableMemoryMb": 6144
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putUsableMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteUsableMemory",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteUsableMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putProxy",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/proxy",
@@ -2292,6 +2419,41 @@
           }
         },
         {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "usableMemoryMb": 6144
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteUsableMemory",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putProxy",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/proxy",
@@ -2708,6 +2870,41 @@
           }
         },
         {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "usableMemoryMb": 6144
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteUsableMemory",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putProxy",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/proxy",
@@ -3106,6 +3303,25 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/putMemoryLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putUsableMemory",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/usable-memory",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "usableMemoryMb": 0
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putUsableMemory.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -7586,7 +7802,11 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": {
+              "usedBytes": 2962407424,
+              "ownBytes": 536870912
+            }
           },
           "status": 200,
           "file": "containers-asked-by-the-agent-of-their-node/putAgentContainers.json",

@@ -39,25 +39,6 @@ func takes(l store.ListLoadsRow) bool {
 	return l.Wanted == apigen.ContainerWantedRunning.String() && (l.State == nil || *l.ReportedGeneration != l.Generation)
 }
 
-// rest is what a container that takes memory may still take: up to its limit. What it uses is no longer available anyway.
-func rest(limitMb int32, used *int64) int64 {
-	free := int64(limitMb) * mib
-	if used != nil {
-		free -= *used
-	}
-	return max(free, 0)
-}
-
-// reserved is what the containers of a node may still take, without one of them.
-func (l loads) reserved(node, without string) (sum int64) {
-	for _, c := range l {
-		if c.NodeID == node && c.ID != without && takes(c) {
-			sum += rest(c.MemoryMb, c.MemoryUsedBytes)
-		}
-	}
-	return sum
-}
-
 func (l loads) of(id string) store.ListLoadsRow {
 	return l[slices.IndexFunc(l, func(c store.ListLoadsRow) bool { return c.ID == id })]
 }
@@ -100,8 +81,9 @@ func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 	return ""
 }
 
-func noSpace(memoryMb int32, most int64) error {
-	return refusal("no-space", "no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", memoryMb, max(most, 0)/mib)
+// noSpace refuses for want of memory. why is what setBelow says, "" when no setting is the reason.
+func noSpace(memoryMb int32, most int64, why string) error {
+	return refusal("no-space", "no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", memoryMb, max(most, 0)/mib, why)
 }
 
 func nodeUnfit(name, why string) error {
@@ -126,7 +108,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 		return none, err
 	}
 	free := func(room store.ListRoomsRow) int64 {
-		return *room.MemoryAvailableBytes + used - all.reserved(room.ID, "")
+		return all.free(room, "") + min(used, all.others(room))
 	}
 	if named != "" {
 		room := roomOf(rooms, named)
@@ -138,14 +120,21 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool { return unfit(room, needsOf(r), now) != "" })
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 	}
+	asked := int64(r.MemoryMb) * mib
 	if len(rooms) == 0 {
-		return none, noSpace(r.MemoryMb, 0)
+		return none, noSpace(r.MemoryMb, 0, "")
 	}
-	if most := free(rooms[0]); most < int64(r.MemoryMb)*mib {
-		return none, noSpace(r.MemoryMb, most)
+	if most := free(rooms[0]); most < asked {
+		why := ""
+		for _, room := range rooms { // the first that would have had room without its setting
+			if why == "" {
+				why = setBelow(room, free(room), asked)
+			}
+		}
+		return none, noSpace(r.MemoryMb, most, why)
 	}
 	for _, room := range rooms {
-		if free(room) < int64(r.MemoryMb)*mib {
+		if free(room) < asked {
 			break
 		}
 		full, err := w.listFull(ctx, room.ID, "", size)
@@ -191,17 +180,9 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if why := unfit(room, need, now); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
-	free := *room.MemoryAvailableBytes - all.reserved(c.NodeID, c.ID)
-	asked := int64(memoryMb) * mib
-	if takes(own) {
-		asked = rest(memoryMb, own.MemoryUsedBytes)
-		if own.MemoryUsedBytes != nil {
-			free += *own.MemoryUsedBytes // for people: what it has already counts as free for it
-			asked += *own.MemoryUsedBytes
-		}
-	}
+	free, asked := all.free(room, c.ID), int64(memoryMb)*mib // what it has already counts as free for it
 	if free < asked {
-		return room, noSpace(memoryMb, free)
+		return room, noSpace(memoryMb, free, setBelow(room, free, asked))
 	}
 	return room, nil
 }
