@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -212,6 +213,155 @@ func TestTheFirstReport(t *testing.T) {
 	}
 }
 
+// A list that arrives while a pre-list worker is still inspecting a stopped container must not let that stale worker
+// mark the container tried or report it as exited, whether the worker finishes before or after the list settles.
+func TestTakeDuringPreListInspect(t *testing.T) {
+	setup := func(t *testing.T) (*world, *control.WantedList, string) {
+		t.Helper()
+		w := ran(t, "no")
+		w.ask(wanted(two, 1))
+		w.reaches(two, control.StateRunning, 1)
+		w.change(two, func(c *control.WantedContainer) { c.Wanted = control.WantedStopped })
+		w.reaches(two, control.StateStopped, 1)
+		w.rests()
+		w.stop()
+		list := w.list()
+		w.revision = 0 // start without a list, as when the agent connects to the service afterwards
+		return w, list, "/containers/" + w.container(two).ID + "/json"
+	}
+
+	assertFirstReport := func(t *testing.T, w *world) {
+		t.Helper()
+		var got control.ContainersReport
+		w.until("the first report after Take arrives", func() bool {
+			r, ok := w.r.Report()
+			if !ok {
+				return false
+			}
+			for _, c := range r.Containers {
+				if c.ID == two && c.State == control.StateExited {
+					t.Fatalf("stopped container reported as exited: %s", show(r))
+				}
+			}
+			got = r
+			return true
+		})
+		states := map[string]string{}
+		for _, c := range got.Containers {
+			states[c.ID] = c.State
+		}
+		if states[one] != control.StateRunning || states[two] != control.StateStopped {
+			t.Fatalf("first report after Take: %s", show(got))
+		}
+	}
+
+	t.Run("before settling", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		taken := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseLook) }) }
+		t.Cleanup(release)
+
+		w.d.Meanwhile("GET", inspectTwo, func() {
+			w.d.Meanwhile("GET", "/volumes", func() { <-releaseLook })
+			w.r.Take(list)
+			close(taken)
+		})
+		w.start()
+		<-taken
+
+		// Let the pre-list worker finish publish/rests while the list has not settled yet.
+		w.until("the pre-list worker finishes", func() bool {
+			w.r.mu.Lock()
+			defer w.r.mu.Unlock()
+			it := w.r.items[two]
+			return it == nil || !it.busy
+		})
+		w.r.mu.Lock()
+		settled := w.r.settled
+		it := w.r.items[two]
+		tried := it != nil && it.tried
+		w.r.mu.Unlock()
+		if settled {
+			t.Fatal("the list settled before the look was released")
+		}
+		if tried {
+			t.Fatal("the pre-list worker marked the container tried after Take")
+		}
+
+		// Hold the post-settle inspect of two until one has finished, verifying Report stays not-ok until two settles.
+		checked := make(chan struct{})
+		var holdStage3 func()
+		holdStage3 = func() {
+			w.r.mu.Lock()
+			s := w.r.settled
+			w.r.mu.Unlock()
+			if !s {
+				w.d.Meanwhile("GET", inspectTwo, holdStage3)
+				return
+			}
+			w.until("one finishes after settling", func() bool {
+				w.r.mu.Lock()
+				defer w.r.mu.Unlock()
+				return w.r.items[one] != nil && w.r.items[one].tried && !w.r.items[one].busy
+			})
+			if r, ok := w.r.Report(); ok {
+				t.Errorf("report became ready before two was inspected after settling: %s", show(r))
+			}
+			close(checked)
+		}
+		w.d.Meanwhile("GET", inspectTwo, holdStage3)
+		release()
+		<-checked
+		assertFirstReport(t, w)
+	})
+
+	t.Run("after settling", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		checked := make(chan struct{})
+		w.d.Meanwhile("GET", inspectTwo, func() {
+			w.r.Take(list)
+			w.until("the list settles and one finishes", func() bool {
+				w.r.mu.Lock()
+				defer w.r.mu.Unlock()
+				return w.r.settled && w.r.items[one] != nil && w.r.items[one].tried && !w.r.items[one].busy
+			})
+			if r, ok := w.r.Report(); ok {
+				t.Errorf("report became ready while two was still in pre-list inspect: %s", show(r))
+			}
+			w.d.Meanwhile("GET", inspectTwo, func() {
+				if r, ok := w.r.Report(); ok {
+					t.Errorf("stale pre-list publish made report ready: %s", show(r))
+				}
+				close(checked)
+			})
+		})
+		w.start()
+		<-checked
+		assertFirstReport(t, w)
+	})
+
+	t.Run("failing before settling", func(t *testing.T) {
+		t.Parallel()
+		w, list, inspectTwo := setup(t)
+		taken := make(chan struct{})
+		w.d.Meanwhile("GET", inspectTwo, func() {
+			w.r.Take(list)
+			close(taken)
+		})
+		w.d.Fail("GET", inspectTwo, 500, "transient")
+		w.start()
+		<-taken
+		assertFirstReport(t, w)
+		if p := problem(w.report(two)); p != "" {
+			t.Errorf("stale trouble remained: %s", p)
+		}
+	})
+}
+
 // Lists that come during the look for the first one, and change no container, get a look at once: that look was not for them,
 // and until there is one for the newest list nothing is reported. One look is enough for all of them.
 func TestListsDuringTheFirstLook(t *testing.T) {
@@ -395,8 +545,9 @@ func TestDockerEndsInTheMiddle(t *testing.T) {
 
 	// An answer with 500 of a daemon that ends right then.
 	w.mu.Lock()
-	calls, real := 0, w.daemon
-	w.daemon = func() time.Time { calls++; return real().Add(time.Duration(calls) * time.Nanosecond) }
+	var calls atomic.Int64
+	real := w.daemon
+	w.daemon = func() time.Time { return real().Add(time.Duration(calls.Add(1)) * time.Nanosecond) }
 	w.mu.Unlock()
 	r := w.r
 	if r.itsFault(t.Context(), &engine.Error{Status: 500, Message: "context canceled"}, real()) {

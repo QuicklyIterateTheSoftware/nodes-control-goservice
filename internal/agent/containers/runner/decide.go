@@ -38,6 +38,7 @@ type situation struct {
 	exitSeen time.Time // when the present exit was seen first
 	// leaving are the names of volumes that have to be removed.
 	leaving map[string]bool
+	stage   int    // where the runner was in learning the list
 	sure    bool   // it is known what is wanted, as far as there is a list
 	refused string // why Docker does not take the wanted memory, "" when it was not asked lately
 }

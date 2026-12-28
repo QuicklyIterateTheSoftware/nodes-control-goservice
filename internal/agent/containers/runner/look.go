@@ -54,7 +54,7 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	back := r.silent
+	back, wasNoNotes := r.silent, r.noNotes
 	r.looks.Good(r.host.Now())
 	r.silent, r.everUp, r.noNotes = false, true, l != nil && !settles
 	if !slices.EqualFunc(r.volumes, volumes, func(a, b engine.Volume) bool { return a.Name == b.Name && a.Labels[labelID] == b.Labels[labelID] }) {
@@ -65,10 +65,19 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 		r.applied = l.Revision
 		r.host.Changed()
 	}
-	if settles && r.list == l && !r.settled {
+	settledNow := settles && r.list == l && !r.settled
+	if settledNow {
 		r.settled, whole = true, true
+		if !r.seen {
+			for _, it := range r.items {
+				it.tried = false
+			}
+		}
 	}
-	r.kickAll(there, whole, back, daemon)
+	if !r.settled && !wasNoNotes && r.noNotes {
+		whole = true
+	}
+	r.kickAll(there, whole, back || settledNow, daemon)
 	r.lookedAtAll()
 	if !r.clearing {
 		leaving := slices.DeleteFunc(slices.Clone(volumes), func(v engine.Volume) bool {
