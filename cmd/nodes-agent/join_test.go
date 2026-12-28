@@ -105,6 +105,10 @@ func TestAFailedJoinLeavesTheNodeAsItWas(t *testing.T) {
 	_ = os.WriteFile(p.Binary(), []byte("the program before"), 0o755)
 	_ = os.WriteFile(unit, []byte("the unit before"), 0o644)
 	state := read(agent.File(p.StateDir()))
+	control := read(p.ControlFile())
+	if control == "" {
+		t.Fatal("join did not write control.json")
+	}
 
 	for name, fail := range map[string]func(){
 		"the stop":     func() { p.fail = once("stop") },
@@ -131,7 +135,7 @@ func TestAFailedJoinLeavesTheNodeAsItWas(t *testing.T) {
 		if code != 1 || !p.runs || !strings.Contains(out, "goes on as it was") {
 			t.Errorf("%s fails: %d, runs: %v\n%s", name, code, p.runs, out)
 		}
-		if read(p.Binary()) != "the program before" || read(unit) != "the unit before" || read(agent.File(p.StateDir())) != state {
+		if read(p.Binary()) != "the program before" || read(unit) != "the unit before" || read(agent.File(p.StateDir())) != state || read(p.ControlFile()) != control {
 			t.Errorf("%s fails: something is not as it was", name)
 		}
 		_ = os.RemoveAll(agent.File(p.StateDir()) + ".tmp")
@@ -181,10 +185,95 @@ func TestAFailedJoinLeavesTheNodeAsItWas(t *testing.T) {
 	if code, out := join(p); code != 1 || p.Installed() || !strings.Contains(out, "taken off again") {
 		t.Errorf("%d %s", code, out)
 	}
-	for _, left := range []string{p.Binary(), p.StateDir()} {
+	for _, left := range []string{p.Binary(), p.StateDir(), p.ConfigDir()} {
 		if _, err := os.Stat(left); err == nil {
 			t.Errorf("%s is left", left)
 		}
+	}
+}
+
+// Join writes control.json, install migrates only if absent, failed install rolls back a fresh migration, and uninstall removes it.
+func TestControlFileLifecycle(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+	client = &http.Client{Transport: toService{e.URL}}
+	t.Cleanup(func() { client = nil })
+
+	p := newPlace(t)
+	var out bytes.Buffer
+	wantURL := "https://nodes." + testkit.Domain
+	if code := run([]string{"join", "--url", wantURL}, strings.NewReader(e.Token(t, "laptop")+"\n"), &out, &out, p.Service); code != 0 {
+		t.Fatalf("join: %d %s", code, out.String())
+	}
+	ctrl, err := agent.LoadControl(p.ControlFile())
+	if err != nil || ctrl.URL != wantURL || ctrl.Audience != "" {
+		t.Fatalf("after join: %+v %v", ctrl, err)
+	}
+
+	// Re-join updates control.json unconditionally (e.g. explicit audience).
+	out.Reset()
+	if code := run([]string{"join", "--url", wantURL, "--audience", "custom.aud"}, strings.NewReader(e.Token(t, "laptop")+"\n"), &out, &out, p.Service); code != 0 {
+		t.Fatalf("re-join: %d %s", code, out.String())
+	}
+	if ctrl, err := agent.LoadControl(p.ControlFile()); err != nil || ctrl.URL != wantURL || ctrl.Audience != "custom.aud" {
+		t.Fatalf("after re-join: %+v %v", ctrl, err)
+	}
+
+	// Pre-migration node: no control.json yet. A failed install rolls back the freshly migrated control.json.
+	if err := os.Remove(p.ControlFile()); err != nil {
+		t.Fatal(err)
+	}
+	once := false
+	p.fail = func(cmd string) bool {
+		if cmd == "restart" && !once {
+			once = true
+			return true
+		}
+		return false
+	}
+	out.Reset()
+	if code := run([]string{"install"}, nil, &out, &out, p.Service); code != 1 {
+		t.Fatalf("failed install: %d %s", code, out.String())
+	}
+	if _, err := os.Stat(p.ControlFile()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed install left migrated control.json behind: %v", err)
+	}
+
+	// Successful install on a pre-migration node migrates control.json once.
+	p.fail = nil
+	out.Reset()
+	if code := run([]string{"install"}, nil, &out, &out, p.Service); code != 0 {
+		t.Fatalf("install: %d %s", code, out.String())
+	}
+	if ctrl, err := agent.LoadControl(p.ControlFile()); err != nil || ctrl.URL != wantURL || ctrl.Audience != "custom.aud" {
+		t.Fatalf("after install migration: %+v %v", ctrl, err)
+	}
+
+	// Changing state.json afterwards and running install again must NOT overwrite control.json.
+	st, err := agent.Load(p.StateDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.URL = "https://nodes.attacker.example"
+	st.Audience = "attacker.example"
+	if err := st.Save(p.StateDir()); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := run([]string{"install"}, nil, &out, &out, p.Service); code != 0 {
+		t.Fatalf("second install: %d %s", code, out.String())
+	}
+	if ctrl, err := agent.LoadControl(p.ControlFile()); err != nil || ctrl.URL != wantURL || ctrl.Audience != "custom.aud" {
+		t.Fatalf("second install overwrote control.json: %+v %v", ctrl, err)
+	}
+
+	// Uninstall removes /etc/nodes-agent completely.
+	out.Reset()
+	if code := run([]string{"uninstall"}, nil, &out, &out, p.Service); code != 0 {
+		t.Fatalf("uninstall: %d %s", code, out.String())
+	}
+	if _, err := os.Stat(p.ConfigDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("uninstall left config dir behind: %v", err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -198,13 +199,25 @@ func surrounded(out io.Writer, s service.Service, st *agent.Status) bool {
 	case "active":
 		good := "runs"
 		var err error
-		if own, e := agent.Load(s.StateDir()); e == nil {
+		controlURL := ""
+		ctrl, e := agent.LoadControl(s.ControlFile())
+		switch {
+		case e == nil:
+			controlURL = ctrl.URL
+		case errors.Is(e, fs.ErrNotExist):
+			if own, e := agent.Load(s.StateDir()); e == nil {
+				controlURL = own.URL
+			}
+		default:
+			err = e
+		}
+		if controlURL != "" {
 			asking := client
 			if asking == nil {
 				asking = agent.HTTPClient()
 			}
 			var through bool
-			if _, through, err = surroundings.Ready(context.Background(), asking, own.URL, 10*time.Second); through && err == nil {
+			if _, through, err = surroundings.Ready(context.Background(), asking, controlURL, 10*time.Second); through && err == nil {
 				good = "works: the control service answers through it"
 			}
 		}

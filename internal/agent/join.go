@@ -18,6 +18,9 @@ import (
 // Joining is what Join needs.
 type Joining struct {
 	StateDir, URL, Token string
+	// ControlFile is where root keeps the control service's address and audience, separate from the unprivileged
+	// state directory. Empty in container mode (JoinAtStart).
+	ControlFile string
 	// Audience is needed only when the URL does not say it.
 	Audience string
 	// HTTP is for tests; nil is the real thing.
@@ -89,7 +92,15 @@ func Join(ctx context.Context, j Joining) (*control.List, error) {
 		}
 		state.Audience = j.Audience
 		state.URL, state.List, state.ETag, state.Results, state.Token = url, raw, "", nil, tokenHash(j.Token)
-		return l, state.Save(j.StateDir)
+		if err := state.Save(j.StateDir); err != nil {
+			return l, err
+		}
+		if j.ControlFile != "" {
+			if err := SaveControl(j.ControlFile, url, j.Audience); err != nil {
+				return l, err
+			}
+		}
+		return l, nil
 	}
 }
 
