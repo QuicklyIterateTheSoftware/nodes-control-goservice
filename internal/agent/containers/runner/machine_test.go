@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,6 +209,42 @@ func TestTheFirstReport(t *testing.T) {
 		if s != control.StateStarting && s != control.StateRunning {
 			t.Errorf("it was reported as %s", s)
 		}
+	}
+}
+
+// Lists that come during the look for the first one, and change no container, get a look at once: that look was not for them,
+// and until there is one for the newest list nothing is reported. One look is enough for all of them.
+func TestListsDuringTheFirstLook(t *testing.T) {
+	w := newWorld(t)
+	w.until("it follows the events", func() bool { w.r.mu.Lock(); defer w.r.mu.Unlock(); return w.r.listening })
+	w.rests()
+	if _, ok := w.r.Report(); !ok {
+		t.Fatal("no report without a list")
+	}
+	looks := func() int { return w.count("GET /containers/json") }
+	before := looks()
+	var once sync.Once
+	w.mu.Lock()
+	w.daemon = func() time.Time { // the look asks for it when it has read the list
+		once.Do(func() {
+			for range 3 {
+				w.tell()
+			}
+		})
+		return w.d.StartedAt()
+	}
+	w.mu.Unlock()
+	w.r.Take(w.list()) // of revision 0: this node never had a container
+	w.until("there is a report again", func() bool { r, ok := w.r.Report(); return ok && r.Revision == 3 })
+	if n := looks() - before; n != 2 {
+		t.Errorf("%d looks", n)
+	}
+
+	// From here on such a list needs none.
+	w.tell()
+	w.rests() // which looks once
+	if n := looks() - before; n != 3 || w.applied() != w.revision {
+		t.Errorf("%d looks, revision %d of %d", n, w.applied(), w.revision)
 	}
 }
 
