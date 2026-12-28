@@ -232,7 +232,7 @@ func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock(
 // until waits until something is so.
 func (w *world) until(what string, is func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(cmp.Or(w.patience, 10*time.Second)); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(cmp.Or(w.patience, 10*time.Second)); time.Now().Before(end); time.Sleep(cmp.Or(w.patience/600, time.Millisecond)) {
 		if is() {
 			return
 		}
