@@ -39,7 +39,7 @@ const (
 	trialGrace = 5 * time.Minute
 
 	// The bounds of an upload limit are those of qits-network-access. A lower one would keep many connections waiting for minutes.
-	minUploadMbit    = 5
+	minUploadMbit    = 10
 	maxUploadMbit    = 10000
 	maxUploadSeconds = 86400
 )
