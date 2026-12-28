@@ -29,6 +29,7 @@ type link struct {
 	test    *test
 	log     *slog.Logger
 	changed func(connected bool)
+	uploads func(wire.Uploads)
 
 	conn    atomic.Pointer[net.UnixConn]
 	dropped atomic.Uint64
@@ -74,11 +75,17 @@ func (l *link) connect(ctx context.Context) {
 
 // in takes the packets of the nodes until the connection ends.
 func (l *link) in(c *net.UnixConn) {
-	buf := make([]byte, headroom+2048)
+	buf := make([]byte, headroom+wire.MaxUploads)
 	for {
 		n, err := c.Read(buf[headroom:])
 		if err != nil {
 			return
+		}
+		if message := buf[headroom : headroom+n]; wire.IsStatus(message) {
+			if u, err := wire.ParseUploads(message); err == nil {
+				l.uploads(u)
+			}
+			continue
 		}
 		if n > 0 && !l.test.is([4]byte(buf[headroom+12:])) { // nobody else is the tester
 			_, _ = l.dev.Write([][]byte{buf[:headroom+n]}, headroom)

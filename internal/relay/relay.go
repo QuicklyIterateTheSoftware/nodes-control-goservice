@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -20,6 +21,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/flowlog"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/forward"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/kerneltcp"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/lines"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/memlimit"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/netstack"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
@@ -61,6 +63,8 @@ type Relay struct {
 	dev     tun.Device
 	link    *link
 	test    *test
+	uploads *lines.Limiter
+	nodes   atomic.Pointer[[]lines.Node] // as the agent says
 
 	mu     sync.Mutex
 	share  wire.Share // its Subnet is not valid before the first one
@@ -89,6 +93,7 @@ func (r *Relay) run(ctx context.Context) (err error) {
 	wg.Go(func() { broken <- r.test.out() })
 	wg.Go(func() { r.flows.Run(ctx.Done()) })
 	wg.Go(func() { r.forward.Run(ctx.Done()) })
+	wg.Go(func() { r.uploads.Run(ctx.Done()) })
 	wg.Go(func() { r.testing(ctx) })
 	wg.Go(func() { r.tell(ctx) })
 	wg.Go(func() { r.load(ctx) })
@@ -117,7 +122,13 @@ func start(o *Options) (*Relay, error) {
 	if press == nil {
 		press = func() bool { return memlimit.Pressure(pressure, memlimit.Sockets(cgroup)) }
 	}
-	r.forward = &forward.Forwarder{Lookup: o.Lookup, Dial: o.Dial, Flows: r.flows, Log: o.Log, Limits: o.Limits, Pressure: press}
+	r.uploads = &lines.Limiter{Pressure: press, Log: o.Log, Nodes: func() []lines.Node {
+		if all := r.nodes.Load(); all != nil {
+			return *all
+		}
+		return nil
+	}}
+	r.forward = &forward.Forwarder{Lookup: o.Lookup, Dial: o.Dial, Flows: r.flows, Log: o.Log, Limits: o.Limits, Pressure: press, Uploads: r.uploads}
 	// The stack takes packets for every address, and none is its own: so nothing answers a ping.
 	stack, err := netstack.New(netip.MustParseAddr("192.0.2.2"), wire.MTU)
 	if err != nil {
@@ -140,7 +151,7 @@ func start(o *Options) (*Relay, error) {
 		_ = r.dev.Close()
 		return nil, err
 	}
-	r.link = &link{path: filepath.Join(o.SocketDir, wire.Socket), dev: r.dev, test: r.test, log: o.Log, changed: r.connected}
+	r.link = &link{path: filepath.Join(o.SocketDir, wire.Socket), dev: r.dev, test: r.test, log: o.Log, changed: r.connected, uploads: r.limit}
 	return r, nil
 }
 
@@ -207,7 +218,22 @@ func (r *Relay) take(s wire.Share) {
 	r.say(func(now *wire.Status) { now.Services = len(s.Services) })
 }
 
-func (r *Relay) connected(is bool) { r.say(func(s *wire.Status) { s.Connected = is }) }
+func (r *Relay) connected(is bool) {
+	if !is {
+		r.uploads.Set(lines.Limit{}) // the next agent may be one from before the limit, and say nothing of it
+	}
+	r.say(func(s *wire.Status) { s.Connected = is })
+}
+
+// limit takes over what the agent says of the uploads.
+func (r *Relay) limit(u wire.Uploads) {
+	nodes := make([]lines.Node, len(u.Nodes))
+	for i, n := range u.Nodes {
+		nodes[i] = lines.Node{Name: n.Name, Addr: n.Addr, At: n.At}
+	}
+	r.nodes.Store(&nodes)
+	r.uploads.Set(lines.Limit{Mbit: u.Mbit, Until: u.Until})
+}
 
 // say changes the status, and tells the others when it is another one.
 func (r *Relay) say(change func(*wire.Status)) {

@@ -265,6 +265,12 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **The relay is a container** `nodes-relay-<network>-<12 digits>` with the label `qits.nodes.relay`, made and kept by the second process (`internal/agent/containers/relays`). Its image is
   made from the program inside `nodes-agent`, so it needs no registry. Another relay has 30 s to reach a service; else the last one that did comes back, and this one is not tried again.
 - **To look at it:** `sudo nodes-agent status` (line `relay`), `docker ps --filter label=qits.nodes.relay`, and `docker logs` of that container: who called what, on this machine only.
+- **An upload limit** (nodes-47): a big upload of one node at home fills the internet line, and the router there cuts off the other nodes behind it.
+  `qits nodes shares upload-limit --node <the one that shares> --mbit 60 --seconds 600` has the nodes behind one internet address share a rate for what they send into the shared network. Without
+  `--seconds` it stays, `--mbit 0` ends it, and there is none at first. The agent tells the relay the limit and where each node comes from, over the socket (`wire.Uploads`), and the relay
+  (`internal/relay/lines`, the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. The first MB of each connection is free, a node alone behind its address
+  has no limit, and while memory is short nobody waits. Only nodes that the sharing node hears itself count: not those whose packets come through another gateway.
+  **To see it:** `docker logs` of the relay has `the upload limit is set` with the nodes of each line, and while it brakes every 5 s `upload limit` with `sentMbit`, `nodesMbit` and `waitingConnections`.
 - **A build without the relay** (`go build ./cmd/nodes-agent`) says so in the status. For one with it, first
   `CGO_ENABLED=0 go build -trimpath -o /tmp/nodes-relay ./cmd/nodes-relay && gzip -n9 < /tmp/nodes-relay > internal/agent/containers/relays/program/nodes-relay.gz`, as `docker/Dockerfile` does.
 

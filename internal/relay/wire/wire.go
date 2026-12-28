@@ -1,7 +1,8 @@
 // Package wire is what the relay of a shared network, the agent and the agent for containers tell each other.
 //
 //   - The agent for containers writes a Share for the relay (ShareFile), and reads a Status from it (StatusFile).
-//   - The relay and the agent have a socket with one message for each packet. A message that begins with { is no packet but a Status.
+//   - The relay and the agent have a socket with one message for each packet. A message that begins with { is no packet but a Status,
+//     or Uploads when it is the agent's.
 //
 // A relay stays while the agent beside it is replaced, and the last one can come back: a change here has to go with the ones before it.
 package wire
@@ -35,6 +36,8 @@ const (
 	// Silent is when one that has said nothing does not count any more.
 	Silent = 45 * time.Second
 
+	// MaxUploads is the longest Uploads in bytes, enough for a full network.
+	MaxUploads = 64 << 10
 	// MaxStatus is the longest Status in bytes.
 	MaxStatus = 1024
 	// MaxShare is the longest Share.
@@ -113,4 +116,46 @@ func plain(text string) string {
 		return string(all[:maxProblem-1]) + "…"
 	}
 	return text
+}
+
+// Uploads is what the agent tells a relay when its share has an upload limit (nodes-47). Only the agent sees where the packets of a node
+// come from. It is not in the Share: that file makes a container, and a relay from before this passes the message by.
+type Uploads struct {
+	// Mbit is what the nodes behind one internet address may send together, 0 for no limit.
+	Mbit int `json:"mbit"`
+	// Until is when that ends by itself; zero is not.
+	Until time.Time `json:"until,omitzero"`
+	// Nodes are those that the agent hears itself.
+	Nodes []UploadNode `json:"nodes"`
+}
+
+// UploadNode is a node, its address in the tunnel and the one its packets come from.
+type UploadNode struct {
+	Name string     `json:"name"`
+	Addr netip.Addr `json:"addr"`
+	At   netip.Addr `json:"at"`
+}
+
+// Text is the message. Without the names when it would be too long.
+func (u Uploads) Text() []byte {
+	raw, _ := json.Marshal(u)
+	if len(raw) > MaxUploads {
+		u.Nodes = slices.Clone(u.Nodes)
+		for i := range u.Nodes {
+			u.Nodes[i].Name = ""
+		}
+		raw, _ = json.Marshal(u)
+	}
+	return raw
+}
+
+// ParseUploads reads one.
+func ParseUploads(raw []byte) (u Uploads, err error) {
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return Uploads{}, err
+	}
+	if u.Mbit < 0 {
+		return Uploads{}, errors.New("a limit below 0")
+	}
+	return u, nil
 }

@@ -79,6 +79,15 @@ type Share struct {
 	// Users are the addresses of the nodes that may get in; only of an own one. Nil is every node: a service of before does not say it,
 	// and going back to one must not cut everybody off.
 	Users []netip.Addr
+	// Uploads limits what the nodes behind one internet address send into it together; only of an own one.
+	Uploads UploadLimit
+}
+
+// UploadLimit is a rate; its zero value is none.
+type UploadLimit struct {
+	Mbit int
+	// Until is when it ends by itself; zero is not.
+	Until time.Time
 }
 
 // Use says that this node is to use a share.

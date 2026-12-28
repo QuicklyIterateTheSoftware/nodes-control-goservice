@@ -208,18 +208,20 @@ type NodeResource struct {
 }
 
 type NodeShare struct {
-	NodeID     string
-	Network    string
-	Subnet     netip.Prefix
-	Ports      []int32
-	Dns        *string
-	SetAt      time.Time
-	SetBy      string
-	State      *string
-	Services   *int32
-	CheckAt    *string
-	Problem    *string
-	ReportedAt *time.Time
+	NodeID      string
+	Network     string
+	Subnet      netip.Prefix
+	Ports       []int32
+	Dns         *string
+	SetAt       time.Time
+	SetBy       string
+	State       *string
+	Services    *int32
+	CheckAt     *string
+	Problem     *string
+	ReportedAt  *time.Time
+	UploadMbit  *int32
+	UploadUntil *time.Time
 }
 
 type NodeSubnet struct {

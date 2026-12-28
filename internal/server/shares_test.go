@@ -21,6 +21,7 @@ type share struct {
 	Network, Subnet string
 	Ports           []int
 	Dns, State      *string
+	UploadLimit     *uploadLimit
 	Services        *int
 	Check, Problem  *string
 	Uses            []struct {
@@ -41,7 +42,13 @@ type wantedShare struct {
 
 type ownShare struct {
 	wantedShare
-	Users []string
+	Users       []string
+	UploadLimit *uploadLimit
+}
+
+type uploadLimit struct {
+	Mbit  int
+	Until *time.Time
 }
 
 type peersWithShares struct {
@@ -621,5 +628,66 @@ func TestASwitchWakesTheAgent(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the agent still waits")
+	}
+}
+
+// An operator limits the uploads into a shared network, for a while or until the next word. The agent that waits for its list has it at once.
+func TestAnUploadLimit(t *testing.T) {
+	e, alpha, beta, _ := sharing(t)
+	path := sharePath("alpha") + "/upload-limit"
+	e.Refused(t, 404, "no-share", testkit.Admin, "PUT", path, map[string]any{"mbit": 60})
+	putShare(t, e, nil)
+	for _, bad := range []map[string]any{{"mbit": 4}, {"mbit": 10001}, {"mbit": -1}, {"mbit": 60, "seconds": 0}, {"mbit": 60, "seconds": 86401}} {
+		e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", path, bad)
+	}
+	listed := func() *uploadLimit {
+		list, _ := alpha.peers(t)
+		return list.Self.Shares[0].UploadLimit
+	}
+	if listed() != nil {
+		t.Error("a limit that nobody set")
+	}
+	_, header, _ := alpha.Call(t, "", "GET", "/nodes/api/agent/peers", nil, alpha.headers(t)...)
+	headers, woken := alpha.headers(t, "If-None-Match", header.Get("ETag"), "Prefer", "wait=20"), make(chan int, 1)
+	go func() {
+		status, _, _ := alpha.Call(t, "", "GET", "/nodes/api/agent/peers", nil, headers...)
+		woken <- status
+	}()
+	time.Sleep(100 * time.Millisecond)
+	var s share
+	e.Must(t, testkit.Admin, "PUT", path, map[string]any{"mbit": 60, "seconds": 600}, &s)
+	if s.UploadLimit == nil || s.UploadLimit.Mbit != 60 || s.UploadLimit.Until == nil {
+		t.Fatalf("%+v", s.UploadLimit)
+	}
+	select {
+	case status := <-woken:
+		if status != 200 {
+			t.Error(status)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent still waits")
+	}
+	if l := listed(); l == nil || l.Mbit != 60 || !l.Until.Equal(*s.UploadLimit.Until) {
+		t.Errorf("in the list: %+v", l)
+	}
+	if list, _ := beta.peers(t); len(list.Self.Shares) != 0 {
+		t.Errorf("another node: %+v", list.Self.Shares)
+	}
+	putShare(t, e, map[string]any{"ports": []int{443, 8443}})
+	if listed() == nil {
+		t.Error("another port ends the limit")
+	}
+	e.Clock.Add(11 * time.Minute)
+	if l := listed(); l != nil {
+		t.Errorf("after its time: %+v", l)
+	}
+	s = share{}
+	e.Must(t, testkit.Admin, "PUT", path, map[string]any{"mbit": 60}, &s)
+	if l := listed(); l == nil || l.Until != nil || s.UploadLimit == nil || s.UploadLimit.Until != nil {
+		t.Errorf("one that stays: %+v %+v", l, s.UploadLimit)
+	}
+	e.Must(t, testkit.Admin, "PUT", path, map[string]any{"mbit": 0}, nil)
+	if l := listed(); l != nil {
+		t.Errorf("switched off: %+v", l)
 	}
 }

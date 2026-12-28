@@ -131,7 +131,7 @@ func (q *Queries) ListShareUses(ctx context.Context) ([]ShareUse, error) {
 }
 
 const listShares = `-- name: ListShares :many
-SELECT node_id, network, subnet, ports, dns, set_at, set_by, state, services, check_at, problem, reported_at FROM node_share
+SELECT node_id, network, subnet, ports, dns, set_at, set_by, state, services, check_at, problem, reported_at, upload_mbit, upload_until FROM node_share
 `
 
 func (q *Queries) ListShares(ctx context.Context) ([]NodeShare, error) {
@@ -156,6 +156,8 @@ func (q *Queries) ListShares(ctx context.Context) ([]NodeShare, error) {
 			&i.CheckAt,
 			&i.Problem,
 			&i.ReportedAt,
+			&i.UploadMbit,
+			&i.UploadUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -272,5 +274,20 @@ func (q *Queries) SetShareUseReport(ctx context.Context, arg SetShareUseReportPa
 		arg.SaidProblem,
 		arg.SaidAt,
 	)
+	return err
+}
+
+const setUploadLimit = `-- name: SetUploadLimit :exec
+UPDATE node_share SET upload_mbit = $2, upload_until = $3 WHERE node_id = $1
+`
+
+type SetUploadLimitParams struct {
+	NodeID      string
+	UploadMbit  *int32
+	UploadUntil *time.Time
+}
+
+func (q *Queries) SetUploadLimit(ctx context.Context, arg SetUploadLimitParams) error {
+	_, err := q.db.Exec(ctx, setUploadLimit, arg.NodeID, arg.UploadMbit, arg.UploadUntil)
 	return err
 }
