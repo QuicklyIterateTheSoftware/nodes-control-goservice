@@ -7995,7 +7995,8 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": null
           },
           "status": 400,
           "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainers.json",
@@ -8151,7 +8152,8 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": null
           },
           "status": 401,
           "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentContainers.json",
@@ -8311,7 +8313,8 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": null
           },
           "status": 401,
           "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentContainers.json",
@@ -8465,7 +8468,8 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": null
           },
           "status": 401,
           "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainers.json",
@@ -8622,7 +8626,8 @@
             "directories": true,
             "volumeNames": [],
             "taskContainers": [],
-            "swarm": null
+            "swarm": null,
+            "memory": null
           },
           "status": 429,
           "responseHeaders": {
@@ -14251,7 +14256,8 @@
                   }
                 }
               ]
-            }
+            },
+            "memory": null
           },
           "status": 200,
           "file": "services-asked-by-the-agent-of-their-manager/putAgentContainers.json",
@@ -14439,7 +14445,8 @@
                   }
                 }
               ]
-            }
+            },
+            "memory": null
           },
           "status": 400,
           "file": "services-asked-by-the-agent-of-their-manager-with-wrong-values/putAgentContainers.json",
@@ -15603,7 +15610,8 @@
                 "state": "running",
                 "problem": null
               }
-            }
+            },
+            "memory": null
           },
           "status": 200,
           "file": "a-switch-to-a-swarm-asked-by-the-agent-of-the-node/putAgentContainers.json",
@@ -16807,7 +16815,8 @@
                   "problem": "conflict: unable to delete the image, as another one is made from it"
                 }
               ]
-            }
+            },
+            "memory": null
           },
           "status": 200,
           "file": "a-node-with-unused-images-asked-by-its-agent/putAgentContainers.json",
