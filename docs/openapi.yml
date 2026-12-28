@@ -2700,7 +2700,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -2740,7 +2740,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, joinTokenExpiresAt, id]
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -3094,6 +3094,8 @@ paths:
         notes:
         - "It counts for new containers, starts and more memory. Nothing that runs is stopped."
         - "Without a setting it is what the machine has less 2 GiB. A value above what the machine has is taken and has no effect."
+        - "What is set aside, the memory of the machine less this value, is room to grow for what runs there beside the containers. What that uses now is measured and taken off as well, so do not count it in."
+        - "On a node that also runs services of the platform, set aside at least 3 GiB, about 4 GiB is usual, and look how much stays free for containers. The memory that qits-system reserves on a target includes what the services use: it is another number, do not copy it."
         - "`qits nodes resources` shows what the machine has and what of it containers may use. `qits nodes memory` is another setting: the memory of the agent itself."
         examples:
         - qits nodes usable-memory set --node buildbox --memory 40960
