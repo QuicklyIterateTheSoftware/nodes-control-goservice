@@ -98,6 +98,9 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 	if s := shareOf(shares, node); s != nil {
 		list.Shares = wantedShares(*s)
 	}
+	if list.Mirror, err = n.wantedMirror(ctx, q, node); err != nil {
+		return out, err
+	}
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)
 	out.List, out.Tag = list, `"`+hex.EncodeToString(sum[:16])+`"`
@@ -124,7 +127,7 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 	if r.StopTimeoutSeconds != nil {
 		timeout = *r.StopTimeoutSeconds
 	}
-	out = apigen.WantedContainer{ID: c.ID, Generation: c.Generation, Wanted: wanted, Consumer: c.Consumer, MemoryMb: c.MemoryMb,
+	out = apigen.WantedContainer{ID: c.ID, Generation: c.Generation, Wanted: wanted, Consumer: c.Consumer, MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange,
 		SecretNames: c.SecretNames, Sealed: nil, SealedFor: c.SealedFor,
 		Spec: apigen.WantedSpec{Image: r.Image, Entrypoint: r.Entrypoint, Command: r.Command, WorkingDirectory: orNil(r.WorkingDirectory), User: orNil(r.User),
 			Groups: append([]string{}, r.Groups...), Environment: r.Environment, Network: orNil(r.Network), Devices: append([]apigen.ContainerDevice{}, r.Devices...),

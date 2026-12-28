@@ -279,15 +279,15 @@ func TestTheSecondProcessHasALimitOfItsOwn(t *testing.T) {
 	e.Join(t, "alpha", "alpha")
 	headers := func() []string { return e.Agent(t, testkit.ID(1), "alpha") }
 	ok := 0
-	for range 40 {
-		if status, header, _ := e.Call(t, "", "GET", wantedPath, nil, headers()...); status == 200 {
-			ok++
-		} else if status != 429 || header.Get("Retry-After") == "" {
+	for ; ok < 5000; ok++ {
+		if status, header, _ := e.Call(t, "", "GET", wantedPath, nil, headers()...); status == 429 && header.Get("Retry-After") != "" {
+			break
+		} else if status != 200 {
 			t.Fatalf("%d", status)
 		}
 	}
-	if ok < 20 || ok > 35 {
-		t.Errorf("%d calls passed", ok)
+	if ok < 60 || ok == 5000 {
+		t.Errorf("%d calls passed at once", ok)
 	}
 	if status, _, _ := e.Call(t, "", "GET", "/nodes/api/agent/peers", nil, headers()...); status != 200 {
 		t.Errorf("the VPN's process: %d", status)

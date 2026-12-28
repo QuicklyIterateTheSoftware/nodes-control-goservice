@@ -40,6 +40,7 @@ type situation struct {
 	leaving map[string]bool
 	stage   int    // where the runner was in learning the list
 	sure    bool   // it is known what is wanted, as far as there is a list
+	unsure  string // the container whose limit may be another one than Docker says, "" for none
 	refused string // why Docker does not take the wanted memory, "" when it was not asked lately
 }
 
@@ -63,6 +64,11 @@ func generation(d *engine.Details) int64 {
 func runOf(d *engine.Details) run { return run{d.ID, d.State.StartedAt} }
 
 func bytesOf(w *control.WantedContainer) int64 { return w.MemoryMb << 20 }
+
+// limited reports whether a container has the wanted limit. Docker writes -1 for the swap when the kernel has no limit for it.
+func limited(d *engine.Details, w *control.WantedContainer) bool {
+	return d.Memory == bytesOf(w) && (d.MemorySwap == d.Memory || d.MemorySwap == -1)
+}
 
 // decide says what comes next for one container.
 func decide(s situation) plan {
@@ -207,8 +213,7 @@ func (s *situation) current(d *engine.Details) plan {
 		p.again = time.Second
 		return p
 	case d.State.Running:
-		// Docker writes -1 for the swap when the kernel has no limit for it.
-		if want := bytesOf(s.want); d.Memory != want || d.MemorySwap != want && d.MemorySwap != -1 {
+		if !limited(d, s.want) || s.unsure == d.ID {
 			if p.problem = s.refused; p.problem == "" {
 				p.act, p.on = resizeIt, []engine.Details{*d}
 			}

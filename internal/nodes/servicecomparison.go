@@ -46,7 +46,7 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (no
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
-	out, node := apigen.ServiceComparison{Name: r.Name, Service: nil, Found: nil, Changes: []apigen.ServiceChange{}, ReplacesTasks: nil, Problems: []string{}, Problem: nil}, ""
+	out, node := apigen.ServiceComparison{Swarm: "", Name: r.Name, Service: nil, Found: nil, Changes: []apigen.ServiceChange{}, ReplacesTasks: nil, Problems: []string{}, Problem: nil}, ""
 	err = n.work(ctx, func(w *work) error {
 		swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
 		if err != nil {
@@ -165,11 +165,11 @@ func serviceQuestions(ctx context.Context, q *store.Queries, node string) ([]api
 	rows, err := q.NextServiceQuestion(ctx, node)
 	var out []apigen.ServiceQuestion
 	for _, row := range rows {
-		one := apigen.ServiceQuestion{ID: row.ID}
-		if err := json.Unmarshal(row.Service, &one.Service); err != nil {
+		var service apigen.WantedService
+		if err := json.Unmarshal(row.Service, &service); err != nil {
 			return nil, err
 		}
-		out = append(out, one)
+		out = append(out, apigen.ServiceQuestion{ID: row.ID, Service: service})
 	}
 	return out, err
 }

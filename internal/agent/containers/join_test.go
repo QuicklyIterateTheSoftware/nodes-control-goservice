@@ -153,6 +153,15 @@ func (l *relaysLoop) Take(w *control.WantedList) {
 }
 func (l *relaysLoop) Line() string { return "works" }
 
+// mirrorsLoop says that there is no mirror.
+type mirrorsLoop struct{}
+
+func (*mirrorsLoop) Run(ctx context.Context) error { <-ctx.Done(); return nil }
+func (*mirrorsLoop) Take(*control.WantedList)      {}
+func (*mirrorsLoop) Add(r *control.ContainersReport) {
+	r.Mirror = &control.ReportedMirror{State: control.MirrorAbsent}
+}
+
 // joined is a machine with all loops.
 func joined(t *testing.T) (*machine, *servicesLoop) {
 	return joinedWith(t, &subnetsLoop{run: func(ctx context.Context, _ int) error { <-ctx.Done(); return nil }})
@@ -166,7 +175,7 @@ func joinedAll(t *testing.T, subnets *subnetsLoop, cleanup *cleanupLoop) (*machi
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
 	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets },
-		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup })
+		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup }, func(*Process) Mirrors { return &mirrorsLoop{} })
 	m.join(laptop)
 	return m, services
 }

@@ -112,8 +112,8 @@ func (d Details) GoString() string { return d.String() }
 // MountPoint is something mounted into a container.
 type MountPoint struct {
 	// Type is volume, bind, tmpfs or others; Name is a volume's.
-	Type, Name, Destination string
-	RW                      bool
+	Type, Name, Source, Destination string
+	RW                              bool
 }
 
 // Inspect reads one container, by its ID or name.
@@ -259,4 +259,41 @@ func (c *Client) UpdateMemory(ctx context.Context, id string, memory, memorySwap
 	body := map[string]int64{"Memory": memory, "MemorySwap": memorySwap}
 	_, err = c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodPost, path: "/containers/" + id + "/update", body: body}, maxInspect, &out)
 	return out.Warnings, err
+}
+
+// Rename gives a container another name, also while it runs. 409: that name is taken.
+func (c *Client) Rename(ctx context.Context, id, name string) error {
+	const op = "rename container"
+	if err := checkName(op, id); err != nil {
+		return err
+	}
+	if err := checkName(op, name); err != nil {
+		return err
+	}
+	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodPost, path: "/containers/" + id + "/rename", query: url.Values{"name": {name}}}, 0, nil)
+	return err
+}
+
+// Top lists the processes of a running container: the machine's ps with these columns, such as "pid,ppid,args", of which only the last may have spaces in it.
+// A row has as many fields as there are columns. An argument of a process may be a secret: show none.
+func (c *Client) Top(ctx context.Context, id, columns string) ([][]string, error) {
+	const op = "list processes"
+	if err := checkName(op, id); err != nil {
+		return nil, err
+	}
+	var doc struct{ Titles, Processes json.RawMessage }
+	if _, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodGet, path: "/containers/" + id + "/top", query: url.Values{"ps_args": {"-eo " + columns}}}, maxInspect, &doc); err != nil {
+		return nil, err
+	}
+	var titles []string
+	var rows [][]string
+	if json.Unmarshal(doc.Titles, &titles) != nil || json.Unmarshal(doc.Processes, &rows) != nil || len(titles) != strings.Count(columns, ",")+1 {
+		return nil, &Error{Op: op, Message: "the answer cannot be understood"}
+	}
+	for _, row := range rows {
+		if len(row) != len(titles) {
+			return nil, &Error{Op: op, Message: "the answer cannot be understood"}
+		}
+	}
+	return rows, nil
 }

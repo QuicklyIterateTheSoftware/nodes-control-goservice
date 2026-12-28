@@ -178,13 +178,13 @@ func (c *changes) stop() {
 	c.tell()
 }
 
-// Watch wakes the waiting reads, those of the peer lists and those of the wanted lists by themselves, after a write of
+// Watch wakes the waiting reads, those of the peer lists and those of the wanted lists by themselves, and the live streams, after a write of
 // another task, which runs beside this one during a deployment. When ctx ends it answers them all, so that they do not hold
 // up the shutdown.
 func (n *Nodes) Watch(ctx context.Context, every time.Duration) {
 	defer n.changes.stop()
 	defer n.workload.stop()
-	last, lastWorkload := int64(-1), int64(-1)
+	last, lastWorkload, lastWrite := int64(-1), int64(-1), int64(-1)
 	for {
 		select {
 		case <-ctx.Done():
@@ -193,7 +193,7 @@ func (n *Nodes) Watch(ctx context.Context, every time.Duration) {
 		}
 		q := store.New(n.Pool)
 		network, err := q.GetNetwork(ctx)
-		var workload int64
+		var workload store.GetWorkloadRow
 		if err == nil {
 			workload, err = q.GetWorkload(ctx)
 		}
@@ -207,9 +207,13 @@ func (n *Nodes) Watch(ctx context.Context, every time.Duration) {
 			last = network.Revision
 			n.changes.tell()
 		}
-		if workload != lastWorkload {
-			lastWorkload = workload
+		if workload.Revision != lastWorkload {
+			lastWorkload = workload.Revision
 			n.workload.tell()
+		}
+		if workload.Writes != lastWrite {
+			lastWrite = workload.Writes
+			n.tellLive()
 		}
 	}
 }

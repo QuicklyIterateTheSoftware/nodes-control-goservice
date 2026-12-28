@@ -174,7 +174,7 @@ func (q *Queries) EndContainer(ctx context.Context, arg EndContainerParams) erro
 }
 
 const getContainer = `-- name: GetContainer :one
-SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision FROM container WHERE id = $1
+SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE id = $1
 `
 
 func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error) {
@@ -200,6 +200,8 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 		&i.ChangedAt,
 		&i.CreatedRevision,
 		&i.ChangedRevision,
+		&i.MemoryChange,
+		&i.Owner,
 	)
 	return i, err
 }
@@ -267,14 +269,19 @@ func (q *Queries) GetLogAnswer(ctx context.Context, id string) ([]byte, error) {
 }
 
 const getWorkload = `-- name: GetWorkload :one
-SELECT revision FROM workload
+SELECT revision, writes FROM workload
 `
 
-func (q *Queries) GetWorkload(ctx context.Context) (int64, error) {
+type GetWorkloadRow struct {
+	Revision int64
+	Writes   int64
+}
+
+func (q *Queries) GetWorkload(ctx context.Context) (GetWorkloadRow, error) {
 	row := q.db.QueryRow(ctx, getWorkload)
-	var revision int64
-	err := row.Scan(&revision)
-	return revision, err
+	var i GetWorkloadRow
+	err := row.Scan(&i.Revision, &i.Writes)
+	return i, err
 }
 
 const holdAgent = `-- name: HoldAgent :execrows
@@ -297,8 +304,8 @@ func (q *Queries) HoldAgent(ctx context.Context, arg HoldAgentParams) (int64, er
 
 const insertContainer = `-- name: InsertContainer :exec
 INSERT INTO container (id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for,
-  salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+  salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, owner)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 `
 
 type InsertContainerParams struct {
@@ -321,6 +328,7 @@ type InsertContainerParams struct {
 	ChangedAt         time.Time
 	CreatedRevision   int64
 	ChangedRevision   int64
+	Owner             *string
 }
 
 func (q *Queries) InsertContainer(ctx context.Context, arg InsertContainerParams) error {
@@ -344,6 +352,7 @@ func (q *Queries) InsertContainer(ctx context.Context, arg InsertContainerParams
 		arg.ChangedAt,
 		arg.CreatedRevision,
 		arg.ChangedRevision,
+		arg.Owner,
 	)
 	return err
 }
@@ -471,7 +480,7 @@ func (q *Queries) ListContainerVolumesOf(ctx context.Context, nodeID string) ([]
 }
 
 const listContainers = `-- name: ListContainers :many
-SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision FROM container WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
+SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
 `
 
 func (q *Queries) ListContainers(ctx context.Context, id *string) ([]Container, error) {
@@ -503,6 +512,8 @@ func (q *Queries) ListContainers(ctx context.Context, id *string) ([]Container, 
 			&i.ChangedAt,
 			&i.CreatedRevision,
 			&i.ChangedRevision,
+			&i.MemoryChange,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -515,7 +526,7 @@ func (q *Queries) ListContainers(ctx context.Context, id *string) ([]Container, 
 }
 
 const listContainersOf = `-- name: ListContainersOf :many
-SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision FROM container WHERE node_id = $1 ORDER BY id
+SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE node_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Container, error) {
@@ -547,6 +558,8 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 			&i.ChangedAt,
 			&i.CreatedRevision,
 			&i.ChangedRevision,
+			&i.MemoryChange,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -832,7 +845,7 @@ func (q *Queries) ListOrphanRemovalsOf(ctx context.Context, nodeID string) ([]Or
 }
 
 const listReportedContainers = `-- name: ListReportedContainers :many
-SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at FROM reported_container WHERE $1::uuid IS NULL OR id = $1 ORDER BY node_id, id
+SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change FROM reported_container WHERE $1::uuid IS NULL OR id = $1 ORDER BY node_id, id
 `
 
 func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]ReportedContainer, error) {
@@ -862,6 +875,8 @@ func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]Rep
 			&i.Pull,
 			&i.InspectHash,
 			&i.FirstSeenAt,
+			&i.LimitMb,
+			&i.LimitChange,
 		); err != nil {
 			return nil, err
 		}
@@ -874,7 +889,7 @@ func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]Rep
 }
 
 const listReportedContainersOf = `-- name: ListReportedContainersOf :many
-SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at FROM reported_container WHERE node_id = $1 ORDER BY id
+SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change FROM reported_container WHERE node_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListReportedContainersOf(ctx context.Context, nodeID string) ([]ReportedContainer, error) {
@@ -904,6 +919,8 @@ func (q *Queries) ListReportedContainersOf(ctx context.Context, nodeID string) (
 			&i.Pull,
 			&i.InspectHash,
 			&i.FirstSeenAt,
+			&i.LimitMb,
+			&i.LimitChange,
 		); err != nil {
 			return nil, err
 		}
@@ -1043,6 +1060,15 @@ func (q *Queries) LockWorkload(ctx context.Context) (int64, error) {
 	return revision, err
 }
 
+const noteWrite = `-- name: NoteWrite :exec
+UPDATE workload SET writes = writes + 1
+`
+
+func (q *Queries) NoteWrite(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, noteWrite)
+	return err
+}
+
 const orphanVolumes = `-- name: OrphanVolumes :exec
 UPDATE container_volume SET orphaned_at = $3::timestamptz, delete_at = $4::timestamptz, changed_revision = $2
 WHERE container_id = $1 AND orphaned_at IS NULL
@@ -1119,12 +1145,13 @@ func (q *Queries) PutOrphanRemoval(ctx context.Context, arg PutOrphanRemovalPara
 
 const putReportedContainer = `-- name: PutReportedContainer :exec
 INSERT INTO reported_container (node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory,
-  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (node_id, id) DO UPDATE SET generation = excluded.generation, consumer = excluded.consumer, state = excluded.state,
   state_since = excluded.state_since, health = excluded.health, started_at = excluded.started_at, finished_at = excluded.finished_at,
   exit_code = excluded.exit_code, out_of_memory = excluded.out_of_memory, image_digest = excluded.image_digest,
-  memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash
+  memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash,
+  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change
 `
 
 type PutReportedContainerParams struct {
@@ -1145,6 +1172,8 @@ type PutReportedContainerParams struct {
 	Pull            []byte
 	InspectHash     *string
 	FirstSeenAt     time.Time
+	LimitMb         *int32
+	LimitChange     *int64
 }
 
 func (q *Queries) PutReportedContainer(ctx context.Context, arg PutReportedContainerParams) error {
@@ -1166,6 +1195,8 @@ func (q *Queries) PutReportedContainer(ctx context.Context, arg PutReportedConta
 		arg.Pull,
 		arg.InspectHash,
 		arg.FirstSeenAt,
+		arg.LimitMb,
+		arg.LimitChange,
 	)
 	return err
 }
@@ -1233,7 +1264,7 @@ func (q *Queries) RemoveVolume(ctx context.Context, arg RemoveVolumeParams) erro
 const replaceContainer = `-- name: ReplaceContainer :exec
 UPDATE container SET consumer = $2, reference = $3, memory_mb = $4, requested_memory_mb = $5, generation = $6, wanted = 'running', spec = $7,
   secret_names = $8, sealed = $9, sealed_for = $10, salt = $11, request_mac = $12, requested_at = $13, requested_by = $14, changed_at = $15,
-  changed_revision = $16
+  changed_revision = $16, owner = $17, memory_change = memory_change + 1
 WHERE id = $1
 `
 
@@ -1254,6 +1285,7 @@ type ReplaceContainerParams struct {
 	RequestedBy       string
 	ChangedAt         time.Time
 	ChangedRevision   int64
+	Owner             *string
 }
 
 func (q *Queries) ReplaceContainer(ctx context.Context, arg ReplaceContainerParams) error {
@@ -1274,12 +1306,13 @@ func (q *Queries) ReplaceContainer(ctx context.Context, arg ReplaceContainerPara
 		arg.RequestedBy,
 		arg.ChangedAt,
 		arg.ChangedRevision,
+		arg.Owner,
 	)
 	return err
 }
 
 const setContainerMemory = `-- name: SetContainerMemory :exec
-UPDATE container SET memory_mb = $2 WHERE id = $1
+UPDATE container SET memory_mb = $2, memory_change = memory_change + 1 WHERE id = $1
 `
 
 type SetContainerMemoryParams struct {

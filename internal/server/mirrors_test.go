@@ -1,0 +1,220 @@
+package server_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/nacl/box"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+)
+
+const mirrorImage = "registry.qits.example.org/qits/qits-mirror-node-go:"
+
+type nodeMirror struct {
+	Node       struct{ ID, Target string }
+	Manager    string
+	Image      string
+	Version    *string
+	SwitchedAt *time.Time
+	Resets     struct{ Git, Packages, Images int }
+	Serves     bool
+	LastCallAt *time.Time
+	Reported   *struct {
+		Manager, State, StatusVolume string
+		Addresses                    *struct{ Git, Packages, Images string }
+		Client                       *string
+	}
+}
+
+func mirrorPath(target string) string { return "/nodes/api/nodes/" + target + "/mirror" }
+
+// mirrorOf reads both calls, which have to say the same.
+func mirrorOf(t *testing.T, e *testkit.Env, target string) (out nodeMirror) {
+	t.Helper()
+	e.Must(t, "qits:agent", "GET", mirrorPath(target), nil, &out)
+	var all []nodeMirror
+	e.Must(t, "qits:agent", "GET", "/nodes/api/mirrors", nil, &all)
+	i := slices.IndexFunc(all, func(m nodeMirror) bool { return m.Node.Target == target })
+	a, _ := json.Marshal(out)
+	if i < 0 {
+		t.Fatalf("%s is not in the list", target)
+	}
+	if b, _ := json.Marshal(all[i]); string(a) != string(b) {
+		t.Errorf("the list has %s, and the node is %s", b, a)
+	}
+	return out
+}
+
+// mirrors has the machine say how its mirror does.
+func (m *machine) mirrors(t *testing.T, manager, state string, more map[string]any) {
+	t.Helper()
+	serves := state == "serves"
+	out := map[string]any{"manager": manager, "state": state, "container": "mirror", "image": mirrorImage + "1", "startedAt": m.Clock.Now(), "client": nil,
+		"addresses": map[string]any{"git": "http://172.20.0.1:47380/git/", "packages": "http://172.20.0.1:47380/artifacts/registry/", "images": "http://172.21.0.1:47381"},
+		"serves":    map[string]any{"git": serves, "packages": serves, "images": serves}, "statusVolume": "told", "directory": "/srv/qits/mirror/githost",
+		"replacement": nil, "failed": nil, "resets": map[string]any{"git": 0, "packages": 0, "images": 0}, "resetWaits": nil, "problem": nil}
+	maps.Copy(out, more)
+	m.mirror = out
+	m.report(t)
+}
+
+func tend(t *testing.T, e *testkit.Env, want ...string) {
+	t.Helper()
+	if err := e.Nodes.TendMirrorClients(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if live := e.MirrorClients.Live(); !slices.Equal(live, want) {
+		t.Errorf("the clients are %q, want %q", live, want)
+	}
+}
+
+func TestEveryNodeStartsWithTheMirrorOfTheRunner(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "beta")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	for _, target := range []string{"alpha", "beta"} { // from an agent of before, and of none
+		if m := mirrorOf(t, e, target); m.Manager != "runner" || m.SwitchedAt != nil || m.Reported != nil || m.Serves {
+			t.Errorf("%+v", m)
+		}
+		e.Refused(t, 409, "no-mirror", testkit.Admin, "PUT", mirrorPath(target), map[string]any{"manager": "agent"})
+	}
+	alpha.mirrors(t, "runner", "serves", nil)
+	if m := mirrorOf(t, e, "alpha"); !m.Serves || m.Reported.Addresses.Images != "http://172.21.0.1:47381" || m.Manager != "runner" {
+		t.Errorf("%+v", m)
+	}
+	if list := alpha.take(t); list.Mirror != nil {
+		t.Errorf("the agent is told %+v, although nobody switched its node", list.Mirror)
+	}
+	tend(t, e)
+	e.Refused(t, 409, "not-managed", testkit.Admin, "POST", mirrorPath("alpha")+"/resets", map[string]any{"part": "git"})
+	e.Clock.Add(2 * time.Minute) // nobody knows any more
+	if m := mirrorOf(t, e, "alpha"); m.Serves || m.Reported == nil {
+		t.Errorf("%+v", m)
+	}
+
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{})
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent", "version": "latest"})
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "runner", "version": "2026.1228.1"})
+	if status, _, _ := e.Call(t, "qits:agent", "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}); status != 403 {
+		t.Errorf("an agent of the platform got %d", status)
+	}
+}
+
+func TestASwitchAndTheWayBack(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.mirrors(t, "runner", "serves", nil)
+	before := alpha.take(t).Revision
+	var m nodeMirror
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, &m)
+	if m.Manager != "agent" || m.SwitchedAt == nil || m.Reported.Manager != "runner" || m.Image != mirrorImage+testkit.MirrorVersion {
+		t.Errorf("%+v", m)
+	}
+	list := alpha.take(t)
+	if w := list.Mirror; w == nil || w.Manager != "agent" || w.Sealed != nil || list.Revision <= before {
+		t.Fatalf("before there is a client: %+v", w)
+	}
+
+	e.MirrorClients.Fail(errors.New("away"))
+	if err := e.Nodes.TendMirrorClients(t.Context()); err == nil {
+		t.Error("it is fine without qits-idp")
+	}
+	e.MirrorClients.Fail(nil)
+	tend(t, e, "dyn-node-mirror-1")
+	tend(t, e, "dyn-node-mirror-1")
+	w := alpha.take(t).Mirror
+	if w.Environment["QITS_MIRROR_NODE_CLIENT_ID"] != "dyn-node-mirror-1" || w.Environment["QITS_MIRROR_NODE_GITHOST_URL"] != "https://githost.qits.example.org/git" ||
+		!slices.Equal(w.SecretNames, []string{"QITS_MIRROR_NODE_CLIENT_SECRET"}) || *w.SealedFor != alpha.key() {
+		t.Errorf("%+v", w)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(*w.Sealed)
+	open, ok := box.OpenAnonymous(nil, raw, alpha.public, alpha.private)
+	var secrets struct {
+		Secrets       map[string]string
+		RegistryLogin struct{ Username, Password string }
+	}
+	if !ok || json.Unmarshal(open, &secrets) != nil || secrets.Secrets["QITS_MIRROR_NODE_CLIENT_SECRET"] != testkit.MirrorSecret || secrets.RegistryLogin.Username != "dyn-node-mirror-1" {
+		t.Errorf("the agent opens %+v", secrets)
+	}
+
+	alpha.mirrors(t, "agent", "serves", map[string]any{"client": "dyn-node-mirror-1"})
+	// Another key of the node: a new client, and the old one ends once the mirror has the new one and nothing waits.
+	alpha.public, alpha.private, _ = box.GenerateKey(strings.NewReader(strings.Repeat("another", 32)))
+	alpha.report(t)
+	tend(t, e, "dyn-node-mirror-1", "dyn-node-mirror-2")
+	alpha.mirrors(t, "agent", "serves", map[string]any{"client": "dyn-node-mirror-2",
+		"replacement": map[string]any{"image": "x:1", "since": e.Clock.Now(), "until": nil, "waits": "a step"}})
+	tend(t, e, "dyn-node-mirror-1", "dyn-node-mirror-2")
+	alpha.mirrors(t, "agent", "serves", map[string]any{"client": "dyn-node-mirror-2"})
+	tend(t, e, "dyn-node-mirror-2")
+
+	e.Must(t, testkit.Admin, "POST", mirrorPath("alpha")+"/resets", map[string]any{"part": "packages"}, &m)
+	if got := alpha.take(t).Mirror.Resets; got.Packages != 1 || got.Git != 0 || m.Resets.Packages != 1 {
+		t.Errorf("%+v", got)
+	}
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent", "version": "2026.1227.7"}, nil)
+	if got := alpha.take(t).Mirror; got.Image != mirrorImage+"2026.1227.7" || got.Resets.Packages != 1 {
+		t.Errorf("%+v", got)
+	}
+
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "runner"}, nil)
+	if got := alpha.take(t).Mirror; got == nil || got.Manager != "runner" {
+		t.Errorf("%+v", got) // the agent is told to give it back: no word would leave it where it is
+	}
+	tend(t, e, "dyn-node-mirror-2") // it is still in use
+	alpha.mirrors(t, "none", "absent", nil)
+	tend(t, e)
+}
+
+func TestAClientEndsWithItsNode(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "beta")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.mirrors(t, "runner", "serves", nil)
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
+	tend(t, e, "dyn-node-mirror-1")
+	e.Exec(t, "DELETE FROM node WHERE target_name = 'alpha'")
+	tend(t, e)
+}
+
+// The clean-up of the registry must know every image that an agent could need again.
+func TestTheImagesOfTheAgents(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	want := func(want string) {
+		t.Helper()
+		var got struct {
+			Pins []struct {
+				Image, Version string
+				Targets        []struct{ Name, Reason string }
+			}
+		}
+		e.Must(t, "qits:agent", "GET", "/nodes/api/pins/images", nil, &got)
+		var all []string
+		for _, p := range got.Pins {
+			for _, target := range p.Targets {
+				all = append(all, strings.Join([]string{p.Image, p.Version, target.Name, target.Reason}, " "))
+			}
+		}
+		if short := strings.Join(all, ", "); short != want {
+			t.Errorf("%s\nwant %s", short, want)
+		}
+	}
+	alpha.mirrors(t, "runner", "serves", nil)
+	want("") // that of the runner is qits-system's
+	put(t, e, cid(1), request(100, map[string]any{"image": "registry.qits.example.org/qits/example:7"}))
+	put(t, e, cid(2), request(100, map[string]any{"image": "docker.io/library/alpine@sha256:8f43"}))
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
+	alpha.mirrors(t, "agent", "serves", nil)
+	want("docker.io/library/alpine sha256:8f43 alpha PINNED, qits/example 7 alpha PINNED, qits/qits-mirror-node-go 1 alpha RUNNING, " +
+		"qits/qits-mirror-node-go " + testkit.MirrorVersion + " alpha PINNED")
+}

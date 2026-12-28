@@ -33,6 +33,11 @@ x-qits-action-groups:
     summary: "What the agents find unused on their nodes, images of this platform and stopped containers, and what they have removed of it."
     notes:
     - "Reading is open to qits:agent and qits:desk. Nothing here removes anything: the service says with its settings whether the agents remove, or only report."
+  nodes mirrors:
+    summary: "The mirror of each node, from which releases and image builds there read git, packages and images: who runs it, how it does, and to switch or empty it."
+    notes:
+    - "Reading is open to qits:agent and qits:desk. switch and reset need qits:admin, qits:admin-agent or qits:desk-admin."
+    - "The runner of qits-system runs the mirror of a node until switch gives it to the agent of nodes-control. While the runner has it, `qits targets mirror-image` and `qits targets reset-mirror` are for it, and else the commands here."
   nodes services:
     summary: "The Docker Swarm services that the agents run for consumers such as qits-deployments: list them, see what became of each version, restart, scale, remove, take over or hand back one."
     notes:
@@ -124,6 +129,11 @@ components:
           description: "Taken over also while docker is null. Left out by an agent from before nodes-16, which removes nothing."
           oneOf:
           - $ref: "#/components/schemas/ReportedCleanup"
+          - type: "null"
+        mirror:
+          description: "Taken over also while docker is null. Null or left out until the agent has looked, and by one from before nodes-18, which runs no mirror."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedMirror"
           - type: "null"
     AgentContainerReportAnswer:
       type: object
@@ -247,6 +257,36 @@ components:
           type: array
           description: One entry for each version
           items: { $ref: "#/components/schemas/AgentPin" }
+    ImagePins:
+      type: object
+      required: [generatedAt, pins]
+      description: "The images that the agents run, in the form of qits-system's GET /system/api/pins."
+      properties:
+        generatedAt: { type: string, format: date-time }
+        pins:
+          type: array
+          description: One entry for each image and version
+          items: { $ref: "#/components/schemas/ImagePin" }
+    ImagePin:
+      type: object
+      required: [image, version, targets]
+      properties:
+        image: { type: string, description: "Without the registry of this platform: qits/qits-mirror-node-go. One of another registry has its whole name." }
+        version: { type: string, description: "The tag, or the digest of an image that was named by it. Without either it is latest." }
+        targets:
+          type: array
+          description: The nodes that need it, by name
+          items: { $ref: "#/components/schemas/ImagePinTarget" }
+    ImagePinTarget:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string, description: "The name of the node's target. For a service of a swarm it is the manager that acts for the swarm." }
+        reason: { $ref: "#/components/schemas/ImagePinReason" }
+    ImagePinReason:
+      type: string
+      enum: [PINNED, RUNNING]
+      description: "PINNED: the node is to run it. RUNNING: its agent last said that it does."
     AgentReport:
       type: object
       required: [agentVersion, port, wsl2Nat, addresses, paths]
@@ -377,7 +417,7 @@ components:
         sizeBytes: { type: integer, format: int64, minimum: 0, description: "The sum of their sizes. Layers that several share count for each." }
     Container:
       type: object
-      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt]
+      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt, memoryChange, memoryInForce]
       description: "A placement with one container in it. What the agent reports counts only for the present generation: until then those fields are null."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
@@ -423,6 +463,12 @@ components:
         imageDigest: { type: [string, "null"], description: "What the image was when the container was made." }
         memoryUsedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What it used when the agent last measured." }
         reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the node that these values are from." }
+        memoryChange: { type: integer, format: int64, minimum: 1, description: "The number of the last change of memoryMb. It rises with each, also when an earlier value comes back." }
+        memoryInForce:
+          description: "The limit that Docker holds the container to now. Null: it does not run, or that is not known, as with an agent from before nodes-68."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryInForce"
+          - type: "null"
         inspect:
           x-qits-raw: true
           description: "Only in getContainer: Docker's inspect document of the present generation, an object, with *** for each secret value. Null until it came."
@@ -871,6 +917,44 @@ components:
         outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. Machines that matter join at the private one." }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
+    LiveContainer:
+      type: object
+      required: [id, consumer, reference, node, generation, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, imageDigest, memoryMb, memoryChange, memoryInForce]
+      description: "The row of a frame of the kind container: what a consumer waits for. Each field is that of Container, and getContainer has the rest."
+      properties:
+        id: { type: string }
+        consumer: { type: string }
+        reference: { type: [string, "null"] }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        generation: { type: integer, format: int64, minimum: 1 }
+        wanted: { $ref: "#/components/schemas/ContainerWanted" }
+        state: { $ref: "#/components/schemas/ContainerState" }
+        lastState:
+          oneOf:
+          - $ref: "#/components/schemas/ContainerState"
+          - type: "null"
+        stateSince: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+        exitCode: { type: [integer, "null"], format: int32 }
+        outOfMemory: { type: boolean }
+        health: { $ref: "#/components/schemas/ContainerHealth" }
+        problem: { type: [string, "null"] }
+        imageDigest: { type: [string, "null"] }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576 }
+        memoryChange: { type: integer, format: int64, minimum: 1 }
+        memoryInForce:
+          oneOf:
+          - $ref: "#/components/schemas/MemoryInForce"
+          - type: "null"
+    LiveNode:
+      type: object
+      required: [id, target, freeMemoryMb]
+      description: "The row of a frame of the kind node."
+      properties:
+        id: { type: string }
+        target: { type: string, description: "The target's name in qits-system." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no container now." }
     LocalNetwork:
       type: object
       required: [interface, subnet]
@@ -886,6 +970,13 @@ components:
         container: { type: string }
         cursor: { type: [string, "null"], description: "nextCursor of the page before. Null: from the first line that there is." }
         limit: { type: integer, format: int32, minimum: 1, maximum: 1000 }
+    MemoryInForce:
+      type: object
+      required: [memoryMb, change]
+      description: "A memory limit of a container that Docker has confirmed to its agent."
+      properties:
+        memoryMb: { type: integer, format: int32, minimum: 1, description: "In MiB." }
+        change: { type: [integer, "null"], format: int64, minimum: 1, description: "The memoryChange that it belongs to. The change of a call is in force once this is not lower than the memoryChange of its answer. Null: not known which." }
     MemoryForContainers:
       type: object
       required: [usableBytes, limitsBytes, othersBytes, freeBytes]
@@ -998,6 +1089,90 @@ components:
         dockerReportedAt: { type: [string, "null"], format: date-time, description: "When the second process of the agent, which looks after Docker, last reported. Null when it never did." }
         kvm: { type: boolean, description: "The machine has /dev/kvm, as the second process of the agent last reported. false until it reported." }
         architecture: { type: string, maxLength: 64, description: "The architecture of its Docker, as the second process of the agent last reported, for example amd64. Empty until it reported." }
+    MirrorAddresses:
+      type: object
+      required: [git, packages, images]
+      description: "For containers of the node, on every network of it."
+      properties:
+        git: { type: string, description: "The base of the repositories: http://<address>:47380/git/." }
+        packages: { type: string, description: "The registry of packages: http://<address>:47380/artifacts/registry/." }
+        images: { type: string, description: "The registry of images: http://<address>:47381." }
+    MirrorFailure:
+      type: object
+      required: [image, until, why]
+      properties:
+        image: { type: string }
+        until: { type: string, format: date-time, description: "It is not tried again before." }
+        why: { type: string, description: "For people." }
+    MirrorHolder:
+      type: string
+      enum: [agent, runner, none, other]
+      description: "Whose container is there. runner: that of the runner of qits-system. other: somebody else has taken the name of the mirror, and it is left alone."
+    MirrorManager:
+      type: string
+      enum: [agent, runner]
+      description: "Who is to run the mirror. runner: the runner of qits-system, as on every node that was never switched."
+    MirrorPart:
+      type: string
+      enum: [git, packages, images]
+      description: "The part to empty: git, packages or images."
+    MirrorParts:
+      type: object
+      required: [git, packages, images]
+      description: "Which parts are ready."
+      properties:
+        git: { type: boolean }
+        packages: { type: boolean }
+        images: { type: boolean }
+    MirrorReplacement:
+      type: object
+      required: [image, since, until, waits]
+      description: "A change that waits for a moment in which no step of a release runs on the node."
+      properties:
+        image: { type: string }
+        since: { type: string, format: date-time }
+        until: { type: [string, "null"], format: date-time, description: "From then on no step begins until it is done. Null: it waits for something else." }
+        waits: { type: string, description: "For what, for people." }
+    MirrorReset:
+      type: object
+      required: [part]
+      properties:
+        part: { $ref: "#/components/schemas/MirrorPart" }
+    MirrorResets:
+      type: object
+      required: [git, packages, images]
+      description: "How often each part was emptied, or is to be."
+      properties:
+        git: { type: integer, format: int64, minimum: 0 }
+        packages: { type: integer, format: int64, minimum: 0 }
+        images: { type: integer, format: int64, minimum: 0 }
+    MirrorState:
+      type: string
+      enum: [serves, partly, starting, down, absent, unknown]
+      description: "serves: all parts are ready. partly: some are. starting: none is yet, a moment after its start. down: none is. absent: there is none. unknown: Docker does not answer."
+    MirrorSwitch:
+      type: object
+      required: [manager]
+      properties:
+        manager: { $ref: "#/components/schemas/MirrorManager" }
+        version: { type: [string, "null"], maxLength: 16, description: "The release of qits/qits-mirror-node-go for this node alone, such as 2026.1228.125425. Null or left out: the one that this service is released with." }
+    NodeMirror:
+      type: object
+      required: [node, manager, image, version, switchedAt, resets, serves, lastCallAt, reported]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        manager: { $ref: "#/components/schemas/MirrorManager", description: "Who is to run it. reported.manager is who does." }
+        image: { type: string, description: "What the agent runs, or would." }
+        version: { type: [string, "null"], description: "That of the node's own switch, null without one." }
+        switchedAt: { type: [string, "null"], format: date-time, description: "The last switch. Null: never." }
+        resets: { $ref: "#/components/schemas/MirrorResets", description: "How often each part was to be emptied by the agent. reported.resets is what is done." }
+        serves: { type: boolean, description: "All parts are ready, and the agent said so within the last minute." }
+        lastCallAt: { type: [string, "null"], format: date-time, description: "When the agent for Docker of the node last called." }
+        reported:
+          description: "What the agent last said. Null: nothing yet, or it is from before nodes-18."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedMirror"
+          - type: "null"
     NodeCleanup:
       type: object
       required: [node, lookedAt, dueCount, dueBytes, keptBytes, others, removed, freedBytes, failed, lastRemovedAt]
@@ -1328,6 +1503,37 @@ components:
         address: { type: string, description: An IPv4 or IPv6 literal. }
         interface: { type: string, description: "The name of its network interface, 1 to 64 characters." }
         kind: { $ref: "#/components/schemas/AddressKind" }
+    ReportedMirror:
+      type: object
+      required: [manager, state, container, image, startedAt, client, addresses, serves, statusVolume, directory, replacement, failed, resets, resetWaits, problem]
+      description: "The mirror of the node as its agent sees it, whoever runs it."
+      properties:
+        manager: { $ref: "#/components/schemas/MirrorHolder" }
+        state: { $ref: "#/components/schemas/MirrorState" }
+        container: { type: string, description: "Its name in Docker." }
+        image: { type: [string, "null"] }
+        startedAt: { type: [string, "null"], format: date-time, description: "Null when it does not run." }
+        client: { type: [string, "null"], description: "The client of qits-idp that a mirror of the agent reads with." }
+        addresses:
+          description: "Null while the networks are missing whose gateways they are."
+          oneOf:
+          - $ref: "#/components/schemas/MirrorAddresses"
+          - type: "null"
+        serves: { $ref: "#/components/schemas/MirrorParts" }
+        statusVolume: { type: string, description: "The Docker volume with release-waits and mirror-stopped. A container for releases mounts it read-only at /run/qits-node-mirror." }
+        directory: { type: string, description: "Where the machine has the repositories." }
+        replacement:
+          oneOf:
+          - $ref: "#/components/schemas/MirrorReplacement"
+          - type: "null"
+        failed:
+          description: "An image that did not serve. The one before runs again."
+          oneOf:
+          - $ref: "#/components/schemas/MirrorFailure"
+          - type: "null"
+        resets: { $ref: "#/components/schemas/MirrorResets", description: "Those that the agent has done." }
+        resetWaits: { type: [string, "null"], description: "Why a reset is not done yet, for people." }
+        problem: { type: [string, "null"], description: "For people." }
     ReportedCleanup:
       type: object
       required: [lookedAt, found, others, removals]
@@ -1371,6 +1577,8 @@ components:
           - $ref: "#/components/schemas/ContainerPull"
           - type: "null"
         inspectHash: { type: [string, "null"], pattern: "^[0-9a-f]{64}$", description: "The SHA-256 of the inspect document that the agent would send now." }
+        limitMb: { type: [integer, "null"], format: int32, minimum: 1, description: "The memory limit that is in force, in MiB. Null: it does not run, or that is not certain now. An agent from before nodes-68 leaves it out." }
+        limitChange: { type: [integer, "null"], format: int64, minimum: 1, description: "The memoryChange of the wanted list that limitMb belongs to. Null: not known." }
     ReportedContainerState:
       type: string
       enum: [pulling, starting, running, restarting, stopping, stopped, exited, failed, gone]
@@ -2375,13 +2583,14 @@ components:
         image: { type: string, maxLength: 512 }
     WantedContainer:
       type: object
-      required: [id, generation, wanted, consumer, memoryMb, spec, secretNames, sealed, sealedFor]
+      required: [id, generation, wanted, consumer, memoryMb, memoryChange, spec, secretNames, sealed, sealedFor]
       properties:
         id: { type: string }
         generation: { type: integer, format: int64, minimum: 1 }
         wanted: { $ref: "#/components/schemas/ContainerWanted" }
         consumer: { type: string }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576 }
+        memoryChange: { type: integer, format: int64, minimum: 1, description: "The number of the last change of memoryMb, which the report has as limitChange once it is in force." }
         spec: { $ref: "#/components/schemas/WantedSpec" }
         secretNames:
           type: array
@@ -2430,6 +2639,9 @@ components:
         cleanup:
           description: "What the agent looks for by itself. Left out by a control service from before nodes-16: the agent removes nothing then."
           $ref: "#/components/schemas/WantedCleanup"
+        mirror:
+          description: "Left out for a node that was never switched, and by a control service from before nodes-18: the agent changes nothing of the mirror then."
+          $ref: "#/components/schemas/WantedMirror"
     WantedCleanup:
       type: object
       required: [remove, unusedForSeconds, imagePrefixes, registryPrefix]
@@ -2449,6 +2661,23 @@ components:
         path: { type: string }
         readOnly: { type: boolean }
         create: { type: boolean, description: "Docker makes the source when it is missing. Without it a missing source fails the container." }
+    WantedMirror:
+      type: object
+      required: [manager, image, environment, secretNames, sealed, sealedFor, resets]
+      description: "The mirror of the node as its agent is to run it (docs/contract.md, section 23)."
+      properties:
+        manager: { $ref: "#/components/schemas/MirrorManager" }
+        image: { type: string }
+        environment:
+          type: object
+          description: "Without the addresses and directories, which the agent knows, and without the secrets."
+          additionalProperties: { type: string }
+        secretNames:
+          type: array
+          items: { type: string }
+        sealed: { type: [string, "null"], description: "As in WantedContainer. Null until the service has a client for the mirror and knows the sealingKey of the node." }
+        sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
+        resets: { $ref: "#/components/schemas/MirrorResets" }
     WantedMount:
       type: object
       required: [id, name, dockerName, path, readOnly, subpath]
@@ -2777,6 +3006,25 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AgentPins" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/pins/images:
+    get:
+      summary: The images that the agents run
+      description: >-
+        For the clean-up of the registry, which must keep them: the images of the mirrors, containers and services that the agents run or are to run,
+        also while a node is away. The runners of qits-system have others, in GET /system/api/pins.
+      operationId: listImagePins
+      tags: [Nodes]
+      x-qits-no-action: "Only the clean-up of the registry reads it. `qits nodes mirrors list`, `qits nodes containers list` and `qits nodes services list` show the images."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every image in use
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImagePins" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
   /nodes/api/nodes/{node}:
@@ -3980,6 +4228,189 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/mirrors:
+    get:
+      summary: The mirrors of all nodes
+      description: >-
+        For each node who runs its mirror, at which addresses containers there reach it, and whether it serves. docs/contract.md, section 23.
+      operationId: listMirrors
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes mirrors list
+        summary: "List the mirror of each node: who is to run it and who does, and whether it serves."
+        notes:
+        - "-o json has the addresses for git, packages and images in reported.addresses, and in reported.serves which part is ready."
+        examples:
+        - qits nodes mirrors list
+        - qits nodes mirrors list -o json
+        output:
+          columns: [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Every node, in the order and with the nodes of listNodes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NodeMirror" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/mirror:
+    get:
+      summary: The mirror of a node
+      operationId: getNodeMirror
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes mirrors show
+        summary: "Show the mirror of one node: who runs it, its addresses, and what a change of it waits for."
+        examples:
+        - qits nodes mirrors show --node buildbox
+        - qits nodes mirrors show --node buildbox -o json
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node with its mirror
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMirror" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: Say who runs the mirror of a node
+      description: >-
+        The mirror changes hands once no step of a release runs on the node, and its data stays. docs/contract.md, section 23, has the steps of a switch
+        and of the way back.
+      operationId: putNodeMirror
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes mirrors switch
+        summary: "Give the mirror of a node to its agent, or back to the runner of qits-system."
+        notes:
+        - "It is done once no step of a release runs on the node: `qits nodes mirrors show` says what it waits for."
+        - "With --manager agent, --version pins the mirror of this node to a release of qits/qits-mirror-node-go. Without it, it has the version of nodes-control."
+        examples:
+        - qits nodes mirrors switch --node buildbox --manager agent
+        - qits nodes mirrors switch --node buildbox --manager runner
+        args:
+          node: { option: --node, completes: nodes list }
+          body.manager: { option: --manager }
+          body.version: { option: --version }
+        output:
+          columns: *mirror
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MirrorSwitch" }
+      responses:
+        "200":
+          description: The node with its mirror, which changes hands later
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMirror" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-mirror: the agent of the node says nothing of its mirror, as it is too old, or the node has no Docker"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/mirror/resets:
+    post:
+      summary: Empty a part of the mirror of a node
+      description: >-
+        The mirror fills it again from the platform. Containers that mount the repositories go on with those that they have, so git waits for their end.
+      operationId: resetNodeMirror
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes mirrors reset
+        summary: "Empty a part of the mirror of a node, which fills it again from the platform. The releases there are slower for a while."
+        confirm: "Empty {body.part} of the mirror of {node}? It is read anew from the platform, and releases there are slower until then."
+        notes:
+        - "Only for a mirror that the agent runs. While the runner of qits-system has it, use `qits targets reset-mirror`."
+        examples:
+        - qits nodes mirrors reset --node buildbox --part git
+        args:
+          node: { option: --node, completes: nodes list }
+          body.part: { option: --part }
+        output:
+          columns: *mirror
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MirrorReset" }
+      responses:
+        "200":
+          description: The node with its mirror, whose part is emptied later
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMirror" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-managed: the runner of qits-system has the mirror of this node"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/swarm-subnet:
     put:
       summary: Say which subnet a swarm of this node is to have
@@ -4429,6 +4860,37 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: "suggestion-not-open: it was accepted or dismissed before"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/live:
+    get:
+      summary: "Every change of a container, and of the free memory of a node, as it happens (Server-Sent Events)"
+      description: |-
+        First the present state, then a frame "ready", then each change after its commit. The data of a
+        frame is one JSON object: {"kind":"container","id":"...","row":{...}} with a LiveContainer,
+        {"kind":"container","id":"...","gone":true} for one that was given up and is gone,
+        {"kind":"node","id":"...","row":{...}} with a LiveNode, {"kind":"ready"}, and {"kind":"ping"}
+        every 25 seconds. A service gets the containers that it requested itself, by the subject of its
+        token, and everybody else gets all. States in between can be left out, the last one never. There
+        is no replay: after a reconnect the whole state comes again, and a container that is not in it is
+        gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
+        module qits.wohlben.eu/nodes-control-golib reads it.
+      operationId: streamLive
+      tags: [Containers]
+      x-qits-raw: "a stream of events"
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: "The stream. It stays open"
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "503":
+          description: "unavailable: too many streams are open, the service ends, or it has no database now. Try again"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -4,10 +4,10 @@ Every machine joins the same way. The old tunnel (interface `qits0`, service `qi
 
 | Order | Machine | Its hostname | Its way to the others |
 |---|---|---|---|
-| 1 | `qits-laptop` | `qits-laptop` | none yet: it is the first |
-| 2 | `workstation` | `DESKTOP-3630IEI`, a WSL2 | direct: it calls. Behind the NAT of WSL nobody can call it |
-| 3 | `ws-proof` | `qits-ci` | direct, with each of the two |
-| 4 | `ubuntu-16gb-fsn1-1`, the platform host | the same | it becomes the gateway for all |
+| 1 | `node-a` | `node-a` | none yet: it is the first |
+| 2 | `node-b` | another one, a WSL2 | direct: it calls. Behind the NAT of WSL nobody can call it |
+| 3 | `node-c` | another one | direct, with each of the two |
+| 4 | `node-d`, the platform host | the same | it becomes the gateway for all |
 
 Leave a machine for a day before the next one. The owner works at the machines and makes the lines. The desk does the
 maintenance windows, direct connections and public address; the owner can do these too.
@@ -72,7 +72,7 @@ qits nodes direct set --node <caller> --to <called> --address <address>
 
 ## What only one machine needs
 
-**`workstation`.** Connection: `workstation` calls `qits-laptop`.
+**`node-b`.** Connection: `node-b` calls `node-a`.
 
 - The restart is `wsl --shutdown` in PowerShell, and then opening WSL again. It ends everything in WSL, **also the container of
   the ad-hoc agents, which `qits targets usage` does not count**. Their files and conversations stay; running commands are lost.
@@ -80,35 +80,35 @@ qits nodes direct set --node <caller> --to <called> --address <address>
   you wait for", notes the names from `qits agents list`, and stops each with `qits agents adhoc stop <name>`. Afterwards
   `qits agents adhoc restore <name>`, each in a terminal of its own. Urgent work goes to the desk meanwhile.
 
-**`ws-proof`.** Connections: `workstation` calls `ws-proof`, and `qits-laptop` calls `ws-proof`.
+**`node-c`.** Connections: `node-b` calls `node-c`, and `node-a` calls `node-c`.
 
 - It runs workspaces, which do not end by themselves. In the window, the desk lists them, tells their agents to push, and stops
   each. The number is under `OWNER REF`.
 
   ```sh
-  qits targets leases --target ws-proof --type WORKSPACE --state RUNNING
+  qits targets leases --target node-c --type WORKSPACE --state RUNNING
   qits workspaces stop <number>
   ```
 
   Afterwards `qits workspaces start <number>`. An agent that is then not `RUNNING` in `qits agents list`:
   `qits agents restart --work <its item or id>`.
 
-**`ubuntu-16gb-fsn1-1`.** It becomes the gateway, and **that opens its UDP port 27812 to the whole internet**. Only WireGuard
+**`node-d`.** It becomes the gateway, and **that opens its UDP port 27812 to the whole internet**. Only WireGuard
 answers there, and only to nodes that have joined.
 
 - After the join the owner opens UDP 27812 in the provider's firewall, and in ufw if it runs. Then, with its public address
-  from `qits nodes show --node ubuntu-16gb-fsn1-1`:
+  from `qits nodes show --node node-d`:
 
   ```sh
-  echo '{"addresses":[{"address":"<address>","port":27812}]}' | qits nodes address --node ubuntu-16gb-fsn1-1
+  echo '{"addresses":[{"address":"<address>","port":27812}]}' | qits nodes address --node node-d
   ```
 
 - `sudo nodes-agent status` on each of the other three now has a line for it. To try the gateway, take one connection away,
-  ping between the two, and define it again: `qits nodes direct delete --node qits-laptop --to ws-proof`.
+  ping between the two, and define it again: `qits nodes direct delete --node node-a --to node-c`.
 - **Its restart takes the platform and the desk down**, so agree on its window with the owner. The desk's own workspace counts as a
   lease: wait for 1, not 0.
 - To stop the others from using it as a gateway, the owner closes the port at the provider. Taking the recorded address away
-  (`echo '{"addresses":[]}' | qits nodes address --node ubuntu-16gb-fsn1-1`) is not enough when its agent reports a public IPv4 address: that alone makes a
+  (`echo '{"addresses":[]}' | qits nodes address --node node-d`) is not enough when its agent reports a public IPv4 address: that alone makes a
   gateway too ([contract](contract.md), section 6). Nodes without a direct connection then lose each other.
 
 ## Good to know
@@ -116,7 +116,7 @@ answers there, and only to nodes that have joined.
 - **The line joins at the private address.** At the public one a hijacked ingress could keep the token and use it for a machine
   of its own. That one is for machines that have no other way (`qits nodes invite --outside`).
 - **A machine without the old tunnel** hears of changes through one that has it (README, "Without the old tunnel"). Keep the
-  old tunnel on these four until qits-4988. On `ubuntu-16gb-fsn1-1`, if ufw runs there:
+  old tunnel on these four until qits-4988. On `node-d`, if ufw runs there:
   `sudo ufw allow in on nodes0 to any port 27813 proto tcp`. `sudo nodes-agent status` says whether others can go through
   a machine.
 - To only pause a node: `sudo systemctl stop nodes-agent`. `nodes0` goes with it, and `start` brings it back.

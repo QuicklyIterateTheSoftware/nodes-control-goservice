@@ -300,7 +300,7 @@ func TestWhatDoesNotFitIsNotKnown(t *testing.T) {
 	of := func(n int, subnets ...string) (all []engine.Network) {
 		one := engine.Network{Name: strings.Repeat("n", 300), Driver: "bridge"}
 		for _, s := range subnets {
-			one.IPAM.Config = append(one.IPAM.Config, struct{ Subnet string }{s})
+			one.IPAM.Config = append(one.IPAM.Config, struct{ Subnet, Gateway string }{Subnet: s})
 		}
 		return slices.Repeat([]engine.Network{one}, n)
 	}

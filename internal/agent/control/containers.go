@@ -52,6 +52,8 @@ type ContainersReport struct {
 	Subnets *ReportedSubnets `json:"subnets,omitempty"`
 	// Cleanup is always there in what this agent sends, too.
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
+	// Mirror is nil until somebody has looked, and from an agent of before.
+	Mirror *ReportedMirror `json:"mirror,omitempty"`
 }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
@@ -102,6 +104,9 @@ type ReportedContainer struct {
 	Pull            *Pull      `json:"pull"`
 	// InspectHash is the SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
+	// LimitMb is the memory limit that is in force, and LimitChange the WantedContainer.MemoryChange that it belongs to.
+	LimitMb     *int64 `json:"limitMb"`
+	LimitChange *int64 `json:"limitChange"`
 }
 
 // Pull is how far the pull of an image is.

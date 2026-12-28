@@ -30,9 +30,12 @@ import (
 const (
 	lookAtState   = 5 * time.Second // how often it is seen whether the VPN agent's state is another
 	lookAtProgram = time.Minute
-	together      = time.Second // changes within it are one report
 	repeated      = 30 * time.Second
 	writeStatus   = 30 * time.Second
+
+	// The most reports a second, and at once. What changes meanwhile is one report. It leaves most of the service's limit for
+	// the calls of a node (internal/server/limits.go) to the lists, the inspect documents and the logs.
+	reportsPerSecond, reportsAtOnce = 5, 10
 )
 
 // Loop handles the containers. The process calls it from several goroutines at once, and only Run may take long.
@@ -89,7 +92,8 @@ func (p *Process) StateDir() string { return p.o.StateDir }
 // AgentStateDir is that of the VPN agent, which is only read.
 func (p *Process) AgentStateDir() string { return p.o.AgentStateDir }
 
-// Changed says that Report has something new. The report leaves within a second or so, with everything that is new by then.
+// Changed says that Report has something new. The report leaves at once, or a fraction of a second later
+// when there were many, with everything that is new by then.
 // It never waits.
 func (p *Process) Changed() {
 	select {
