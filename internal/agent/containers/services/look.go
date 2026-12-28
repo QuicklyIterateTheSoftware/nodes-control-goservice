@@ -114,13 +114,12 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 	defer l.mu.Unlock()
 	back := l.facts.swarm == "" && f.swarm != ""
 	if away {
-		if l.failures == 0 {
+		if l.looks.Failures == 0 {
 			l.log.Warn("the swarm does not answer: nothing is done with services", "error", errorText(err, info.Swarm.Error))
 		}
-		l.nextLook = l.host.Now().Add(min(lookEvery, time.Second<<min(l.failures, 6)))
-		l.failures++
+		l.looks.Failed(l.host.Now(), true)
 	} else {
-		l.failures = 0
+		l.looks.Good(l.host.Now())
 	}
 	l.facts = f
 	defer l.host.Changed()
@@ -270,12 +269,11 @@ func (l *Loop) down(ctx context.Context, err error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.failures == 0 {
+	if l.looks.Failures == 0 {
 		l.log.Warn("Docker does not answer; nothing is done with services", "error", err)
 	}
 	l.facts.swarm = ""
-	l.nextLook = l.host.Now().Add(min(lookEvery, time.Second<<min(l.failures, 6)))
-	l.failures++
+	l.looks.Failed(l.host.Now(), true)
 	l.host.Changed()
 }
 

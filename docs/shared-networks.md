@@ -133,7 +133,7 @@ layer (`tun.Device`), and a socket takes that place. The code *moves* here, and 
 
 ### 2.4 The relay
 
-- **At most 256 connections** for each source node, so that one node cannot use up the 1024 of all.
+- **At most 512 TCP connections and 256 UDP sessions** for each source node, half of all, so that one node cannot use up the 1024 and 512 of all. Until 2026-12-28 it was 256 TCP: jobs of one machine opened 400 at once, and a part was refused.
 - **At most a quarter for all devices together** (100.99.0.0/24: 256 TCP, 128 UDP), and half of that for one. Only flows of devices make room for theirs.
 - **Log:** Docker's, at most 3 files of 10 MB. The connection log is in there and stays on the node.
 - **Program:** `cmd/nodes-relay`, a binary of its own, embedded in `nodes-agent`. It imports no qits library, so only a real change of the relay replaces the container. A release that

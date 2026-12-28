@@ -209,6 +209,32 @@ func TestTheShareOfANode(t *testing.T) {
 	}
 }
 
+// With the limits that the relay runs with, one node has room for the jobs of several builds at once, and leaves half to the others. A device has
+// no more than before.
+func TestOneNodeOpensManyAtOnce(t *testing.T) {
+	f := &Forwarder{}
+	count := func(proto string, from netip.Addr) int {
+		n := 0
+		for f.admit(proto, from) != nil {
+			n++
+		}
+		return n
+	}
+	other := netip.MustParseAddr("100.97.0.3")
+	if n := count("tcp", node); n != 512 {
+		t.Errorf("one node has %d TCP connections", n)
+	}
+	if n := count("tcp", netip.MustParseAddr("100.99.0.1")); n != 128 {
+		t.Errorf("one device has %d TCP connections beside it", n)
+	}
+	if n := count("tcp", other); n != 1024-512-128 {
+		t.Errorf("another node has %d TCP connections beside them", n)
+	}
+	if n, m := count("udp", node), count("udp", other); n != 256 || m != 256 {
+		t.Errorf("two nodes have %d and %d UDP sessions", n, m)
+	}
+}
+
 // Devices have a quarter of the flows, however many they are and whatever they do, and no flow of a node makes room for theirs.
 func TestTheShareOfAllDevices(t *testing.T) {
 	for _, proto := range []string{"tcp", "udp"} {

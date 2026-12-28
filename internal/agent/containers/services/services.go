@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	lookEvery = time.Minute
+	lookEvery = containers.LookEvery
 	// pollEvery is how often a service is looked at while something is under way.
 	pollEvery = 2 * time.Second
 	// tryAgain is the pause after something that Docker did not do and that says nothing of the version.
@@ -97,8 +97,7 @@ type Loop struct {
 	applied   int64
 	listening bool
 	asked     int // for a look: 1 only at the containers of the tasks, 2 a whole one
-	failures  int // of looks, one after the other
-	nextLook  time.Time
+	looks     containers.Looks
 	sweep     bool // secrets may have become unused
 	sweeping  bool
 }
@@ -206,12 +205,10 @@ func (l *Loop) turn(ctx context.Context) {
 	now := l.host.Now()
 	l.mu.Lock()
 	asked := l.asked
-	if !now.Before(l.nextLook) {
+	if l.looks.Begin(now, asked > 0) {
 		asked = 2
 	}
-	if asked > 0 { // in case that the look panics
-		l.asked, l.nextLook = 0, now.Add(lookEvery)
-	}
+	l.asked = 0
 	if l.facts.manager && l.notes != nil {
 		for id, it := range l.items {
 			if !it.again.IsZero() && !now.Before(it.again) {
