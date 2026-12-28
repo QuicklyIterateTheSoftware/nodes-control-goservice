@@ -146,15 +146,17 @@ func (n *Nodes) takeMirror(ctx context.Context, w *work, node string, r *apigen.
 	return w.PutUntold(ctx, store.PutUntoldParams{NodeID: node, Change: string(changeReport), Hurry: false})
 }
 
-func (n *Nodes) mirrorView(node store.Node, m store.NodeMirror, lastCall *time.Time) (out apigen.NodeMirror, err error) {
-	out = apigen.NodeMirror{Node: apigen.NodeRef{ID: node.ID, Target: node.TargetName}, Image: n.mirrorImage(m), Version: m.Version, SwitchedAt: m.SwitchedAt,
-		Resets: mirrorResets(m), LastCallAt: lastCall}
-	if out.Manager, err = apigen.ParseMirrorManager(m.Manager); err != nil {
-		return out, err
+func (n *Nodes) mirrorView(node store.Node, m store.NodeMirror, lastCall *time.Time) (none apigen.NodeMirror, _ error) {
+	manager, err := apigen.ParseMirrorManager(m.Manager)
+	if err != nil {
+		return none, err
 	}
-	out.Reported, err = reportedMirror(m)
-	out.Serves = out.Reported != nil && out.Reported.State == apigen.MirrorStateServes && fresh(lastCall, n.now())
-	return out, err
+	reported, err := reportedMirror(m)
+	if err != nil {
+		return none, err
+	}
+	return apigen.NodeMirror{Node: apigen.NodeRef{ID: node.ID, Target: node.TargetName}, Manager: manager, Image: n.mirrorImage(m), Version: m.Version, SwitchedAt: m.SwitchedAt,
+		Resets: mirrorResets(m), Serves: reported != nil && reported.State == apigen.MirrorStateServes && fresh(lastCall, n.now()), LastCallAt: lastCall, Reported: reported}, nil
 }
 
 // Mirrors are those of every node, in the order of List.
