@@ -168,7 +168,7 @@ func newRunner(h Host, o Options) (*Runner, error) {
 		o.Docker = &engine.Client{}
 	}
 	if o.DaemonStart == nil {
-		o.DaemonStart = daemonStart("/run/docker.pid", "/proc/stat")
+		o.DaemonStart = engine.DaemonStart()
 	}
 	if o.Device == nil {
 		o.Device = device

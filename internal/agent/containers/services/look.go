@@ -104,6 +104,7 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 		f.swarm = ""
 	}
 	f.looked = true
+	daemon := l.o.DaemonStart()
 
 	present := map[string]bool{}
 	for i := range all {
@@ -137,8 +138,8 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 			l.kick(id, back)
 		}
 	}
-	for id := range l.items {
-		l.kick(id, back)
+	for id, it := range l.items { // the pause of a worker was for the daemon that it asked
+		l.kick(id, back || it.failing && !it.daemon.IsZero() && !it.daemon.Equal(daemon))
 	}
 	for id, w := range l.wanted {
 		if w.Wanted == control.WantedRunning {
