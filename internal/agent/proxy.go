@@ -100,7 +100,8 @@ const pac = `function FindProxyForURL(url, host) {
 }
 `
 
-// health is 200 when a shared network is in use: without one, nothing can be reached. node tells an agent from the companion.
+// health is 200 when a shared network is in use: without one, nothing can be reached. node tells an agent from the companion. The
+// domain is for a CLI that nobody has signed in yet; the script names it too.
 func (p *proxy) health(w http.ResponseWriter) {
 	name, address := p.node()
 	networks := []string{}
@@ -111,7 +112,7 @@ func (p *proxy) health(w http.ResponseWriter) {
 	if len(networks) == 0 {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"node": name, "address": address, "networks": networks})
+	_ = json.NewEncoder(w).Encode(map[string]any{"node": name, "address": address, "domain": p.domain, "networks": networks})
 }
 
 func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +335,9 @@ func (a *agent) proxied(ctx context.Context, on bool) {
 			news := a.proxy == nil || a.proxy.Problem != why
 			a.proxy = &ProxyStatus{Address: ProxyAddress, Problem: why}
 			a.mu.Unlock()
+			if news {
+				a.soon()
+			}
 			if news && why != "" {
 				a.o.Log.Warn("the proxy cannot serve, and tries again", "error", why)
 			} else if news {
@@ -353,6 +357,7 @@ func (a *agent) proxied(ctx context.Context, on bool) {
 		a.mu.Lock()
 		a.proxy = nil
 		a.mu.Unlock()
+		a.soon()
 		a.o.Log.Info("the proxy is off")
 	}
 }

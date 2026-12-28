@@ -715,8 +715,15 @@ func (a *agent) current() (control.Report, bool) {
 	if a.mesh == nil {
 		return control.Report{}, false
 	}
+	var proxy *control.ReportedProxy
+	if a.proxy != nil {
+		proxy = &control.ReportedProxy{}
+		if why := a.proxy.Problem; why != "" {
+			proxy.Problem = &why
+		}
+	}
 	return control.Report{
 		AgentVersion: a.o.Version, Port: a.mesh.Port(), WSL2NAT: a.o.WSL2NAT(), Addresses: a.o.Addresses(network),
-		Paths: a.mesh.Paths(), Tests: a.mesh.Results(), Shares: a.shares(), Uses: a.used(), Devices: a.seenDevices(),
+		Paths: a.mesh.Paths(), Tests: a.mesh.Results(), Shares: a.shares(), Uses: a.used(), Devices: a.seenDevices(), Proxy: proxy,
 	}, true
 }

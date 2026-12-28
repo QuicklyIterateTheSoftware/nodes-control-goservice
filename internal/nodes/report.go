@@ -200,7 +200,7 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 		if err := t.tellReport(ctx, self, report, addresses); err != nil {
 			return err
 		}
-		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Version: report.AgentVersion, Port: report.Port, Wsl2Nat: report.Wsl2Nat}); err != nil {
+		if err := t.SetReport(ctx, store.SetReportParams{ID: agent.id, At: n.now(), Version: report.AgentVersion, Port: report.Port, Wsl2Nat: report.Wsl2Nat, ProxyProblem: proxyProblem(report)}); err != nil {
 			return err
 		}
 		if err := t.DeleteReportedAddresses(ctx, agent.id); err != nil {
@@ -258,6 +258,15 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 	})
 }
 
+// proxyProblem is what the table keeps of the proxy: nil without one, and empty while it serves.
+func proxyProblem(report apigen.AgentReport) *string {
+	if report.Proxy == nil {
+		return nil
+	}
+	problem := deref(oneLine(report.Proxy.Problem, maxProblem))
+	return &problem
+}
+
 // tellReport tells of a report that says something new, beside the paths: most repeat the last one.
 func (t *tx) tellReport(ctx context.Context, before store.Node, report apigen.AgentReport, addresses []store.InsertReportedAddressParams) error {
 	all, err := t.ListReportedAddresses(ctx)
@@ -274,7 +283,7 @@ func (t *tx) tellReport(ctx context.Context, before store.Node, report apigen.Ag
 		is[store.ReportedAddress(a)] = true
 	}
 	if before.ReportedAt != nil && *before.AgentVersion == report.AgentVersion && *before.ListenPort == report.Port &&
-		before.Wsl2Nat == report.Wsl2Nat && maps.Equal(was, is) {
+		before.Wsl2Nat == report.Wsl2Nat && same(before.ProxyProblem, proxyProblem(report)) && maps.Equal(was, is) {
 		return nil
 	}
 	return t.tell(ctx, changeReport, before.ID)

@@ -25,14 +25,14 @@ UPDATE node SET name = $2, name_problem = $3, revision = $4 WHERE id = $1;
 
 -- name: JoinNode :exec
 UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6,
-  reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
+  reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false, proxy_problem = NULL WHERE id = $1;
 
 -- name: SetNodeRevision :exec
 UPDATE node SET revision = $2 WHERE id = $1;
 
 -- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT, proxy = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1;
+  memory_limit_mb = DEFAULT, proxy = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false, proxy_problem = NULL WHERE id = $1;
 
 -- name: SetMemoryLimit :exec
 UPDATE node SET memory_limit_mb = $2 WHERE id = $1;
@@ -91,7 +91,7 @@ DELETE FROM agent_token WHERE expires_at < $1;
 
 -- name: SetReport :exec
 UPDATE node SET reported_at = sqlc.arg(at)::timestamptz, listen_port = sqlc.arg(port)::integer, wsl2_nat = $2,
-  agent_version = sqlc.arg(version)::text WHERE id = $1;
+  agent_version = sqlc.arg(version)::text, proxy_problem = $3 WHERE id = $1;
 
 -- name: ListAgentVersions :many
 SELECT agent_version::text AS version, target_name FROM node WHERE agent_version IS NOT NULL ORDER BY version, target_name;

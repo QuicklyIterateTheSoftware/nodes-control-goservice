@@ -158,6 +158,14 @@ func TestTheProxyIsSwitched(t *testing.T) {
 	}
 	p.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/proxy", map[string]any{"state": "on"}, nil)
 	eventually(t, "it waits for the port", 60*time.Second, func() bool { s := gate.status().Proxy; return s != nil && s.Problem != "" })
+	reported := func(want string) func() bool {
+		return func() bool {
+			var node struct{ Report map[string]json.RawMessage }
+			p.Must(t, testkit.Admin, "GET", "/nodes/api/nodes/platform", nil, &node)
+			return strings.Contains(string(node.Report["proxy"]), want)
+		}
+	}
+	eventually(t, "the node says that the port is taken", 60*time.Second, reported("address already in use"))
 	_ = companion.Close()
 	eventually(t, "it has the port", 10*time.Second, func() bool { return health() == 503 }) // no shared network is in use yet
 	eventually(t, "a share that works", 60*time.Second, func() bool { s := gate.status().Shares; return len(s) == 1 && s[0].State == "working" })
@@ -166,7 +174,9 @@ func TestTheProxyIsSwitched(t *testing.T) {
 	p.use("platform", "on")
 	eventually(t, "it is of use", 60*time.Second, func() bool { return health() == 200 })
 	eventually(t, "the status", 60*time.Second, func() bool { s := gate.status().Proxy; return s != nil && s.Problem == "" })
+	eventually(t, "the node says that it serves", 60*time.Second, reported(`{"problem":null}`))
 
 	p.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/proxy", map[string]any{"state": "off"}, nil)
 	eventually(t, "the end of the proxy", 60*time.Second, func() bool { return health() == 0 && gate.status().Proxy == nil })
+	eventually(t, "the node has none", 60*time.Second, reported("null"))
 }

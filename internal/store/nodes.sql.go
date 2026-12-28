@@ -294,7 +294,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -319,12 +319,13 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.SwarmSubnet,
 		&i.SwarmNetworkSize,
 		&i.Proxy,
+		&i.ProxyProblem,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -349,6 +350,7 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.SwarmSubnet,
 		&i.SwarmNetworkSize,
 		&i.Proxy,
+		&i.ProxyProblem,
 	)
 	return i, err
 }
@@ -566,7 +568,7 @@ func (q *Queries) IsReported(ctx context.Context, arg IsReportedParams) (bool, e
 
 const joinNode = `-- name: JoinNode :exec
 UPDATE node SET address = $2, public_key = $3, signing_key = $4, joined_at = $5, last_contact_at = NULL, revision = $6,
-  reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
+  reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false, proxy_problem = NULL WHERE id = $1
 `
 
 type JoinNodeParams struct {
@@ -592,7 +594,7 @@ func (q *Queries) JoinNode(ctx context.Context, arg JoinNodeParams) error {
 
 const leaveNode = `-- name: LeaveNode :exec
 UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at = NULL, last_contact_at = NULL,
-  memory_limit_mb = DEFAULT, proxy = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false WHERE id = $1
+  memory_limit_mb = DEFAULT, proxy = DEFAULT, reported_at = NULL, agent_version = NULL, listen_port = NULL, wsl2_nat = false, proxy_problem = NULL WHERE id = $1
 `
 
 func (q *Queries) LeaveNode(ctx context.Context, id string) error {
@@ -823,7 +825,7 @@ func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error)
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -854,6 +856,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.SwarmSubnet,
 			&i.SwarmNetworkSize,
 			&i.Proxy,
+			&i.ProxyProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -1357,22 +1360,24 @@ func (q *Queries) SetProxy(ctx context.Context, arg SetProxyParams) error {
 }
 
 const setReport = `-- name: SetReport :exec
-UPDATE node SET reported_at = $3::timestamptz, listen_port = $4::integer, wsl2_nat = $2,
-  agent_version = $5::text WHERE id = $1
+UPDATE node SET reported_at = $4::timestamptz, listen_port = $5::integer, wsl2_nat = $2,
+  agent_version = $6::text, proxy_problem = $3 WHERE id = $1
 `
 
 type SetReportParams struct {
-	ID      string
-	Wsl2Nat bool
-	At      time.Time
-	Port    int32
-	Version string
+	ID           string
+	Wsl2Nat      bool
+	ProxyProblem *string
+	At           time.Time
+	Port         int32
+	Version      string
 }
 
 func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
 	_, err := q.db.Exec(ctx, setReport,
 		arg.ID,
 		arg.Wsl2Nat,
+		arg.ProxyProblem,
 		arg.At,
 		arg.Port,
 		arg.Version,

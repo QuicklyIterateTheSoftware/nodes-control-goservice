@@ -279,6 +279,7 @@ components:
           maxItems: 254
           description: "When the entrance last heard of each device. One that is not known, and those of a node that is not the entrance, are ignored."
           items: { $ref: "#/components/schemas/ReportedDevice" }
+        proxy: { $ref: "#/components/schemas/ReportedProxy", description: "How the proxy for the programs of its machine does. Left out while that is off." }
     AgentResources:
       type: object
       required: [memory, cpu, fileSystems, unmeasurableMountPoints]
@@ -1050,7 +1051,7 @@ components:
         target: { type: string, description: "The target's name in qits-system." }
     NodeReport:
       type: object
-      required: [reportedAt, agentVersion, port, wsl2Nat, addresses]
+      required: [reportedAt, agentVersion, port, wsl2Nat, addresses, proxy]
       description: What the agent of a node last said of its machine.
       properties:
         reportedAt: { type: string, format: date-time }
@@ -1060,6 +1061,11 @@ components:
         addresses:
           type: array
           items: { $ref: "#/components/schemas/ReportedAddress" }
+        proxy:
+          description: "How its proxy does. Null: it has none, or its agent is too old to say."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedProxy"
+          - type: "null"
     NodeResources:
       type: object
       required: [nodeId, target, state, receivedAt, ageSeconds, memory, cpu, fileSystems, unmeasurableMountPoints]
@@ -1524,6 +1530,11 @@ components:
         port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
         roundTripMicros: { type: integer, format: int32, minimum: 1, description: "How long the answer took, in microseconds. Left out when none came, which is no error." }
         testedAt: { type: string, format: date-time }
+    ReportedProxy:
+      type: object
+      required: [problem]
+      properties:
+        problem: { type: [string, "null"], description: "Why it does not serve, for people: something else has its port, for example. The agent tries again. Null: it serves." }
     ReportedUse:
       type: object
       required: [subnet, id, state, problem]

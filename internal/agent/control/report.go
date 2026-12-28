@@ -14,6 +14,12 @@ type Report struct {
 	Shares       []ReportedShare   `json:"shares,omitempty"`
 	Uses         []ReportedUse     `json:"uses,omitempty"`
 	Devices      []ReportedDevice  `json:"devices,omitempty"`
+	Proxy        *ReportedProxy    `json:"proxy,omitempty"` // nil while it is off
+}
+
+// ReportedProxy says why the proxy for the programs of this machine does not serve. Nil: it does.
+type ReportedProxy struct {
+	Problem *string `json:"problem"`
 }
 
 // ReportedDevice says when a device last made a session with this node.
