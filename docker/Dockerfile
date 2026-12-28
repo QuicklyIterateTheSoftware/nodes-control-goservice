@@ -34,18 +34,17 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
-# No version goes in: a release that changes only the agent gives the same file, and the running task stays.
+# No version goes in: a release that changes neither the service nor the agent gives the same image, and the running task stays.
 RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/nodes-control-goservice .
 
-# --- the nodes' agent, a file per architecture --------------------------------------------------
-FROM build AS agent
+# --- the build of the nodes' agent --------------------------------------------------------------
 # The build mark is the checksum of the agent without a version, so a release that does not change it has the same one,
-# and no node restarts its agent (cmd/nodes-agent, qits-5018).
+# and no node restarts its agent (cmd/nodes-agent, qits-5018). The service gets it too: it offers only the agent with this
+# mark, so a release whose deployment is held or fails rolls out no agent (internal/programs, nodes-61).
 # Each agent has the relay of its architecture in it. That one has no version and no mark: another file would be another container (internal/relay).
-# The version: the build argument, or the file that the release writes (.config/qits/release-steps.yml).
-ARG QITS_VERSION
+# No version goes in here.
+FROM build AS agent-build
 RUN set -eu; \
-    version="${QITS_VERSION:-$(cat version 2>/dev/null || echo dev)}"; \
     program=internal/agent/containers/relays/program/nodes-relay.gz; \
     mkdir -p /relay; \
     for arch in amd64 arm64; do \
@@ -53,7 +52,17 @@ RUN set -eu; \
       gzip -n9 < "/relay/$arch" > "$program"; \
       GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags '-s -w' -o "/plain/$arch" ./cmd/nodes-agent; \
     done; \
-    build="$(cat /plain/amd64 /plain/arm64 | sha256sum | cut -d' ' -f1)"; \
+    cat /plain/amd64 /plain/arm64 | sha256sum | cut -d' ' -f1 > /agent-build; \
+    grep -Eqx '[0-9a-f]{64}' /agent-build
+
+# --- the nodes' agent, a file per architecture --------------------------------------------------
+FROM agent-build AS agent
+# The version: the build argument, or the file that the release writes (.config/qits/release-steps.yml).
+ARG QITS_VERSION
+RUN set -eu; \
+    version="${QITS_VERSION:-$(cat version 2>/dev/null || echo dev)}"; \
+    program=internal/agent/containers/relays/program/nodes-relay.gz; \
+    build="$(cat /agent-build)"; \
     for arch in amd64 arm64; do \
       gzip -n9 < "/relay/$arch" > "$program"; \
       GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
@@ -79,6 +88,8 @@ WORKDIR /work
 RUN curl --version >/dev/null
 
 COPY --from=build --chown=1001:root /out/nodes-control-goservice /work/nodes-control-goservice
+# Which agent belongs to this service (main.go).
+COPY --from=agent-build --chown=1001:root /agent-build /work/agent-build
 
 ENV HOME=/tmp
 EXPOSE 8080 443

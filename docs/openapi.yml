@@ -163,7 +163,7 @@ components:
         offeredAt: { type: [string, "null"], format: date-time, description: "With install: names this offer. A runner that failed with it does not try again, until there is another offer." }
         expectReport: { type: boolean, description: "With install: the node's agent called here lately. So when the new one does not (confirmed), although the runner reaches this service, it is put back." }
         confirmed: { type: boolean, description: "With current: the agent that was installed last has reported here, or none was." }
-        reason: { type: [string, "null"], description: "With wait: for whom, for people." }
+        reason: { type: [string, "null"], description: "With wait: for whom or why, for people." }
     AgentUpdateAsk:
       type: object
       required: [platform, installed, platformHost, failed]
@@ -185,7 +185,7 @@ components:
       required: [state, version, build, stoppedBy, nodes]
       properties:
         state: { $ref: "#/components/schemas/AgentRolloutState" }
-        version: { type: [string, "null"], description: The newest release of the agent. }
+        version: { type: [string, "null"], description: "The release of the agent that this service offers: the newest one with the agent that was built with it." }
         build: { type: [string, "null"], description: "Its build, which is the same in every release that does not change the agent." }
         stoppedBy:
           description: The node that holds up all others
@@ -206,7 +206,7 @@ components:
     AgentRolloutNodeState:
       type: string
       enum: [current, waiting, installing, skipped, unknown]
-      description: "current: it has the newest build. waiting: its turn comes. installing: it was told to install it. skipped: so it was, and an admin let the others go on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so nobody waits for it."
+      description: "current: it has the build that this service offers, or that of a later release, which it keeps when the service was put back. waiting: its turn comes. installing: it was told to install it. skipped: so it was, and an admin let the others go on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so nobody waits for it."
     AgentRolloutRetry:
       type: object
       properties:
@@ -214,7 +214,7 @@ components:
     AgentRolloutState:
       type: string
       enum: [current, running, stopped, unavailable]
-      description: "current: every node whose runner asks has the newest build, except skipped ones. running: they update, one after the other. stopped: one has failed, and all others wait. unavailable: no release has been read, or the newest names no build."
+      description: "current: no node whose runner asks is to be updated, except skipped ones. running: they update, one after the other. stopped: one has failed, and all others wait. unavailable: the service has not found the agent that was built with it, so it offers none."
     AgentRolloutStop:
       type: object
       required: [node, since, version, build, installed, reason]
@@ -2463,7 +2463,7 @@ components:
 paths:
   /join/nodes-agent/{platform}:
     get:
-      summary: The newest release of the agent, for a machine that joins
+      summary: The agent that was built with this service, for a machine that joins
       operationId: getAgentProgram
       tags: [Joining]
       x-qits-in-subtree: answers a program, not JSON
@@ -2484,7 +2484,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: "unavailable: no release has been read yet"
+          description: "unavailable: the service has not found the agent that was built with it"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2502,7 +2502,7 @@ paths:
           content:
             text/x-shellscript: {}
         "503":
-          description: "unavailable: no release has been read yet"
+          description: "unavailable: the service has not found the agent that was built with it"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2884,7 +2884,8 @@ paths:
       description: >-
         The runner of qits-system on the machine asks every 5 minutes. The nodes update one after the other, gateways after
         the rest and the platform host last. A node that was told to install holds up all others until its agent has
-        reported from the new build: so a failure stops it for all, until a release has another build.
+        reported from the new build: so a failure stops it for all, until the service of a release with another build runs.
+        A node with the agent of a later release than this service keeps it, and is told to wait.
       operationId: askAgentUpdate
       tags: [Nodes]
       x-qits-no-action: "Only the runner of the node itself may ask."
@@ -2920,7 +2921,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: "unavailable: no release has been read yet, or the newest names no build"
+          description: "unavailable: the service has not found the agent that was built with it"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2932,9 +2933,11 @@ paths:
       x-qits-action:
         version: 1
         command: nodes update show
-        summary: "Show how far the update of the agents is: the newest release, and the node that has stopped it, with the reason."
+        summary: "Show how far the update of the agents is: the release that nodes-control offers, and the node that has stopped it, with the reason."
         notes:
         - The table counts the nodes. -o json lists them, in the order in which they update.
+        - "The release is the one with the agent that was built with the running nodes-control. So while a deployment is held, its agent is not offered."
+        - "unavailable: nodes-control has not found that release in the store, just after its start or because it is gone. Its log says which build it looks for."
         examples:
         - qits nodes update show
         - qits nodes update show -o json
