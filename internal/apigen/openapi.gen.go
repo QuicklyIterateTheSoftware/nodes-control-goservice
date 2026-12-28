@@ -6726,8 +6726,9 @@ func CompareService404(body Problem) CompareServiceAnswer {
 }
 
 // CompareService409 answers 409. agent-too-old: the agent of the acting manager cannot
-// compare yet: it is updated by itself; swarm-away: the request has secrets, and the acting
-// manager has never reported a key for them
+// compare yet: it is updated by itself; too-large: the definitions in this swarm are together
+// larger than its agent reads beside another one; swarm-away: the request has secrets, and
+// the acting manager has never reported a key for them
 func CompareService409(body Problem) CompareServiceAnswer {
 	return CompareServiceAnswer{apicall.JSON(409, body)}
 }

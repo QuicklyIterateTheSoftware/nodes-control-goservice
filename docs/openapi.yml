@@ -4907,7 +4907,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
+          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

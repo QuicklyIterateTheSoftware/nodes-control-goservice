@@ -69,6 +69,10 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (no
 		if err != nil {
 			return err
 		}
+		// The agent refuses a list that is too large, with all that is in it. Nothing of this swarm is left out of the sum, as the question comes beside it.
+		if err := w.fits(ctx, store.Service{ID: stranger, SwarmID: swarm.ID}, int64(len(raw))); err != nil {
+			return err
+		}
 		if _, err := w.change(ctx, node); err != nil {
 			return err
 		}

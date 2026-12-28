@@ -424,6 +424,23 @@
         }
       ]
     },
+    "nodes services roll-back": {
+      "args": [
+        {
+          "names": [
+            "--deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes services scale": {
       "args": [
         {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
@@ -142,18 +143,21 @@ func (w *work) fits(ctx context.Context, s store.Service, size int64) error {
 	return err
 }
 
-// secretsBefore are the Docker secrets that a service would need again after a rollback, nil for none.
+// secretsBefore are the Docker secrets that a service would need again after a rollback, nil for none. The version that is before the one before counts too:
+// it takes its place when the present definition turns out to be the same version in other words.
 func secretsBefore(versions []store.ServiceVersion, service string) (out []string, err error) {
-	v := versionBefore(versions, service)
-	if v == nil {
-		return nil, nil
+	for _, v := range versions {
+		if v.ServiceID != service {
+			continue
+		}
+		var d apigen.ServiceDefinition
+		if err := json.Unmarshal(v.Spec, &d); err != nil {
+			return nil, err
+		}
+		for _, f := range d.SecretFiles {
+			out = append(out, f.Secret)
+		}
 	}
-	var d apigen.ServiceDefinition
-	if err := json.Unmarshal(v.Spec, &d); err != nil {
-		return nil, err
-	}
-	for _, f := range d.SecretFiles {
-		out = append(out, f.Secret)
-	}
-	return out, nil
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
