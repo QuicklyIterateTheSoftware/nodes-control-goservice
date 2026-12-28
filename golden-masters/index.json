@@ -17960,6 +17960,40 @@
       ]
     },
     {
+      "name": "a device that was removed, asked by its app, which adds another one",
+      "slug": "a-device-that-was-removed-asked-by-its-app-which-adds-another-one",
+      "params": {
+        "authorization": "Bearer contract-app-of-the-phone",
+        "device": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "other": "platform",
+        "owner": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createDevice",
+          "method": "POST",
+          "path": "/nodes/api/devices",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "tablet",
+            "publicKey": "dGFibGV0ICAgICAgICAgICAgICAgICAgICAgICAgICA="
+          },
+          "status": 403,
+          "file": "a-device-that-was-removed-asked-by-its-app-which-adds-another-one/createDevice.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a device of a person, asked by the person who adds another one of its name",
       "slug": "a-device-of-a-person-asked-by-the-person-who-adds-another-one-of-its-name",
       "params": {

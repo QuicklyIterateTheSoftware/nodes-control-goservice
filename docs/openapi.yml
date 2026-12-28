@@ -3312,7 +3312,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
         "403":
-          description: "people-only: the caller is neither a person nor an admin; owner-refused: only an admin may add a device for somebody else"
+          description: "people-only: the caller is neither a person nor an admin; owner-refused: only an admin may add a device for somebody else; other-device: the token is that of a phone (claim peer_id), which adds itself by its id and no other device"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -25,6 +25,7 @@ import (
 var (
 	ErrPeopleOnly      = refusal("people-only", "devices belong to people: only a signed-in person or an admin may ask")
 	ErrOwnerRefused    = refusal("owner-refused", "only an admin may add a device for somebody else")
+	ErrOtherDevice     = refusal("other-device", "the token is that of a phone, which adds itself by its id and no other device: use the browser")
 	ErrUnknownDevice   = refusal("unknown-device", "no such device")
 	ErrKeyRemoved      = refusal("key-removed", "the device with this key was removed, and the key never gets in again: make a new pair on the device")
 	ErrDeviceKeyInUse  = refusal("key-in-use", "this public key is in use already: make a new pair on the device")
@@ -66,6 +67,8 @@ type Caller struct {
 	Admin, Service bool
 	// Person has their own ones. Who is neither has none.
 	Person bool
+	// Phone is the id of the phone whose qits app has the token, "" for every other token.
+	Phone string
 }
 
 func (c Caller) check() error {
@@ -182,6 +185,10 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 			return out, Invalid("id is %.80q, and no UUID", r.ID)
 		}
 		r.ID = id.String()
+	}
+	// That token outlives the removal of the phone by minutes, in which it must not come back as another device.
+	if c.Phone != "" && !strings.EqualFold(c.Phone, r.ID) {
+		return out, ErrOtherDevice
 	}
 	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, PublicKey: r.PublicKey, Managed: r.Managed != nil && *r.Managed, CreatedBy: c.Subject}, nil
 }

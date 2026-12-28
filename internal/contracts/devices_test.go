@@ -8,6 +8,8 @@ import (
 
 const (
 	person = bearer + "person"
+	// The qits app on the device phone, signed in as the person.
+	app = bearer + "app-of-the-phone"
 	// What a service with the role qits:system asks for a person, as the idp does.
 	systemRole = bearer + "qits-system"
 
@@ -54,6 +56,11 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 			return out
 		},
 		"a device that was removed" + byPerson: as(person, func() {
+			network()
+			add(personID)
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/devices/"+deviceID, nil, nil)
+		}),
+		"a device that was removed, asked by its app, which adds another one": as(app, func() {
 			network()
 			add(personID)
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/devices/"+deviceID, nil, nil)

@@ -332,6 +332,13 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 		return ""
 	case caller == Admin:
 		return e.Idp.Mint(t, caller, "qits:admin")
+	case strings.HasPrefix(caller, "phone "): // "phone <its id> of <a person or role>": the token of the qits app on it
+		phone, of, _ := strings.Cut(strings.TrimPrefix(caller, "phone "), " of ")
+		claims := jwt.MapClaims{"credential_type": "cli", "peer_id": phone}
+		if strings.HasPrefix(of, "qits:") {
+			return e.Idp.mint(t, "a-"+of, claims, of)
+		}
+		return e.Idp.mint(t, of, claims)
 	case strings.HasPrefix(caller, "person "): // their id, with no role
 		return e.Idp.mint(t, strings.TrimPrefix(caller, "person "), jwt.MapClaims{"credential_type": "cli"})
 	case strings.HasPrefix(caller, "runner "):
