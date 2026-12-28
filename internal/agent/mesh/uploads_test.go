@@ -17,8 +17,7 @@ func TestTheRelayHearsOfTheUploadLimit(t *testing.T) {
 	g1.share(t)
 	a.uses, b.uses = []netip.Prefix{apps}, []netip.Prefix{apps}
 	w.start()
-	both(t, a, g1, "gateway g1", 20*time.Second)
-	both(t, b, g1, "gateway g1", 20*time.Second)
+	eventually(t, "a and b at g1", 20*time.Second, func() bool { return a.way(g1) == "gateway g1" && b.way(g1) == "gateway g1" })
 	dial := func() (*net.UnixConn, chan wire.Uploads) {
 		var relay *net.UnixConn
 		eventually(t, "the socket", 5*time.Second, func() bool {
