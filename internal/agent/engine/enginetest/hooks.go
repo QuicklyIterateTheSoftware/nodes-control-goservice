@@ -138,7 +138,7 @@ func (e *Engine) HoldRemoval(name string) (release func()) {
 }
 
 // HoldUpdate lets the next change of a container's limits last until release is called. As with the real one an inspect has the
-// new limits already, though the kernel does not have them yet.
+// new limits already, though the kernel does not have them yet, a later change waits behind it, and it goes on when the caller is gone.
 func (e *Engine) HoldUpdate(name string) (release func()) {
 	e.t.Helper()
 	hold := make(chan struct{})

@@ -1065,7 +1065,8 @@ refused with `no-space`.
   is in force when `memoryInForce` is there and its `change` is that number or a higher one. Compare the number, never `memoryMb` alone: of
   6000, 128 and 6000 the first and the last look the same. The same limit again is no change and gets no new number.
 - `memoryInForce` is `null` when the limit is not known: the container does not run in this generation, or the node's agent is from before nodes-68 or cannot tell, as when Docker
-  has not answered. `change` in it is `null` when the agent does not know which change set the limit, for example when somebody changed it with Docker. Both mean "not in force yet".
+  has not answered. That is so for a moment after each start of the agent: it sends every limit again then, as Docker shows a new limit before the machine has it. `change` in it is `null` when the
+  agent does not know which change set the limit. Both mean "not in force yet".
 - **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
   needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with directories, when the node's agent
   is from before them.
@@ -1282,7 +1283,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
-| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
+| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |

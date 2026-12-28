@@ -152,9 +152,20 @@ type item struct {
 	outlived run // a run that went on while the daemon started anew at outlivedAt
 	survived time.Time
 	refused  refusal
-	limit    limit  // the last one that was seen in force, of a number that is known
-	unsure   string // the ID of the container of which nobody knows whether Docker has carried the last change of its memory out
+	limit    limit // the last one that was seen in force, of a number that is known
+	held     held
 }
+
+// held is what is known of the memory limit that the kernel has for a container. Docker's inspect does not tell it: that has a new
+// limit before the kernel does. The zero value, as after a start of the agent, is that nothing is known.
+type held struct {
+	container string
+	most      int64 // the largest that it can be, in bytes
+	sure      bool  // it is that one: Docker has answered the last change, or the start
+}
+
+// is reports whether the limit that Docker shows is the one that the kernel has.
+func (h held) is(d *engine.Details) bool { return h.sure && h.container == d.ID && h.most == d.Memory }
 
 // limit is a memory limit in force.
 type limit struct {

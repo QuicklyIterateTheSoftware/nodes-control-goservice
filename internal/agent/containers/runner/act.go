@@ -39,7 +39,7 @@ func (r *Runner) do(ctx context.Context, id string, it *item, s *situation, p pl
 	case makeIt:
 		return r.make(ctx, id, it, s, p.on)
 	case startIt:
-		return r.start(ctx, id, s, &p.on[0])
+		return r.start(ctx, id, it, s, &p.on[0])
 	case resizeIt:
 		return r.resize(ctx, it, s, &p.on[0])
 	case noteTheExit:
@@ -156,7 +156,10 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 	}
 	if err != nil && !r.itsFault(ctx, err, s.daemon) {
 		r.mu.Lock()
-		it.unsure, it.refused = d.ID, refusal{}
+		if it.held.container == d.ID { // else it stays unknown
+			it.held.most, it.held.sure = max(it.held.most, want), false
+		}
+		it.refused = refusal{}
 		if it.shown != nil && it.shown.LimitMb != nil {
 			shown := *it.shown // the old one was given away
 			shown.LimitMb, shown.LimitChange = nil, nil
@@ -175,7 +178,9 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	it.unsure = ""
+	if err == nil {
+		it.held = held{d.ID, want, true}
+	}
 	// After a success it does not count, unless the limit is not what it should be.
 	it.refused = refusal{container: d.ID, bytes: want, until: s.now.Add(memoryAgain),
 		text: clip(fmt.Sprintf("it runs on with the memory that it had: %d MiB could not be set: %s", s.want.MemoryMb, why))}
@@ -183,7 +188,7 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 }
 
 // start starts a container that is there. That it was made is noted by now.
-func (r *Runner) start(ctx context.Context, id string, s *situation, d *engine.Details) result {
+func (r *Runner) start(ctx context.Context, id string, it *item, s *situation, d *engine.Details) result {
 	if err := r.ownNetwork(ctx, s.want); err != nil {
 		if r.itsFault(ctx, err, s.daemon) {
 			return r.fails(ctx, id, generation(d), words(err))
@@ -209,6 +214,9 @@ func (r *Runner) start(ctx context.Context, id string, s *situation, d *engine.D
 	case err != nil:
 		return r.blame(ctx, "it cannot be started", err, secretsIn(d))
 	}
+	r.mu.Lock()
+	it.held = held{d.ID, d.Memory, true}
+	r.mu.Unlock()
 	if again {
 		// Only after it: a note without a start would leave it stopped.
 		if err := r.notes.change(id, func(n *note) { n.Again = s.daemon }); err != nil {

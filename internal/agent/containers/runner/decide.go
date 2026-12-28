@@ -40,7 +40,7 @@ type situation struct {
 	leaving map[string]bool
 	stage   int    // where the runner was in learning the list
 	sure    bool   // it is known what is wanted, as far as there is a list
-	unsure  string // the container whose limit may be another one than Docker says, "" for none
+	held    held   // of the present container
 	refused string // why Docker does not take the wanted memory, "" when it was not asked lately
 }
 
@@ -213,7 +213,7 @@ func (s *situation) current(d *engine.Details) plan {
 		p.again = time.Second
 		return p
 	case d.State.Running:
-		if !limited(d, s.want) || s.unsure == d.ID {
+		if !limited(d, s.want) || !s.held.is(d) {
 			if p.problem = s.refused; p.problem == "" {
 				p.act, p.on = resizeIt, []engine.Details{*d}
 			}
