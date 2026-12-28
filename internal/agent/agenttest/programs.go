@@ -276,3 +276,64 @@ func (s *Stream) End() error {
 		return fmt.Errorf("the connection hangs after %d bytes", s.Received())
 	}
 }
+
+// Beat is a datagram each 10 ms, and measures the longest silence. Nothing sends a lost one again, so this is the
+// silence of the path itself, without the time that TCP waits before its next try.
+type Beat struct {
+	mu      sync.Mutex
+	last    time.Time
+	longest time.Duration
+}
+
+// NewBeat sends from from to the UDP port of to, until the test ends.
+func NewBeat(t testing.TB, from, to *Host, port uint16) *Beat {
+	t.Helper()
+	at := netip.AddrPortFrom(to.Addr, port)
+	in, err := to.Net.ListenUDPAddrPort(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = in.Close() })
+	out, err := from.Net.DialUDPAddrPort(netip.AddrPort{}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Beat{last: time.Now()}
+	var running sync.WaitGroup
+	running.Go(func() {
+		for t.Context().Err() == nil {
+			_, _ = out.Write([]byte("beat")) // one that cannot be sent is silence, too
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	running.Go(func() {
+		buf := make([]byte, 100)
+		for {
+			if _, err := in.Read(buf); err != nil {
+				return
+			}
+			b.mu.Lock()
+			b.longest, b.last = max(b.longest, time.Since(b.last)), time.Now()
+			b.mu.Unlock()
+		}
+	})
+	t.Cleanup(func() {
+		_, _ = in.Close(), out.Close()
+		running.Wait()
+	})
+	return b
+}
+
+// Mark begins a new measurement.
+func (b *Beat) Mark() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.longest, b.last = 0, time.Now()
+}
+
+// Pause is the longest silence since Mark.
+func (b *Beat) Pause() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return max(b.longest, time.Since(b.last))
+}

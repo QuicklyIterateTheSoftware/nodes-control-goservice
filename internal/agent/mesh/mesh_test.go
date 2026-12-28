@@ -24,10 +24,11 @@ func end(t *testing.T, streams ...*agenttest.Stream) {
 func TestAPathThatBreaksIsReplaced(t *testing.T) {
 	t.Parallel()
 	w, a, b, _, _ := home(t, delay)
-	a.ports, b.ports = []control.Port{{TCP: true, Port: 81}}, []control.Port{{TCP: true, Port: 80}}
+	a.ports, b.ports = []control.Port{{TCP: true, Port: 81}, {Port: 82}}, []control.Port{{TCP: true, Port: 80}, {Port: 82}}
 	w.start()
 	t.Logf("direct after %s", both(t, a, b, "direct", 25*time.Second))
 	there, back := agenttest.NewStream(t, a.host, b.host, 80, 8<<10), agenttest.NewStream(t, b.host, a.host, 81, 8<<10)
+	beatThere, beatBack := agenttest.NewBeat(t, a.host, b.host, 82), agenttest.NewBeat(t, b.host, a.host, 82)
 	time.Sleep(6 * time.Second) // the other paths prove themselves
 	for _, c := range []struct {
 		name, from, to, where string
@@ -41,18 +42,23 @@ func TestAPathThatBreaksIsReplaced(t *testing.T) {
 		{"the direct path is back in one direction", "a", "b", "lan", false, "gateway g2", time.Second},
 		{"and in the other", "b", "a", "lan", false, "direct", time.Second},
 	} {
-		there.Mark()
-		back.Mark()
+		beatThere.Mark()
+		beatBack.Mark()
 		w.net.Cut(c.from, c.to, c.where, c.cut)
 		took := both(t, a, b, c.way, 25*time.Second)
 		time.Sleep(2 * time.Second)
-		if there.Pause() > c.pause || back.Pause() > c.pause {
-			t.Errorf("%s: silence of %s and %s", c.name, there.Pause(), back.Pause())
+		for _, s := range []*agenttest.Stream{there, back} { // before the pauses are read: TCP may be silent for longer
+			if err := s.Flows(20 * time.Second); err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		}
+		if beatThere.Pause() > c.pause || beatBack.Pause() > c.pause {
+			t.Errorf("%s: silence of %s and %s", c.name, beatThere.Pause(), beatBack.Pause())
 		}
 		if way := a.way(b); way != c.way {
 			t.Errorf("%s: %s", c.name, way)
 		}
-		t.Logf("%s: %s after %s, silence %s and %s", c.name, c.way, took, there.Pause(), back.Pause())
+		t.Logf("%s: %s after %s, silence %s and %s", c.name, c.way, took, beatThere.Pause(), beatBack.Pause())
 	}
 	end(t, there, back)
 }
