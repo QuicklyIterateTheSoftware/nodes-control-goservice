@@ -45,13 +45,19 @@ type world struct {
 	stopped int             // how often mirror-stopped was written
 	helped  map[string]bool
 	scripts []string
-	most    int // how many mirrors ran at once
+	most    int    // how many mirrors ran at once
+	news    int    // calls of Changed
+	fails   string // the script whose helper fails
+	// onStopTold happens once, when the steps are told of a stop.
+	onStopTold func()
+	stale      time.Duration
 }
 
 func (w *world) Write(p []byte) (int, error) { w.mu.Lock(); defer w.mu.Unlock(); return w.log.Write(p) }
 func (w *world) Log() *slog.Logger           { return slog.New(slog.NewTextHandler(w, nil)) }
 func (w *world) StateDir() string            { return w.dir }
-func (w *world) Changed()                    {}
+func (w *world) Changed()                    { w.mu.Lock(); w.news++; w.mu.Unlock() }
+func (w *world) changes() int                { w.mu.Lock(); defer w.mu.Unlock(); return w.news }
 func (w *world) Now() time.Time              { w.mu.Lock(); defer w.mu.Unlock(); return time.Now().Add(w.ahead) }
 func (w *world) later(d time.Duration)       { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
@@ -109,7 +115,12 @@ func (w *world) lives(ctx context.Context) {
 			if c.Config.Labels[labelHelper] == "" {
 				continue
 			}
+			code := 0
+			var then func()
 			w.mu.Lock()
+			if w.fails != "" && c.Config.Entrypoint[2] == w.fails {
+				code = 1
+			}
 			if !w.helped[c.ID] {
 				w.helped[c.ID] = true
 				w.scripts = append(w.scripts, c.Config.Entrypoint[2])
@@ -119,12 +130,16 @@ func (w *world) lives(ctx context.Context) {
 					}
 					if text, ok := strings.CutPrefix(e, "STOPPED="); ok && text != "-" {
 						w.stopped++
+						then, w.onStopTold = w.onStopTold, nil
 					}
 				}
 			}
 			w.mu.Unlock()
+			if then != nil {
+				then()
+			}
 			if now, ok := w.d.Container(c.ID); ok && now.State.Running {
-				w.d.Exit(c.ID, 0)
+				w.d.Exit(c.ID, code)
 			}
 		}
 		w.mu.Lock()
@@ -142,7 +157,7 @@ func (w *world) ready(_ context.Context, url string) bool {
 }
 
 func (w *world) start() {
-	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready})
+	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready, Stale: w.stale})
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func(l *Loop) { defer close(ended); _ = l.Run(ctx) }(w.l)
@@ -185,6 +200,18 @@ func (w *world) eventually(what string, ok func() bool) {
 			w.t.Fatalf("never: %s\n%s\n%+v\n%s", what, strings.Join(there, "\n"), w.l.report, w.log.String())
 		}
 	}
+}
+
+// within is eventually, but before the clock has gone on for so long.
+func (w *world) within(most time.Duration, what string, ok func() bool) {
+	w.t.Helper()
+	from := w.Now()
+	w.eventually(what, func() bool {
+		if w.Now().Sub(from) > most {
+			w.t.Fatalf("not within %s: %s", most, what)
+		}
+		return ok()
+	})
 }
 
 // goesOn lets looks pass.
@@ -546,4 +573,262 @@ func TestReady(t *testing.T) {
 	if !maps.Equal(got, map[string]bool{"git": true, "images": false}) || ready(t.Context(), "http://127.0.0.1:1/") {
 		t.Error(got)
 	}
+}
+
+const gitVolume = "qits-system-runner-mirror-git-a1b2c3d4"
+
+// The preparer of qits-release mounts all repositories for as long as its lease runs (nodes-89).
+func TestAResetOfGitDoesNotWaitForAnIdleReleaseContainer(t *testing.T) {
+	daemon := []string{"10", "1", "S", stepDaemon}
+	w := taken(t)
+	git := engine.Mount{Volume: gitVolume, Target: "/qits-node-git", ReadOnly: true}
+	lease := map[string]string{labelLease: "l1", labelSlotType: slotRelease}
+	preparer := w.runs("preparer", "app:1", lease, git)
+	other := w.runs("other", "app:1", map[string]string{labelLease: "l2", labelSlotType: slotRelease})
+	w.d.SetProcesses("preparer", daemon, []string{"11", "10", "S", "sh -c prepare"})
+	w.d.SetProcesses("other", daemon)
+	m := wanted(control.MirrorAgent, two)
+	m.Resets.Git = 1
+	w.want(m)
+	w.eventually("the wait", func() bool {
+		r := w.report()
+		return r.ResetWaits != nil && strings.Contains(*r.ResetWaits, "a step runs in")
+	})
+	w.goesOn(30 * time.Minute) // longer than a change waits
+	if _, there := w.d.Container(preparer); !there || w.report().Resets.Git != 0 {
+		t.Fatal("a running step was cut off")
+	}
+
+	w.d.SetProcesses("preparer", daemon)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	if _, there := w.d.Container(preparer); there {
+		t.Error("the preparer goes on with repositories that are gone")
+	}
+	if c, _ := w.d.Container(other); !c.State.Running {
+		t.Error("a container that mounts nothing of it was ended")
+	}
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+}
+
+// The wait of a reset has an end, too, although every look finds the mirror as it is to be.
+func TestAResetOnANodeWithoutAnIdleMoment(t *testing.T) {
+	w := taken(t)
+	w.runs("lease", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotImageBuild})
+	m := wanted(control.MirrorAgent, two)
+	m.Resets.Packages = 1
+	w.want(m)
+	w.eventually("the wait", func() bool { return w.report().ResetWaits != nil })
+	w.later(resetWait)
+	w.eventually("the hold", func() bool { return strings.Contains(w.last(), holdReason) })
+	w.later(drainMax)
+	w.eventually("the reset", func() bool { return w.report().Resets.Packages == 1 })
+}
+
+// Without the runner nobody makes the container of a lease anew.
+func TestAResetEndsNoReleaseContainerThatNobodyMakesAnew(t *testing.T) {
+	w := taken(t)
+	id := w.runs("preparer", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotRelease}, engine.Mount{Volume: gitVolume, Target: "/qits-node-git"})
+	w.d.SetProcesses("preparer", []string{"10", "1", "S", stepDaemon})
+	_, err := w.c.Stop(t.Context(), "runner", 0)
+	w.must(err)
+	m := wanted(control.MirrorAgent, two)
+	m.Resets.Git = 1
+	w.want(m)
+	w.eventually("the wait", func() bool {
+		r := w.report()
+		return r.ResetWaits != nil && strings.Contains(*r.ResetWaits, "preparer")
+	})
+	w.goesOn(5 * time.Minute)
+	if c, _ := w.d.Container(id); !c.State.Running || w.report().Resets.Git != 0 {
+		t.Error("it was ended")
+	}
+}
+
+// A reset that fails stops the mirror and ends releases each time, so it is not tried at every look.
+func TestAResetThatFailsPauses(t *testing.T) {
+	w := taken(t)
+	w.mu.Lock()
+	w.fails = emptyScript
+	before := w.stopped
+	w.mu.Unlock()
+	m := wanted(control.MirrorAgent, two)
+	m.Resets.Images = 1
+	w.want(m)
+	w.eventually("the failure", func() bool {
+		r := w.report()
+		return r.ResetWaits != nil && strings.Contains(*r.ResetWaits, "it failed")
+	})
+	w.goesOn(10 * time.Minute)
+	w.restart()
+	w.want(m)
+	w.goesOn(10 * time.Minute)
+	w.mu.Lock()
+	if n := w.stopped - before; n < 2 || n > 6 {
+		t.Errorf("the mirror was stopped %d times in 20 minutes", n)
+	}
+	w.fails = ""
+	w.mu.Unlock()
+	w.later(time.Hour)
+	w.eventually("the reset", func() bool { return w.report().Resets.Images == 1 })
+}
+
+// Whoever reads the report must not send a container to a mirror that is stopped (nodes-89).
+func TestTheReportDuringASwap(t *testing.T) {
+	w := taken(t)
+	w.want(wanted(control.MirrorAgent, bad))
+	w.eventually("the new one", func() bool { c, _ := w.d.Container(base); return c.Config.Image == bad && c.State.Running })
+	if r := w.report(); r.Serves.Any() || r.State == control.MirrorServes {
+		t.Errorf("a stopped mirror serves: %+v", r)
+	}
+	w.eventually("the report of the new one", func() bool {
+		r := w.report()
+		return r.Image != nil && *r.Image == bad && r.State == control.MirrorStarting && r.Manager == control.MirrorAgent && r.Replacement != nil
+	})
+	w.mu.Lock()
+	w.sick[bad] = false
+	w.mu.Unlock()
+	w.eventually("it serves", w.runsAs(control.MirrorAgent, bad))
+}
+
+func TestTheReportBeforeEachStop(t *testing.T) {
+	w := taken(t)
+	var told []bool
+	stops := func() {
+		w.d.Meanwhile("POST", "/containers/"+id(w)+"/stop", func() { told = append(told, w.report().Serves.Any()) })
+	}
+	stops()
+	m := wanted(control.MirrorAgent, two)
+	m.Resets.Images = 1
+	w.want(m)
+	w.eventually("the reset", func() bool { return w.report().Resets.Images == 1 && w.runsAs(control.MirrorAgent, two)() })
+	stops()
+	w.want(wanted(control.MirrorAgent, one))
+	w.eventually("the swap", w.runsAs(control.MirrorAgent, one))
+	stops()
+	w.want(wanted(control.MirrorRunner, one))
+	w.eventually("the way back", func() bool { return w.report().State == control.MirrorAbsent })
+	if !slices.Equal(told, []bool{false, false, false}) {
+		t.Errorf("it was said to serve at its stops: %v", told)
+	}
+}
+
+func id(w *world) string { c, _ := w.d.Container(base); return c.ID }
+
+// A mirror that ends by itself is seen while the agent waits for the steps, and between two looks.
+func TestTheReportOfAMirrorThatStopsAnswering(t *testing.T) {
+	w := taken(t)
+	w.runs("lease", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotImageBuild})
+	w.want(wanted(control.MirrorAgent, one))
+	w.eventually("the wait", func() bool { return w.report().Replacement != nil })
+	w.later(idleWait)
+	w.eventually("the drain", func() bool { return strings.Contains(w.last(), holdReason) })
+	w.mu.Lock()
+	w.sick[two] = true
+	w.mu.Unlock()
+	w.later(watchEvery)
+	w.eventually("the report", func() bool { return !w.report().Serves.Any() })
+	if !strings.Contains(w.last(), holdReason) {
+		t.Error("the drain was over: this test shows nothing")
+	}
+}
+
+// A Docker that does not answer keeps the loop, but nobody hears for long that the mirror serves.
+func TestAnOldReportSaysNotThatTheMirrorServes(t *testing.T) {
+	w := taken(t)
+	w.end()
+	w.stale = 50 * time.Millisecond
+	w.start()
+	w.want(wanted(control.MirrorAgent, two))
+	w.eventually("the report", w.runsAs(control.MirrorAgent, two))
+	w.d.Hang()
+	w.later(lookEvery)
+	changes := w.changes()
+	w.eventually("the doubt", func() bool { r := w.report(); return r.State == control.MirrorUnknown && !r.Serves.Any() })
+	w.eventually("the word that there is news", func() bool { return w.changes() > changes })
+	w.d.Resume()
+	w.eventually("the report again", w.runsAs(control.MirrorAgent, two))
+}
+
+func TestAChangeOfMindEndsTheDrain(t *testing.T) {
+	for name, back := range map[string]string{"the runner": control.MirrorRunner, "the image before": control.MirrorAgent} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			image := one
+			if back == control.MirrorAgent {
+				w.want(wanted(control.MirrorAgent, two))
+				w.answers("v1")
+				w.eventually("the mirror of the agent", w.runsAs(control.MirrorAgent, two))
+				image = two
+			}
+			w.runs("lease", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotImageBuild})
+			old := id(w)
+			next := map[string]string{one: two, two: one}[image]
+			w.want(wanted(control.MirrorAgent, next))
+			if back == control.MirrorRunner {
+				w.answers("v1")
+			}
+			w.eventually("the wait", func() bool { r := w.report(); return r.Replacement != nil && r.Replacement.Until != nil })
+			w.later(idleWait)
+			w.eventually("the drain", func() bool { return strings.Contains(w.last(), holdReason) })
+			w.want(wanted(back, image))
+			w.within(drainMax/2, "the steps go on", func() bool { return w.last() == "" })
+			w.d.Exit("lease", 0)
+			w.goesOn(time.Minute)
+			w.eventually("the mirror as before", w.runsAs(back, image))
+			w.onlyOne()
+			if c, _ := w.d.Container(base); c.ID != old || !c.State.Running {
+				t.Error("it was replaced all the same")
+			}
+		})
+	}
+}
+
+// The last moment: what runs has ended, and the steps are being told of the stop.
+func TestAChangeOfMindRightBeforeTheStop(t *testing.T) {
+	w := taken(t)
+	old := id(w)
+	w.mu.Lock()
+	w.onStopTold = func() { w.want(wanted(control.MirrorAgent, two)) }
+	w.mu.Unlock()
+	w.want(wanted(control.MirrorAgent, one))
+	w.eventually("the word of the stop", func() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.onStopTold == nil })
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+	w.goesOn(time.Minute)
+	w.onlyOne()
+	if c, _ := w.d.Container(base); c.ID != old || !w.runsAs(control.MirrorAgent, two)() {
+		t.Error("it was replaced all the same")
+	}
+}
+
+func TestAnUpdateOfTheAgentDoesNotBeginTheWaitAgain(t *testing.T) {
+	w := taken(t)
+	w.runs("lease", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotImageBuild})
+	w.want(wanted(control.MirrorAgent, one))
+	waiting := func() bool { return w.report().Replacement != nil }
+	w.eventually("the wait", waiting)
+	since := w.report().Replacement.Since
+	w.later(idleWait - 20*time.Minute)
+	w.restart()
+	w.want(wanted(control.MirrorAgent, one))
+	w.eventually("the wait again", waiting)
+	if r := w.report().Replacement; !r.Since.Equal(since) {
+		t.Errorf("it waits since %s, not since %s", r.Since, since)
+	}
+	if strings.Contains(w.last(), holdReason) {
+		t.Fatal("the drain began too early")
+	}
+
+	// It belongs to this image: another one has its whole time.
+	w.d.Load("registry.example/qits/qits-mirror-node-go:3", enginetest.Image{})
+	w.want(wanted(control.MirrorAgent, "registry.example/qits/qits-mirror-node-go:3"))
+	w.eventually("the wait of another image", func() bool { r := w.report().Replacement; return r != nil && strings.HasSuffix(r.Image, ":3") })
+	if r := w.report().Replacement; !r.Since.After(since) {
+		t.Errorf("another image waits since %s", r.Since)
+	}
+	w.later(idleWait - 20*time.Minute)
+	w.restart()
+	w.want(wanted(control.MirrorAgent, "registry.example/qits/qits-mirror-node-go:3"))
+	w.eventually("the wait once more", waiting)
+	w.later(21 * time.Minute)
+	w.eventually("the drain", func() bool { return strings.Contains(w.last(), holdReason) })
 }
