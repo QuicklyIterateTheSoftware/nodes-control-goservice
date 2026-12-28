@@ -476,6 +476,32 @@ func TestTheRoutesGoOnlyForAnotherWay(t *testing.T) {
 	})
 }
 
+// An outage of a minute was over before the use said anything: programs were cut off, and it was on without a problem.
+func TestAShortOutageIsSaid(t *testing.T) {
+	in(t, func(w *world) {
+		w.confirmed()
+		problem := func(want bool) {
+			t.Helper()
+			if got := w.u.Report()[0].Problem; (got != nil) != want {
+				t.Errorf("a problem is said: %v", got != nil)
+			}
+		}
+		for range 20 { // at every place between two tests
+			w.set(func() { w.tunnel = false })
+			w.after(36*time.Second, control.UseOn, true)
+			problem(true)
+			w.after(14*time.Second, control.UseOn, true) // the old VPN works, and the routes stay all the same
+			w.set(func() { w.tunnel = true })
+			w.after(11*time.Second, control.UseOn, true)
+			problem(false)
+			time.Sleep(7 * time.Second)
+		}
+		if n := w.count(&w.changes); n != 1 {
+			t.Errorf("%d changes of the routes", n)
+		}
+	})
+}
+
 // Each change of the routes ends connections, so a way that comes and goes is changed less and less.
 func TestAWayThatComesAndGoes(t *testing.T) {
 	in(t, func(w *world) {
