@@ -15,6 +15,7 @@ const (
 	maxMountPoint  = 4096 // bytes, PATH_MAX of Linux
 	// resourcesFresh is how old the values of a node may be and still count as current. The agents send them every 15 s.
 	resourcesFresh = time.Minute
+	maxLoadSeconds = 3600
 )
 
 // validResources checks what an agent measured.
@@ -34,6 +35,9 @@ func validResources(r apigen.AgentResources) error {
 	case len(r.UnmeasurableMountPoints) > maxFileSystems:
 		return Invalid("%d unmeasurable mount points, more than %d", len(r.UnmeasurableMountPoints), maxFileSystems)
 	}
+	if err := validLoad(r.Load); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, f := range r.FileSystems {
 		if err := mountPoint(f.MountPoint, seen); err != nil {
@@ -47,6 +51,54 @@ func validResources(r apigen.AgentResources) error {
 	for _, p := range r.UnmeasurableMountPoints {
 		if err := mountPoint(p, seen); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validLoad checks how loaded an agent says its machine is.
+func validLoad(l *apigen.MachineLoad) error {
+	if l == nil {
+		return nil
+	}
+	percent := func(name string, p *float64) error {
+		if p != nil && (*p < 0 || *p > 100) {
+			return Invalid("load.%s is %g, not 0 to 100", name, *p)
+		}
+		return nil
+	}
+	if l.Seconds != nil && (*l.Seconds < 1 || *l.Seconds > maxLoadSeconds) {
+		return Invalid("load.seconds is %d, not 1 to %d; null when nothing is averaged yet", *l.Seconds, maxLoadSeconds)
+	}
+	if a := l.Average; a != nil {
+		switch {
+		case a.OneMinute < 0:
+			return Invalid("load.average.oneMinute is %g, below 0", a.OneMinute)
+		case a.Cpus != nil && *a.Cpus < 1:
+			return Invalid("load.average.cpus is %d; a machine has at least 1", *a.Cpus)
+		case a.Of.IsZero():
+			return Invalid("load.average.of is missing")
+		}
+	}
+	if b := l.Busy; b != nil {
+		switch {
+		case b.Cpus < 1:
+			return Invalid("load.busy.cpus is %d; a machine has at least 1", b.Cpus)
+		case b.Of.IsZero():
+			return Invalid("load.busy.of is missing")
+		}
+		if err := percent("busy.percent", &b.Percent); err != nil {
+			return err
+		}
+	}
+	if w := l.Waiting; w != nil {
+		if w.Of.IsZero() {
+			return Invalid("load.waiting.of is missing")
+		}
+		for name, p := range map[string]*float64{"cpuPercent": w.CpuPercent, "ioPercent": w.IoPercent, "allIoPercent": w.AllIoPercent} {
+			if err := percent("waiting."+name, p); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -73,13 +125,19 @@ func (n *Nodes) PutResources(ctx context.Context, agent Agent, r apigen.AgentRes
 	if err != nil {
 		return err
 	}
+	var load []byte // NULL from an agent before nodes-71
+	if r.Load != nil {
+		if load, err = json.Marshal(r.Load); err != nil {
+			return err
+		}
+	}
 	if err := n.contact(ctx, agent); err != nil {
 		return err
 	}
 	stored, err := store.New(n.Pool).PutNodeResources(ctx, store.PutNodeResourcesParams{
 		NodeID: agent.id, SigningKey: agent.keys.Signing, ReceivedAt: n.now(),
 		MemoryTotalBytes: r.Memory.TotalBytes, MemoryAvailableBytes: r.Memory.AvailableBytes, MemoryUsedBytes: r.Memory.UsedBytes,
-		CpuCores: r.Cpu.Cores, CpuBusyPercent: r.Cpu.BusyPercent, FileSystems: fileSystems, UnmeasurableMountPoints: r.UnmeasurableMountPoints,
+		CpuCores: r.Cpu.Cores, CpuBusyPercent: r.Cpu.BusyPercent, FileSystems: fileSystems, UnmeasurableMountPoints: r.UnmeasurableMountPoints, Load: load,
 	})
 	if err != nil {
 		return err
@@ -132,7 +190,7 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 func resourcesView(node store.Node, rows map[string]store.NodeResource, now time.Time) (apigen.NodeResources, error) {
 	out := apigen.NodeResources{
 		NodeID: node.ID, Target: node.TargetName, State: apigen.NodeResourcesStateMissing, ReceivedAt: nil, AgeSeconds: nil,
-		Memory: nil, ContainerMemory: nil, Cpu: nil, FileSystems: []apigen.FileSystemUsage{}, UnmeasurableMountPoints: []string{},
+		Memory: nil, ContainerMemory: nil, Cpu: nil, Load: nil, FileSystems: []apigen.FileSystemUsage{}, UnmeasurableMountPoints: []string{},
 	}
 	row, ok := rows[node.ID]
 	if !ok {
@@ -140,6 +198,11 @@ func resourcesView(node store.Node, rows map[string]store.NodeResource, now time
 	}
 	if err := json.Unmarshal(row.FileSystems, &out.FileSystems); err != nil {
 		return out, err
+	}
+	if row.Load != nil {
+		if err := json.Unmarshal(row.Load, &out.Load); err != nil {
+			return out, err
+		}
 	}
 	age := max(now.Sub(row.ReceivedAt), 0) // a clock that was set back
 	seconds := int64(age / time.Second)

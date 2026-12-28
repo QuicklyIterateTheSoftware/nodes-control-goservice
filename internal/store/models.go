@@ -266,6 +266,7 @@ type NodeResource struct {
 	CpuBusyPercent          *float64
 	FileSystems             []byte
 	UnmeasurableMountPoints []string
+	Load                    []byte
 }
 
 type NodeShare struct {

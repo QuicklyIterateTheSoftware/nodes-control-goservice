@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
@@ -531,6 +532,7 @@ func showResources(out io.Writer, st *agent.Status, now time.Time) {
 		busy = fmt.Sprintf("%.1f %% busy", *r.CPU.BusyPercent)
 	}
 	fmt.Fprintf(out, "processors: %d, %s\n", r.CPU.Cores, busy)
+	showLoad(out, r.Load)
 	for _, f := range r.FileSystems {
 		fmt.Fprintf(out, "  %-24s %s used of %s, %s available\n", f.MountPoint, bytesOf(f.UsedBytes), bytesOf(f.SizeBytes), bytesOf(f.AvailableBytes))
 	}
@@ -540,6 +542,45 @@ func showResources(out io.Writer, st *agent.Status, now time.Time) {
 			why = "hidden: another mount covers it where the agent runs, so it is not measured"
 		}
 		fmt.Fprintf(out, "  %-24s %s\n", p, why)
+	}
+}
+
+// showLoad shows how loaded the machine is, and of what each figure is where that is not the machine.
+func showLoad(out io.Writer, l *control.Load) {
+	if l == nil {
+		return
+	}
+	of := func(s control.Scope) string {
+		switch s {
+		case control.OfMachine:
+			return ""
+		case control.OfUnknown:
+			return " (not known whether of a container or its host)"
+		}
+		return " (of the " + string(s) + ")"
+	}
+	percent := func(p *float64) string {
+		if p == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%.1f %%", *p)
+	}
+	if a := l.Average; a != nil {
+		cpus := ""
+		if a.CPUs != nil {
+			cpus = fmt.Sprintf(" on %d processors", *a.CPUs)
+		}
+		fmt.Fprintf(out, "load: %.2f%s%s\n", a.OneMinute, cpus, of(a.Of))
+	}
+	if l.Seconds == nil {
+		return
+	}
+	if b := l.Busy; b != nil {
+		fmt.Fprintf(out, "in the last %d s: processors %.1f %% busy%s\n", *l.Seconds, b.Percent, of(b.Of))
+	}
+	if w := l.Waiting; w != nil {
+		fmt.Fprintf(out, "in the last %d s: work waited for a processor %s of the time, for a disk %s, all of it for a disk %s%s\n",
+			*l.Seconds, percent(w.CPUPercent), percent(w.IOPercent), percent(w.AllIOPercent), of(w.Of))
 	}
 }
 

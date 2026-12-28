@@ -583,6 +583,8 @@ type AgentReport struct {
 type AgentResources struct {
 	Memory MemoryUsage `json:"memory"`
 	Cpu    CpuUsage    `json:"cpu"`
+	// Null or left out: an agent from before nodes-71.
+	Load *MachineLoad `json:"load"`
 	// The writable file systems on block devices, each device once, by its shortest mount point.
 	// Each mount point once.
 	FileSystems []FileSystemUsage `json:"fileSystems"`
@@ -1732,6 +1734,104 @@ type LiveNode struct {
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
 }
 
+// LoadOf: Whose figure it is. machine: of the whole machine, which is no container.
+// container: of the container that the node is, such as an LXC, and nothing else on its host.
+// host: of the host of that container, with everything else that runs there. unknown: the
+// agent cannot tell, as the machine has no cgroup v2.
+type LoadOf struct{ isLoadOf string }
+
+// The values of LoadOf. There are no others: the zero LoadOf is no value, and is not written.
+var (
+	LoadOfMachine   = LoadOf{"machine"}
+	LoadOfContainer = LoadOf{"container"}
+	LoadOfHost      = LoadOf{"host"}
+	LoadOfUnknown   = LoadOf{"unknown"}
+)
+
+// ParseLoadOf is the LoadOf that s names, or an *apicall.EnumError.
+func ParseLoadOf(s string) (LoadOf, error) {
+	switch s {
+	case "machine":
+		return LoadOfMachine, nil
+	case "container":
+		return LoadOfContainer, nil
+	case "host":
+		return LoadOfHost, nil
+	case "unknown":
+		return LoadOfUnknown, nil
+	}
+	return LoadOf{}, &apicall.EnumError{Enum: "LoadOf", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero LoadOf.
+func (e LoadOf) String() string { return e.isLoadOf }
+
+// IsZero reports whether e is no value.
+func (e LoadOf) IsZero() bool { return e == LoadOf{} }
+
+// MarshalText refuses the zero LoadOf.
+func (e LoadOf) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "LoadOf"}
+	}
+	return []byte(e.isLoadOf), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *LoadOf) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseLoadOf(string(text))
+	return err
+}
+
+// MachineLoad: How much a machine has to do. It is for a service that chooses a node:
+// nodes-control itself places by memory only. It was measured with memory and cpu, at most
+// about 5 s before receivedAt. What the machine cannot tell is null, never 0.
+type MachineLoad struct {
+	// Over how many seconds up to now busy and waiting are averaged: about 30, less right after
+	// the agent started. Null: it has just started, and both are null.
+	Seconds *int32 `json:"seconds"`
+	// Linux's load average. It counts what waits for a disk like what waits for a processor: high
+	// beside a low busy.percent, it is most likely a disk. Null: not known.
+	Average *MachineLoadAverage `json:"average"`
+	// How busy the processors were. Null: not known.
+	Busy *MachineLoadBusy `json:"busy"`
+	// How long work had to wait (the kernel's pressure stall information). Null: the kernel does
+	// not count it, or the agent has just started.
+	Waiting *MachineLoadWaiting `json:"waiting"`
+}
+
+// MachineLoadAverage is the document's schema.
+type MachineLoadAverage struct {
+	// The load average of the last minute.
+	OneMinute float64 `json:"oneMinute"`
+	// The processors that this load is spread over. From this number on, as much runs or waits as
+	// there are processors. In a container it can be more than cpu.cores. Null: not known.
+	Cpus *int32 `json:"cpus"`
+	Of   LoadOf `json:"of"`
+}
+
+// MachineLoadBusy is the document's schema.
+type MachineLoadBusy struct {
+	// The busy share of the time of these processors, with one decimal. Waiting for a disk is not
+	// busy.
+	Percent float64 `json:"percent"`
+	// How many processors it is of: those that the node may use.
+	Cpus int32  `json:"cpus"`
+	Of   LoadOf `json:"of"`
+}
+
+// MachineLoadWaiting: Shares of the time, each with one decimal.
+type MachineLoadWaiting struct {
+	// In which something waited for a processor. Null: not known.
+	CpuPercent *float64 `json:"cpuPercent"`
+	// In which something waited for a disk. Null: not known.
+	IoPercent *float64 `json:"ioPercent"`
+	// In which everything that had work waited for a disk, so nothing went on. It is a part of
+	// ioPercent. Null: not known.
+	AllIoPercent *float64 `json:"allIoPercent"`
+	Of           LoadOf   `json:"of"`
+}
+
 // LocalNetwork is the document's schema.
 type LocalNetwork struct {
 	Interface string `json:"interface"`
@@ -2367,6 +2467,8 @@ type NodeResources struct {
 	// How the memory is given to containers. Null while missing.
 	ContainerMemory *MemoryForContainers `json:"containerMemory"`
 	Cpu             *CpuUsage            `json:"cpu"`
+	// How much the machine has to do. Null while missing, and from an agent before nodes-71.
+	Load *MachineLoad `json:"load"`
 	// Empty while missing.
 	FileSystems []FileSystemUsage `json:"fileSystems"`
 	// File systems that the agent could not measure, because another mount covers them where it

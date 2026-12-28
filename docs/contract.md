@@ -322,6 +322,12 @@ replaces the last ones.
 {
   "memory": { "totalBytes": 16694411264, "availableBytes": 11251363840, "usedBytes": 5443047424 },
   "cpu": { "cores": 4, "busyPercent": 12.5 },
+  "load": {
+    "seconds": 30,
+    "average": { "oneMinute": 3.42, "cpus": 4, "of": "machine" },
+    "busy": { "percent": 14.1, "cpus": 4, "of": "machine" },
+    "waiting": { "cpuPercent": 2.3, "ioPercent": 41.7, "allIoPercent": 28.9, "of": "machine" }
+  },
   "fileSystems": [
     { "mountPoint": "/", "sizeBytes": 250375106560, "usedBytes": 98784247808, "availableBytes": 138826170368 },
     { "mountPoint": "/boot/efi", "sizeBytes": 535805952, "usedBytes": 6418432, "availableBytes": 529387520 }
@@ -337,12 +343,48 @@ replaces the last ones.
 | `memory.usedBytes` | integer, 0 or more | total less available |
 | `cpu.cores` | integer, 1 or more | The `cpuN` lines of `/proc/stat`: what `nproc` shows without limits |
 | `cpu.busyPercent` | number 0 to 100, or `null` | 100 × (Δtotal − Δidle − Δiowait) / Δtotal of the `cpu` line between the last two samples, about 5 s apart, with one decimal. `null` until there are two |
+| `load` | object, `null` or left out | How much the machine has to do (nodes-71), below. An agent of before leaves it out |
 | `fileSystems` | array, 0 to 64 | The writable file systems on block devices, as `df` counts them. Each mount point once |
 | `fileSystems[].mountPoint` | string | Absolute, at most 4096 bytes |
 | `fileSystems[].sizeBytes` | integer, 0 or more | blocks × fragment size of `statfs` |
 | `fileSystems[].usedBytes` | integer, 0 or more | (blocks − free) × fragment size |
 | `fileSystems[].availableBytes` | integer, 0 or more | blocks available to anybody but root × fragment size |
 | `unmeasurableMountPoints` | array of strings, 0 to 64 | Such file systems that the agent cannot measure: another mount covers them where it runs, as systemd's `ProtectHome=yes` covers `/home`, or `statfs` failed. Each once, absolute, at most 4096 bytes. `[]` when there are none |
+
+**The load** is a report for a service that chooses a node. nodes-control itself places by memory only. What a machine
+cannot tell is `null`, never 0.
+
+| Field of `load` | Type | Meaning and limits |
+|---|---|---|
+| `seconds` | integer 1 to 3600, or `null` | Over how long `busy` and `waiting` are averaged: about 30, less right after the start of the agent. `null` with the first sample, and then both are `null` |
+| `average` | object or `null` | Linux's load average, by `sysinfo(2)` |
+| `average.oneMinute` | number, 0 or more | That of the last minute. It counts what waits for a disk like what waits for a processor |
+| `average.cpus` | integer, 1 or more, or `null` | The processors that it is spread over: the columns of `/proc/interrupts`, or, where that cannot be read, `cpu.cores` on a machine and `/sys/devices/system/cpu/present` in a container. In a container it can be more than `cpu.cores` |
+| `busy` | object or `null` | As `cpu.busyPercent`, over `seconds`: `percent`, 0 to 100, of `cpus` processors. Waiting for a disk is not busy |
+| `waiting` | object or `null` | The pressure stall information of the kernel, worked out of its totals (`total=`) |
+| `waiting.cpuPercent` | number 0 to 100, or `null` | The share of the time in which something waited for a processor (`some` of `cpu.pressure`) |
+| `waiting.ioPercent` | number 0 to 100, or `null` | In which something waited for a disk (`some` of `io.pressure`) |
+| `waiting.allIoPercent` | number 0 to 100, or `null` | In which everything that had work waited for a disk (`full` of `io.pressure`): nothing went on. A part of `ioPercent` |
+| `of`, of each of the three | `machine`, `container`, `host`, `unknown` | Whose figure it is |
+
+**Whose figure it is.** The agent looks at the topmost cgroup that it sees, `/sys/fs/cgroup`: only the real root of cgroup v2 has
+no `cgroup.events`. There all three are of the `machine`; that of a WSL2 is its virtual machine, without what Windows does.
+Elsewhere the agent is in a container, such as an LXC:
+
+- `average` is of the `host`. The kernel has only one, of everything that it runs. `/proc/loadavg` is not read, as lxcfs can put a
+  file over it that has the container's number or the host's, and does not say which.
+- `busy` is of the `host`, over the processors that the container may use: with cgroup v2 lxcfs leaves out only the others. So is
+  `cpu.busyPercent`.
+- `waiting` is of the `container`: the files `cpu.pressure` and `io.pressure` of its own cgroup. Its work waits longer when
+  something else on the host takes the processors or the disk, so this sees that too. Without those files it is
+  `/proc/pressure`, of the `host`.
+
+Without cgroup v2 it is `unknown`. All figures are of one moment with `memory` and `cpu`, at most about 5 s before the call; so
+`receivedAt` and `ageSeconds` hold for them too.
+
+**To choose a node by it:** `busy.percent` from 90 on says that the processors are busy. `average.oneMinute` at or above
+`average.cpus` says that as much runs or waits as there are processors; with a low `busy.percent` it is most likely a disk. A high
+`waiting.ioPercent` says that it is one. A `null` is not known, and not idle.
 
 **Which file systems.** Those of `/proc/self/mountinfo` whose source is a block device (major number not 0, or a source
 under `/dev/`) and which are writable by the options of their **super block**, the field after the source. The options of
@@ -353,7 +395,7 @@ that cover: such a device counts as unmeasurable, the agent's status lists it as
 A writable ZFS dataset counts too, as `df` lists it, except those under `/var/lib/docker/` and `/var/lib/containerd/`,
 which are layers of containers. When there are more than 64, the agent sends the first 64.
 
-**When:** memory and processors about every 5 s, the file systems about every 60 s, and this call every 15 s, by itself
+**When:** memory, processors and load about every 5 s, the file systems about every 60 s, and this call every 15 s, by itself
 and not with the report. A failure is logged quietly and the next call sends what is current then. 15 s keep it far
 below the limit of section 4.4.
 

@@ -24,10 +24,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   without one.
 - **Agents report** their machine's addresses, their port and the way to each peer (`internal/nodes/report.go`).
   A node shows the last report.
-- **Agents measure** their machine's memory, processors and file systems, and send them every 15 s
+- **Agents measure** their machine's memory, processors, load and file systems, and send them every 15 s
   (`internal/nodes/resources.go`). `GET /nodes/api/resources` has the last values of each node, `current` up to 60 s,
   then `out-of-date`, or `missing`. Only the newest are kept, in the table `node_resources`, and they tell nobody
-  anything: no `NodesChanged`. A removal and a join delete them.
+  anything: no `NodesChanged`. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
+  is of the machine, of the container that the node is, or of that container's host. Placement does not read it.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
   that the called node does not report, and replace or delete such a connection.
@@ -397,7 +398,7 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 - `internal/agent`: the run. The tunnels start from the saved list and never depend on the service: a node that is
   refused keeps them, says so in its status and log, and asks again every minute.
 - `internal/agent/control`: the only code that calls the service.
-- `internal/agent/resources`: what it measures of the machine, from `/proc` and `statfs` only: memory and processors every
+- `internal/agent/resources`: what it measures of the machine, from Linux itself only: memory, processors and load every
   5 s, the file systems every 60 s, sent every 15 s in a call of its own, and shown by `nodes-agent status`. Nothing of it
   waits for the service. A file system that another mount covers inside the unit (`ProtectHome=yes` covers `/home`) is
   sent and shown as unmeasurable, and logged once.

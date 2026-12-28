@@ -22,12 +22,22 @@ func TestTheAgentMeasuresWithoutTheService(t *testing.T) {
 		Reader: &resources.Reader{Proc: "resources/testdata/proc", Statfs: func(_ string, st *unix.Statfs_t) error {
 			*st = unix.Statfs_t{Bsize: 4096, Frsize: 4096, Blocks: 1000, Bfree: 400, Bavail: 350}
 			return nil
+		}, Cgroup: "resources/testdata/cgroup-container", Sysinfo: func(info *unix.Sysinfo_t) error {
+			info.Loads[0] = 6 << 16
+			return nil
 		}},
 		Often: 20 * time.Millisecond, Seldom: 50 * time.Millisecond, Send: 100 * time.Millisecond,
 	}
 	type answer struct {
-		State                   string
-		Memory                  *struct{ TotalBytes int64 }
+		State  string
+		Memory *struct{ TotalBytes int64 }
+		Load   *struct {
+			Average struct {
+				OneMinute float64
+				CPUs      int
+				Of        string
+			}
+		}
 		FileSystems             []struct{ MountPoint string }
 		UnmeasurableMountPoints []string
 	}
@@ -51,6 +61,7 @@ func TestTheAgentMeasuresWithoutTheService(t *testing.T) {
 	eventually(t, "the service has the values", 10*time.Second, func() bool {
 		got := read()
 		return got.State == "current" && got.Memory.TotalBytes == 16303136*1024 && len(got.FileSystems) == 4 &&
+			got.Load != nil && got.Load.Average.OneMinute == 6 && got.Load.Average.CPUs == 6 && got.Load.Average.Of == "host" &&
 			slices.Equal(got.UnmeasurableMountPoints, []string{"/home"})
 	})
 	time.Sleep(200 * time.Millisecond) // several more measurements of the file systems
