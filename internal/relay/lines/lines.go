@@ -201,6 +201,15 @@ func (l *Limiter) Run(done <-chan struct{}) {
 	for {
 		select {
 		case <-done:
+			l.mu.Lock()
+			l.limit = Limit{}
+			for _, n := range l.lines {
+				n.release(nil)
+				if n.timer != nil {
+					n.timer.Stop()
+				}
+			}
+			l.mu.Unlock()
 			return
 		case <-look.C:
 			l.look()

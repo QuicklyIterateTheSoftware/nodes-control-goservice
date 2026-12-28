@@ -272,6 +272,10 @@ A node reaches the services of another node's swarm through the tunnels, where a
   At the first address of the subnet it answers DNS.
 - **The relay is a container** `nodes-relay-<network>-<12 digits>` with the label `qits.nodes.relay`, made and kept by the second process (`internal/agent/containers/relays`). Its image is
   made from the program inside `nodes-agent`, so it needs no registry. Another relay has 30 s to reach a service; else the last one that did comes back, and this one is not tried again.
+- **When a relay stops or is replaced** (nodes-54): the container is stopped with `SIGTERM` (up to 5 s) before it is removed and before the new relay starts. On an orderly stop, the relay
+  resets every open TCP connection on both sides and drains the TCP resets to `relay.sock` before closing, so idle connections without TCP keepalive end with an error within seconds.
+  **After a kill** (`SIGKILL`, OOM-kill or crash), the old relay cannot send resets; once a new relay starts, it answers any packet of an unknown TCP connection with a TCP reset, while a
+  completely silent connection without keepalive cannot be reset until it sends a packet or uses keepalive.
 - **To look at it:** `sudo nodes-agent status` (line `relay`), `docker ps --filter label=qits.nodes.relay`, and `docker logs` of that container: who called what, on this machine only.
 - **An upload limit** (nodes-47): a big upload of one node at home fills the internet line, and the router there cuts off the other nodes behind it.
   `qits nodes shares upload-limit --node <the one that shares> --mbit 60 --seconds 600` has the nodes behind one internet address share a rate for what they send into the shared network. Without

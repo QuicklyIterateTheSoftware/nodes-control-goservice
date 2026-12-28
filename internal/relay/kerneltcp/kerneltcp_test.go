@@ -2,6 +2,7 @@ package kerneltcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -164,7 +166,7 @@ func (r *rig) open(t *testing.T) (*Conn, netip.AddrPort) {
 	ready := make(chan struct{})
 	res := make(chan opened, 1)
 	go func() {
-		c, err := r.Open(peerAddr, service, func() { close(ready) })
+		c, err := r.Open(t.Context(), peerAddr, service, func() { close(ready) })
 		res <- opened{c, err}
 	}()
 	<-ready
@@ -245,7 +247,7 @@ func TestARefusedSYNIsForgotten(t *testing.T) {
 	r := newRig(t)
 	r.fromPeer(t, packet(peerAddr, service, 0x02, ""))
 	r.Discard(peerAddr, service)
-	if _, err := r.Open(peerAddr, service, func() { t.Error("ready was called") }); err == nil {
+	if _, err := r.Open(t.Context(), peerAddr, service, func() { t.Error("ready was called") }); err == nil {
 		t.Fatal("a flow without its SYN opened")
 	}
 	r.fromPeer(t, packet(peerAddr, service, 0x02, ""))
@@ -294,7 +296,7 @@ func TestCloseEndsReadAndOpen(t *testing.T) {
 	res := make(chan error, 1)
 	ready := make(chan struct{})
 	go func() {
-		_, err := r.Open(peerAddr, service, func() { close(ready) })
+		_, err := r.Open(t.Context(), peerAddr, service, func() { close(ready) })
 		res <- err
 	}()
 	<-ready
@@ -305,6 +307,28 @@ func TestCloseEndsReadAndOpen(t *testing.T) {
 	if _, err := r.Read([][]byte{make([]byte, 1500)}, []int{0}, 0); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("Read after Close: %v", err)
 	}
+}
+
+func TestOpenContextCancelLeavesDeviceOpen(t *testing.T) {
+	r := newRig(t)
+	r.fromPeer(t, packet(peerAddr, service, 0x02, ""))
+	ctx, cancel := context.WithCancel(t.Context())
+	res := make(chan error, 1)
+	ready := make(chan struct{})
+	go func() {
+		_, err := r.Open(ctx, peerAddr, service, func() { close(ready) })
+		res <- err
+	}()
+	<-ready
+	cancel()
+	if err := <-res; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Open after cancel: %v", err)
+	}
+	r.kernel.take()
+	// The device itself stays open so existing flows can drain.
+	r.fromPeer(t, packet(peerAddr, service, 0x02, ""))
+	c, _ := r.open(t)
+	c.Close()
 }
 
 func TestStandInsAreDistinctAndInTheNet(t *testing.T) {
@@ -354,6 +378,29 @@ func TestConnOfTheKernel(t *testing.T) {
 	c.Abort()
 	if !c.f.closed.Load() {
 		t.Fatal("an aborted flow is not closed")
+	}
+}
+
+func TestConnAbortResetsPeer(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	other, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	k, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Conn{Conn: k, f: &flow{}}
+	c.Abort()
+	_ = other.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := other.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNRESET) {
+		t.Fatalf("after Abort: %v, want ECONNRESET", err)
 	}
 }
 
