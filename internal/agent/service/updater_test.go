@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -396,4 +399,30 @@ func TestTheRightsOfTheUpdateUnit(t *testing.T) {
 	if strings.Count(text, "\nReadWritePaths") != 1 || strings.Count(text, "\nExec") != 1 {
 		t.Error("more paths, or another command")
 	}
+}
+
+// Each one who has the lock removes it at its end, as an uninstall does: never do two have one.
+func TestTheLockIsNeverOfTwo(t *testing.T) {
+	s, _, _ := updating(t)
+	var have, had atomic.Int32
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			for end := time.Now().Add(2 * time.Second); had.Load() < 3000 && time.Now().Before(end); {
+				unlock, err := s.Lock(context.Background(), 0)
+				if err != nil {
+					continue
+				}
+				if have.Add(1) != 1 {
+					t.Error("two have the lock")
+				}
+				had.Add(1)
+				runtime.Gosched()
+				have.Add(-1)
+				_ = os.Remove(s.LockFile()) // the last thing, as from here on there can be another one
+				unlock()
+			}
+		})
+	}
+	all.Wait()
 }
