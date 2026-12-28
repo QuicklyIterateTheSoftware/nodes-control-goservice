@@ -6615,6 +6615,7 @@
               "swarmNodeId": null,
               "version": "29.1"
             },
+            "memory": null,
             "mirror": {
               "addresses": {
                 "git": "http://172.20.0.1:47380/git/",
