@@ -38,7 +38,7 @@ It *uses* the new way last.
    any public resolver answers the names too.
 2. **Out of the container.** Default route to the bridge of the machine. Docker's masquerading replaces the source by the address of the outgoing interface, `100.96.0.10`.
 3. **The route.** `10.231.0.0/20` goes to `qits0`, the interface of `qits-node-tunnel` [code: `up_linux.go`].
-4. **The old tunnel** to `46.224.171.33:47812/udp`, qits-gateway, a swarm service in host port mode on `ubuntu-16gb-fsn1-1`.
+4. **The old tunnel** to the public address of the machine, port `47812/udp`, qits-gateway, a swarm service in host port mode on `ubuntu-16gb-fsn1-1`.
 5. **qits-gateway** ends the connection, dials `10.231.1.169:443` from its own address in `qits-private`, and copies. The service sees the gateway's address.
 6. The swarm sends the VIP to a task.
 
