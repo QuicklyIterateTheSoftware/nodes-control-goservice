@@ -73,6 +73,8 @@ const (
 	Environment = "dev"
 	Domain      = "example.org"
 	Admin       = "00000000-0000-4000-8000-0000000000ad"
+	// QitsIdp is the client of qits-idp.
+	QitsIdp = Environment + "-qits-idp-goservice"
 )
 
 // Env is the running service.
@@ -145,7 +147,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	if e.Programs != nil {
 		agents = e.Programs
 	}
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Probes: &probes, Log: log})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Probes: &probes, Log: log, Environment: Environment})
 	srv := httptest.NewUnstartedServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
@@ -347,6 +349,9 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 		return e.Idp.mint(t, of, claims)
 	case strings.HasPrefix(caller, "person "): // their id, with no role
 		return e.Idp.mint(t, strings.TrimPrefix(caller, "person "), jwt.MapClaims{"credential_type": "cli"})
+	case strings.HasPrefix(caller, "acting "): // the token of a client that somebody exchanged
+		client := strings.TrimPrefix(caller, "acting ")
+		return e.Idp.mint(t, client, jwt.MapClaims{"act": map[string]string{"sub": "dev-qits-egress"}}, "clients/"+client, "qits:system")
 	case strings.HasPrefix(caller, "runner "):
 		return e.Idp.Runner(t, strings.TrimPrefix(caller, "runner "))
 	case strings.HasPrefix(caller, "qits:"):

@@ -55,7 +55,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Shared networks** (`shares.go`, contract section 19): an admin has a node share one Docker network of its swarm, and switches each other node to use it: first a trial, which
   the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. What the agents do
   with them is in [Shared networks](#shared-networks).
-- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin has those of everybody. One owner can have 20, and 40 can be added for them within an hour. They are
+- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin sees and removes those of everybody. Only qits-idp adds one for somebody else. One owner can have 20, and 40 can be added for them within an hour. They are
   no nodes: they have a table of their own, `device`, and addresses of their own, `100.99.0.0/24`. A removed one stays in the table, so that its key never gets in
   again. **The entrance**, the one node that they call, is off by default. While it is off, no agent hears of a device and none can connect. An admin sets
   it with `qits devices entrance set --node <node>`: a node with a public address that shares a network with DNS. Its agent has to be of the same release or a later one: one from before lets no device in.
@@ -184,7 +184,7 @@ Consumers build their pacts from the golden masters only. So each answer of `doc
 recording, which a test checks, and all of them are recorded and verified through the platform's gate. A
 new answer needs a state in `internal/contracts` and an entry in `golden-masters/index.json`. The callers
 have fixed names there: `Bearer contract-qits-agent` is somebody with the role `qits:agent`,
-`Bearer contract-service-of-qits` is a service of the project `qits`, and
+`Bearer contract-service-of-qits` is a service of the project `qits`, `Bearer contract-qits-idp` is qits-idp itself, and
 `contract-agent-of-laptop` stands for a new token that the agent of the node `laptop` signs. Secrets of containers and services may be in the requests of the
 index, with values that are none, but in no recorded answer and no pact (`TestNoRecordingHasTheSecretsOfAContainer`).
 
@@ -280,7 +280,9 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **An upload limit** (nodes-47): a big upload of one node at home fills the internet line, and the router there cuts off the other nodes behind it.
   `qits nodes shares upload-limit --node <the one that shares> --mbit 60 --seconds 600` has the nodes behind one internet address share a rate for what they send into the shared network. Without
   `--seconds` it stays, `--mbit 0` ends it, and there is none at first. The agent tells the relay the limit and where each node comes from, over the socket (`wire.Uploads`), and the relay
-  (`internal/relay/lines`, but for the devices the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. The first MB of each connection is free, a node alone behind its address
+  (`internal/relay/lines`, but for the devices the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. Every byte counts, but nobody
+  waits for the first 16 KiB of a connection, a handshake or a small call: those who wait make up for them (nodes-57). New connections are quick for 256 KiB more, all of a line's nodes together (and
+  128 KiB again each second), so many short uploads are busy ones like a large one. A node alone behind its address
   has no limit, and while memory is short nobody waits. **Devices** behind the same address count, too (nodes-55; only here, not in the gateway): while both send, the nodes have three quarters, however many
   connections a device opens. A device that changes its network counts for the new address within about a second; until its address is known, it waits at the line with the most nodes. Without a node at its
   address it has no limit. Only nodes that the sharing node hears itself count: not those whose packets come through another gateway.
