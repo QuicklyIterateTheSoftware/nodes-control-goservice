@@ -1,13 +1,16 @@
 package agent_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +27,20 @@ func TestTheEntranceForDevices(t *testing.T) {
 	p.gateway("platform", "203.0.113.7")
 	gate := p.behind(p.box("platform", "10.1.1.1", "203.0.113.7"))
 	defer explain(t, gate)
+	var cut atomic.Bool // nothing reaches the control service
+	var ahead atomic.Int64
+	dial, pace := gate.ways.Dial, gate.more
+	gate.ways.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if cut.Load() {
+			return nil, errors.New("no route to host")
+		}
+		return dial(ctx, network, address)
+	}
+	gate.more = func(o *agent.Options) {
+		pace(o)
+		now := o.Now
+		o.Now = func() time.Time { return now().Add(time.Duration(ahead.Load())) }
+	}
 	gate.join()
 	p.Exec(t, "INSERT INTO node_share (node_id, network, subnet, ports, dns, set_at, set_by) SELECT id, 'apps', '"+platformNet+"', '{443}', 'dns:53', now(), 'x' FROM node WHERE target_name = 'platform'")
 	gate.on()
@@ -72,6 +89,32 @@ func TestTheEntranceForDevices(t *testing.T) {
 	start := time.Now()
 	eventually(t, "the device after a new start", 10*time.Second, func() bool { return phone.Dial(vip, 443, 250*time.Millisecond) == nil })
 	t.Logf("back %s after the start of the agent", time.Since(start))
+
+	// Without a word of the control service the last list lets devices in for a day, whatever starts again, and then no more.
+	comes := func() bool { return phone.Dial(vip, 443, 250*time.Millisecond) == nil }
+	gate.off()
+	cut.Store(true)
+	ahead.Store(int64(23 * time.Hour))
+	gate.on()
+	eventually(t, "the device within the day", 20*time.Second, comes)
+	ahead.Store(int64(25 * time.Hour))
+	eventually(t, "the device is out after the day", 45*time.Second, func() bool {
+		d := gate.status().Devices
+		return !comes() && d != nil && d.Registered == 1 && d.Problem != ""
+	})
+	if !strings.Contains(gate.log.String(), "NO DEVICE IS LET IN") {
+		t.Error("the log does not say it")
+	}
+	gate.off()
+	gate.on()
+	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); {
+		if comes() {
+			t.Fatal("a new start lets the device in")
+		}
+	}
+	cut.Store(false)
+	eventually(t, "the device after a word of the service", 60*time.Second, comes)
+	eventually(t, "the status", 60*time.Second, func() bool { d := gate.status().Devices; return d != nil && d.Problem == "" })
 
 	start = time.Now()
 	p.Must(t, testkit.Admin, "DELETE", "/nodes/api/devices/"+made.ID, nil, nil)

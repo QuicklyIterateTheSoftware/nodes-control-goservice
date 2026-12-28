@@ -293,6 +293,7 @@ Only the node that is the entrance has devices in its list (contract, section 21
 - **Their packets have a third of the buffers of the other nodes**, one device at most half of that. So they cannot starve the nodes.
 - **The relay gives all devices together a quarter of its connections**, one at most half of that, and closes none of a node for them (`internal/relay/forward/limit.go`).
 - `devices.json` in the state directory has the place where each was last. An agent that starts calls them there.
+  It also has when the control service was last heard: after 24 hours without a word the entrance lets no device in until it answers.
 
 ### The proxy
 

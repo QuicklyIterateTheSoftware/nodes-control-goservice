@@ -148,14 +148,18 @@ type agent struct {
 	works  atomic.Pointer[func() (works, routed bool)] // for live, which must wait for no lock that is held while a file is written; nil without a mesh
 	routes chan struct{}                               // routes to a shared network are about to be made
 
-	mu       sync.Mutex // the state and the status, with their files, and what was measured
-	state    *State
-	status   Status
-	measured measured
-	clients  []mesh.Client // the devices as they were last written down
-	proxy    *ProxyStatus  // nil while it is off
-	endProxy func()        // the same; only the goroutine of Run has it
-	closed   string        // why nobody can come to control.ForwardPort
+	mu        sync.Mutex // the state and the status, with their files, and what was measured
+	state     *State
+	status    Status
+	measured  measured
+	clients   []mesh.Client // the devices as they were last written down
+	heard     time.Time     // when the control service last said that the list is right
+	keptHeard time.Time     // the same, as it was last written down
+	shut      int           // the devices that are kept out since it says nothing
+	again     chan struct{} // it said something
+	proxy     *ProxyStatus  // nil while it is off
+	endProxy  func()        // the same; only the goroutine of Run has it
+	closed    string        // why nobody can come to control.ForwardPort
 }
 
 // Run runs the node until ctx ends, or something needs a new start.
@@ -200,7 +204,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a := &agent{o: o, state: state, poke: make(chan struct{}, 1), found: make(chan struct{}, 1), routes: make(chan struct{}, 1)}
+	a := &agent{o: o, state: state, poke: make(chan struct{}, 1), found: make(chan struct{}, 1), routes: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 	if a.list, err = state.list(); err != nil {
 		return err
 	}
@@ -213,7 +217,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	o.Limit(memory.Soft)
-	if a.clients, err = loadDevices(o.StateDir); err != nil {
+	if a.clients, a.heard, err = loadDevices(o.StateDir); err != nil {
 		o.Log.Warn("the devices are not called, and come back a little later", "error", err)
 	}
 
@@ -268,7 +272,7 @@ func Run(ctx context.Context, o Options) error {
 
 // connect starts the tunnels as the list says.
 func (a *agent) connect(memory mesh.Memory) error {
-	l := a.list
+	l, _ := a.lets()
 	a.mu.Lock()
 	port, results := a.state.Port, a.state.Results
 	a.mu.Unlock()
@@ -417,11 +421,20 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 			}
 			a.writeStatus()
 		case <-ticks.C:
+			if err := a.lookAtDevices(); err != nil {
+				return err
+			}
 			a.keepDevices(false)
+			a.writeStatus()
+		case <-a.again:
+			if err := a.lookAtDevices(); err != nil {
+				return err
+			}
 			a.writeStatus()
 		case l := <-lists:
 			before := a.list
 			a.list = l
+			a.hears()
 			if l.Self.MemoryMb != before.Self.MemoryMb {
 				a.o.Log.Info("the memory limit is another", "from", before.Self.MemoryMb, "to", l.Self.MemoryMb)
 				return ErrRestart
@@ -429,6 +442,7 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 			if a.port(l) != port || l.MTU != before.MTU {
 				return mesh.ErrOther
 			}
+			l, _ = a.lets()
 			if err := a.mesh.Apply(l); err != nil {
 				return err
 			}
@@ -609,6 +623,7 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 			continue
 		}
 		if l == nil { // unchanged. A service that does not wait is not asked all the time.
+			a.hears() // not for a new list: the old one has no say any more
 			if time.Since(asked) < control.MaxWait-firstPause && !wait(ctx, firstPause) {
 				return
 			}

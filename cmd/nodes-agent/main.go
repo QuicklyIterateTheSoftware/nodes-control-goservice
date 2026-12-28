@@ -492,7 +492,11 @@ func show(out io.Writer, st *agent.Status) {
 		fmt.Fprintf(out, "uses the shared network %s: %s%s\n", u.Subnet, u.State, because(u.Problem))
 	}
 	if d := st.Devices; d != nil {
-		fmt.Fprintf(out, "devices that come in here: %d, connected: %d\n", d.Registered, d.Connected)
+		if d.Problem != "" {
+			fmt.Fprintf(out, "devices that come in here: %d, BUT %s\n", d.Registered, d.Problem)
+		} else {
+			fmt.Fprintf(out, "devices that come in here: %d, connected: %d\n", d.Registered, d.Connected)
+		}
 	}
 	if p := st.Proxy; p != nil && p.Problem != "" {
 		fmt.Fprintf(out, "proxy for the programs of this machine: not at %s yet: %s\n", p.Address, p.Problem)

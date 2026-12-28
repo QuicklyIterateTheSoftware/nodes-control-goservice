@@ -1911,6 +1911,8 @@ One node at most. `PUT` is refused unless the node fits:
 - One that the agent cannot use is left out: a wrong address or key, or the id or key of a node. The others stay.
 - After a restart the agent calls the devices that it saw within the last 15 minutes at their last place, which it keeps in `devices.json` in its
   state directory. So they are back in under a second instead of 15 s. That file is there on the entrance only.
+- **An entrance that has heard nothing from the control service for 24 hours lets no device in**, also after a restart, until it hears from it again: a device could
+  have been removed meanwhile. The agent on the machine says so in its log and in `sudo nodes-agent status`. The nodes keep the last list.
 - **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
 
 The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. An
@@ -1944,9 +1946,10 @@ removed loses the setting.
 | `CONNECT` | to port 443 of `qits.<domain>`, `*.qits.<domain>` and `nodes.<domain>`, and only when the name has an address in a shared network whose use is on here (section 19.2) |
 | `GET /healthz` | `200` `{"node", "address", "networks"}`, `503` with the same while no shared network is in use. The companion of qits-network-access has no `node` |
 | `GET /proxy.pac` | the same script as that of the companion |
-| Everything else | `403`: other names and ports, numbers, plain HTTP, and `/healthz` or `/proxy.pac` for another `Host` than `127.0.0.1` or `localhost` |
+| Everything else | `403`: other names and ports, numbers, plain HTTP, and `/healthz` or `/proxy.pac` for another `Host` than `127.0.0.1` or `localhost`, or for a page of another site (`Sec-Fetch-Site: cross-site`). All answers have `nosniff` |
 
 - A name is asked at the DNS of the shared network first, whatever `/etc/hosts` says, and as the machine does when that one does not know.
 - It connects through the tunnel, whatever the routes say. So it opens nothing that the shared network does not open to this node anyway.
-- At most 128 connections, `503` beyond that. One without a byte for 15 minutes is closed. `502`: the service does not answer.
+- At most 128 connections, `503` beyond that, and at most 256 with those that have not sent a whole request yet, for which they have 10 seconds. More wait.
+  One without a byte for 15 minutes is closed. `502`: the service does not answer.
 - The agent does not report whether it serves: `sudo nodes-agent status` and `/healthz` on the machine say so.

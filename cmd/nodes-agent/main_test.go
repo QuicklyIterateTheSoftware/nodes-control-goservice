@@ -113,6 +113,10 @@ func TestTheStatus(t *testing.T) {
 	if _, out = show(st); !strings.Contains(out, "devices that come in here: 3, connected: 1\n") || !strings.Contains(out, "not at 127.0.0.1:47813 yet: address already in use\n") {
 		t.Error(out)
 	}
+	st.Devices.Problem = "none is let in"
+	if _, out = show(st); !strings.Contains(out, "devices that come in here: 3, BUT none is let in\n") {
+		t.Error(out)
+	}
 	st.Proxy.Problem = ""
 	if _, out = show(st); !strings.Contains(out, "programs of this machine: 127.0.0.1:47813\n") {
 		t.Error(out)
