@@ -22,7 +22,7 @@ type Limits struct {
 	// DefaultMaxTCP and DefaultMaxUDP.
 	MaxTCP, MaxUDP int
 	// MaxEach is the most open flows of a kind that one node may have, so that
-	// none uses up those of all; zero is DefaultMaxEach.
+	// none uses up those of all; zero is DefaultMaxEachTCP and DefaultMaxEach.
 	MaxEach int
 	// ShedIdle is how long a flow must have moved no byte before it may be
 	// closed to make room; zero is 15 s.
@@ -35,6 +35,9 @@ const (
 	DefaultMaxTCP  = 1024
 	DefaultMaxUDP  = 512
 	DefaultMaxEach = 256
+	// DefaultMaxEachTCP is half of all. On 2026-12-28 the jobs of one machine opened 400 connections to the registry within 1.3 s, and with 256
+	// a part of them was refused. A busy connection held up to 460 KB in a trial: 512 of them stay below what memory pressure allows.
+	DefaultMaxEachTCP = DefaultMaxTCP / 2
 )
 
 // Stats are the forwarder's load now.
@@ -154,7 +157,7 @@ func (f *Forwarder) bounds(proto string, node netip.Addr) []bound {
 	if proto == "tcp" {
 		all.open = t.tcp
 	}
-	own := bound{of: alone(node), open: t.each[share{proto, alone(node)}], most: f.most()}
+	own := bound{of: alone(node), open: t.each[share{proto, alone(node)}], most: f.most(proto)}
 	if !wire.Devices.Contains(node) {
 		return []bound{own, all}
 	}
@@ -173,9 +176,12 @@ func (s *slot) shares() []share {
 	return out
 }
 
-func (f *Forwarder) most() int {
+func (f *Forwarder) most(proto string) int {
 	if f.Limits.MaxEach > 0 {
 		return f.Limits.MaxEach
+	}
+	if proto == "tcp" {
+		return DefaultMaxEachTCP
 	}
 	return DefaultMaxEach
 }
