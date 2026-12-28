@@ -286,6 +286,9 @@ func (n *Nodes) define(ctx context.Context, w *work, s store.Service, r apigen.S
 	if err != nil {
 		return err
 	}
+	if err := w.keepVersion(ctx, s); err != nil {
+		return err
+	}
 	if err := w.DeleteServiceSecrets(ctx, s.ID); err != nil {
 		return err
 	}
@@ -314,10 +317,8 @@ func (n *Nodes) define(ctx context.Context, w *work, s store.Service, r apigen.S
 		}
 		size += most * 4 / 3
 	}
-	if others, err := w.SumServices(ctx, store.SumServicesParams{SwarmID: s.SwarmID, Without: s.ID}); err != nil {
+	if err := w.fits(ctx, s, int64(size)); err != nil {
 		return err
-	} else if others+int64(size) > maxServiceBytes {
-		return errServicesFull
 	}
 	salt, err := newSalt(n.Random)
 	if err != nil {

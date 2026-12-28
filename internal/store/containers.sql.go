@@ -207,7 +207,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -235,6 +235,7 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.Directories,
 		&i.SwarmBefore,
 		&i.MemoryOthersBytes,
+		&i.ServiceAbilities,
 	)
 	return i, err
 }
@@ -571,7 +572,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -605,6 +606,7 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.Directories,
 			&i.SwarmBefore,
 			&i.MemoryOthersBytes,
+			&i.ServiceAbilities,
 		); err != nil {
 			return nil, err
 		}

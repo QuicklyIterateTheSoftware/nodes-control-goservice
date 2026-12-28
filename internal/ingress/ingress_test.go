@@ -48,6 +48,7 @@ func gated(t *testing.T) (http.Handler, *testkit.Idp) {
 	mux.HandleFunc("/nodes/api/agent/peers", open)
 	mux.HandleFunc("/nodes/api/agent/containers/", open)
 	mux.HandleFunc("/nodes/api/agent/container-logs/", open)
+	mux.HandleFunc("/nodes/api/agent/service-comparisons/", open)
 	mux.HandleFunc("/nodes/api/agent/services/", open)
 	mux.HandleFunc("/nodes/q/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	session := &auth.SessionGate{Client: tokens} // no paths: Wrap names the session paths
@@ -108,6 +109,7 @@ func TestWhatIsAnonymous(t *testing.T) {
 		{"/nodes/api/agent/peers", http.StatusOK},
 		{"/nodes/api/agent/containers/x/inspect", http.StatusOK},
 		{"/nodes/api/agent/container-logs/x", http.StatusOK},
+		{"/nodes/api/agent/service-comparisons/x", http.StatusOK},
 		{"/nodes/api/agent/services/x/inspect", http.StatusOK},
 		{"/nodes/api/agent/containersx", http.StatusUnauthorized},
 		{"/nodes/api/services", http.StatusUnauthorized},

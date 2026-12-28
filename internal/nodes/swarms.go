@@ -224,12 +224,19 @@ func wantedServices(ctx context.Context, q *store.Queries, swarm, node string) (
 	for _, s := range secrets {
 		boxes[s.ServiceID] = s
 	}
+	versions, err := q.ListServiceVersions(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range services {
 		v, err := wantedService(s)
 		if err != nil {
 			return nil, err
 		}
 		v.Settled, v.DataNodes = settled[s.ID], list(data[s.ID])
+		if v.KeepSecrets, err = secretsBefore(versions, s.ID); err != nil {
+			return nil, err
+		}
 		if box, ok := boxes[s.ID]; ok {
 			text := base64.StdEncoding.EncodeToString(box.Sealed)
 			v.Sealed, v.SealedFor = &text, &box.SealedFor
@@ -318,13 +325,13 @@ func (n *Nodes) Swarms(ctx context.Context) ([]apigen.Swarm, error) {
 		}
 		for _, s := range swarms {
 			v := apigen.Swarm{ID: s.ID, ActingManager: nil, Away: false, Managers: s.Managers, Nodes: []apigen.SwarmNode{}, UpstreamDns: []string{},
-				Unmanaged: []apigen.UnmanagedService{}}
+				Unmanaged: []apigen.UnmanagedService{}, Abilities: []string{}}
 			v.Away, _ = swarmAway(managers, s.ID, n.now())
 			if s.ActingNode != nil {
 				ref := refs[*s.ActingNode]
 				v.ActingManager = &ref
 				if i := slices.IndexFunc(agents, func(a store.DockerAgent) bool { return a.NodeID == *s.ActingNode }); i >= 0 {
-					v.UpstreamDns = agents[i].UpstreamDns
+					v.UpstreamDns, v.Abilities = agents[i].UpstreamDns, agents[i].ServiceAbilities
 				}
 			}
 			for _, m := range machines {

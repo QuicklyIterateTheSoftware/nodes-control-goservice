@@ -194,6 +194,9 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 		if err := w.DeleteOldCleanupRemovals(ctx, n.removalsSince()); err != nil {
 			return err
 		}
+		if err := n.dropOldComparisons(ctx, w); err != nil {
+			return err
+		}
 		return n.dropOldQuestions(ctx, w)
 	})
 }

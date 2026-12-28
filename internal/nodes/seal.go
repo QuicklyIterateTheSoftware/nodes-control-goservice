@@ -49,14 +49,16 @@ func closeFor(random io.Reader, key string, content any) (sealed, error) {
 
 // hasSecrets reports whether a request for a service has something that only agents may read.
 func hasSecrets(r apigen.ServiceRequest) bool {
-	return len(r.Secrets) > 0 || len(r.SecretFiles) > 0 || r.RegistryLogin != nil
+	return len(r.Secrets) > 0 || r.RegistryLogin != nil || slices.ContainsFunc(r.SecretFiles, func(f apigen.ServiceSecretFile) bool { return f.Content != "" })
 }
 
 // sealService closes the secrets of a request for a service for one of the managers of its swarm.
 func sealService(random io.Reader, key string, r apigen.ServiceRequest) (sealed, error) {
 	files := map[string]string{}
 	for _, f := range r.SecretFiles {
-		files[f.Secret] = f.Content
+		if f.Content != "" { // else the secret has to be there
+			files[f.Secret] = f.Content
+		}
 	}
 	return closeFor(random, key, struct {
 		Secrets       map[string]string              `json:"secrets"`
