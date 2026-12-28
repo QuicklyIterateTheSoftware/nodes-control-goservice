@@ -190,7 +190,7 @@ func (r *rollout) asks(m store.Node) bool {
 
 // patience is how long the others wait for the first question about a build from a node whose agent is there.
 func (r *rollout) patience(m store.Node) time.Duration {
-	if r.rows[m.ID].Updater == byAgent {
+	if r.ownUpdates && r.rows[m.ID].Updater == byAgent {
 		return refusedFor
 	}
 	return lately
@@ -340,7 +340,7 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 				}
 			case m.LastContactAt != nil && now.Sub(*m.LastContactAt) < lately && older(deref(m.AgentVersion), newest.Version) &&
 				now.Sub(row.WantedAt) < r.patience(m):
-				return wait("the %s of %s has not asked yet", map[bool]string{true: "updater", false: "runner"}[r.rows[m.ID].Updater == byAgent], m.TargetName) // it may have none
+				return wait("the %s of %s has not asked yet", map[bool]string{true: "updater", false: "runner"}[r.ownUpdates && r.rows[m.ID].Updater == byAgent], m.TargetName) // it may have none
 			}
 		}
 		switch told := r.under(self); {

@@ -145,6 +145,34 @@ func TestTheRunnersGoOnWhileTheyUpdate(t *testing.T) {
 	}
 }
 
+// The switch is taken back. A node that has only its own updater gets nothing now, and the others wait for it no longer than for any without a runner.
+func TestANodeWithoutARunnerHoldsUpNoRunner(t *testing.T) {
+	m := ownFleet(t)
+	m.Sync(t, "platform", "laptop", "nas", "box")
+	idOf["box"] = 4
+	defer delete(idOf, "box")
+	m.Join(t, "box", "box")
+	m.installed["box"] = testkit.Build(before)
+	m.reports("box", before)
+	m.says(m.own("box"), "current", "")
+	m.Nodes.OwnUpdates = false
+	for _, name := range []string{"laptop", "nas", "platform"} {
+		m.ask(name)
+	}
+	m.Store.Release(next)
+	m.updates("laptop")
+	m.updates("nas")
+	for range 4 {
+		m.reports("box", before)
+		m.says(m.own("box"), "wait", "the runner of qits-system")
+		m.wants("platform", "wait", "runner of box has not asked")
+		m.Clock.Add(4 * time.Minute)
+	}
+	m.reports("box", before)
+	m.own("box")
+	m.wants("platform", "install", "")
+}
+
 // The setting changes in the middle of an update, in both directions.
 func TestTheOffersChangeHandsBetweenTwoUpdates(t *testing.T) {
 	m := fleet(t)
