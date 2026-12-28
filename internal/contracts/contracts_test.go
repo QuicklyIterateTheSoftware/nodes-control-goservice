@@ -601,13 +601,13 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}
 	}
 	client := func(state, operation, variant string, body []byte, call func(context.Context, *idp.Client, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
-		headers := map[string]string{"Authorization": "{authorization}"}
+		kind := ""
 		if body != nil {
-			headers["Content-Type"] = "application/json"
+			kind = "application/json"
 		}
 		return contracts.GoldenRow{
 			Trigger: contracts.OnSchedule("every 10 seconds"), State: state, OperationID: operation, Variant: variant, Consumes: consumes, Client: "internal/idp.Client.call",
-			RequestHeaders: headers, Body: body,
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"}, Body: body, BodyType: kind,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r := http.Request{Header: http.Header{"Authorization": {op.Params["authorization"]}}}
 				id, secret, _ := r.BasicAuth()
