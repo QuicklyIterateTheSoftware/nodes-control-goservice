@@ -831,6 +831,15 @@ where there is none, and never starts one that somebody stopped.
 `nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
 change the agent, so nothing restarts for one. A program without that text counts by its own SHA-256.
 
+**Which release.** The control service offers the agent that was built with it, in the newest release that has it, and no
+other. So a later release changes no agent before its own control service runs: not while its deployment is held, and not
+when it fails. "The new build" below is that of the running service. When it cannot find this agent in the store, or
+has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` says `unavailable`.
+
+**After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
+gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
+with a later release, whose number is higher and whose agent is the earlier one.
+
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 
 ```json
@@ -866,7 +875,7 @@ and again and report each time.
 - when an admin says to try again: `POST /nodes/api/agent-rollout/retry`. The node gets a new offer, the others still wait. When the new build is
   installed there already, this says that it works;
 - when an admin skips the node: the same call with `{ "skip": true }`;
-- by itself, with the next release that has another build;
+- by itself, once the service of a release with another build runs;
 - when the node is removed from the network.
 
 **A skipped node** holds up nobody for this build, and `GET /nodes/api/agent-rollout` shows it as `skipped`. It comes after

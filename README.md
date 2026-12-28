@@ -192,7 +192,7 @@ index, with values that are none, but in no recorded answer and no pact (`TestNo
 `cmd/nodes-agent` runs on every node, on Linux with amd64 or arm64. It shares no package with the service, only the
 contract; the pact in `pacts/` holds it to the golden masters.
 
-A machine becomes a node, or gets the newest agent, with one line:
+A machine becomes a node, or gets the agent of the running service, with one line:
 
     curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
 
@@ -356,9 +356,21 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 - `docker/join-script.sh` writes the version and the checksums of both programs into the released script. It downloads the
   program of that version, never the newest one, so the two fit while another release is published. It knows no
   address: the control service and the place of the files come from the environment.
-- The service reads the newest ones from qits-artifacts (`internal/programs`) and has them in memory. Its own image
-  contains neither the agent nor a version, so a release that changes only the agent gives the same image, and
-  qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of the service.
+- **The service offers only the agent that was built with it** (`internal/programs`, nodes-61). Its image has the *build* of
+  that agent in `/work/agent-build`, the same mark that is in the program. It looks for it in qits-artifacts at its start and
+  every 5 minutes, takes the newest release with it, and has the programs in memory.
+  - **So a release whose deployment is held or fails rolls out no agent,** and a machine that joins meanwhile gets the agent
+    of the service that runs. `qits release-request hold-deploy` holds back both.
+  - **A release that changes the agent also deploys the service.** The image has no version in it, so a release that changes
+    neither gives the same image, and qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of
+    the service.
+  - **When the service is put back, no agent is changed:** those of the later release stay. To take an agent back,
+    release its revert. So an agent has to work with the service before it.
+  - **When the store has no program with this build,** the service offers nothing, answers a join with `503`, and says so
+    in one WARN; `qits nodes update show` says `unavailable`. It goes on by itself when the program is there. qits-artifacts
+    keeps only the two newest releases, so this can happen after a restart behind two later releases. What is in memory stays.
+    Between its start and the first reading, normally seconds, it is the same without a WARN.
+  - A service that was built without the file offers the newest release, and says so at its start.
 - An agent never updates by itself. The runner of qits-system on the machine updates it, one node after the other, and
   only to another **build**: the checksum of the agent without its version, which `docker/Dockerfile` writes into the
   program. So a release that does not change the agent restarts none. `internal/nodes/update.go` has the order and stops

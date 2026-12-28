@@ -37,6 +37,9 @@ import (
 
 const appName = "nodes-control-goservice"
 
+// agentBuild is where docker/Dockerfile puts the build of the agent. A variable for the tests.
+var agentBuild = "/work/agent-build"
+
 func main() { os.Exit(start()) }
 
 func start() int {
@@ -74,6 +77,10 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	own, err := programs.BuildIn(agentBuild)
+	if err != nil {
+		return fmt.Errorf("the build of the agent: %w", err)
 	}
 	tokens, err := auth.FromEnv()
 	if err != nil {
@@ -151,7 +158,12 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go stream.Run(ctx)
 	go network.Watch(ctx, time.Second)
 	go network.KeepTelling(ctx, time.Second)
-	agents := &programs.Programs{Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
+	if own == "" {
+		log.Info("this service does not know which agent was built with it, so it offers the newest release", "file", agentBuild)
+	} else {
+		log.Info("this service offers the agent that was built with it, and no other", "build", own)
+	}
+	agents := &programs.Programs{Own: own, Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
 	go agents.Keep(ctx, 5*time.Minute)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)

@@ -51,7 +51,7 @@ func (d Deps) AskAgentUpdate(ctx context.Context, call apigen.AskAgentUpdateCall
 	return apigen.AskAgentUpdate200(out), nil
 }
 
-// newest is the newest release of the agent, nil without one that names its build.
+// newest is the release of the agent that this service offers, nil without one that names its build.
 func (d Deps) newest() *nodes.Release {
 	amd64, ok1 := d.program("linux-amd64")
 	arm64, ok2 := d.program("linux-arm64")

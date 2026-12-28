@@ -169,6 +169,28 @@ func TestTheServiceDoesNotStart(t *testing.T) {
 	}
 }
 
+// The file that names the agent of this service is where the service looks for it, and one that is broken stops the start:
+// the deployment fails then, and the service before it stays.
+func TestTheBuildOfTheAgentIsInTheImage(t *testing.T) {
+	dockerfile, err := os.ReadFile("docker/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dockerfile), " /agent-build "+agentBuild+"\n") {
+		t.Errorf("docker/Dockerfile puts no file at %s", agentBuild)
+	}
+	was := agentBuild
+	defer func() { agentBuild = was }()
+	agentBuild = filepath.Join(t.TempDir(), "agent-build")
+	if err := os.WriteFile(agentBuild, []byte("no build\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serviceEnv(t, "", "http://127.0.0.1:1/idp")
+	if err := runService(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "the build of the agent") {
+		t.Errorf("it started: %v", err)
+	}
+}
+
 func TestStartAnswersOneOnAFailedStart(t *testing.T) {
 	serviceEnv(t, "postgres://unused", "http://127.0.0.1:1/idp")
 	t.Setenv("QITS_NODES_SYNC_EVERY", "bogus")

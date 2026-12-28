@@ -1,7 +1,8 @@
-// Package programs has the newest release of the nodes' agent in memory, for machines that join: they have no
+// Package programs has the nodes' agent in memory, for machines that join and for the updates of the nodes: they have no
 // credential for the platform's store of artifacts, and this service has one.
 //
-// So a release of the agent changes nothing here: the image of this service does not contain it.
+// It is the agent that was built with this service, and no other (nodes-61): the image has its build, and the store has
+// the program. So a release whose deployment is held, or fails, rolls out no agent.
 package programs
 
 import (
@@ -14,7 +15,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -46,8 +50,28 @@ func BuildOf(content []byte) string {
 	return ""
 }
 
+// BuildIn is the build in a file of the image, "" without the file.
+func BuildIn(file string) (string, error) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	text := strings.TrimSpace(string(raw))
+	if BuildOf([]byte("nodes-agent-build:"+text)) != text || text == "" {
+		return "", fmt.Errorf("%s has no build of the agent", file)
+	}
+	return text, nil
+}
+
 // Programs keeps them.
 type Programs struct {
+	// Own is the build of the agent that belongs to this service: only a release with it is taken. "" takes the newest
+	// release, for a service that was built by hand.
+	Own string
+
 	// Base is the store with its path prefix: https://registry.qits.<domain>/artifacts.
 	Base string
 	// HTTP sends the service's bearer.
@@ -56,6 +80,8 @@ type Programs struct {
 
 	mu  sync.RWMutex
 	got map[string]Program
+
+	builds map[string]string // of each file that was read, by its SHA-256. Only Refresh has it
 }
 
 // Get is the program for a platform, once there is one.
@@ -73,7 +99,7 @@ func (p *Programs) Keep(ctx context.Context, every time.Duration) {
 		err := p.Refresh(ctx)
 		if err != nil && err.Error() != said && ctx.Err() == nil {
 			said = err.Error()
-			p.Log.WarnContext(ctx, "the agent's newest release cannot be read", "error", err)
+			p.Log.WarnContext(ctx, "the agent's releases cannot be read as they should", "error", err)
 		} else if err == nil {
 			said = ""
 		}
@@ -84,28 +110,95 @@ func (p *Programs) Keep(ctx context.Context, every time.Duration) {
 	}
 }
 
-// Refresh looks once for newer releases.
+// Release is one entry of the store's list.
+type Release struct{ Version, SHA256 string }
+
+// Refresh looks once for the newest release with the own build. Only one runs at a time.
 func (p *Programs) Refresh(ctx context.Context) error {
-	var errs []error
+	lists := map[string][]Release{}
 	for _, platform := range Platforms {
-		have, _ := p.Get(platform)
-		program, err := p.newest(ctx, "nodes-agent-"+platform, have)
+		list, err := p.List(ctx, "nodes-agent-"+platform)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("nodes-agent-%s: %w", platform, err))
+			return fmt.Errorf("nodes-agent-%s: %w", platform, err)
+		}
+		lists[platform] = list
+	}
+	if p.Own == "" {
+		return p.take(ctx, lists[Platforms[0]][0].Version, lists, Program{})
+	}
+	var errs []error
+	found := false
+	for _, r := range lists[Platforms[0]] {
+		if !slices.ContainsFunc(lists[Platforms[1]], func(o Release) bool { return o.Version == r.Version }) {
+			continue // it is being published
+		}
+		var program Program
+		build, read := p.builds[r.SHA256]
+		if !read {
+			var err error
+			if program, err = p.program(ctx, Platforms[0], r); err != nil {
+				errs = append(errs, err) // an older one may be the own one
+				continue
+			}
+			build = program.Build
+		}
+		if build != p.Own {
 			continue
 		}
-		if program.Version == have.Version {
-			continue
+		found = true
+		err := p.take(ctx, r.Version, lists, program)
+		if err == nil {
+			return errors.Join(errs...)
 		}
-		p.mu.Lock()
-		if p.got == nil {
-			p.got = map[string]Program{}
-		}
-		p.got[platform] = program
-		p.mu.Unlock()
-		p.Log.InfoContext(ctx, "a release of the agent", "platform", platform, "version", program.Version, "sha256", program.SHA256)
+		errs = append(errs, err)
+	}
+	_, offered := p.Get(Platforms[0])
+	switch {
+	case found: // and not read: errs says why
+	case offered:
+		errs = append(errs, errors.New("the store has the agent of this service no more: it is still offered, but not after a restart"))
+	default:
+		errs = append(errs, fmt.Errorf("the store has no release with the build %s, which this service was built with: no agent is offered, and no machine can join", p.Own))
 	}
 	return errors.Join(errs...)
+}
+
+// take makes version the one that is offered, for all platforms or for none. read is its program for the first platform, when
+// that was read just now.
+func (p *Programs) take(ctx context.Context, version string, lists map[string][]Release, read Program) error {
+	got, changed := map[string]Program{}, false
+	for _, platform := range Platforms {
+		i := slices.IndexFunc(lists[platform], func(r Release) bool { return r.Version == version })
+		if i < 0 {
+			return fmt.Errorf("nodes-agent-%s: version %s is not there yet", platform, version)
+		}
+		r := lists[platform][i]
+		if have, ok := p.Get(platform); ok && have.Version == r.Version && have.SHA256 == r.SHA256 {
+			got[platform] = have
+			continue
+		}
+		program := read
+		if platform != Platforms[0] || read.SHA256 != r.SHA256 {
+			var err error
+			if program, err = p.program(ctx, platform, r); err != nil {
+				return err
+			}
+		}
+		if p.Own != "" && program.Build != p.Own {
+			return fmt.Errorf("nodes-agent-%s: version %s has another build than that for %s", platform, version, Platforms[0])
+		}
+		got[platform], changed = program, true
+	}
+	if !changed {
+		return nil
+	}
+	p.mu.Lock()
+	p.got = got
+	p.mu.Unlock()
+	for _, platform := range Platforms {
+		p.Log.InfoContext(ctx, "a release of the agent", "platform", platform, "version", version, "build", got[platform].Build, "sha256", got[platform].SHA256)
+	}
+	return nil
 }
 
 // A version and a digest go into the script that root runs.
@@ -114,42 +207,51 @@ var (
 	digests  = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 )
 
-// newest is the newest release of name, or have when that is it.
-func (p *Programs) newest(ctx context.Context, name string, have Program) (none Program, _ error) {
-	version, digest, err := p.List(ctx, name)
-	if err != nil || version == have.Version {
-		return have, err
-	}
-	content, err := p.Read(ctx, name, version)
+// program reads one release, and notes its build.
+func (p *Programs) program(ctx context.Context, platform string, r Release) (none Program, _ error) {
+	name := "nodes-agent-" + platform
+	content, err := p.Read(ctx, name, r.Version)
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("%s: version %s: %w", name, r.Version, err)
 	}
-	if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != digest {
-		return none, fmt.Errorf("version %s is not what its digest says", version)
+	if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != r.SHA256 {
+		return none, fmt.Errorf("%s: version %s is not what its digest says", name, r.Version)
 	}
-	return Program{Version: version, SHA256: digest, Build: BuildOf(content), Content: content}, nil
+	out := Program{Version: r.Version, SHA256: r.SHA256, Build: BuildOf(content), Content: content}
+	if p.builds == nil {
+		p.builds = map[string]string{}
+	}
+	p.builds[r.SHA256] = out.Build
+	return out, nil
 }
 
-// List is the newest version of name in the store, and its SHA-256.
-func (p *Programs) List(ctx context.Context, name string) (version, sum string, err error) {
+// List is the versions of name in the store, the newest first.
+func (p *Programs) List(ctx context.Context, name string) ([]Release, error) {
 	raw, err := p.get(ctx, "/api/repositories/daemons/daemons/"+name+"/versions", maxList)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	var list struct {
 		Versions []struct{ Version, Digest string } // the newest first
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return "", "", fmt.Errorf("the store's list cannot be read: %w", err)
+		return nil, fmt.Errorf("the store's list cannot be read: %w", err)
 	}
 	if len(list.Versions) == 0 {
-		return "", "", errors.New("nothing is released")
+		return nil, errors.New("nothing is released")
 	}
-	digest := digests.FindStringSubmatch(list.Versions[0].Digest)
-	if digest == nil || !versions.MatchString(list.Versions[0].Version) {
-		return "", "", errors.New("the store's list has no version with a digest")
+	var out []Release
+	for i, v := range list.Versions {
+		digest := digests.FindStringSubmatch(v.Digest)
+		if digest == nil || !versions.MatchString(v.Version) {
+			if i == 0 {
+				return nil, errors.New("the newest in the store's list has no digest, or is no version")
+			}
+			continue
+		}
+		out = append(out, Release{Version: v.Version, SHA256: digest[1]})
 	}
-	return list.Versions[0].Version, digest[1], nil
+	return out, nil
 }
 
 // Read is one version of name.

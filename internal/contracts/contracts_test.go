@@ -625,9 +625,9 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}),
 		contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice").Pact(t, "nodes-control-goservice", nil,
 			program("listDaemonVersions", func(ctx context.Context, p *programs.Programs, op contracts.Operation) error {
-				version, _, err := p.List(ctx, op.Params["daemon"])
-				if err == nil && version != op.Params["version"] {
-					err = fmt.Errorf("the newest version is %q", version)
+				list, err := p.List(ctx, op.Params["daemon"])
+				if err == nil && list[0].Version != op.Params["version"] {
+					err = fmt.Errorf("the newest version is %q", list[0].Version)
 				}
 				return err
 			}, "$.versions[*].version", "$.versions[*].digest"),

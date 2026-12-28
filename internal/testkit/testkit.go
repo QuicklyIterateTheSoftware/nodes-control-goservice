@@ -91,6 +91,8 @@ type Env struct {
 	Events *Events
 	// Store has the releases of the agent.
 	Store *Store
+	// Programs is what Serve takes in the place of Store, when it is set.
+	Programs server.Programs
 	// Outside is what a machine outside reaches.
 	Outside *Outside
 	// Ended are the download keys that the service said have ended.
@@ -141,7 +143,11 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	if e.Outside.None {
 		outside.Join = ""
 	}
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: e.Store, Outside: outside, Probes: &probes, Log: log, Environment: Environment})
+	var agents server.Programs = e.Store
+	if e.Programs != nil {
+		agents = e.Programs
+	}
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Probes: &probes, Log: log, Environment: Environment})
 	srv := httptest.NewUnstartedServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
