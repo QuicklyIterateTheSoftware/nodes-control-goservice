@@ -215,7 +215,7 @@ type AgentUpdate struct {
 	ExpectReport bool `json:"expectReport"`
 	// With current: the agent that was installed last has reported here, or none was.
 	Confirmed bool `json:"confirmed"`
-	// With wait: for whom, for people.
+	// With wait: for whom or why, for people.
 	Reason *string `json:"reason"`
 }
 
@@ -241,7 +241,8 @@ type AgentUpdateFailure struct {
 // AgentRollout is the document's schema.
 type AgentRollout struct {
 	State AgentRolloutState `json:"state"`
-	// The newest release of the agent.
+	// The release of the agent that this service offers: the newest one with the agent that was
+	// built with it.
 	Version *string `json:"version"`
 	// Its build, which is the same in every release that does not change the agent.
 	Build *string `json:"build"`
@@ -263,7 +264,8 @@ type AgentRolloutNode struct {
 	AskedAt *time.Time `json:"askedAt"`
 }
 
-// AgentRolloutNodeState: current: it has the newest build. waiting: its turn comes.
+// AgentRolloutNodeState: current: it has the build that this service offers, or that of a
+// later release, which it keeps when the service was put back. waiting: its turn comes.
 // installing: it was told to install it. skipped: so it was, and an admin let the others go
 // on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so
 // nobody waits for it.
@@ -321,9 +323,10 @@ type AgentRolloutRetry struct {
 	Skip *bool `json:"skip,omitempty"`
 }
 
-// AgentRolloutState: current: every node whose runner asks has the newest build, except
-// skipped ones. running: they update, one after the other. stopped: one has failed, and all
-// others wait. unavailable: no release has been read, or the newest names no build.
+// AgentRolloutState: current: no node whose runner asks is to be updated, except skipped
+// ones. running: they update, one after the other. stopped: one has failed, and all others
+// wait. unavailable: the service has not found the agent that was built with it, so it offers
+// none.
 type AgentRolloutState struct{ isAgentRolloutState string }
 
 // The values of AgentRolloutState. There are no others: the zero AgentRolloutState is no value, and is not written.
@@ -4712,8 +4715,8 @@ func AskAgentUpdate404(body Problem) AskAgentUpdateAnswer {
 	return AskAgentUpdateAnswer{apicall.JSON(404, body)}
 }
 
-// AskAgentUpdate503 answers 503. unavailable: no release has been read yet, or the newest
-// names no build
+// AskAgentUpdate503 answers 503. unavailable: the service has not found the agent that was
+// built with it
 func AskAgentUpdate503(body Problem) AskAgentUpdateAnswer {
 	return AskAgentUpdateAnswer{apicall.JSON(503, body)}
 }
