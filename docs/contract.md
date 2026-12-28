@@ -1735,10 +1735,11 @@ start, and reports what it finds. **It removes something only when the control s
 
 | Setting of the control service | Meaning |
 |---|---|
-| `QITS_NODES_CLEANUP` | `report`, the default: the agents look, count and report, and remove nothing. `remove`: they remove what is due |
+| `QITS_NODES_CLEANUP` | `remove`, the default: the agents look, count and report, and remove what is due. `report`: they do the same, and remove nothing |
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h` by default: how long something has to be unused before it is due |
 
-Both reach an agent with its wanted list (`cleanup`, section 15.1). After a change back to `report` no further removal begins.
+Both reach an agent with its wanted list (`cleanup`, section 15.1). After a change to `report` no further removal begins once the agent has the new
+list. An agent that cannot reach the control service goes on with its last list, so it also goes on removing images that are due; containers it does not remove then (20.1).
 
 ### 20.1 What can go, and what never goes
 

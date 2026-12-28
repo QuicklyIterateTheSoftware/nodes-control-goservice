@@ -43,7 +43,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.
 - **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform and stopped containers that nobody
-  knows, and whether they remove it. By default they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
+  knows, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
   stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
@@ -153,7 +153,7 @@ token.
 | `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
 | `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
-| `QITS_NODES_CLEANUP` | `report`: the agents only report what is unused. `remove`: they also remove it for ever, once it is due. With another value the service does not start |
+| `QITS_NODES_CLEANUP` | `remove`: the agents report what is unused, and remove it for ever once it is due. `report`: they only report it. This turns the removing off without a release: store it as a setting of the application in qits-deployments and redeploy. Empty is the default, and with another value the service does not start |
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long (contract, section 20.2). Whole seconds in Go's form, at least `1m`; with another value the service does not start |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
@@ -317,7 +317,7 @@ from the control service, makes the machine's Docker look like it, and reports w
   `docker ps -a --filter label=qits.nodes.id`.
 - **It never touches what has no label `qits.nodes.id`**, except for unused images of this platform. A container or an image of the machine's owner is safe from it.
 - **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), and stopped containers with the label that are in no
-  list. It reports them, and removes what is due only when the control service says so (`QITS_NODES_CLEANUP`). It never removes a volume, a network or Docker's build
+  list. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
   its notes are in `cleanup.state` (contract, section 20).
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a

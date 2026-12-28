@@ -128,7 +128,7 @@ func TestUnusedImagesAreReportedAndThenRemoved(t *testing.T) {
 	volume := w.reaches(one, "running", 1).Volumes[0].DockerName
 	running := alpha.of(one)
 
-	// As it comes, the service only wants to know.
+	// This service only wants to know, as with QITS_NODES_CLEANUP=report.
 	c := alpha.looks()
 	if c.Remove || c.UnusedForSeconds != 86400 || c.state(due) != "waiting" || c.state(used) != "in-use" || c.state(newest) != "newest" || len(c.Found) != 3 {
 		t.Errorf("%+v", c)
