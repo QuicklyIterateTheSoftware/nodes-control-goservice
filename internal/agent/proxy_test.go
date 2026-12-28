@@ -169,7 +169,7 @@ func TestWhatTheProxySaysOfItself(t *testing.T) {
 		rest, _ := io.ReadAll(r)
 		return code, string(rest)
 	}
-	if code, body := get("/healthz"); code != "200" || !strings.Contains(body, `{"address":"100.97.0.2","networks":["10.231.0.0/20"],"node":"laptop"}`) {
+	if code, body := get("/healthz"); code != "200" || !strings.Contains(body, `{"address":"100.97.0.2","domain":"example.org","networks":["10.231.0.0/20"],"node":"laptop"}`) {
 		t.Error(code, body)
 	}
 	if code, body := get("/proxy.pac"); code != "200" || !strings.Contains(body, `dnsDomainIs(host, ".qits.example.org") || host == "qits.example.org" || host == "nodes.example.org"`) || !strings.Contains(body, `"PROXY 127.0.0.1:47813; DIRECT"`) {

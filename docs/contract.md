@@ -290,6 +290,7 @@ one. The body is at most 512 KiB.
 | `paths[].seenAt` | string, optional | From a gateway: the address that the peer's packets come from, without the port. Only of a peer that calls it at its public address; left out for a direct connection and for a path through another gateway. Used only from a gateway, and only when it is a public address |
 | `tests` | array, 0 to 2048, optional | The last result of every test that the list asks for (section 9.2), each peer and address once. Without the field it is empty. A result that was not asked for is ignored |
 | `shares`, `uses` | arrays, optional | How shared networks do, section 19.4 |
+| `proxy` | object, optional | `{"problem": null}` while the proxy of section 22 serves, else why it does not. Left out while that is off |
 | `tests[].peer`, `.address`, `.port` | | As in the peer list |
 | `tests[].roundTripMicros` | integer, 1 to 2^31 - 1, optional | How long the answer took. **Left out when none came,** which is no error |
 | `tests[].testedAt` | string | When. Its year is 2000 to 2100, in UTC, and it is at most 60 s ahead of the control service's clock. After a correction of its clock (`clock-skew`) the agent sets later times to the present |
@@ -1944,7 +1945,7 @@ removed loses the setting.
 |---|---|
 | Address | `127.0.0.1:47813`, and no other. While something else has it, the agent tries again every 3 seconds |
 | `CONNECT` | to port 443 of `qits.<domain>`, `*.qits.<domain>` and `nodes.<domain>`, and only when the name has an address in a shared network whose use is on here (section 19.2) |
-| `GET /healthz` | `200` `{"node", "address", "networks"}`, `503` with the same while no shared network is in use. The companion of qits-network-access has no `node` |
+| `GET /healthz` | `200` `{"node", "address", "domain", "networks"}`, `503` with the same while no shared network is in use. The companion of qits-network-access has no `node` |
 | `GET /proxy.pac` | the same script as that of the companion |
 | Everything else | `403`: other names and ports, numbers, plain HTTP, and `/healthz` or `/proxy.pac` for another `Host` than `127.0.0.1` or `localhost`, or for a page of another site (`Sec-Fetch-Site: cross-site`). All answers have `nosniff` |
 
@@ -1952,4 +1953,5 @@ removed loses the setting.
 - It connects through the tunnel, whatever the routes say. So it opens nothing that the shared network does not open to this node anyway.
 - At most 128 connections, `503` beyond that, and at most 256 with those that have not sent a whole request yet, for which they have 10 seconds. More wait.
   One without a byte for 15 minutes is closed. `502`: the service does not answer.
-- The agent does not report whether it serves: `sudo nodes-agent status` and `/healthz` on the machine say so.
+- The agent reports whether it serves (section 4.5): the node's `report.proxy` has a `problem` while it does not, and is null without a proxy or with an
+  agent from before that. On the machine, `sudo nodes-agent status` and `/healthz` say it too.

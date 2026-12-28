@@ -298,7 +298,7 @@ Only the node that is the entrance has devices in its list (contract, section 21
 ### The proxy
 
 `proxy.go` serves `127.0.0.1:47813` while an admin has it on for the node: `qits nodes proxy --node <node> --state on` (contract, section 22). It has the address,
-`/healthz` and `/proxy.pac` of the companion of qits-network-access. While that one runs, it waits for the port. It is strict: HTTPS to the platform's own names, through the tunnel.
+`/healthz` and `/proxy.pac` of the companion of qits-network-access. While that one runs, it waits for the port, and the node's report says so. It is strict: HTTPS to the platform's own names, through the tunnel.
 
 ### The second process: containers
 

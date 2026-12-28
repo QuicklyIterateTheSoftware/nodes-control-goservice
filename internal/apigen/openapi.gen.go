@@ -497,6 +497,8 @@ type AgentReport struct {
 	// When the entrance last heard of each device. One that is not known, and those of a node
 	// that is not the entrance, are ignored.
 	Devices []ReportedDevice `json:"devices,omitempty"`
+	// How the proxy for the programs of its machine does. Left out while that is off.
+	Proxy *ReportedProxy `json:"proxy,omitempty"`
 }
 
 // AgentResources: What an agent measured of its machine, whole each time: the newest values
@@ -1939,6 +1941,8 @@ type NodeReport struct {
 	// out.
 	Wsl2Nat   bool              `json:"wsl2Nat"`
 	Addresses []ReportedAddress `json:"addresses"`
+	// How its proxy does. Null: it has none, or its agent is too old to say.
+	Proxy *ReportedProxy `json:"proxy"`
 }
 
 // NodeResources: What the agent of a node last measured of its machine.
@@ -2807,6 +2811,13 @@ type ReportedTest struct {
 	// How long the answer took, in microseconds. Left out when none came, which is no error.
 	RoundTripMicros *int32    `json:"roundTripMicros,omitempty"`
 	TestedAt        time.Time `json:"testedAt"`
+}
+
+// ReportedProxy is the document's schema.
+type ReportedProxy struct {
+	// Why it does not serve, for people: something else has its port, for example. The agent
+	// tries again. Null: it serves.
+	Problem *string `json:"problem"`
 }
 
 // ReportedUse is the document's schema.

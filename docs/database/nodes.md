@@ -211,6 +211,7 @@ erDiagram
     text name UK
     text name_problem
     boolean proxy "not null"
+    text proxy_problem
     text public_key UK
     timestamptz reported_at
     bigint revision "not null"

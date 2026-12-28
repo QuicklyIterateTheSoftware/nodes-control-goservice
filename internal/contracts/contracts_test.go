@@ -410,6 +410,14 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			network()
 			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
 		},
+		"a node whose proxy has no port, asked by an admin": func() map[string]any {
+			network()
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/proxy", `{"state":"on"}`, nil)
+			body := testkit.ReportBody(27812, []string{"192.168.1.20"})
+			body["proxy"] = map[string]any{"problem": "listen tcp4 127.0.0.1:47813: bind: address already in use"}
+			e.Must(t, "", "PUT", "/nodes/api/agent/report", body, nil, e.Agent(t, testkit.ID(2), "laptop")...)
+			return params(admin, "node", "laptop")
+		},
 		"a target that has not joined, asked by an admin": func() map[string]any {
 			network()
 			return params(admin, "node", "spare")

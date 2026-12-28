@@ -33,7 +33,8 @@
         "interface": "eth0",
         "kind": "lan"
       }
-    ]
+    ],
+    "proxy": null
   },
   "capabilities": {
     "gateway": false,

@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -56,4 +58,45 @@ func TestTheProxyOfANode(t *testing.T) {
 	if v := view(); *v.Proxy {
 		t.Error("the next machine of this name has it")
 	}
+}
+
+// Whoever switched the proxy on sees at the node whether it serves, and why not: the port can be the companion's.
+func TestANodeSaysHowItsProxyDoes(t *testing.T) {
+	e, alpha, _, _ := sharing(t)
+	report := func(proxy any) {
+		t.Helper()
+		body := testkit.ReportBody(27812, nil)
+		if proxy != nil {
+			body["proxy"] = proxy
+		}
+		e.Must(t, "", "PUT", "/nodes/api/agent/report", body, nil, alpha.headers(t)...)
+	}
+	sees := func(want string) {
+		t.Helper()
+		var node struct{ Report map[string]json.RawMessage }
+		if e.Must(t, testkit.Admin, "GET", "/nodes/api/nodes/alpha", nil, &node); string(node.Report["proxy"]) != want {
+			t.Errorf("%s, not %s", node.Report["proxy"], want)
+		}
+	}
+	report(nil) // off, or an agent from before this
+	sees("null")
+	e.Quiet(t)
+	report(map[string]any{"problem": "address already\nin use"})
+	sees(`{"problem":"address already in use"}`)
+	if got := told(t, e); fmt.Sprint(got) != "[1 report]" {
+		t.Errorf("the page does not hear of it: %q", got)
+	}
+	e.Quiet(t)
+	report(map[string]any{"problem": nil})
+	sees(`{"problem":null}`)
+	if got := told(t, e); fmt.Sprint(got) != "[1 report]" {
+		t.Errorf("the page does not hear that it serves: %q", got)
+	}
+	e.Quiet(t)
+	report(map[string]any{"problem": nil})
+	if got := told(t, e); len(got) != 0 {
+		t.Errorf("the same report is news: %q", got)
+	}
+	report(nil)
+	sees("null")
 }

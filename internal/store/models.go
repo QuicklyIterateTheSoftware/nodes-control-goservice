@@ -222,6 +222,7 @@ type Node struct {
 	SwarmSubnet      *netip.Prefix
 	SwarmNetworkSize *int32
 	Proxy            bool
+	ProxyProblem     *string
 }
 
 type NodeCleanup struct {
