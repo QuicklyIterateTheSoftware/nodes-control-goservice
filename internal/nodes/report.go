@@ -175,6 +175,9 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 	if err := cleanShares(&report); err != nil {
 		return err
 	}
+	if err := validSeen(n.now(), report.Devices); err != nil {
+		return err
+	}
 	if err := n.contact(ctx, agent); err != nil {
 		return err
 	}
@@ -243,6 +246,9 @@ func (n *Nodes) Report(ctx context.Context, agent Agent, report apigen.AgentRepo
 			return err
 		}
 		if err := n.takeShares(ctx, t, agent.id, report); err != nil {
+			return err
+		}
+		if err := t.seeDevices(ctx, agent.id, report.Devices); err != nil {
 			return err
 		}
 		if self.ListenPort != nil && *self.ListenPort == report.Port {

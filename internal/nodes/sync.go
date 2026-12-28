@@ -2,12 +2,14 @@ package nodes
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
@@ -121,6 +123,15 @@ func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
 		return err
 	}
 	if err := n.endKey(ctx, t, id, 0); err != nil {
+		return err
+	}
+	node, err := t.GetNode(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := n.loseEntrance(ctx, t, node, lostDeleted); err != nil {
 		return err
 	}
 	deleted, err := t.DeleteNode(ctx, id) // its containers here too

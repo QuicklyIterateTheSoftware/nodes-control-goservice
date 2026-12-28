@@ -10,8 +10,9 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 )
 
-// The networks of the platform's VPNs: this one, and the one before it, which machines still are in.
+// The networks of the platform's VPNs: this one, that of its devices, and the one before it, which machines still are in.
 const (
+	devicesVPN = "devices"
 	oldVPN     = "qits-network-access"
 	oldVPNCIDR = "100.96.0.0/24"
 )

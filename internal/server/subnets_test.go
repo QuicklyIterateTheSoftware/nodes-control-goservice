@@ -400,7 +400,7 @@ func TestConflictsBetweenNodes(t *testing.T) {
 	e.Clock.Add(time.Hour)
 	want("last known values", "swarm 10.0.0.0/8 s1 alpha | swarm 10.0.0.0/8 s2 beta")
 	beta.swarmed(t, "s2", "100.64.0.0/10", nil)
-	want("a VPN", "swarm 100.64.0.0/10 s2 beta | vpn 100.97.0.0/24 nodes", "swarm 100.64.0.0/10 s2 beta | vpn 100.96.0.0/24 qits-network-access")
+	want("a VPN", "swarm 100.64.0.0/10 s2 beta | vpn 100.99.0.0/24 devices", "swarm 100.64.0.0/10 s2 beta | vpn 100.97.0.0/24 nodes", "swarm 100.64.0.0/10 s2 beta | vpn 100.96.0.0/24 qits-network-access")
 	if s := readSubnets(t, e).Suggested; s == nil || s.Subnet != "172.16.0.0/20" || s.NetworkSize != 24 {
 		t.Errorf("%+v", s)
 	}

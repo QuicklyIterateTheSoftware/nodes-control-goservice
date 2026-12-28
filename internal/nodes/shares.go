@@ -17,7 +17,7 @@ import (
 // The refusals of shared networks.
 var (
 	ErrNoShare    = refusal("no-share", "the node shares no network")
-	ErrShareInUse = refusal("share-in-use", "a node uses the shared network: switch all of them off first. Until then only ports can be added, and dns be set or replaced")
+	ErrShareInUse = refusal("share-in-use", "a node or the devices use the shared network: switch all of them off first, and the entrance. Until then only ports can be added, and dns be set or replaced")
 	ErrNoTrial    = refusal("no-passed-trial", "on needs a trial that has passed and still runs: begin one, and wait until the node reports that it passed")
 	ErrAlreadyOn  = refusal("already-on", "the node uses the network already: a trial would end that. Switch it off first")
 	errNoSetting  = Invalid("state is missing: off, trial or on")
@@ -241,8 +241,12 @@ func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, sto
 	return out, err
 }
 
-func isUsed(uses []store.ShareUse, sharer string) bool {
-	return slices.ContainsFunc(uses, func(u store.ShareUse) bool { return u.SharerID == sharer })
+// isUsed reports whether a node uses the share, or the devices that come in at its node do.
+func isUsed(ctx context.Context, q *store.Queries, uses []store.ShareUse, sharer string) (bool, error) {
+	if slices.ContainsFunc(uses, func(u store.ShareUse) bool { return u.SharerID == sharer }) {
+		return true, nil
+	}
+	return isEntrance(ctx, q, sharer)
 }
 
 // takesAway reports whether something that a user of the share reaches now would be gone.
@@ -260,7 +264,11 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
 		row.NodeID, row.SetAt, row.SetBy = node.ID, n.now(), by
 		before := shareOf(shares, node.ID)
-		if before != nil && takesAway(*before, row) && isUsed(uses, node.ID) {
+		used, err := isUsed(ctx, t.Queries, uses, node.ID)
+		if err != nil {
+			return err
+		}
+		if before != nil && takesAway(*before, row) && used {
 			return ErrShareInUse
 		}
 		if before != nil && (before.Network != row.Network || before.Subnet != row.Subnet) {
@@ -328,7 +336,9 @@ func (n *Nodes) DeleteShare(ctx context.Context, target, by string) error {
 		if shareOf(shares, node.ID) == nil {
 			return ErrNoShare
 		}
-		if isUsed(uses, node.ID) {
+		if used, err := isUsed(ctx, t.Queries, uses, node.ID); err != nil {
+			return err
+		} else if used {
 			return ErrShareInUse
 		}
 		n.Log.InfoContext(ctx, "a node shares its network no longer", "node", node.ID, "target", node.TargetName, "by", by)

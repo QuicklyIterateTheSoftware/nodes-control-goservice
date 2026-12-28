@@ -1,6 +1,92 @@
 {
   "version": 1,
   "commands": {
+    "devices add": {
+      "args": [
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--owner"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--public-key"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "devices config": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "devices entrance off": {},
+    "devices entrance set": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "devices entrance show": {},
+    "devices list": {
+      "args": [
+        {
+          "names": [
+            "--owner"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--removed"
+          ],
+          "type": "boolean"
+        }
+      ]
+    },
+    "devices remove": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "devices show": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes address": {
       "args": [
         {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -16,6 +17,7 @@ import (
 
 type fake struct {
 	deleted []string
+	users   []string
 	pokes   int
 	err     error
 }
@@ -25,11 +27,15 @@ func (f *fake) TargetDeleted(_ context.Context, id string) error {
 	return f.err
 }
 func (f *fake) Poke() { f.pokes++ }
+func (f *fake) UserDeleted(_ context.Context, id string) error {
+	f.users = append(f.users, id)
+	return f.err
+}
 
 func TestListeners(t *testing.T) {
 	nodes := &fake{}
 	listeners := Listeners(nodes, "dev", slog.New(slog.DiscardHandler))
-	deleted, renamed := listeners[0], listeners[1]
+	deleted, renamed, user := listeners[0], listeners[1], listeners[2]
 	for _, l := range listeners {
 		if !l.Selects(eventstream.Frame{Environment: "dev"}) || l.Selects(eventstream.Frame{Environment: "prod"}) {
 			t.Errorf("%s: another environment", l.ConsumerID)
@@ -54,6 +60,17 @@ func TestListeners(t *testing.T) {
 	if err := handle(renamed, `{"targetId":"`+id+`"}`); err != nil || nodes.pokes != 1 {
 		t.Errorf("%v, %d pokes", err, nodes.pokes)
 	}
+	for _, wrong := range []string{"{", "{}", `{"userId":"somebody"}`} {
+		if err := handle(user, wrong); err != nil || len(nodes.users) != 0 {
+			t.Errorf("%s: %v, %v", wrong, err, nodes.users)
+		}
+	}
+	if err := handle(user, `{"userId":"`+id+`"}`); err == nil || len(nodes.users) != 1 || nodes.users[0] != id {
+		t.Errorf("%v, %v: a person whose devices stay is not settled", err, nodes.users)
+	}
+	if !user.ReplayFromEpoch {
+		t.Error("a person who is deleted before the first start keeps their devices")
+	}
 }
 
 type recorder struct{ sent []eventstream.Event }
@@ -68,7 +85,11 @@ func TestPublishedEventsAreKept(t *testing.T) {
 	var names []string
 	for what, send := range map[string]func(Publisher){
 		"Announce": func(to Publisher) { Announce(to, log)(t.Context(), apigen.Suggestion{}) },
-		"Changed":  func(to Publisher) { Changed(to, log)(t.Context(), []nodes.Changes{}) },
+		"Removed": func(to Publisher) {
+			reason := apigen.DeviceRemovalReasonRemoved
+			_ = Removed(to)(t.Context(), apigen.Device{RemovedAt: new(time.Time), RemovedReason: &reason})
+		},
+		"Changed": func(to Publisher) { Changed(to, log)(t.Context(), []nodes.Changes{}) },
 	} {
 		to := &recorder{}
 		send(to)
