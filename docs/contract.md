@@ -86,7 +86,7 @@ The answer to a join, and what each agent reads.
   "network": { "cidr": "100.97.0.0/24", "mtu": 1280 },
   "self": {
     "id": "0198c0de-0000-7000-8000-000000000002",
-    "name": "ws-proof",
+    "name": "node-c",
     "address": "100.97.0.3",
     "publicKey": "bm9kZS1rZXktb2Ytd3MtcHJvb2YtMDAwMDAwMDAwMDA=",
     "role": "node",
@@ -97,13 +97,13 @@ The answer to a join, and what each agent reads.
   "peers": [
     {
       "id": "0198c0de-0000-7000-8000-000000000001",
-      "name": "ubuntu-16gb-fsn1-1",
+      "name": "node-d",
       "address": "100.97.0.1",
       "publicKey": "bm9kZS1rZXktb2YtcWl0cy1sYXB0b3AtMDAwMDAwMDA=",
       "role": "gateway",
       "endpoints": [
         { "kind": "public", "address": "203.0.113.7", "port": 27812,
-          "host": "public.ubuntu-16gb-fsn1-1.nodes.example.org" }
+          "host": "public.node-d.nodes.example.org" }
       ],
       "revision": 40
     },
@@ -512,8 +512,8 @@ first, so a deployed service wins over a node of the same name.
 
 ```json
 { "project": "nodes", "names": [
-  { "name": "ubuntu-16gb-fsn1-1", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
-  { "name": "public.ubuntu-16gb-fsn1-1", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
+  { "name": "node-d", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
+  { "name": "public.node-d", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
 ```
 
 - `<node>` when the node has joined and has a name. `public.<node>` when it has a name and a recorded
@@ -677,7 +677,7 @@ qits-events keeps the event for 30 days. All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
-  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "ws-proof",
+  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "node-c",
   "calleeId": "0198c0de-0000-7000-8000-000000000003", "calleeName": "nas",
   "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850 }
 ```
@@ -1330,7 +1330,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 ### 16.1 Requesting one
 
 ```json
-{ "consumer": "qits-deployments", "swarm": "ubuntu-16gb-fsn1-1", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
+{ "consumer": "qits-deployments", "swarm": "node-d", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
   "image": "registry.example.org/example:1", "memoryMb": 256, "init": true,
   "environment": { "LOG_LEVEL": "info", "VERSION": "abc" }, "secrets": { "TOKEN": "..." },
   "labels": { "app": "example" }, "containerLabels": { "deployment": "7c1c..." },
