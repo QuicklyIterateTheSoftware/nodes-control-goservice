@@ -30,6 +30,12 @@ type AgentUpdate struct {
 	SkippedAt      *time.Time
 }
 
+type Allotment struct {
+	NodeID  string
+	Service string
+	Percent int32
+}
+
 type AllowedPort struct {
 	NodeID   string
 	Protocol string
@@ -201,6 +207,13 @@ type LogQuestion struct {
 	Answer      []byte
 }
 
+type MemoryTurn struct {
+	NodeID      string
+	ContainerID string
+	Service     string
+	AskedAt     time.Time
+}
+
 type MirrorClient struct {
 	ClientID  string
 	NodeID    string
@@ -237,6 +250,7 @@ type Node struct {
 	Proxy            bool
 	ProxyProblem     *string
 	UsableMemoryMb   *int32
+	AllotmentsApply  bool
 }
 
 type NodeCleanup struct {

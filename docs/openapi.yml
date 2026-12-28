@@ -27,6 +27,12 @@ x-qits-action-groups:
     notes:
     - "Reading and the logs are open to qits:agent and qits:desk. Start, stop and give-up need qits:admin, qits:admin-agent or qits:desk-admin."
     - "A container is requested by its consumer, with an id that the consumer chooses, so there is no command to make one."
+  nodes allotments:
+    summary: "How much memory of each node each service may use, in percent of the usable memory of the node, and what it uses."
+    notes:
+    - "A service is the client that it signs in as, for example dev-qits-release: `qits service-clients list` has the names."
+    - "The allotments of a node decide nothing until they are switched on there. Until then they are only shown."
+    - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
   nodes orphans:
     summary: "Containers, volumes and swarm services on the nodes that nobody has a place for."
   nodes cleanups:
@@ -342,6 +348,20 @@ components:
           maxItems: 64
           description: "Mount points of such file systems that the agent cannot measure: another mount covers them where it runs, as systemd's ProtectHome does with /home. Each once, absolute, at most 4096 bytes."
           items: { type: string }
+    AllotmentsState:
+      type: string
+      description: "on, or off."
+      enum: ["on", "off"]
+    AllotmentsSwitch:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/AllotmentsState" }
+    AllotmentPercent:
+      type: object
+      required: [percent]
+      properties:
+        percent: { type: integer, format: int32, minimum: 0, maximum: 100, description: "The most that the service may use, in percent of the usable memory of the node. 0 leaves its jobs the memory that is free, and it gets no permanent container." }
     AllowedPort:
       type: object
       required: [protocol, port]
@@ -590,6 +610,7 @@ components:
         stopTimeoutSeconds: { type: integer, format: int32, minimum: 0, maximum: 300, default: 10, description: "How long it may take to end by itself when it is stopped." }
         dropCapabilities: { type: boolean, description: "Takes every Linux capability from it." }
         noNewPrivileges: { type: boolean }
+        job: { type: boolean, description: "It does a piece of work and ends, as the container of a release does. The memory of a job may go past the allotment of its service on the node while memory is free there. Left out or false, it is permanent, and never does (docs/contract.md, section 14.11)." }
         imageBuilds: { type: boolean, description: "What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with dropCapabilities, and without noNewPrivileges." }
         volumes:
           type: array
@@ -949,12 +970,17 @@ components:
           - type: "null"
     LiveNode:
       type: object
-      required: [id, target, freeMemoryMb]
+      required: [id, target, freeMemoryMb, allotmentsApply, services]
       description: "The row of a frame of the kind node."
       properties:
         id: { type: string }
         target: { type: string, description: "The target's name in qits-system." }
-        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no container now." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again, unless allotmentsApply: then its row in services says it. Nothing is kept for anybody. Null: the node takes no container now." }
+        allotmentsApply: { type: boolean, description: "The allotments of the node decide what a service gets there. A service without a row in services then gets nothing." }
+        services:
+          type: array
+          description: "Each service that has an allotment or a container there."
+          items: { $ref: "#/components/schemas/ServiceMemory" }
     LocalNetwork:
       type: object
       required: [interface, subnet]
@@ -1044,7 +1070,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, proxy, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, proxy, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -1067,6 +1093,7 @@ components:
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
         usableMemoryMb: { type: [integer, "null"], format: int32, minimum: 1, description: "The memory of the machine in MiB that containers may use, as an admin set it. Null: no setting. listNodeResources has what that comes to." }
+        allotmentsApply: { type: boolean, description: "The allotments of the services decide what they get there. False: they are only shown. listAllotments has them." }
         proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
@@ -2030,6 +2057,20 @@ components:
     ServiceInspect:
       x-qits-raw: true
       description: "Docker's inspect document, an object, with *** for each secret value."
+    ServiceMemory:
+      type: object
+      required: [node, service, applies, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits]
+      description: "What one service has of the memory of one node, and what it can get there now. In MiB, by the memory limits of its containers."
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        service: { type: string, description: "The subject of its token." }
+        applies: { type: boolean, description: "The allotments of this node decide what a service gets there. False: they are only shown." }
+        percent: { type: [integer, "null"], format: int32, minimum: 0, maximum: 100, description: "Its allotment, in percent of the usable memory of the node. Null: it has none, and only containers there." }
+        allottedMb: { type: [integer, "null"], format: int64, minimum: 0, description: "What that is. Null: without an allotment, or while the memory of the node was not measured." }
+        usedMb: { type: integer, format: int64, minimum: 0, description: "The memory limits of its containers there together, jobs included. It can be more than allottedMb." }
+        newPermanentMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest permanent container that it can get there now, or how much more memory one that runs can get. Null: the node takes no container now." }
+        newJobMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest new job that it can get there now. A job that runs can get all the free memory instead. Null: the node takes no container now." }
+        waits: { type: boolean, description: "It was refused there for want of memory, below its allotment, in the last 3 minutes: services that have used up theirs get no new container there meanwhile." }
     ServiceNetwork:
       type: object
       required: [name]
@@ -3507,6 +3548,206 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/allotments:
+    get:
+      summary: How much memory of each node each service may use, and what it has
+      description: >-
+        A row for each node and each service that has an allotment or a container there. On a node whose allotments apply, a service without a row
+        gets nothing. A service finds in its own rows what it can get on each node now; the live stream has the same rows with each node.
+      operationId: listAllotments
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments list
+        summary: "List how much memory of each node each service may use, what it uses, and what it can get now."
+        notes:
+        - "All memory is in MiB, and counts the memory limits of the containers, not what they use."
+        - "newPermanentMb is the largest permanent container that the service can get there now, and newJobMb the largest job."
+        - "While applies is false, the percentage decides nothing: compare allottedMb and usedMb to see what it would do."
+        examples:
+        - qits nodes allotments list
+        - qits nodes allotments list --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+        output:
+          columns: &allotment [node.target, service, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits, applies]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: query
+        description: "Only those of this node, by its target's name in qits-system or its id."
+        schema: { type: string }
+      - name: service
+        in: query
+        description: "Only those of this service, by the client that it signs in as."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The rows, by the name of the node and the service
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServiceMemory" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/allotments:
+    put:
+      summary: Say whether the allotments of a node decide what services get there
+      description: >-
+        From on, a service gets on the node what its allotment allows, and one without an allotment nothing. Nothing that runs is stopped, and a job that runs can
+        still get more memory. A person's own containers count for no service. A target that is new while the allotments of any node apply has them on from the start.
+      operationId: putAllotmentsState
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments switch
+        summary: "Say whether the allotments of a node decide what services get there, or are only shown."
+        notes:
+        - "Set the allotments first and read `qits nodes allotments list --node <node>`: once they are on, a service without one gets no new memory there."
+        - "Nothing that runs is stopped. off goes back at once, and keeps the percentages."
+        - "A machine that is new while the allotments of any node are on has them on from the start, so it takes no work until somebody says whose."
+        examples:
+        - qits nodes allotments switch --node buildbox --state on
+        args:
+          node: { option: --node, completes: nodes list }
+          body.state: { option: --state }
+        output:
+          columns: *node
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllotmentsSwitch" }
+      responses:
+        "200":
+          description: The node with its new setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/allotments/{service}:
+    put:
+      summary: Say how much memory of a node a service may use
+      description: >-
+        It is a maximum and guarantees nothing, and the percentages of a node may add up to more than 100. It counts from now on for new memory. Nothing that runs is stopped.
+      operationId: putAllotment
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments set
+        summary: "Set how much memory of a node a service may use, in percent of the usable memory of the node."
+        notes:
+        - "It is a maximum and guarantees nothing. The percentages of a node may add up to more than 100."
+        - "Permanent containers, such as workspaces, never take their service past it. Jobs, such as releases, may go past theirs while memory is free. So on a node that builds releases, leave a part to releases that the percentages of all others do not take."
+        - "It decides nothing until the allotments of the node are on: `qits nodes allotments switch`."
+        examples:
+        - qits nodes allotments set --node buildbox --service dev-qits-release --percent 45
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+          body.percent: { option: --percent }
+        output:
+          columns: *allotment
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: service
+        in: path
+        required: true
+        description: "The service, by the client that it signs in as, for example dev-qits-release: the subject of its token."
+        schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllotmentPercent" }
+      responses:
+        "200":
+          description: What the service has on the node now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceMemory" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Take the allotment of a service on a node back
+      description: >-
+        Once the allotments of the node are on, the service gets no new memory there then. Nothing that runs is stopped. Without an allotment it changes nothing.
+      operationId: deleteAllotment
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments clear
+        summary: "Take the allotment of a service on a node back: it gets no new memory there, once the allotments of the node are on."
+        examples:
+        - qits nodes allotments clear --node buildbox --service dev-qits-release
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: service
+        in: path
+        required: true
+        description: "The service, by the client that it signs in as, for example dev-qits-release: the subject of its token."
+        schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "204": { description: It has none }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":

@@ -17,7 +17,9 @@ SELECT * FROM node WHERE id = $1;
 SELECT * FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1;
 
 -- name: PutTarget :exec
-INSERT INTO node (id, target_name, name_problem, revision) VALUES ($1, $2, 'in-use', 0)
+-- Once the allotments of any node apply, those of a new one do from the start: it takes no work until somebody says whose.
+INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
+VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply))
 ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name;
 
 -- name: SetName :exec

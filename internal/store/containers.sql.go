@@ -649,7 +649,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, c.owner
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
 `
 
@@ -662,6 +662,7 @@ type ListLoadsRow struct {
 	State              *string
 	ReportedGeneration *int64
 	MemoryUsedBytes    *int64
+	Owner              *string
 }
 
 // What decides how much memory each container still takes.
@@ -683,6 +684,7 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 			&i.State,
 			&i.ReportedGeneration,
 			&i.MemoryUsedBytes,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -967,7 +969,8 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key,
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id
 `
@@ -987,6 +990,8 @@ type ListRoomsRow struct {
 	Kvm               *bool
 	Directories       *bool
 	SealingKey        *string
+	AllotmentsApply   bool
+	MemoryTurns       bool
 }
 
 // What decides whether a node can take a container.
@@ -1014,6 +1019,8 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.Kvm,
 			&i.Directories,
 			&i.SealingKey,
+			&i.AllotmentsApply,
+			&i.MemoryTurns,
 		); err != nil {
 			return nil, err
 		}

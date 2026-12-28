@@ -294,7 +294,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -321,12 +321,13 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.Proxy,
 		&i.ProxyProblem,
 		&i.UsableMemoryMb,
+		&i.AllotmentsApply,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -353,6 +354,7 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.Proxy,
 		&i.ProxyProblem,
 		&i.UsableMemoryMb,
+		&i.AllotmentsApply,
 	)
 	return i, err
 }
@@ -827,7 +829,7 @@ func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error)
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -860,6 +862,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.Proxy,
 			&i.ProxyProblem,
 			&i.UsableMemoryMb,
+			&i.AllotmentsApply,
 		); err != nil {
 			return nil, err
 		}
@@ -1253,7 +1256,8 @@ func (q *Queries) PutSuggestion(ctx context.Context, arg PutSuggestionParams) er
 }
 
 const putTarget = `-- name: PutTarget :exec
-INSERT INTO node (id, target_name, name_problem, revision) VALUES ($1, $2, 'in-use', 0)
+INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
+VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply))
 ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name
 `
 
@@ -1262,6 +1266,7 @@ type PutTargetParams struct {
 	TargetName string
 }
 
+// Once the allotments of any node apply, those of a new one do from the start: it takes no work until somebody says whose.
 func (q *Queries) PutTarget(ctx context.Context, arg PutTargetParams) error {
 	_, err := q.db.Exec(ctx, putTarget, arg.ID, arg.TargetName)
 	return err
