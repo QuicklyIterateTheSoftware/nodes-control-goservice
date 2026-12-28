@@ -277,7 +277,7 @@ Contract, section 1, says that the first try may not depend on the tunnels. The 
 
 **What counts as the confirmation.** The review found that the first version could end in `on` without one: the agent saves a list before it applies it, and reads it again after a restart. So:
 
-- `uses.json`, a file of its own, has the id of each trial with its end, each confirmed id, and what `use off` said. It is written before a route changes.
+- `uses.json`, a file of its own, has the id of each trial with its end, each confirmed id, and what `use off` said. It is written before a route changes. A use that the list has no more is marked so: a trial has ended with that, one that was on goes on when the list has it again.
 - `on` counts only for an id that is confirmed in there. A list from the disk never confirms.
 - During a trial the agent asks for the list without an ETag, on a new connection bound to `nodes0`, never through port 27813. Only that answer confirms. A share without the control service's address
   (the test network) cannot be asked that way: there any fresh answer of the service confirms, as nothing real depends on that route.
