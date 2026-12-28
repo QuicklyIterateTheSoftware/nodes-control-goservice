@@ -7,9 +7,12 @@
 #       --secret id=qits-client-id,src=<file> --secret id=qits-client-secret,src=<file> .
 
 ARG QITS_DOMAIN=wohlben.eu
+# Go with its patch version: another compiler makes another agent, and every node restarts its agent for that. So a new patch comes only as a commit here:
+# qits-maintenance reads this line (it reads no FROM with a variable) and bumps it like any other dependency.
+ARG GO_IMAGE=registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27.5
 
 # --- build: the static binary -----------------------------------------------------------------
-FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
+FROM ${GO_IMAGE} AS build
 ARG QITS_DOMAIN
 ARG GOPROXY
 ARG GONOSUMDB

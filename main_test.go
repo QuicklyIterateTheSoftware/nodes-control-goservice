@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -188,6 +189,18 @@ func TestTheBuildOfTheAgentIsInTheImage(t *testing.T) {
 	serviceEnv(t, "", "http://127.0.0.1:1/idp")
 	if err := runService(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "the build of the agent") {
 		t.Errorf("it started: %v", err)
+	}
+}
+
+// A new patch version of Go changes the agent, and so restarts it on every node. That happens by a commit, never by itself.
+func TestTheCompilerOfTheAgentIsPinned(t *testing.T) {
+	dockerfile, err := os.ReadFile("docker/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^ARG GO_IMAGE=\S+/golang:\d+\.\d+\.\d+$`).Match(dockerfile) || strings.Count(string(dockerfile), "golang:") != 1 ||
+		!strings.Contains(string(dockerfile), "\nFROM ${GO_IMAGE} AS build\n") {
+		t.Error("docker/Dockerfile does not build with one patch version of Go")
 	}
 }
 
