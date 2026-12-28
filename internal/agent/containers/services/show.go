@@ -86,7 +86,7 @@ func (l *Loop) shownResult(s *situation) *control.ServiceResult {
 	case w == nil, w.Settled && w.Generation >= n.Generation, n.Generation == 0:
 		return nil
 	case n.Result == nil:
-		return &control.ServiceResult{Generation: n.Generation, Outcome: control.OutcomePending, FailedTasks: []control.FailedTask{}}
+		return &control.ServiceResult{Generation: n.Generation, Outcome: control.OutcomePending, FailedTasks: []control.FailedTask{}, HealthySince: healthySince(s), ImageLocal: n.Local}
 	case n.Result.Outcome == "":
 		return nil
 	}

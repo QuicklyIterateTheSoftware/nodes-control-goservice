@@ -165,6 +165,7 @@ type DockerAgent struct {
 	Directories       bool
 	SwarmBefore       *string
 	MemoryOthersBytes *int64
+	ServiceAbilities  []string
 }
 
 type DownloadKey struct {
@@ -419,20 +420,31 @@ type ServiceKey struct {
 	CreatedAt time.Time
 }
 
+type ServiceQuestion struct {
+	ID      string
+	NodeID  string
+	Service []byte
+	AskedAt time.Time
+	Answer  []byte
+}
+
 type ServiceResult struct {
-	ServiceID   string
-	Generation  int64
-	Operation   string
-	Deployment  *string
-	Outcome     string
-	Kept        bool
-	Reason      *string
-	Problem     *string
-	FailedTasks []byte
-	ImageDigest *string
-	RequestedAt time.Time
-	RequestedBy string
-	At          *time.Time
+	ServiceID    string
+	Generation   int64
+	Operation    string
+	Deployment   *string
+	Outcome      string
+	Kept         bool
+	Reason       *string
+	Problem      *string
+	FailedTasks  []byte
+	ImageDigest  *string
+	RequestedAt  time.Time
+	RequestedBy  string
+	At           *time.Time
+	HealthySince *time.Time
+	ImageLocal   *bool
+	ReturnsTo    *int64
 }
 
 type ServiceSecret struct {
@@ -440,6 +452,29 @@ type ServiceSecret struct {
 	NodeID    string
 	Sealed    []byte
 	SealedFor string
+}
+
+type ServiceVersion struct {
+	ServiceID     string
+	Generation    int64
+	Spec          []byte
+	Consumer      string
+	Replicas      int32
+	VolumeNames   []string
+	SecretNames   []string
+	AskedSwarm    string
+	AskedNode     string
+	AskedReplicas int32
+	Salt          []byte
+	RequestMac    []byte
+}
+
+type ServiceVersionSecret struct {
+	ServiceID  string
+	Generation int64
+	NodeID     string
+	Sealed     []byte
+	SealedFor  string
 }
 
 type ShareUse struct {

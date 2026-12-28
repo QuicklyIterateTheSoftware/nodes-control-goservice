@@ -163,7 +163,7 @@ func (m *Mesh) toRelay(b []byte, now time.Time) bool {
 		return false
 	}
 	p.traffic.Store(now.UnixNano())
-	m.relay(&p.share, b)
+	m.relay(&p.relay, b)
 	return true
 }
 

@@ -319,6 +319,9 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 // managerNode is the node of the recorded lists of services and of a new swarm. It is in no param of those states.
 const managerNode = "00000000-0000-4000-8000-000000000002"
 
+// askedNode is that of the recorded question about a definition.
+const askedNode = "00000000-0000-4000-8000-000000000003"
+
 // inspectHash is the hash of the recorded inspect document.
 const inspectHash = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
 
@@ -352,12 +355,20 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		}
 		return client(base, op).PutLogs(ctx, op.Params["question"], body)
 	}
+	comparison := func(ctx context.Context, base string, op contracts.Operation) error {
+		var body control.ServiceComparison
+		if err := json.Unmarshal(op.Body, &body); err != nil {
+			return err
+		}
+		return client(base, op).PutComparison(ctx, op.Params["question"], body)
+	}
 	const (
 		theirs   = "containers, asked by the agent of their node"
 		manager  = "services, asked by the agent of their manager"
 		swarm    = "a switch to a swarm, asked by the agent of the node"
 		unused   = "a node with unused images, asked by its agent"
 		mirrored = "a node whose mirror its agent has, asked by its agent"
+		asked    = "a question about a definition, asked by the agent of the manager"
 	)
 	rows := []contracts.GoldenRow{
 		{
@@ -425,6 +436,23 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{State: theirs, OperationID: "putAgentContainerInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: inspect(inspectHash)},
 		{State: theirs, OperationID: "putAgentContainerLogs", Call: logs},
+		{State: asked, OperationID: "putAgentServiceComparison", Call: comparison},
+		{
+			State: asked, OperationID: "getAgentContainers", Variant: "(with a comparison)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs", "comparisons[].id", "comparisons[].service"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, askedNode)
+				if err == nil && (len(l.Comparisons) != 1 || l.Comparisons[0].ID != op.Params["question"] || l.Comparisons[0].Service.Sealed == nil) {
+					err = fmt.Errorf("read as %+v", l)
+				}
+				return err
+			},
+		},
 		{
 			State: manager, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
 			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs"},
@@ -551,9 +579,9 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{theirs + " whose clock is ten minutes slow", 401, control.ClockSkew, nil},
 		{theirs + " with a token that was used", 401, control.TokenReplayed, nil},
 		{"containers, asked too often by the agent of their node", 429, control.RateLimited, nil},
-		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}},
+		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
-		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs"}},
+		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs", "putAgentServiceComparison"}},
 		{"services of a node that was removed, asked by its agent", 401, control.AgentRefused, service},
 		{manager + " whose clock is ten minutes slow", 401, control.ClockSkew, service},
 		{manager + " with a token that was used", 401, control.TokenReplayed, service},
@@ -562,7 +590,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{"no such service, asked by the agent of a node", 404, "unknown-service", service},
 	} {
 		if r.operations == nil {
-			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs"}
+			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison"}
 		}
 		for _, operation := range r.operations {
 			row := refusal(r.state, r.status, r.code)
@@ -585,6 +613,8 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 					err = inspect(hash)(ctx, base, op)
 				case "putAgentServiceInspect":
 					err = serviceInspect(hash)(ctx, base, op)
+				case "putAgentServiceComparison":
+					err = comparison(ctx, base, op)
 				default:
 					err = logs(ctx, base, op)
 				}

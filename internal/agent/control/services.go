@@ -70,6 +70,8 @@ type WantedService struct {
 	SecretNames []string `json:"secretNames"`
 	Sealed      *string  `json:"sealed"`
 	SealedFor   *string  `json:"sealedFor"`
+	// KeepSecrets are Docker secrets that this definition does not name and that are not removed all the same: those of the version before.
+	KeepSecrets []string `json:"keepSecrets"`
 }
 
 // ServiceDefinition is the request, without its secrets. What the document leaves out, or has as null, is filled in: the numbers and words with the defaults of the
@@ -168,6 +170,8 @@ type ServiceSecretFile struct {
 	UID    string            `json:"uid"`
 	GID    string            `json:"gid"`
 	Labels map[string]string `json:"labels"`
+	// Existing: the request had no content, so the secret has to be there.
+	Existing bool `json:"existing"`
 }
 
 // ServiceHealth is a check in the place of the image's.
@@ -429,6 +433,8 @@ type ReportedSwarm struct {
 	Revision  int64              `json:"revision"`
 	Unmanaged []UnmanagedService `json:"unmanaged"`
 	Services  []ReportedService  `json:"services"`
+	// Abilities are filled in when it is sent.
+	Abilities []string `json:"abilities"`
 }
 
 // ReportedSwarmNode is a machine of the swarm, in Docker's words.
@@ -526,6 +532,10 @@ type ServiceResult struct {
 	FailedTasks []FailedTask `json:"failedTasks"`
 	ImageDigest *string      `json:"imageDigest"`
 	At          *time.Time   `json:"at"` // when it was decided
+	// HealthySince is since when all tasks are of this generation and healthy, also while Swarm still watches them. Nil while they are not, and after a failure.
+	HealthySince *time.Time `json:"healthySince,omitempty"`
+	// ImageLocal: the registry did not give the image, and the one that the node had was used. Nil until there is one.
+	ImageLocal *bool `json:"imageLocal,omitempty"`
 }
 
 const (
@@ -557,6 +567,7 @@ func (s *ReportedSwarm) whole() *ReportedSwarm {
 		return nil
 	}
 	w := *s
+	w.Abilities = Abilities()
 	w.Nodes, w.UpstreamDNS, w.Unmanaged, w.Services = list(w.Nodes), list(w.UpstreamDNS), list(w.Unmanaged), append([]ReportedService{}, w.Services...)
 	for i := range w.Services {
 		one := &w.Services[i]

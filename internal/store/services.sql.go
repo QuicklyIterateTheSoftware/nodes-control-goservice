@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const answerServiceQuestion = `-- name: AnswerServiceQuestion :execrows
+UPDATE service_question SET answer = $3 WHERE id = $1 AND node_id = $2 AND answer IS NULL
+`
+
+type AnswerServiceQuestionParams struct {
+	ID     string
+	NodeID string
+	Answer []byte
+}
+
+func (q *Queries) AnswerServiceQuestion(ctx context.Context, arg AnswerServiceQuestionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, answerServiceQuestion, arg.ID, arg.NodeID, arg.Answer)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const defineService = `-- name: DefineService :exec
 UPDATE service SET spec = $2, spec_generation = generation, spec_healthy = false, replicas = $10::integer, consumer = $3, volume_names = $4,
   secret_names = $5, asked_swarm = $6, asked_node = $7, asked_replicas = $10::integer, salt = $8, request_mac = $9 WHERE id = $1
@@ -89,6 +107,34 @@ func (q *Queries) DeleteServiceSecrets(ctx context.Context, serviceID string) er
 	return err
 }
 
+const deleteServiceVersion = `-- name: DeleteServiceVersion :exec
+DELETE FROM service_version WHERE service_id = $1 AND generation = $2
+`
+
+type DeleteServiceVersionParams struct {
+	ServiceID  string
+	Generation int64
+}
+
+func (q *Queries) DeleteServiceVersion(ctx context.Context, arg DeleteServiceVersionParams) error {
+	_, err := q.db.Exec(ctx, deleteServiceVersion, arg.ServiceID, arg.Generation)
+	return err
+}
+
+const deleteServiceVersionsBefore = `-- name: DeleteServiceVersionsBefore :exec
+DELETE FROM service_version WHERE service_id = $1 AND generation < $2
+`
+
+type DeleteServiceVersionsBeforeParams struct {
+	ServiceID  string
+	Generation int64
+}
+
+func (q *Queries) DeleteServiceVersionsBefore(ctx context.Context, arg DeleteServiceVersionsBeforeParams) error {
+	_, err := q.db.Exec(ctx, deleteServiceVersionsBefore, arg.ServiceID, arg.Generation)
+	return err
+}
+
 const deleteSwarmNodes = `-- name: DeleteSwarmNodes :exec
 DELETE FROM swarm_node WHERE swarm_id = $1 AND id <> ALL($2::text[])
 `
@@ -133,6 +179,30 @@ func (q *Queries) DeleteUnusedSwarm(ctx context.Context, id string) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const dropOldServiceQuestions = `-- name: DropOldServiceQuestions :many
+DELETE FROM service_question WHERE asked_at < $1::timestamptz RETURNING node_id
+`
+
+func (q *Queries) DropOldServiceQuestions(ctx context.Context, before time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, dropOldServiceQuestions, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var node_id string
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dropOldServiceResults = `-- name: DropOldServiceResults :exec
 DELETE FROM service_result WHERE service_id = $1 AND generation <= $2
 `
@@ -145,6 +215,18 @@ type DropOldServiceResultsParams struct {
 func (q *Queries) DropOldServiceResults(ctx context.Context, arg DropOldServiceResultsParams) error {
 	_, err := q.db.Exec(ctx, dropOldServiceResults, arg.ServiceID, arg.Generation)
 	return err
+}
+
+const dropServiceQuestion = `-- name: DropServiceQuestion :execrows
+DELETE FROM service_question WHERE id = $1
+`
+
+func (q *Queries) DropServiceQuestion(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, dropServiceQuestion, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const endService = `-- name: EndService :exec
@@ -216,6 +298,17 @@ func (q *Queries) GetService(ctx context.Context, id string) (Service, error) {
 	return i, err
 }
 
+const getServiceAnswer = `-- name: GetServiceAnswer :one
+SELECT answer FROM service_question WHERE id = $1
+`
+
+func (q *Queries) GetServiceAnswer(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getServiceAnswer, id)
+	var answer []byte
+	err := row.Scan(&answer)
+	return answer, err
+}
+
 const getServiceInspect = `-- name: GetServiceInspect :one
 SELECT document FROM service_inspect WHERE swarm_id = $1 AND id = $2
 `
@@ -233,7 +326,7 @@ func (q *Queries) GetServiceInspect(ctx context.Context, arg GetServiceInspectPa
 }
 
 const getServiceResult = `-- name: GetServiceResult :one
-SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at FROM service_result WHERE service_id = $1 AND generation = $2
+SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to FROM service_result WHERE service_id = $1 AND generation = $2
 `
 
 type GetServiceResultParams struct {
@@ -258,6 +351,9 @@ func (q *Queries) GetServiceResult(ctx context.Context, arg GetServiceResultPara
 		&i.RequestedAt,
 		&i.RequestedBy,
 		&i.At,
+		&i.HealthySince,
+		&i.ImageLocal,
+		&i.ReturnsTo,
 	)
 	return i, err
 }
@@ -335,6 +431,27 @@ func (q *Queries) InsertService(ctx context.Context, arg InsertServiceParams) er
 		arg.RequestedBy,
 		arg.ChangedAt,
 		arg.ChangedRevision,
+	)
+	return err
+}
+
+const insertServiceQuestion = `-- name: InsertServiceQuestion :exec
+INSERT INTO service_question (id, node_id, service, asked_at) VALUES ($1, $2, $3, $4)
+`
+
+type InsertServiceQuestionParams struct {
+	ID      string
+	NodeID  string
+	Service []byte
+	AskedAt time.Time
+}
+
+func (q *Queries) InsertServiceQuestion(ctx context.Context, arg InsertServiceQuestionParams) error {
+	_, err := q.db.Exec(ctx, insertServiceQuestion,
+		arg.ID,
+		arg.NodeID,
+		arg.Service,
+		arg.AskedAt,
 	)
 	return err
 }
@@ -424,6 +541,27 @@ func (q *Queries) IsAbandoned(ctx context.Context, id string) (bool, error) {
 	var abandoned bool
 	err := row.Scan(&abandoned)
 	return abandoned, err
+}
+
+const keepServiceVersion = `-- name: KeepServiceVersion :exec
+INSERT INTO service_version (service_id, generation, spec, consumer, replicas, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac)
+SELECT id, spec_generation, spec, consumer, replicas, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac FROM service WHERE id = $1
+`
+
+// The present definition, before another one takes its place.
+func (q *Queries) KeepServiceVersion(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, keepServiceVersion, id)
+	return err
+}
+
+const keepServiceVersionSecrets = `-- name: KeepServiceVersionSecrets :exec
+INSERT INTO service_version_secret (service_id, generation, node_id, sealed, sealed_for)
+SELECT s.id, s.spec_generation, x.node_id, x.sealed, x.sealed_for FROM service s JOIN service_secret x ON x.service_id = s.id WHERE s.id = $1
+`
+
+func (q *Queries) KeepServiceVersionSecrets(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, keepServiceVersionSecrets, id)
+	return err
 }
 
 const listDataNodes = `-- name: ListDataNodes :many
@@ -567,8 +705,39 @@ func (q *Queries) ListNodesWithVolume(ctx context.Context, arg ListNodesWithVolu
 	return items, nil
 }
 
+const listNodesWithVolumes = `-- name: ListNodesWithVolumes :many
+SELECT DISTINCT n.id FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id
+WHERE n.swarm_id = $1 AND d.volume_names @> $2::text[] ORDER BY n.id
+`
+
+type ListNodesWithVolumesParams struct {
+	SwarmID string
+	Names   []string
+}
+
+// The swarm nodes that have all of these volumes.
+func (q *Queries) ListNodesWithVolumes(ctx context.Context, arg ListNodesWithVolumesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listNodesWithVolumes, arg.SwarmID, arg.Names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPresentResults = `-- name: ListPresentResults :many
-SELECT r.service_id, r.generation, r.operation, r.deployment, r.outcome, r.kept, r.reason, r.problem, r.failed_tasks, r.image_digest, r.requested_at, r.requested_by, r.at FROM service_result r JOIN service s ON s.id = r.service_id AND s.generation = r.generation
+SELECT r.service_id, r.generation, r.operation, r.deployment, r.outcome, r.kept, r.reason, r.problem, r.failed_tasks, r.image_digest, r.requested_at, r.requested_by, r.at, r.healthy_since, r.image_local, r.returns_to FROM service_result r JOIN service s ON s.id = r.service_id AND s.generation = r.generation
 WHERE $1::uuid IS NULL OR s.id = $1
 `
 
@@ -596,6 +765,9 @@ func (q *Queries) ListPresentResults(ctx context.Context, id *string) ([]Service
 			&i.RequestedAt,
 			&i.RequestedBy,
 			&i.At,
+			&i.HealthySince,
+			&i.ImageLocal,
+			&i.ReturnsTo,
 		); err != nil {
 			return nil, err
 		}
@@ -690,7 +862,7 @@ func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([
 }
 
 const listServiceResults = `-- name: ListServiceResults :many
-SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at FROM service_result WHERE service_id = $1 ORDER BY generation DESC
+SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to FROM service_result WHERE service_id = $1 ORDER BY generation DESC
 `
 
 func (q *Queries) ListServiceResults(ctx context.Context, serviceID string) ([]ServiceResult, error) {
@@ -716,6 +888,9 @@ func (q *Queries) ListServiceResults(ctx context.Context, serviceID string) ([]S
 			&i.RequestedAt,
 			&i.RequestedBy,
 			&i.At,
+			&i.HealthySince,
+			&i.ImageLocal,
+			&i.ReturnsTo,
 		); err != nil {
 			return nil, err
 		}
@@ -746,6 +921,44 @@ func (q *Queries) ListServiceSecretsOf(ctx context.Context, nodeID string) ([]Se
 			&i.NodeID,
 			&i.Sealed,
 			&i.SealedFor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceVersions = `-- name: ListServiceVersions :many
+SELECT service_id, generation, spec, consumer, replicas, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac FROM service_version WHERE $1::uuid IS NULL OR service_id = $1 ORDER BY service_id, generation DESC
+`
+
+// The newest first.
+func (q *Queries) ListServiceVersions(ctx context.Context, service *string) ([]ServiceVersion, error) {
+	rows, err := q.db.Query(ctx, listServiceVersions, service)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ServiceVersion
+	for rows.Next() {
+		var i ServiceVersion
+		if err := rows.Scan(
+			&i.ServiceID,
+			&i.Generation,
+			&i.Spec,
+			&i.Consumer,
+			&i.Replicas,
+			&i.VolumeNames,
+			&i.SecretNames,
+			&i.AskedSwarm,
+			&i.AskedNode,
+			&i.AskedReplicas,
+			&i.Salt,
+			&i.RequestMac,
 		); err != nil {
 			return nil, err
 		}
@@ -1042,6 +1255,36 @@ func (q *Queries) NextService(ctx context.Context, arg NextServiceParams) error 
 	return err
 }
 
+const nextServiceQuestion = `-- name: NextServiceQuestion :many
+SELECT id, service FROM service_question WHERE node_id = $1 AND answer IS NULL ORDER BY asked_at, id LIMIT 1
+`
+
+type NextServiceQuestionRow struct {
+	ID      string
+	Service []byte
+}
+
+// One at a time: each has a whole definition, and the wanted list has a limit.
+func (q *Queries) NextServiceQuestion(ctx context.Context, nodeID string) ([]NextServiceQuestionRow, error) {
+	rows, err := q.db.Query(ctx, nextServiceQuestion, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NextServiceQuestionRow
+	for rows.Next() {
+		var i NextServiceQuestionRow
+		if err := rows.Scan(&i.ID, &i.Service); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putReportedService = `-- name: PutReportedService :exec
 INSERT INTO reported_service (swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks,
   inspect_hash, first_seen_at, content_hash)
@@ -1182,6 +1425,38 @@ func (q *Queries) PutSwarmNode(ctx context.Context, arg PutSwarmNodeParams) erro
 	return err
 }
 
+const returnService = `-- name: ReturnService :exec
+UPDATE service SET spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
+  secret_names = v.secret_names, asked_swarm = v.asked_swarm, asked_node = v.asked_node, asked_replicas = v.asked_replicas, salt = v.salt, request_mac = v.request_mac
+FROM service_version v WHERE service.id = $1 AND v.service_id = service.id AND v.generation = $2
+`
+
+type ReturnServiceParams struct {
+	ID         string
+	Generation int64
+}
+
+// The present generation has the definition of an earlier one again.
+func (q *Queries) ReturnService(ctx context.Context, arg ReturnServiceParams) error {
+	_, err := q.db.Exec(ctx, returnService, arg.ID, arg.Generation)
+	return err
+}
+
+const returnServiceSecrets = `-- name: ReturnServiceSecrets :exec
+INSERT INTO service_secret (service_id, node_id, sealed, sealed_for)
+SELECT x.service_id, x.node_id, x.sealed, x.sealed_for FROM service_version_secret x WHERE x.service_id = $1 AND x.generation = $2
+`
+
+type ReturnServiceSecretsParams struct {
+	ServiceID  string
+	Generation int64
+}
+
+func (q *Queries) ReturnServiceSecrets(ctx context.Context, arg ReturnServiceSecretsParams) error {
+	_, err := q.db.Exec(ctx, returnServiceSecrets, arg.ServiceID, arg.Generation)
+	return err
+}
+
 const setActingNode = `-- name: SetActingNode :exec
 UPDATE swarm SET acting_node = $2 WHERE id = $1
 `
@@ -1197,7 +1472,8 @@ func (q *Queries) SetActingNode(ctx context.Context, arg SetActingNodeParams) er
 }
 
 const setDockerSwarm = `-- name: SetDockerSwarm :exec
-UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6 WHERE node_id = $1
+UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6,
+  service_abilities = $7 WHERE node_id = $1
 `
 
 type SetDockerSwarmParams struct {
@@ -1207,6 +1483,7 @@ type SetDockerSwarmParams struct {
 	ServicesRevision int64
 	VolumeNames      []string
 	UpstreamDns      []string
+	ServiceAbilities []string
 }
 
 func (q *Queries) SetDockerSwarm(ctx context.Context, arg SetDockerSwarmParams) error {
@@ -1217,6 +1494,7 @@ func (q *Queries) SetDockerSwarm(ctx context.Context, arg SetDockerSwarmParams) 
 		arg.ServicesRevision,
 		arg.VolumeNames,
 		arg.UpstreamDns,
+		arg.ServiceAbilities,
 	)
 	return err
 }
@@ -1239,6 +1517,32 @@ func (q *Queries) SetServiceHealthy(ctx context.Context, id string) error {
 	return err
 }
 
+const setServiceProgress = `-- name: SetServiceProgress :execrows
+UPDATE service_result SET healthy_since = $3, image_local = $4
+WHERE service_id = $1 AND generation = $2 AND outcome = 'pending' AND (healthy_since, image_local) IS DISTINCT FROM ($3, $4)
+`
+
+type SetServiceProgressParams struct {
+	ServiceID    string
+	Generation   int64
+	HealthySince *time.Time
+	ImageLocal   *bool
+}
+
+// What a pending result says already.
+func (q *Queries) SetServiceProgress(ctx context.Context, arg SetServiceProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setServiceProgress,
+		arg.ServiceID,
+		arg.Generation,
+		arg.HealthySince,
+		arg.ImageLocal,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setServiceReplicas = `-- name: SetServiceReplicas :exec
 UPDATE service SET replicas = $2::integer WHERE id = $1
 `
@@ -1250,6 +1554,21 @@ type SetServiceReplicasParams struct {
 
 func (q *Queries) SetServiceReplicas(ctx context.Context, arg SetServiceReplicasParams) error {
 	_, err := q.db.Exec(ctx, setServiceReplicas, arg.ID, arg.Replicas)
+	return err
+}
+
+const setServiceReturns = `-- name: SetServiceReturns :exec
+UPDATE service_result SET returns_to = $3 WHERE service_id = $1 AND generation = $2
+`
+
+type SetServiceReturnsParams struct {
+	ServiceID  string
+	Generation int64
+	ReturnsTo  *int64
+}
+
+func (q *Queries) SetServiceReturns(ctx context.Context, arg SetServiceReturnsParams) error {
+	_, err := q.db.Exec(ctx, setServiceReturns, arg.ServiceID, arg.Generation, arg.ReturnsTo)
 	return err
 }
 
@@ -1288,20 +1607,23 @@ func (q *Queries) SetSwarmSilent(ctx context.Context, nodeID string) error {
 }
 
 const settleService = `-- name: SettleService :execrows
-UPDATE service_result SET outcome = $3, kept = $4, reason = $5, problem = $6, failed_tasks = $7, image_digest = $8, at = $9::timestamptz
+UPDATE service_result SET outcome = $3, kept = $4, reason = $5, problem = $6, failed_tasks = $7, image_digest = $8, at = $11::timestamptz,
+  healthy_since = $9, image_local = $10
 WHERE service_id = $1 AND generation = $2 AND outcome = 'pending'
 `
 
 type SettleServiceParams struct {
-	ServiceID   string
-	Generation  int64
-	Outcome     string
-	Kept        bool
-	Reason      *string
-	Problem     *string
-	FailedTasks []byte
-	ImageDigest *string
-	At          time.Time
+	ServiceID    string
+	Generation   int64
+	Outcome      string
+	Kept         bool
+	Reason       *string
+	Problem      *string
+	FailedTasks  []byte
+	ImageDigest  *string
+	HealthySince *time.Time
+	ImageLocal   *bool
+	At           time.Time
 }
 
 func (q *Queries) SettleService(ctx context.Context, arg SettleServiceParams) (int64, error) {
@@ -1314,12 +1636,28 @@ func (q *Queries) SettleService(ctx context.Context, arg SettleServiceParams) (i
 		arg.Problem,
 		arg.FailedTasks,
 		arg.ImageDigest,
+		arg.HealthySince,
+		arg.ImageLocal,
 		arg.At,
 	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const sizeOfService = `-- name: SizeOfService :one
+SELECT (1024 + coalesce(octet_length(spec::text), 0) + (
+  SELECT coalesce(max(octet_length(x.sealed)), 0) FROM service_secret x WHERE x.service_id = service.id) * 4 / 3)::bigint AS bytes
+FROM service WHERE id = $1
+`
+
+// As SumServices counts it.
+func (q *Queries) SizeOfService(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRow(ctx, sizeOfService, id)
+	var bytes int64
+	err := row.Scan(&bytes)
+	return bytes, err
 }
 
 const sumServices = `-- name: SumServices :one

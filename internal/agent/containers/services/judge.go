@@ -48,10 +48,34 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 		return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, message, false)
 	case n.Operation == control.OperationTakeover: // its tasks are the ones of before, good or not
 		return l.settle(ctx, s, control.OutcomeHealthy, "", "", nil)
-	case !busy(u) && (l.converged(s) && (!n.Ports || u != nil) || l.done(s)):
+	case !busy(u) && (converged(s) && (!n.Ports || u != nil) || l.done(s)):
 		return l.settle(ctx, s, control.OutcomeHealthy, "", "", nil)
 	}
 	return l.waits(ctx, s, state == engine.UpdateRollbackStarted)
+}
+
+// healthySince is since when all tasks are of the generation that is under way, and run: Swarm lets a task with a health check run only once it is healthy. It is nil while they are not.
+func healthySince(s *situation) *time.Time {
+	n := s.note
+	if s.live == nil || !n.Accepted || generation(s.live) != n.Generation || !converged(s) {
+		return nil
+	}
+	var since time.Time
+	for _, t := range s.tasks {
+		if !wanted(t) {
+			continue
+		}
+		if n.Ports && slices.Contains(n.Before.Tasks, t.ID) {
+			return nil // Swarm replaces it for the ports, which it does not show
+		}
+		if t.At.After(since) {
+			since = t.At
+		}
+	}
+	if since.IsZero() {
+		return nil // there are none
+	}
+	return &since
 }
 
 // waits lets Swarm go on until the time is over.
@@ -66,7 +90,7 @@ func (l *Loop) waits(ctx context.Context, s *situation, rolling bool) result {
 	case rolling && !n.Longer:
 		next.Longer, next.Until = true, now.UTC().Add(n.Within)
 		return l.note(ctx, s, next)
-	case !rolling && !n.Watched && busy(s.live.Update) && l.converged(s):
+	case !rolling && !n.Watched && busy(s.live.Update) && converged(s):
 		next.Watched, next.Until = true, now.UTC().Add(n.Monitor+moreForWatching)
 		return l.note(ctx, s, next)
 	}
@@ -100,7 +124,7 @@ func (l *Loop) running(s *situation) (n uint64) {
 }
 
 // converged reports whether what runs is what the service is now: every task that is wanted is one of it and runs, and there are enough.
-func (l *Loop) converged(s *situation) bool {
+func converged(s *situation) bool {
 	template, node := s.live.Spec.TaskTemplate(), nodeOf(s.live.Spec.Constraints(), s.facts.nodes)
 	var good uint64
 	for _, t := range s.tasks {
