@@ -2057,6 +2057,9 @@ A mirror of its own that is there all the same runs on as it is.
 `mirror` in the report (section 15.2) has the last look: `manager`, `state` (`serves`, `partly`, `starting`, `down`, `absent`, `unknown`), the image, `client`, the addresses, `serves` for each part,
 `replacement` (what a change waits for, and until when at most), `failed` (an image that did not serve), `resets`, `resetWaits` and `problem`. An agent from before leaves it out.
 
+**It is reported during the work too** (nodes-89). The agent says `down` right before it stops a mirror, and `serves` only once the new one does. It asks a mirror that serves every 5 seconds whether
+it still does, also while it waits for steps. When it cannot ask for 20 seconds, as with a Docker that hangs, the state is `unknown` and no part serves.
+
 **The client:** the control service makes one of the kind `node-mirror` for each mirror that an agent runs, seals its secret for the node and keeps no other copy. Another sealing key
 gets another client. An old one is ended when the agent says that the mirror which serves has another one, or that it runs none.
 
@@ -2073,6 +2076,10 @@ There is one mirror at a time: it writes its volumes, and containers have its ad
 Something always runs on a busy node. So after 2 hours, or 10 minutes when more than the image changes, no further step begins until those that run have ended, for 10 minutes at most.
 Then the mirror is replaced, and a step that this cuts off runs again. A mirror that is broken is replaced at once. When the agent ends in between, its next start goes on.
 
+- **The 2 hours go on after an update of the agent:** their beginning is in its state (`mirror/notes.json`), for one image, or for the switch of the node. Another image has its own 2 hours.
+- **When something else is wanted meanwhile,** the wait ends at once and steps begin again, up to the moment in which the old mirror is stopped. From then on the swap goes to its end, with the new
+  mirror or with the old one back, and the next change begins after that.
+
 **What steps are told** is in the volume `qits-system-runner-node-git-<id8>`, which a container mounts read-only at `/run/qits-node-mirror`. The step daemon of qits-release-service reads it:
 
 | File | Content |
@@ -2080,7 +2087,13 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 | `release-waits` | empty, or `{"reason": "<text>", "until": "<RFC 3339>"}`: no step begins until then |
 | `mirror-stopped` | when the mirror was last stopped: a step that ran then and failed runs again |
 
-**A reset** does the same with one part. That of `git` also waits until no running container mounts the repositories: it would go on with ones that are gone.
+**A reset** does the same with one part. It waits an hour for an idle moment, then no step begins for 10 minutes at most.
+
+- **Containers of release leases that mount the part,** the preparer among them, are removed once it is empty and the mirror serves again. The runner of qits-system makes them anew within about 30
+  seconds, and no step begins before they are gone. What ran in them runs again.
+- **Whatever else mounts it,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
+  does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
+- **A reset that fails** is tried again after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
 
 ### 23.4 The agreement with the runner of qits-system
 
@@ -2097,6 +2110,10 @@ The names, volumes, addresses and ports are those of the runner, so nothing on t
 - **To give back,** the agent stops its mirror in an idle moment and removes its containers. The runner sees that within 15 seconds and starts its own. While no runner runs there, the agent keeps it.
 - What has the name of the mirror and is of neither is left alone.
 - The runner still makes the two networks and the git settings of its leases, also on a switched node.
+- **Git, npm and Maven in a workspace fail during a swap** (nodes-89, read in the code of both, not tried on a node). They read their addresses from `gitconfig` and `artifacts.env` in the volume
+  `qits-system-runner-node-git-<id8>`, which the runner writes. Before a swap of its own it empties both, so they go to the platform. While the hold of the agent is there it leaves them as they are, so
+  they go to the stopped mirror and get no connection, from its stop until the new one listens: seconds, or up to 90 seconds with an image that does not serve. Git does not try another address by itself.
+  The same command works afterwards. Steps of releases wait instead, and a push never goes to the mirror. The claim and the hold cannot make the runner empty the files; that needs a change in the runner.
 
 ### 23.5 To switch a node, and the way back
 

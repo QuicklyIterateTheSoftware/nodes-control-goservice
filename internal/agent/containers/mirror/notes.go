@@ -28,8 +28,24 @@ type notes struct {
 	Lost int `json:"lost"`
 	// Served is the ID of the container whose parts were all ready once.
 	Served string `json:"served"`
-	// Resets are those that are done.
-	Resets control.MirrorResets `json:"resets"`
+	// Resets are those that are done, ResetFailed the last one that was tried and is not.
+	Resets      control.MirrorResets `json:"resets"`
+	ResetFailed *resetFailed         `json:"resetFailed"`
+	// Wait is the one for an idle moment.
+	Wait *wait `json:"wait"`
+}
+
+// wait is since when For waits for an idle moment. For names the image, the switch or the reset, so that no other one goes on with it.
+type wait struct {
+	For   string    `json:"for"`
+	Since time.Time `json:"since"`
+}
+
+type resetFailed struct {
+	For   string    `json:"for"`
+	Times int       `json:"times"`
+	Until time.Time `json:"until"`
+	Why   string    `json:"why"`
 }
 
 type trial struct {
@@ -63,6 +79,24 @@ func (l *Loop) load(node string) error {
 	}
 	l.notes = n
 	return nil
+}
+
+// waitsSince is since when that waits for an idle moment. It begins now when it did not before.
+func (l *Loop) waitsSince(what string) (time.Time, error) {
+	now := l.host.Now()
+	if w := l.notes.Wait; w != nil && w.For == what && !w.Since.After(now) {
+		return w.Since, nil
+	}
+	now = now.UTC().Round(0)
+	return now, l.write(func(n *notes) { n.Wait = &wait{For: what, Since: now} })
+}
+
+// waitEnds is when nothing waits for an idle moment any more.
+func (l *Loop) waitEnds() error {
+	if l.notes.Wait == nil {
+		return nil
+	}
+	return l.write(func(n *notes) { n.Wait = nil })
 }
 
 // write changes the notes. After an error they are as before.

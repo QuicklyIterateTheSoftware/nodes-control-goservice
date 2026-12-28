@@ -160,7 +160,11 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 	}
 
 	if mine(v.main) && v.main.Labels[label] == want.stamp {
-		l.since = time.Time{}
+		if p := l.notes.Wait; p != nil && !strings.HasPrefix(p.For, resetFor) {
+			if err := l.waitEnds(); err != nil {
+				return err
+			}
+		}
 		if v.next != nil && mine(v.next) { // it is not needed any more
 			if err := l.docker.Remove(ctx, v.next.ID, engine.Removal{Force: true}); err != nil && !engine.IsNoContainer(err) {
 				return err
@@ -169,9 +173,9 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 		if err := l.settles(ctx, o, v.main.ImageID, is.serves); err != nil {
 			return err
 		}
-		return l.resets(ctx, w, node, o, v.main, g)
+		return l.resets(ctx, w, o, v, g)
 	}
-	return l.replaces(ctx, node, o, v, want, secrets.Login, g, is)
+	return l.replaces(ctx, w, node, o, v, want, secrets.Login, g, is)
 }
 
 // settles ends a hold that nothing needs any more, and tells the steps how the mirror is.
@@ -203,7 +207,7 @@ func (l *Loop) proven(ctx context.Context, c, before *engine.Container) error {
 }
 
 // replaces has the wanted mirror take the place of the one that is there, or of none.
-func (l *Loop) replaces(ctx context.Context, node string, o objects, v view, want made, login *containers.Login, g gateways, is how) error {
+func (l *Loop) replaces(ctx context.Context, w *control.WantedMirror, node string, o objects, v view, want made, login *containers.Login, g gateways, is how) error {
 	now := l.host.Now()
 	if l.pending.stamp != want.stamp {
 		l.pending.stamp, l.pending.since = want.stamp, now
@@ -248,31 +252,50 @@ func (l *Loop) replaces(ctx context.Context, node string, o objects, v view, wan
 		}
 	}
 	if is.alive {
-		patience := idleWait // also for the first one of this agent: that of the runner serves as well
-		if mine(v.main) && v.main.Labels[labelSettings] != want.settings {
-			patience = changeWait
+		c := change{wish: w, what: "image " + want.image, patience: idleWait, tells: func(waits string, since, until time.Time) {
+			l.replacement = &control.MirrorReplacement{Image: want.image, Since: since, Until: &until, Waits: waits}
+		}}
+		switch {
+		case !mine(v.main): // that of the runner serves as well
+			c.what = "the switch to the agent"
+		case v.main.Labels[labelSettings] != want.settings:
+			c.what, c.patience = "settings "+want.settings, changeWait
 		}
-		free, err := l.mayStop(ctx, o, v.main, is, patience, func(waits string, until time.Time) {
-			l.replacement = &control.MirrorReplacement{Image: want.image, Since: l.since.UTC(), Until: &until, Waits: waits}
-		})
+		free, err := l.mayStop(ctx, o, v.main, is, c)
 		if err != nil || !free {
 			return err
 		}
 	}
-	return l.swaps(ctx, node, o, v, want, g)
+	return l.swaps(ctx, w, o, v, want, g)
 }
 
-// mayStop is whether the mirror may be stopped now, on behalf of a change that has so much patience with what runs. When it is true, no step begins any more, and the caller goes on
-// at once. The mirror is alive.
-func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is how, patience time.Duration, tells func(waits string, until time.Time)) (bool, error) {
-	now := l.host.Now()
-	if l.since.IsZero() {
-		l.since = now
+// change is something for which the mirror has to stop.
+type change struct {
+	// wish is what it is for: when something else is wanted, it does not go on.
+	wish *control.WantedMirror
+	// what it is, for the notes: its wait goes on after a restart of this process.
+	what string
+	// patience is how long it waits for an idle moment.
+	patience time.Duration
+	// tells puts the wait into the next report.
+	tells func(waits string, since, until time.Time)
+}
+
+// resetFor begins change.what of a reset.
+const resetFor = "reset "
+
+// mayStop is whether the mirror may be stopped now, on behalf of a change. When it is true, no step begins any more, and the caller goes on at once. The mirror is alive.
+func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is how, why change) (bool, error) {
+	since, err := l.waitsSince(why.what)
+	if err != nil {
+		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, is.serves))
 	}
-	until := l.since.Add(patience)
+	now := l.host.Now()
+	until := since.Add(why.patience)
 	drains := !now.Before(until)
+	tells := func(waits string) { why.tells(waits, since.UTC(), until.UTC()) }
 	stays := func(waits string) error {
-		tells(waits, until.UTC())
+		tells(waits)
 		return l.settles(ctx, o, c.ImageID, is.serves)
 	}
 	if !drains {
@@ -295,8 +318,16 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 		return false, stays(waits)
 	}
 	l.log.Info("the mirror of the node found no idle moment: no step begins until it is replaced", "for", drainMax, "waits", waits)
+	told := time.Time{}
 	for end := now.Add(drainMax); waits != "" && l.host.Now().Before(end); waits = l.busy(ctx) {
-		tells(waits, until.UTC())
+		if at := l.host.Now(); at.Sub(told) >= watchEvery {
+			told = at
+			tells(waits)
+			l.marks(func(*control.ReportedMirror) {})
+		}
+		if l.overtaken(why.wish) {
+			return false, l.givesUp(ctx, o, c.ImageID, is.serves)
+		}
 		if !l.waits(ctx) {
 			return false, ctx.Err()
 		}
@@ -307,19 +338,33 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 	return true, nil
 }
 
-// swaps puts the next mirror in the place of the one that is there. The steps are told before that no new one begins, and when it was stopped.
-func (l *Loop) swaps(ctx context.Context, node string, o objects, v view, want made, g gateways) error {
+// givesUp is when something else is wanted before the mirror was stopped for a change: it stays, steps begin again, and the next look comes at once.
+func (l *Loop) givesUp(ctx context.Context, o objects, image string, serves bool) error {
+	l.log.Info("something else is wanted of the mirror by now: it is not stopped, and steps begin again")
+	l.replacement, l.resetWaits = nil, ""
+	l.nextLook = time.Time{}
+	return errors.Join(l.waitEnds(), l.settles(ctx, o, image, serves))
+}
+
+// swaps puts the next mirror in the place of the one that is there. The steps are told before that no new one begins, and when it was stopped. Once that is so, the swap goes to its
+// end, whatever is wanted by then.
+func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v view, want made, g gateways) error {
 	began := l.host.Now()
-	if err := l.write(func(n *notes) { n.Trial = &trial{Stamp: want.stamp, Image: want.image, Since: began} }); err != nil {
+	if err := l.write(func(n *notes) { n.Trial, n.Wait = &trial{Stamp: want.stamp, Image: want.image, Since: began}, nil }); err != nil {
 		return err
 	}
-	l.since = time.Time{}
+	l.replacement = &control.MirrorReplacement{Image: want.image, Since: l.pending.since.UTC(), Waits: "it takes the place of the one before now"}
 	l.log.Info("the mirror of the node is replaced", "image", want.image)
 	if err := l.tell(ctx, o, want.image, holdReason, began.Add(holdMax), v.main != nil); err != nil {
 		if v.main != nil && l.how(ctx, v.main, g).alive {
 			return err // nothing has changed yet
 		}
 		l.log.Warn("the mirror does not serve, and is replaced all the same", "error", err)
+	}
+	if v.main != nil && l.overtaken(w) {
+		if is := l.how(ctx, v.main, g); is.alive {
+			return errors.Join(l.write(func(n *notes) { n.Trial = nil }), l.givesUp(ctx, o, v.main.ImageID, is.serves))
+		}
 	}
 	stopped := l.host.Now()
 	if v.main != nil {
@@ -345,8 +390,10 @@ func (l *Loop) swaps(ctx context.Context, node string, o objects, v view, want m
 		why = "it cannot be started: " + err.Error()
 	} else {
 		v.next.State = engine.StateRunning
+		l.marksStart(v.next)
 		if l.awaits(ctx, v.next, g, l.patience()) {
 			l.log.Info("the mirror of the node serves again", "after", l.host.Now().Sub(stopped).Round(time.Millisecond), "image", want.image)
+			l.replacement = nil
 			if now.before != nil {
 				err = l.proven(ctx, v.next, now.before)
 			} else {
@@ -359,6 +406,7 @@ func (l *Loop) swaps(ctx context.Context, node string, o objects, v view, want m
 		}
 		why = "it did not serve within " + l.patience().String()
 	}
+	l.replacement = nil
 	if now.before == nil {
 		return errors.Join(errors.New("the new mirror: "+why), l.settles(ctx, o, v.next.ImageID, false))
 	}
@@ -366,6 +414,7 @@ func (l *Loop) swaps(ctx context.Context, node string, o objects, v view, want m
 }
 
 func (l *Loop) stops(ctx context.Context, c *engine.Container) error {
+	l.marksStop()
 	if _, err := l.docker.Stop(ctx, c.ID, stopTimeout); err != nil && !engine.IsNoContainer(err) {
 		return err
 	}
@@ -409,6 +458,7 @@ func (l *Loop) goesBack(ctx context.Context, o objects, v view, g gateways, why 
 	}
 	_, err := l.docker.Start(ctx, v.before.ID)
 	v.before.State = engine.StateRunning
+	l.marksStart(v.before)
 	serves := err == nil && l.awaits(ctx, v.before, g, trialMax)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -453,9 +503,9 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		if l.held {
 			l.release(ctx, o)
 		}
-		l.since, l.told = time.Time{}, told{}
-		if l.notes.Trial != nil || l.notes.Failed != nil || l.notes.Lost > 0 {
-			return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost = nil, nil, 0 })
+		l.told = told{}
+		if l.notes.Trial != nil || l.notes.Failed != nil || l.notes.Lost > 0 || l.notes.Wait != nil {
+			return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost, n.Wait = nil, nil, 0, nil })
 		}
 		return nil
 	}
@@ -467,10 +517,11 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 	if err != nil {
 		return err
 	}
-	if is := l.how(ctx, v.main, g); is.alive {
-		free, err := l.mayStop(ctx, o, v.main, is, changeWait, func(waits string, until time.Time) {
-			l.replacement = &control.MirrorReplacement{Image: v.main.Image, Since: l.since.UTC(), Until: &until, Waits: "it goes back to the runner of qits-system: " + waits}
-		})
+	is := l.how(ctx, v.main, g)
+	if is.alive {
+		free, err := l.mayStop(ctx, o, v.main, is, change{wish: w, what: "the switch to the runner", patience: changeWait, tells: func(waits string, since, until time.Time) {
+			l.replacement = &control.MirrorReplacement{Image: v.main.Image, Since: since, Until: &until, Waits: "it goes back to the runner of qits-system: " + waits}
+		}})
 		if err != nil || !free {
 			return err
 		}
@@ -479,6 +530,9 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 	if err := l.tell(ctx, o, v.main.ImageID, notServedText, l.host.Now().Add(notServedFor), true); err != nil {
 		return err
 	}
+	if is.alive && l.overtaken(w) {
+		return l.givesUp(ctx, o, v.main.ImageID, is.serves)
+	}
 	if err := l.stops(ctx, v.main); err != nil {
 		return err
 	}
@@ -486,82 +540,143 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		return err
 	}
 	l.release(ctx, o)
-	l.since, l.told = time.Time{}, told{}
-	return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost = nil, nil, 0 })
+	l.replacement, l.told = nil, told{}
+	return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost, n.Wait = nil, nil, 0, nil })
 }
 
 // resets empties the parts for which that was asked since the last time. The mirror fills them again from the platform.
-func (l *Loop) resets(ctx context.Context, w *control.WantedMirror, node string, o objects, c *engine.Container, g gateways) error {
-	for _, one := range []struct {
-		what, volume string
-		asked        int64
-		done         *int64
-	}{
-		{"git", o.git, w.Resets.Git, &l.notes.Resets.Git}, {"packages", o.packages, w.Resets.Packages, &l.notes.Resets.Packages}, {"images", o.images, w.Resets.Images, &l.notes.Resets.Images},
-	} {
-		if one.asked <= *one.done {
+func (l *Loop) resets(ctx context.Context, w *control.WantedMirror, o objects, v view, g gateways) error {
+	for _, one := range []part{{"git", o.git, w.Resets.Git, l.notes.Resets.Git}, {"packages", o.packages, w.Resets.Packages, l.notes.Resets.Packages},
+		{"images", o.images, w.Resets.Images, l.notes.Resets.Images}} {
+		if one.asked <= one.done {
 			continue
 		}
-		waits := func(why string) { l.resetWaits = one.what + ": " + why }
-		users, err := l.mounting(ctx, one.volume, one.volume == o.git, c.ID)
-		if err != nil {
-			waits(err.Error())
-			return err
-		}
-		if len(users) > 0 { // they would go on with repositories that are gone
-			waits("it waits for the end of " + strings.Join(users, ", ") + ", which mounts it")
-			return nil
-		}
-		if is := l.how(ctx, c, g); is.alive {
-			free, err := l.mayStop(ctx, o, c, is, changeWait, func(why string, _ time.Time) { waits(why) })
-			if err != nil || !free {
-				return err
-			}
-		}
-		l.log.Info("a part of the mirror is emptied", "part", one.what, "volume", one.volume)
-		waits("it is done now")
-		if err := l.tell(ctx, o, c.ImageID, holdReason, l.host.Now().Add(emptyMax+holdMax), true); err != nil {
-			return errors.Join(err, l.settles(ctx, o, c.ImageID, true))
-		}
-		if err := l.stops(ctx, c); err != nil {
-			return err
-		}
-		h := helper{script: emptyScript, volume: one.volume, within: emptyMax}
-		if one.volume == o.git {
-			h = helper{script: emptyGitScript, hostRoot: true, within: emptyMax}
-		}
-		failed := l.helper(ctx, c.ImageID, h, o)
-		_, err = l.docker.Start(ctx, c.ID)
-		if failed == nil {
-			failed = l.write(func(n *notes) {
-				switch one.volume {
-				case o.git:
-					n.Resets.Git = one.asked
-				case o.packages:
-					n.Resets.Packages = one.asked
-				case o.images:
-					n.Resets.Images = one.asked
-				}
-			})
-		}
-		l.since, l.resetWaits = time.Time{}, ""
-		serves := err == nil && l.awaits(ctx, c, g, trialMax)
-		if err := errors.Join(failed, err, l.settles(ctx, o, c.ImageID, serves)); err != nil {
-			waits("it failed: " + err.Error())
+		if done, err := l.reset(ctx, w, o, v, g, one); err != nil || !done {
 			return err
 		}
 	}
-	return nil
+	return l.waitEnds()
 }
 
-// mounting are the running containers beside the mirror that mount a volume of it, or with the repositories their directory itself.
-func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, but string) (users []string, err error) {
+// part is one of the mirror's, with how often it was to be emptied and how often it was.
+type part struct {
+	what, volume string
+	asked, done  int64
+}
+
+// reset empties a part, once nothing is in its way.
+//
+// A container for releases that mounts the part is not in its way: that of the preparer does for as long as its lease runs. Once no step runs in it, or none had an end in time, it
+// is removed after the part was emptied, and the runner of qits-system makes it anew, which then has the new repositories (qits-5511). What ran in it runs again. Whatever else mounts
+// the part, such as a workspace, would go on with what is gone, so it is waited for, without holding up anything.
+func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v view, g gateways, one part) (done bool, err error) {
+	c, what := v.main, fmt.Sprintf("%s%s %d", resetFor, one.what, one.asked)
+	waits := func(why string) { l.resetWaits = one.what + ": " + why }
+	if f := l.notes.ResetFailed; f != nil && f.For == what && l.host.Now().Before(f.Until) {
+		waits(fmt.Sprintf("it failed: %s. It is tried again at %s", f.Why, f.Until.UTC().Format(time.RFC3339)))
+		return false, nil
+	}
+	blocked := func() (bool, error) {
+		m, err := l.mounting(ctx, one.volume, one.volume == o.git, v)
+		if err != nil {
+			waits(err.Error())
+			return true, err
+		}
+		if len(m.stay) > 0 {
+			waits("it waits for the end of " + strings.Join(m.stay, ", ") + ", which mounts it")
+		}
+		return len(m.stay) > 0, nil
+	}
+	if no, err := blocked(); err != nil || no {
+		return false, errors.Join(err, l.waitEnds())
+	}
+	is := l.how(ctx, c, g)
+	if is.alive {
+		free, err := l.mayStop(ctx, o, c, is, change{wish: w, what: what, patience: resetWait, tells: func(why string, _, _ time.Time) { waits(why) }})
+		if err != nil || !free {
+			return false, err
+		}
+		if no, err := blocked(); err != nil || no { // that may have taken long
+			return false, errors.Join(err, l.waitEnds(), l.settles(ctx, o, c.ImageID, is.serves))
+		}
+	}
+	l.log.Info("a part of the mirror is emptied", "part", one.what, "volume", one.volume)
+	waits("it is done now")
+	if err := l.tell(ctx, o, c.ImageID, holdReason, l.host.Now().Add(emptyMax+holdMax), true); err != nil {
+		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, true))
+	}
+	if is.alive && l.overtaken(w) {
+		return false, l.givesUp(ctx, o, c.ImageID, is.serves)
+	}
+	if err := l.stops(ctx, c); err != nil {
+		return false, err
+	}
+	h := helper{script: emptyScript, volume: one.volume, within: emptyMax}
+	if one.volume == o.git {
+		h = helper{script: emptyGitScript, hostRoot: true, within: emptyMax}
+	}
+	failed := l.helper(ctx, c.ImageID, h, o)
+	var old mounters
+	if failed == nil { // whoever mounts it later has the new one
+		old, failed = l.mounting(ctx, one.volume, one.volume == o.git, v)
+	}
+	_, err = l.docker.Start(ctx, c.ID)
+	l.marksStart(c)
+	serves := err == nil && l.awaits(ctx, c, g, trialMax)
+	// Not before the mirror serves again: a container that is made without it does not get the repositories. No step begins until then.
+	for _, r := range old.again {
+		l.log.Warn("a container for releases is removed for a reset of the mirror: the runner of qits-system makes it anew, and what ran in it runs again", "container", r.Name)
+		if gone := l.docker.Remove(ctx, r.ID, engine.Removal{Force: true, AnonymousVolumes: true}); gone != nil && !engine.IsNoContainer(gone) && !engine.IsConflict(gone) {
+			failed = errors.Join(failed, gone)
+		}
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	failed = errors.Join(failed, err)
+	noted := l.write(func(n *notes) {
+		n.Wait = nil
+		if failed != nil {
+			times := 0
+			if f := n.ResetFailed; f != nil && f.For == what {
+				times = f.Times
+			}
+			n.ResetFailed = &resetFailed{For: what, Times: times + 1, Until: l.host.Now().Add(min(resetPause<<min(times, 10), trialPause)), Why: *text(failed.Error())}
+			return
+		}
+		n.ResetFailed = nil
+		switch one.volume {
+		case o.git:
+			n.Resets.Git = one.asked
+		case o.packages:
+			n.Resets.Packages = one.asked
+		case o.images:
+			n.Resets.Images = one.asked
+		}
+	})
+	l.resetWaits = ""
+	if err := errors.Join(failed, noted, l.settles(ctx, o, c.ImageID, serves)); err != nil {
+		waits("it failed: " + err.Error())
+		return false, err
+	}
+	return true, nil
+}
+
+// mounters are the running containers beside the mirror that mount a part of it: the names of those that stay as they are, and those that somebody makes anew once they are gone.
+type mounters struct {
+	stay  []string
+	again []engine.Details
+}
+
+// mounting finds who mounts a volume, or with the repositories their directory itself.
+func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v view) (m mounters, err error) {
 	all, err := l.docker.Containers(ctx)
 	if err != nil {
-		return nil, err
+		return m, err
 	}
+	runner := slices.ContainsFunc(v.runners, func(c engine.Container) bool { return runs(&c) })
 	for _, c := range all {
-		if c.State != engine.StateRunning || c.ID == but || c.Labels[labelHelper] != "" {
+		if c.State != engine.StateRunning || c.ID == v.main.ID || c.Labels[labelHelper] != "" {
 			continue
 		}
 		d, err := l.docker.Inspect(ctx, c.ID)
@@ -569,13 +684,27 @@ func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, b
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return m, err
 		}
-		if slices.ContainsFunc(d.Mounts, func(m engine.MountPoint) bool {
+		if !slices.ContainsFunc(d.Mounts, func(m engine.MountPoint) bool {
 			return m.Type == "volume" && m.Name == volume || repositories && (m.Source == directory || strings.HasPrefix(m.Source, directory+"/"))
 		}) {
-			users = append(users, d.Name)
+			continue
+		}
+		again := runner && c.Labels[labelLease] != "" && c.Labels[labelSlotType] == slotRelease
+		if again { // without its image the node would be without it until the pull is done
+			if _, err := l.docker.Image(ctx, d.Image); err != nil {
+				if !engine.IsNotFound(err) {
+					return m, err
+				}
+				again = false
+			}
+		}
+		if again {
+			m.again = append(m.again, d)
+		} else {
+			m.stay = append(m.stay, d.Name)
 		}
 	}
-	return users, nil
+	return m, nil
 }
