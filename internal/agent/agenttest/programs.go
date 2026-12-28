@@ -27,6 +27,8 @@ type Host struct {
 	Addr netip.Addr
 	Net  *netstack.Net
 	TUN  *Cable
+
+	leave func() // ends the relay that this host was last
 }
 
 // Cable is a tunnel device that can be plugged into one agent after another, as a kernel's connections outlive an

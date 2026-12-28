@@ -1,9 +1,11 @@
 package mesh
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -124,11 +126,16 @@ func TestADevice(t *testing.T) {
 		"the address of another device": segment(other.Addr, service, 5000, 443, tcpSyn), "the address of a node": segment(a.Addr, service, 5000, 443, tcpSyn),
 	} {
 		phone.TUN.Inject(p)
-		phone.TUN.Inject(segment(phone.Addr, service, 6000, 443, tcpAck))
-		buf := make([]byte, 2000)
-		_ = plain.SetReadDeadline(time.Now().Add(3 * time.Second))
+		mark := segment(phone.Addr, service, 6000, 443, tcpAck)
+		phone.TUN.Inject(mark)
+		buf, end := make([]byte, 2000), time.Now().Add(3*time.Second)
 		for { // the relay may still get something of before
+			_ = plain.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 			n, err := plain.Read(buf)
+			if errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(end) {
+				phone.TUN.Inject(mark) // a busy machine can lose one
+				continue
+			}
 			if err != nil {
 				t.Fatalf("after %s: %v", what, err)
 			}

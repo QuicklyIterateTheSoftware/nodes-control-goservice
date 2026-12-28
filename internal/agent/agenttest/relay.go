@@ -17,6 +17,9 @@ func NewRelay(t testing.TB, path string, service netip.Addr) (h *Host, leave fun
 // Relay connects the host to an agent's socket, as another relay after the last one.
 func (h *Host) Relay(t testing.TB, path string) (leave func()) {
 	t.Helper()
+	if h.leave != nil {
+		h.leave() // when the last one ends later, it takes the cable out that is plugged in here
+	}
 	c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
 		t.Fatal(err)
@@ -59,5 +62,6 @@ func (h *Host) Relay(t testing.TB, path string) (leave func()) {
 		}
 	}
 	t.Cleanup(leave)
+	h.leave = leave
 	return leave
 }
