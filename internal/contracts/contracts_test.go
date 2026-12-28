@@ -114,6 +114,8 @@ func start(t *testing.T) (*platform, string) {
 				caller = testkit.Admin
 			case "service-of-qits":
 				caller = serviceOfQits
+			case "app-of-the-phone":
+				caller = "phone " + deviceID + " of " + personID
 			case "person":
 				caller = "person " + personID
 			case "runner-of-laptop":

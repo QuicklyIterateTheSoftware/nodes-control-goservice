@@ -90,13 +90,21 @@ func runs(claims *auth.Claims, target string) bool {
 	if claims == nil || claims.ContextKind != "target-runner" || len(claims.Act) != 0 {
 		return false
 	}
+	id := claimOf(claims, "context_id")
+	return id != "" && strings.EqualFold(id, target)
+}
+
+// claimOf is a text in a token that auth.Claims does not have, "" for none.
+func claimOf(claims *auth.Claims, name string) string {
 	parts := strings.Split(claims.Raw, ".") // checked by the gate already
 	if len(parts) != 3 {
-		return false
+		return ""
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	var of struct {
-		ContextID string `json:"context_id"`
+	var all map[string]any
+	if err != nil || json.Unmarshal(raw, &all) != nil {
+		return ""
 	}
-	return err == nil && json.Unmarshal(raw, &of) == nil && of.ContextID != "" && strings.EqualFold(of.ContextID, target)
+	text, _ := all[name].(string)
+	return text
 }

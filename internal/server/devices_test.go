@@ -642,3 +642,24 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 		}
 	})
 }
+
+// The token of the qits app names its phone, and lives on for minutes after the phone was removed (qits-5348).
+func TestAPhoneAddsItselfAndNoOtherDevice(t *testing.T) {
+	e := testkit.Start(t)
+	const phone, other = "3f2a9c1e-0000-4000-8000-0000000000aa", "3f2a9c1e-0000-4000-8000-0000000000bb"
+	for _, of := range []string{annID, "qits:admin"} {
+		caller := "phone " + phone + " of " + of
+		e.Refused(t, 403, "other-device", caller, "POST", devicesPath, theDevice("new", nil))
+		e.Refused(t, 403, "other-device", caller, "POST", devicesPath, theDevice("new", map[string]any{"id": other}))
+	}
+	// It moves here with the id it has, and asks again when the answer was lost.
+	caller := "phone " + phone + " of " + annID
+	for _, id := range []string{phone, strings.ToUpper(phone)} {
+		if d := addDevice(t, e, caller, "phone", map[string]any{"id": id}); d.ID != phone || d.Owner != annID {
+			t.Errorf("%+v", d)
+		}
+	}
+	// The browser, a computer and an older app have no such claim.
+	addDevice(t, e, ann, "laptop", nil)
+	addDevice(t, e, ann, "tablet", map[string]any{"id": other})
+}

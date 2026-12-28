@@ -70,7 +70,7 @@ How the agents build and choose the paths between them is in section 10. The con
   never by `message`. An unknown `code` counts as its status alone. The `401` and
   `403` of the operations with roles come from the platform's sign-in check: decide by the status alone. **One exception:** the request
   for a container has a `403` of its own too, with the code `directory-refused` (section 14.1). The one of the sign-in check has another body.
-  So have the calls about devices: `people-only` and `owner-refused` (section 21.2).
+  So have the calls about devices: `people-only`, `owner-refused` and `other-device` (section 21.2).
 - No document holds a private key. A join token stands in two places only: the answer that makes it and
   the join request. Neither may be logged, by anybody.
 - The secrets of a container stand readable in one place only: the request for it (section 14.6). Nobody may log that either.
@@ -1851,6 +1851,10 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 | `qits:admin`, `qits:admin-agent`, `qits:desk-admin` | all calls. Who adds one without an `owner` is its owner | all calls |
 | a service, `qits:system` | none: it has to say the `owner` | all calls |
 | everybody else, also `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
+
+**The token of the qits app adds its own phone and nothing else.** qits-idp puts the id of the phone into it as the claim `peer_id`. With that claim
+`POST` needs the same `id`, or it is `403` `other-device`, for an admin too: the token outlives the removal of its phone by minutes. A token without the
+claim is not affected, and neither are the other calls.
 
 Everybody who is signed in may read the entrance. Only the three admin roles set it and switch it off.
 

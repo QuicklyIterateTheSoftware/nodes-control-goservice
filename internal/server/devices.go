@@ -18,7 +18,7 @@ func owner(ctx context.Context) nodes.Caller {
 	claims := auth.ClaimsFrom(ctx)
 	person := claims.CredentialType == ofPerson && claims.ContextKind == ""
 	return nodes.Caller{
-		Subject: claims.Subject, Person: person, Service: !person && claims.HasRole(auth.RoleSystem),
+		Subject: claims.Subject, Phone: claimOf(claims, "peer_id"), Person: person, Service: !person && claims.HasRole(auth.RoleSystem),
 		Admin: slices.ContainsFunc(append([]string{auth.RoleSystem}, writers...), claims.HasRole),
 	}
 }
