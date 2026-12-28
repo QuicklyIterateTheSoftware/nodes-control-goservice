@@ -3,6 +3,7 @@
 .sbom/*
 !.sbom/agent
 out
+golib
 pacts
 golden-masters
 README.md

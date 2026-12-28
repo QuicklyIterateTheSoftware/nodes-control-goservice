@@ -14,6 +14,9 @@ artifacts:
   - { type: daemon, name: nodes-join, path: out/join, sbom: .sbom/agent/sbom.json }
   # No image of the agent (docker/agent.Dockerfile): qits-release takes from a repository that is deployed only the
   # image that is deployed.
+  # The client of the live stream of containers, for services in Go. It is a module of its own, so that they do not get the
+  # dependencies of the service and the agent (nodes-68).
+  - { type: go, name: nodes-control-golib, path: golib, sbom: golib/.sbom/sbom.json }
   - { type: docs, name: "@apidocs/nodes-control", path: docs/openapi.yml }
 
 contracts:

@@ -187,6 +187,10 @@ func (e *Engine) route(c call) error {
 		return e.startContainer(c, parts[1])
 	case is("POST", "containers", "*", "stop"):
 		return e.stopContainer(c, parts[1])
+	case is("POST", "containers", "*", "rename"):
+		return e.renameContainer(c, parts[1])
+	case is("GET", "containers", "*", "top"):
+		return e.topContainer(c, parts[1])
 	case is("POST", "containers", "*", "update"):
 		return e.updateContainer(c, parts[1])
 	case is("DELETE", "containers", "*"):

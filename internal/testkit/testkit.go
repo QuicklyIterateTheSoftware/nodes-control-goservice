@@ -97,6 +97,8 @@ type Env struct {
 	Outside *Outside
 	// Ended are the download keys that the service said have ended.
 	Ended *Ended
+	// MirrorClients is qits-idp for the clients of the mirrors.
+	MirrorClients *MirrorClients
 
 	tokens atomic.Int64
 	closed sync.Map // the addresses of the clients whose connections the service closed
@@ -117,11 +119,12 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
+		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
 	})
 	e.Reset(t)
 	e.Outside.service = e.Public(t, nil)
@@ -156,6 +159,9 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	network.StartLive(ctx)
+	t.Cleanup(cancel) // before the server ends, which waits for the open streams
 	return srv.URL
 }
 
@@ -177,6 +183,8 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "DELETE FROM device")
 	e.Exec(t, "DELETE FROM device_entrance_lost")
 	e.Exec(t, "DELETE FROM deleted_person")
+	e.Exec(t, "DELETE FROM mirror_client")
+	e.MirrorClients.reset()
 	e.Exec(t, "UPDATE network SET revision = 0")
 	e.Exec(t, "UPDATE workload SET revision = 0")
 	e.Exec(t, "DELETE FROM service_key")

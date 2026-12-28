@@ -2,8 +2,10 @@
 package config
 
 import (
+	_ "embed" // the pins
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ type Config struct {
 	Gate        bool          // QITS_INGRESS_AUTH_ENABLED
 	CORS        bool          // QITS_INGRESS_CORS_ENABLED
 	SystemURL   string        // QITS_NODES_SYSTEM_URL
+	IdpURL      string        // QITS_RESOURCE_IDP_URL
 	StoreURL    string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
 	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
@@ -29,6 +32,19 @@ type Config struct {
 	OwnUpdates bool
 	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
 	UnusedImagesFor time.Duration
+}
+
+//go:embed Dockerfile.pins
+var pins string
+
+var mirrorPin = regexp.MustCompile(`(?m)^ARG MIRROR_NODE=\S+/qits/qits-mirror-node-go:(\S+)$`)
+
+// MirrorVersion is the release of the mirror that this one of the service is made with.
+func MirrorVersion() string {
+	if m := mirrorPin.FindStringSubmatch(pins); m != nil {
+		return m[1]
+	}
+	return "" // a test looks that it never is
 }
 
 // Load reads the environment. QITS_DOMAIN and QITS_ENVIRONMENT have no default.
@@ -46,6 +62,7 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("QITS_ENVIRONMENT is not set")
 	}
 	c.SystemURL = strings.TrimRight(text("QITS_NODES_SYSTEM_URL", "https://system.qits."+c.Domain+"/system"), "/")
+	c.IdpURL = strings.TrimRight(text("QITS_RESOURCE_IDP_URL", "https://idp.qits."+c.Domain+"/idp"), "/")
 	c.StoreURL = strings.TrimRight(text("QITS_NODES_ARTIFACTS_URL", "https://registry.qits."+c.Domain+"/artifacts"), "/")
 	for key, into := range map[string]*bool{
 		"QITS_INGRESS_TLS_ENABLED": &c.TLS, "QITS_INGRESS_AUTH_ENABLED": &c.Gate, "QITS_INGRESS_CORS_ENABLED": &c.CORS,

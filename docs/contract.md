@@ -3,7 +3,7 @@
 Version 2, 2026-12-26 (qits-5011, nodes-13, nodes-14). It replaces the version with a gateway and a door. New since 2026-12-24:
 sections 14 and 15, the containers, sections 16 and 17, the swarm services, gateways that nobody has to record (section 6), and since
 2026-12-27 section 18, the subnets and the switch of a node to a swarm (nodes-12), and section 20, what the agent cleans up (nodes-16).
-Since 2026-12-28 section 21, the devices of people (nodes-45).
+Since 2026-12-28 section 21, the devices of people (nodes-45), and section 23, the mirror of a node (nodes-18).
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
@@ -29,6 +29,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
+| a service that uses the mirror of a node, or cleans up the registry | control service | `GET /nodes/api/mirrors`, `GET /nodes/api/nodes/<node>/mirror` and `GET /nodes/api/pins/images` (section 23) | a token with one of the platform's roles |
 | runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
@@ -86,7 +87,7 @@ The answer to a join, and what each agent reads.
   "network": { "cidr": "100.97.0.0/24", "mtu": 1280 },
   "self": {
     "id": "0198c0de-0000-7000-8000-000000000002",
-    "name": "ws-proof",
+    "name": "node-c",
     "address": "100.97.0.3",
     "publicKey": "bm9kZS1rZXktb2Ytd3MtcHJvb2YtMDAwMDAwMDAwMDA=",
     "role": "node",
@@ -97,13 +98,13 @@ The answer to a join, and what each agent reads.
   "peers": [
     {
       "id": "0198c0de-0000-7000-8000-000000000001",
-      "name": "ubuntu-16gb-fsn1-1",
+      "name": "node-d",
       "address": "100.97.0.1",
       "publicKey": "bm9kZS1rZXktb2YtcWl0cy1sYXB0b3AtMDAwMDAwMDA=",
       "role": "gateway",
       "endpoints": [
         { "kind": "public", "address": "203.0.113.7", "port": 27812,
-          "host": "public.ubuntu-16gb-fsn1-1.nodes.example.org" }
+          "host": "public.node-d.nodes.example.org" }
       ],
       "revision": 40
     },
@@ -241,7 +242,7 @@ starts with its stored list, before it asks anybody.
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
-| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 2 a second, 20 at once. So neither process of a node takes calls from the other |
+| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -512,8 +513,8 @@ first, so a deployed service wins over a node of the same name.
 
 ```json
 { "project": "nodes", "names": [
-  { "name": "ubuntu-16gb-fsn1-1", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
-  { "name": "public.ubuntu-16gb-fsn1-1", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
+  { "name": "node-d", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
+  { "name": "public.node-d", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
 ```
 
 - `<node>` when the node has joined and has a name. `public.<node>` when it has a name and a recorded
@@ -677,7 +678,7 @@ qits-events keeps the event for 30 days. All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
-  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "ws-proof",
+  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "node-c",
   "calleeId": "0198c0de-0000-7000-8000-000000000003", "calleeName": "nas",
   "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850 }
 ```
@@ -797,7 +798,7 @@ do not need it.
 | `removed` | the node is out of the network. It stays in the list |
 | `deleted` | its target is deleted, and the node with it |
 | `settings` | its allowed ports, public addresses, memory limit, proxy or the subnet for its swarm were written, or its switch to a swarm was requested (section 18) |
-| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18) |
+| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18); or the mirror of the node has another manager or address, or serves more or less than before (section 23) |
 | `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
 | `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
 | `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
@@ -1008,6 +1009,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 | `POST /nodes/api/containers/<id>/stop`, `/start` | stops it, starts it again |
 | `PUT /nodes/api/containers/<id>/memory` `{"memoryMb": 4096}` | changes its memory without a restart |
 | `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
+| `GET /nodes/api/live` | a stream that tells each change at once: section 14.10 |
 | `DELETE /nodes/api/containers/<id>/volumes/<name>` | removes one of its volumes |
 | `DELETE /nodes/api/containers/<id>` | gives it up |
 | `GET /nodes/api/orphans`, `DELETE /nodes/api/orphans/<node>/<kind>/<id>` | section 14.7 |
@@ -1015,7 +1017,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 Reading is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`, `qits:desk` and `qits:agent`. Everything else is for the
 first three only: who may request a container can mount the shared volumes of every node. Directories of a node are for services only,
 and each gets only those of its own project (section 14.7). Every consumer sees the containers of all others. `consumer` is a word in
-the request, not a check.
+the request, not a check. Only the stream of section 14.10 gives a service no containers but its own.
 
 ### 14.1 Requesting one
 
@@ -1029,8 +1031,8 @@ the request, not a check.
 
 - **The caller chooses the id,** a new random UUID, and stores it before the call. When the answer is lost, it makes the same call
   again. So there are never two containers for one wish.
-- **`201`: it has a node.** It does not run yet: the node pulls the image and starts it. Ask `GET` until `state` is `running`, or
-  `failed`, or `exited`. No event tells it.
+- **`201`: it has a node.** It does not run yet: the node pulls the image and starts it. Listen to
+  the stream of section 14.10, or ask `GET`, until `state` is `running`, or `failed`, or `exited`.
 - **The same request again** changes nothing and answers `200`, while the container runs or is on its way. Once it was
   stopped or has ended, the same request starts it again.
 - **Another request** for the same id is a new **generation**: a new container in the place of the old one, on the same node and
@@ -1083,6 +1085,7 @@ the request, not a check.
   whoever looks at the machine.
 - `reportedAt` says how old all this is. `startedAt`, `exitCode`, `problem` and the like are always those of the present
   generation, and `null` until the node has reported it.
+- **`memoryMb` is the wanted limit, and `memoryInForce` the one that is set on the machine**, with the number of the change that set it. Section 14.4 has the rule.
 - `inspect` is Docker's own document. It is there soon after `running`, and `null` before. Its form is Docker's, not this contract's.
   A very large one is shortened; the field `qits.nodes.cut` in it says so.
 
@@ -1123,6 +1126,11 @@ refused with `no-space`.
 - **Memory:** more than the node has free is refused with `no-space`, and nothing changes. When the machine cannot set a
   lower limit, because the container uses more, it runs on with the old one: `problem` says so, and the agent tries again every
   5 minutes.
+- **When a limit is in force:** each request that sets another limit gives the container the next `memoryChange`, and the answer has it. The limit
+  is in force when `memoryInForce` is there and its `change` is that number or a higher one. Compare the number, never `memoryMb` alone: of
+  6000, 128 and 6000 the first and the last look the same. The same limit again is no change and gets no new number.
+- `memoryInForce` is `null` when the limit is not known: the container does not run in this generation, or the node's agent is from before nodes-68 or cannot tell, as when Docker
+  has not answered. `change` in it is `null` when the agent does not know which change set the limit, for example when somebody changed it with Docker. Both mean "not in force yet".
 - **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
   needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with directories, when the node's agent
   is from before them.
@@ -1233,6 +1241,33 @@ another volume.
   allows user namespaces, and no AppArmor profile. It needs a numeric `user` other than 0 and `dropCapabilities`, and does not
   go with `noNewPrivileges`. Its group is the number of the user. It never makes a container privileged. Leave it out where nothing is built.
 
+### 14.10 The live stream
+
+`GET /nodes/api/live` answers `text/event-stream` and stays open. First comes everything as it is now, then `ready`, then each change, normally within a few hundred
+milliseconds after it happened. For the readers of section 14.
+
+```
+data:{"kind":"container","id":"<id>","row":{"id":"<id>","state":"running","memoryMb":128,"memoryChange":2,"memoryInForce":{"memoryMb":6000,"change":1}, ...}}
+
+data:{"kind":"node","id":"<node>","row":{"id":"<node>","target":"laptop","freeMemoryMb":7872}}
+
+data:{"kind":"ready"}
+
+data:{"kind":"container","id":"<id>","gone":true}
+```
+
+- **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
+- **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
+  refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
+- **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
+  gets every node: only its name and one number.
+- `gone` means that the container is not known any more. One that ended while nobody listened is just missing in the next state.
+- Ignore a kind and a field that you do not know. `ping` comes when nothing else has for 25 s.
+- **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
+  During a deployment two tasks serve streams, and each tells what is written through the other.
+- The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
+  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4.
+
 ## 15. Containers: what the agent calls
 
 These are the calls of the second process, with the signed token, the refusals and the pauses of section 4. It has the key of
@@ -1257,11 +1292,12 @@ the node from the first one's state, and goes through another node as that does 
 | `version` | `1` |
 | `revision` | rises with each change of this node's list. It is another number than that of the peer list |
 | `network` | the node's own Docker network for containers. The agent makes it when it is missing |
-| `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `spec` (the request without its secrets) and the sealed secrets |
+| `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `memoryChange` (the number of the request that set this limit; left out by a control service from before nodes-68), `spec` (the request without its secrets) and the sealed secrets |
 | `removals` | orphans to remove: `kind` and `id` |
 | `logs` | pages of logs that somebody waits for |
 | `newSwarm` | `null`, or `{"id": "<uuid>", "subnet": "172.16.0.0/20", "networkSize": 24}`: the node is to become the only manager of a new swarm (section 18.5). Left out by a control service from before nodes-12, and ignored by an agent from before |
 | `cleanup` | what the agent looks for by itself, and whether it removes it (section 20). Left out by a control service from before nodes-16: the agent removes nothing then. An agent from before ignores it |
+| `mirror` | the mirror of the node (section 23.2). `null` for a node that was never switched |
 
 ```json
 { "remove": false, "unusedForSeconds": 86400,
@@ -1300,7 +1336,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 
 ### 15.2 The report
 
-`PUT /nodes/api/agent/containers`, whole each time: at the start, within a second or so of each change and of a wanted list with a lower `revision` than the last, and every 30 s. The answer is `200` with
+`PUT /nodes/api/agent/containers`, whole each time: at the start, at once with each change (up to 10 at once, then 5 a second) after a wanted list with a lower `revision` than the last, and every 30 s. The answer is `200` with
 `{"inspect": ["<id>"]}`: the containers whose inspect document is missing or old here.
 
 | Field | Meaning |
@@ -1310,10 +1346,12 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
+| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
+| `mirror` | how the mirror of the node does (section 23.2). An agent from before nodes-18 leaves it out |
 
 ```json
 { "swarmState": "active",
@@ -1409,7 +1447,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 ### 16.1 Requesting one
 
 ```json
-{ "consumer": "qits-deployments", "swarm": "ubuntu-16gb-fsn1-1", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
+{ "consumer": "qits-deployments", "swarm": "node-d", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
   "image": "registry.example.org/example:1", "memoryMb": 256, "init": true,
   "environment": { "LOG_LEVEL": "info", "VERSION": "abc" }, "secrets": { "TOKEN": "..." },
   "labels": { "app": "example" }, "containerLabels": { "deployment": "7c1c..." },
@@ -2045,3 +2083,103 @@ removed loses the setting.
   One without a byte for 15 minutes is closed. `502`: the service does not answer.
 - The agent reports whether it serves (section 4.5): the node's `report.proxy` has a `problem` while it does not, and is null without a proxy or with an
   agent from before that. On the machine, `sudo nodes-agent status` and `/healthz` say it too.
+
+## 23. The mirror of a node
+
+A node has a mirror for git, packages and images (`qits/qits-mirror-node-go`): releases, workspaces and containers read through it instead of over the network.
+**The runner of qits-system runs it by default.** Since nodes-18 the agent's second process can, node by node, and nothing switches a node by itself. Never do both at once:
+they agree through Docker (section 23.4). Whoever runs it, the agent says how it does.
+
+### 23.1 Calls
+
+| Call | Command | Answer |
+|---|---|---|
+| `GET /nodes/api/mirrors` | `qits nodes mirrors list` | the mirror of every node, joined or not |
+| `GET /nodes/api/nodes/<node>/mirror` | `qits nodes mirrors show --node <node>` | that of one. `404` `unknown-node` |
+| `PUT /nodes/api/nodes/<node>/mirror` `{"manager": "agent", "version": null}` | `qits nodes mirrors switch --node <node> --manager agent` | the same, after the switch. `version` is another release of the mirror than the one that this service has, only with `agent`. `409` `no-mirror`: the agent there has not said how the mirror is, so it cannot run it |
+| `POST /nodes/api/nodes/<node>/mirror/resets` `{"part": "git"}` | `qits nodes mirrors reset --node <node> --part git` | empties `git`, `packages` or `images` once. `409` `not-managed`: the runner has it, use `qits targets reset-mirror` |
+| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, for the clean-up of the registry |
+
+Whoever may read nodes may read these. Only the admin roles may switch and reset.
+
+**For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has called within the last minute, and `reported.addresses` has `git`,
+`packages` and `images`. Containers on the node reach them from every Docker network: they are the gateways of two networks of that machine. `reported.statusVolume` is the volume of
+section 23.3, `reported.directory` the bare repositories. `manager` is who is to run the mirror, and `reported.manager` who does: `runner`, `agent`, `foreign` or `none`.
+`NodesChanged` says `report` when the addresses, who runs it, or what it serves change.
+
+### 23.2 What the agent gets and says
+
+`mirror` in the wanted list (section 15.1) is `null` for a node that was never switched, and left out by a control service from before nodes-18. The agent does nothing then but look.
+A mirror of its own that is there all the same runs on as it is.
+
+| Field | Meaning |
+|---|---|
+| `manager` | `agent`: it runs the mirror. `runner`: it gives back what it has |
+| `image`, `environment` | of the container. The agent adds the addresses, ports and directories, which only it knows |
+| `secretNames`, `sealed`, `sealedFor` | as for a container (section 15.4). In it are the secret of a client at qits-idp, and the login for the registry. `sealed` is `null` until there is a client: the mirror that is there runs on |
+| `resets` | how often each part was to be emptied. The agent empties a part when the number is higher than the one it has noted |
+
+`mirror` in the report (section 15.2) has the last look: `manager`, `state` (`serves`, `partly`, `starting`, `down`, `absent`, `unknown`), the image, `client`, the addresses, `serves` for each part,
+`replacement` (what a change waits for, and until when at most), `failed` (an image that did not serve), `resets`, `resetWaits` and `problem`. An agent from before leaves it out.
+
+**The client:** the control service makes one of the kind `node-mirror` for each mirror that an agent runs, seals its secret for the node and keeps no other copy. Another sealing key
+gets another client. An old one is ended when the agent says that the mirror which serves has another one, or that it runs none.
+
+### 23.3 How the agent replaces it
+
+There is one mirror at a time: it writes its volumes, and containers have its addresses in their environment. So the new one is made beside the old one, and started once that is stopped:
+
+1. The image is pulled, and the container `<name>-next` is made. The old one serves meanwhile.
+2. The agent waits until **no step of a release and no image build runs on the node**, in leases of qits-system and in containers of this service alike. It asks Docker which processes
+   run beside a step daemon. When it cannot find out, it waits.
+3. It tells the steps to wait, looks once more, stops the old mirror and starts the new one. That takes a few seconds.
+4. When all three parts are ready, the old container is removed. When they are not within 90 seconds, **the old one comes back**, and that image is tried again after an hour.
+
+Something always runs on a busy node. So after 2 hours, or 10 minutes when more than the image changes, no further step begins until those that run have ended, for 10 minutes at most.
+Then the mirror is replaced, and a step that this cuts off runs again. A mirror that is broken is replaced at once. When the agent ends in between, its next start goes on.
+
+**What steps are told** is in the volume `qits-system-runner-node-git-<id8>`, which a container mounts read-only at `/run/qits-node-mirror`. The step daemon of qits-release-service reads it:
+
+| File | Content |
+|---|---|
+| `release-waits` | empty, or `{"reason": "<text>", "until": "<RFC 3339>"}`: no step begins until then |
+| `mirror-stopped` | when the mirror was last stopped: a step that ran then and failed runs again |
+
+**A reset** does the same with one part. That of `git` also waits until no running container mounts the repositories: it would go on with ones that are gone.
+
+### 23.4 The agreement with the runner of qits-system
+
+The names, volumes, addresses and ports are those of the runner, so nothing on the node changes with a switch, and the kept data stays. `<id8>` is the start of the node's id.
+
+| Object in Docker | Made by | Says |
+|---|---|---|
+| container `qits-system-runner-mirror-<id8>`, or with `-next` or `-before`, with the label `qits.nodes.mirror` | agent | the agent has the mirror, or wants it |
+| volume `qits-system-runner-mirror-guest-<id8>`, labels `qits.system.runner.version` and `qits.nodes.mirror.claim` | runner | the runner of this version leaves the mirror to that container |
+| volume `qits-system-runner-mirror-hold-<id8>`, label `qits.nodes.mirror.until` | agent | no image build of the runner begins until then |
+
+- **To take over,** the agent makes `-next` and waits for the runner's answer. It stops nothing before every running runner on the node has the version that answered. A runner from before
+  `2026.1228.193210` never answers: the mirror stays with it.
+- **To give back,** the agent stops its mirror in an idle moment and removes its containers. The runner sees that within 15 seconds and starts its own. While no runner runs there, the agent keeps it.
+- What has the name of the mirror and is of neither is left alone.
+- The runner still makes the two networks and the git settings of its leases, also on a switched node.
+
+### 23.5 To switch a node, and the way back
+
+One node at a time: qits-laptop, then workstation, then ws-proof. Each only when releases have run on the one before for a day.
+
+**Before the first one:** the clean-up of the registry must read `GET /nodes/api/pins/images` (qits-5346). Without that it can remove the image of a mirror that an agent runs.
+
+1. `qits targets list`: the runner there is `2026.1228.193210` or newer, and its three mirrors are on.
+2. `qits nodes mirrors show --node <node>`: `serves` is true, `reported.manager` is `runner` and `reported.problem` is null.
+3. `qits nodes mirrors switch --node <node> --manager agent`.
+4. `show` again until `reported.manager` is `agent` and `serves` is true. Until then `reported.replacement.waits` or `reported.problem` says why not. It can take 2 hours on a busy node, and
+   the runner's mirror serves until then. When `reported.failed` is there, the runner's mirror is back.
+5. The health check `nodeMirror` of the runner says `manager: agent`. Then look at one release on that node: it must read git, packages and images as before.
+
+**The way back:** `qits nodes mirrors switch --node <node> --manager runner`, and `show` until `reported.manager` is `runner` and `serves` is true. It takes 10 to 20 minutes at most, and a minute on an idle node.
+
+**When the control service or the agent does not answer,** on the machine: `sudo systemctl stop nodes-agent-docker`, then
+`docker rm -f $(docker ps -aq --filter label=qits.nodes.mirror)`. The runner has its mirror back within 15 seconds. Steps that run then can fail. Switch the node to `runner` before you
+start the agent again, or it takes the mirror once more.
+
+**Switch back first** before you put an older runner on the node, decommission its runner, or uninstall the agent.

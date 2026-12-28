@@ -402,10 +402,11 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		return client(base, op).PutLogs(ctx, op.Params["question"], body)
 	}
 	const (
-		theirs  = "containers, asked by the agent of their node"
-		manager = "services, asked by the agent of their manager"
-		swarm   = "a switch to a swarm, asked by the agent of the node"
-		unused  = "a node with unused images, asked by its agent"
+		theirs   = "containers, asked by the agent of their node"
+		manager  = "services, asked by the agent of their manager"
+		swarm    = "a switch to a swarm, asked by the agent of the node"
+		unused   = "a node with unused images, asked by its agent"
+		mirrored = "a node whose mirror its agent has, asked by its agent"
 	)
 	rows := []contracts.GoldenRow{
 		{
@@ -553,6 +554,34 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{
 			State: unused, OperationID: "putAgentContainers", Variant: "(cleanup)", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := report(ctx, base, op)
+				return err
+			},
+		},
+		{
+			State: mirrored, OperationID: "getAgentContainers", Variant: "(mirror)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs", "mirror.manager", "mirror.image", "mirror.environment",
+				"mirror.secretNames[]", "mirror.sealed", "mirror.sealedFor", "mirror.resets.git", "mirror.resets.packages", "mirror.resets.images"},
+			Exact: []string{"version", "mirror.manager"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err != nil {
+					return err
+				}
+				// ParseWanted gives none when anything in it is not right.
+				if m := l.Mirror; m == nil || m.Manager != control.MirrorAgent || m.Sealed == nil {
+					return fmt.Errorf("the mirror is read as %+v", m)
+				}
+				return nil
+			},
+		},
+		{
+			State: mirrored, OperationID: "putAgentContainers", Variant: "(mirror)", Consumes: []string{"inspect", "inspectServices"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := report(ctx, base, op)
 				return err

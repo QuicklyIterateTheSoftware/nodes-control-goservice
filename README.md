@@ -38,6 +38,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
   on the machine uses. It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit that may change a container or the free memory of a node wakes one read, and the open
+  streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
@@ -48,6 +50,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform and stopped containers that nobody
   knows, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
   stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
+- **Mirrors** (`mirror.go`, contract section 23): the agent of a node can run its mirror for git, packages and images in the place of the runner of qits-system.
+  **That is off for every node until an admin switches it** with `qits nodes mirrors switch`; section 23.5 has the steps, and the way back. `internal/config/Dockerfile.pins` has the
+  release of the mirror, which qits-maintenance raises. Each such mirror gets a client of its own at qits-idp (`internal/idp`).
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
   service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
@@ -332,6 +337,8 @@ from the control service, makes the machine's Docker look like it, and reports w
   list. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
   its notes are in `cleanup.state` (contract, section 20).
+- **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
+  only while no release step runs, and takes one back that does not serve. Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.
 - **`uninstall`** removes the service, its state and that key. The containers run on, a relay too: `docker rm -f $(docker ps -aq --filter label=qits.nodes.relay)`.

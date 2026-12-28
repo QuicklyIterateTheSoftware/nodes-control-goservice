@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"strings"
 )
 
 // Network is one of Docker's.
@@ -16,7 +17,9 @@ type Network struct {
 	Scope string
 	// Attachable: containers that are no tasks may use it too. It only means something for a swarm's network.
 	Attachable bool
-	IPAM       struct{ Config []struct{ Subnet string } }
+	IPAM       struct {
+		Config []struct{ Subnet, Gateway string }
+	}
 }
 
 // Subnets are those that its addresses are of.
@@ -27,6 +30,17 @@ func (n Network) Subnets() (all []netip.Prefix) {
 		}
 	}
 	return all
+}
+
+// Gateway is the first IPv4 address of this machine in the network, false when it names none.
+func (n Network) Gateway() (netip.Addr, bool) {
+	for _, c := range n.IPAM.Config {
+		text, _, _ := strings.Cut(c.Gateway, "/")
+		if at, err := netip.ParseAddr(text); err == nil && at.Is4() {
+			return at, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 // Network reads one by its ID or name.

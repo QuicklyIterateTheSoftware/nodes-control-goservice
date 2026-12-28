@@ -1,0 +1,207 @@
+package mirror
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
+)
+
+// What the steps of releases are told: two files in a volume that every container for releases mounts read-only at /run/qits-node-mirror. The runner of qits-system has begun
+// this (qits-5518), and qits-release-service reads them (internal/stepdaemon/mirror.go), so their names and contents stay:
+//
+//   - release-waits is empty, or {"reason":"<text>","until":"<RFC 3339>"}: no step begins while there is a reason, until then at most.
+//   - mirror-stopped is the time just before the mirror was last stopped: a step that ran then and failed runs again.
+const (
+	waitsFile   = "release-waits"
+	stoppedFile = "mirror-stopped"
+
+	holdReason    = "the node mirror is about to be replaced; release steps and image builds wait for that"
+	notServedText = "the node mirror does not serve; a release step or an image build reads through it only, so it waits"
+
+	// tellScript writes each file whole: a step reads the old content or the new one. "-" leaves a file as it is.
+	tellScript = `set -e
+umask 022
+chmod 0755 ` + toldTarget + `
+put() {
+  [ "$2" != - ] || return 0
+  printf '%s' "$2" > ` + toldTarget + `/$1.tmp
+  chmod 0644 ` + toldTarget + `/$1.tmp
+  mv -f ` + toldTarget + `/$1.tmp ` + toldTarget + `/$1
+}
+put ` + waitsFile + ` "$WAITS"
+put ` + stoppedFile + ` "$STOPPED"
+`
+
+	// lockScript has one helper at a time work on the directory, also one of the runner's.
+	lockScript = `set -eu
+umask 022
+cd ` + hostRoot + `
+mkdir -p mirror workspaces
+chmod 0700 mirror workspaces
+exec 9> mirror/.lock
+flock 9
+rm -rf mirror/.githost.gone
+`
+	// prepareScript makes the directory of the repositories. 10001 is the user of the mirror.
+	prepareScript = lockScript + `[ ! -d mirror/githost ] || exit 0
+rm -rf mirror/.githost.part
+mkdir -p mirror/.githost.part
+chown 10001:10001 mirror/.githost.part
+chmod 0755 mirror/.githost.part
+mv -T mirror/.githost.part mirror/githost
+`
+	// emptyGitScript ends the repositories at once for whoever looks, and makes the directory anew. What a workspace has linked stays with it.
+	emptyGitScript = lockScript + `[ ! -d mirror/githost ] || mv -T mirror/githost mirror/.githost.gone
+rm -rf mirror/.githost.part
+mkdir -p mirror/.githost.part
+chown 10001:10001 mirror/.githost.part
+chmod 0755 mirror/.githost.part
+mv -T mirror/.githost.part mirror/githost
+rm -rf mirror/.githost.gone
+`
+	emptyScript = "set -eu\nfind " + toldTarget + " -mindepth 1 -maxdepth 1 -exec rm -rf {} +\n"
+
+	helperMax = 2 * time.Minute
+	tellMax   = 30 * time.Second
+	emptyMax  = 10 * time.Minute
+	// notServedFor is how far ahead a wait ends while the mirror does not serve; it is moved on.
+	notServedFor = 5 * time.Minute
+)
+
+// told is what release-waits says, as far as this process has written it.
+type told struct {
+	known  bool
+	reason string
+	until  time.Time
+}
+
+// tell writes release-waits, and with stops the time of now into mirror-stopped. Every call is a container that runs for a moment, so what is there already is not written again.
+func (l *Loop) tell(ctx context.Context, o objects, image, reason string, until time.Time, stops bool) error {
+	content, stopped := "", "-"
+	if reason != "" {
+		raw, _ := json.Marshal(struct { // two strings: it cannot fail
+			Reason string `json:"reason"`
+			Until  string `json:"until"`
+		}{reason, until.UTC().Format(time.RFC3339)})
+		content = string(raw)
+	}
+	if stops {
+		stopped = l.host.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if _, err := l.docker.CreateVolume(ctx, o.told, map[string]string{labelData: o.base}); err != nil {
+		return err
+	}
+	l.told.known = false
+	if err := l.helper(ctx, image, helper{script: tellScript, volume: o.told, env: []string{"WAITS=" + content, "STOPPED=" + stopped}, within: tellMax}, o); err != nil {
+		return fmt.Errorf("the steps of releases could not be told of the mirror: %w", err)
+	}
+	l.told = told{known: true, reason: reason, until: until}
+	return nil
+}
+
+// keepTold has the steps wait while the mirror does not serve, and go on once it does.
+func (l *Loop) keepTold(ctx context.Context, o objects, image string, serves bool) error {
+	now, reason, until := l.host.Now(), "", time.Time{}
+	if !serves {
+		reason, until = notServedText, now.Add(notServedFor)
+	}
+	if l.told.known && l.told.reason == reason && (serves || l.told.until.Sub(now) > notServedFor/2) {
+		return nil
+	}
+	return l.tell(ctx, o, image, reason, until, false)
+}
+
+// hold has no step and no image build begin until then: steps by the file, the runner's builds by a volume that it looks for.
+func (l *Loop) hold(ctx context.Context, o objects, image string, until time.Time) error {
+	if err := l.tell(ctx, o, image, holdReason, until, false); err != nil {
+		return err
+	}
+	if err := l.docker.RemoveVolume(ctx, o.hold); err != nil && !engine.IsNotFound(err) {
+		return err
+	}
+	_, err := l.docker.CreateVolume(ctx, o.hold, map[string]string{labelUntil: until.UTC().Format(time.RFC3339)})
+	l.held = err == nil
+	return err
+}
+
+// release ends a hold. The file is for keepTold.
+func (l *Loop) release(ctx context.Context, o objects) {
+	if err := l.docker.RemoveVolume(ctx, o.hold); err != nil && !engine.IsNotFound(err) {
+		l.log.Warn("the hold of the mirror stays until its time is over", "error", err)
+		return
+	}
+	l.held = false
+}
+
+// helper is a script that the image of the mirror runs as root, for what only root in a container can write: this process may not.
+type helper struct {
+	script   string
+	env      []string
+	volume   string // at toldTarget
+	hostRoot bool
+	within   time.Duration
+}
+
+func (l *Loop) helper(ctx context.Context, image string, h helper, o objects) (err error) {
+	spec := engine.Spec{Name: o.helperOf + random(), Image: image, Entrypoint: []string{"/bin/sh", "-c", h.script}, Env: h.env, User: "0:0", NetworkMode: "none",
+		Labels: map[string]string{labelHelper: o.base}}
+	if h.volume != "" {
+		spec.Mounts = append(spec.Mounts, engine.Mount{Volume: h.volume, Target: toldTarget})
+	}
+	if h.hostRoot {
+		spec.Mounts = append(spec.Mounts, engine.Mount{Directory: hostRoot, Target: hostRoot, Create: true})
+	}
+	id, _, err := l.docker.Create(ctx, spec)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		after, cancel := context.WithTimeout(context.WithoutCancel(ctx), tellMax)
+		defer cancel()
+		if gone := l.docker.Remove(after, id, engine.Removal{Force: true, AnonymousVolumes: true}); gone != nil && !engine.IsNoContainer(gone) {
+			l.log.Warn("a helper of the mirror stays for now", "container", id, "error", gone)
+		}
+	}()
+	if _, err := l.docker.Start(ctx, id); err != nil {
+		return err
+	}
+	for end := time.Now().Add(h.within); ; {
+		d, err := l.docker.Inspect(ctx, id)
+		switch {
+		case err != nil:
+			return err
+		case !d.State.Running && d.State.ExitCode != 0:
+			return fmt.Errorf("the helper ended with %d%s", d.State.ExitCode, l.lastWords(ctx, id))
+		case !d.State.Running && d.State.Status != engine.StateCreated:
+			return nil
+		case time.Now().After(end):
+			return errors.New("the helper did not end within " + h.within.String())
+		}
+		if !agent.Wait(ctx, l.o.Poll) {
+			return ctx.Err()
+		}
+	}
+}
+
+// lastWords is the last line that a helper has said. It knows no secret.
+func (l *Loop) lastWords(ctx context.Context, id string) string {
+	logs, err := l.docker.Logs(ctx, id, engine.LogOptions{Tail: 1})
+	if err != nil || len(logs.Lines) == 0 {
+		return ""
+	}
+	return ": " + strings.TrimSpace(logs.Lines[len(logs.Lines)-1].Text)
+}
+
+func random() string {
+	var raw [4]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}

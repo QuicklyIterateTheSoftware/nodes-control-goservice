@@ -53,6 +53,8 @@ type WantedList struct {
 	Shares []SharedNetwork `json:"-"`
 	// Cleanup is nil from a control service that knows none, and when it cannot be used: nothing is cleaned then.
 	Cleanup *WantedCleanup `json:"cleanup,omitempty"`
+	// Mirror is nil for a node that was never switched, and from a service of before.
+	Mirror *WantedMirror `json:"mirror,omitempty"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -63,12 +65,14 @@ type ContainerNetwork struct {
 
 // WantedContainer is a container that has its place on this node.
 type WantedContainer struct {
-	ID         string        `json:"id"`
-	Generation int64         `json:"generation"`
-	Wanted     string        `json:"wanted"`
-	Consumer   string        `json:"consumer"`
-	MemoryMb   int64         `json:"memoryMb"`
-	Spec       ContainerSpec `json:"spec"`
+	ID         string `json:"id"`
+	Generation int64  `json:"generation"`
+	Wanted     string `json:"wanted"`
+	Consumer   string `json:"consumer"`
+	MemoryMb   int64  `json:"memoryMb"`
+	// MemoryChange is the number of the last change of MemoryMb, 0 from a control service that has none.
+	MemoryChange int64         `json:"memoryChange"`
+	Spec         ContainerSpec `json:"spec"`
 	// SecretNames are the variables in Sealed, which is sealed with the public key SealedFor. Both are nil without secrets.
 	SecretNames []string `json:"secretNames"`
 	Sealed      *string  `json:"sealed"`
@@ -175,6 +179,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		NewSwarm   *WantedSwarm       `json:"newSwarm"`
 		Shares     []json.RawMessage  `json:"shares"`
 		Cleanup    json.RawMessage    `json:"cleanup"`
+		Mirror     json.RawMessage    `json:"mirror"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -185,7 +190,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup)}
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror)}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}

@@ -79,9 +79,9 @@ func TestTheLineIsAll(t *testing.T) {
 	}
 
 	// Another name in qits-system says nothing.
-	on(t, lines("DESKTOP-3630IEI", nil))
+	on(t, lines("DESKTOP-EXAMPLE", nil))
 	_, out = paste(newPlace(t), "nas")
-	has(out, "This machine (DESKTOP-3630IEI) is now the node nas", "!RIGHT MACHINE")
+	has(out, "This machine (DESKTOP-EXAMPLE) is now the node nas", "!RIGHT MACHINE")
 	// The name of another node does, and so does a node that gets another name.
 	look = lines("laptop.home.example", nil)
 	_, out = paste(newPlace(t), "qits-ci")

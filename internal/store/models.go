@@ -79,6 +79,8 @@ type Container struct {
 	ChangedAt         time.Time
 	CreatedRevision   int64
 	ChangedRevision   int64
+	MemoryChange      int64
+	Owner             *string
 }
 
 type ContainerInspect struct {
@@ -204,6 +206,15 @@ type LogQuestion struct {
 	Answer      []byte
 }
 
+type MirrorClient struct {
+	ClientID  string
+	NodeID    string
+	Current   bool
+	Sealed    []byte
+	SealedFor string
+	CreatedAt time.Time
+}
+
 type Network struct {
 	One      bool
 	Revision int64
@@ -238,6 +249,17 @@ type NodeCleanup struct {
 	LookedAt *time.Time
 	Found    []byte
 	Others   []byte
+}
+
+type NodeMirror struct {
+	NodeID        string
+	Manager       string
+	Version       *string
+	SwitchedAt    *time.Time
+	ResetGit      int64
+	ResetPackages int64
+	ResetImages   int64
+	Report        []byte
 }
 
 type NodeResource struct {
@@ -327,6 +349,8 @@ type ReportedContainer struct {
 	Pull            []byte
 	InspectHash     *string
 	FirstSeenAt     time.Time
+	LimitMb         *int32
+	LimitChange     *int64
 }
 
 type ReportedService struct {
@@ -523,4 +547,5 @@ type Untold struct {
 type Workload struct {
 	One      bool
 	Revision int64
+	Writes   int64
 }

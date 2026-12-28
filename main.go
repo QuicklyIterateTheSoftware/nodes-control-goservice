@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
 	"qits.wohlben.eu/nodes-control-goservice/internal/config"
+	"qits.wohlben.eu/nodes-control-goservice/internal/idp"
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
@@ -131,6 +132,9 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		RemoveUnused:     cfg.RemoveUnused,
 		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
+
+		MirrorVersion: config.MirrorVersion(),
+		MirrorClients: &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)},
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
 	if holder != nil {
@@ -157,7 +161,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 	network.EndKey = issuer.End
 	go stream.Run(ctx)
-	go network.Watch(ctx, time.Second)
+	network.StartLive(ctx)
+	go network.Watch(ctx, 250*time.Millisecond) // a limit is known within a second also while two tasks run (nodes-68)
 	go network.KeepTelling(ctx, time.Second)
 	if own == "" {
 		log.Info("this service does not know which agent was built with it, so it offers the newest release", "file", agentBuild)
@@ -174,6 +179,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
+	go network.KeepMirrorClients(ctx, 10*time.Second)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

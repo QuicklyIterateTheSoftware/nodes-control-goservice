@@ -1,0 +1,80 @@
+package mirror
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+)
+
+const (
+	notesVersion = 1
+	maxNotes     = 1 << 20
+)
+
+// notes are what has to outlast this process. What runs is Docker's to say, by the names of the containers.
+type notes struct {
+	Version int    `json:"version"`
+	Node    string `json:"node"`
+	// Trial is the mirror that has taken the place of another one and has not served yet.
+	Trial *trial `json:"trial"`
+	// Failed is one that did not serve; the one before runs since Failed.Back.
+	Failed *failed `json:"failed"`
+	// Lost counts the failures in a row, since something served.
+	Lost int `json:"lost"`
+	// Served is the ID of the container whose parts were all ready once.
+	Served string `json:"served"`
+	// Resets are those that are done.
+	Resets control.MirrorResets `json:"resets"`
+}
+
+type trial struct {
+	Stamp string    `json:"stamp"`
+	Image string    `json:"image"`
+	Since time.Time `json:"since"`
+}
+
+type failed struct {
+	Stamp string    `json:"stamp"`
+	Image string    `json:"image"`
+	Back  time.Time `json:"back"`
+	Until time.Time `json:"until"`
+	Why   string    `json:"why"`
+}
+
+func (l *Loop) notesFile() string { return filepath.Join(l.dir, "notes.json") }
+
+// load reads the notes of a node. Those of another one do not count, and damaged ones are as none: a trial then has its whole time again.
+func (l *Loop) load(node string) error {
+	if l.notes != nil && l.notes.Node == node {
+		return nil
+	}
+	raw, err := statefile.Read(l.notesFile(), maxNotes)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	n := &notes{}
+	if err != nil || json.Unmarshal(raw, n) != nil || n.Version != notesVersion || n.Node != node {
+		n = &notes{Version: notesVersion, Node: node}
+	}
+	l.notes = n
+	return nil
+}
+
+// write changes the notes. After an error they are as before.
+func (l *Loop) write(change func(n *notes)) error {
+	next := *l.notes
+	change(&next)
+	raw, err := json.Marshal(next)
+	if err == nil {
+		err = statefile.Write(l.notesFile(), raw)
+	}
+	if err == nil {
+		l.notes = &next
+	}
+	return err
+}

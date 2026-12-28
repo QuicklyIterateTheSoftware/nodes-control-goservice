@@ -230,6 +230,7 @@
                 "consumer": "qits-workspaces",
                 "generation": 1,
                 "id": "00000000-0000-4000-8000-000000000002",
+                "memoryChange": 1,
                 "memoryMb": 2048,
                 "sealed": "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yLbu1t82Zd3Mvkz/Wbj1WHi5hqyUoGoGtQ/a4IGrM2uVVlngnCXJjspj5z4WTm02Jj0JEl+w+k1qTkoR2SgGqUwk5GmCcVnQCoSZ3SRrcuqmg01jqrzNcxm0YOlgAMozdpLfyG63wLkbVHX/qqz3m7OZhzvI10H/Eqs8Tf+9CmS",
                 "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
@@ -328,7 +329,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"6819f0613165171574d3cf261480172b\""
+            "\"f669c10d3d66b308a02c3126fae7bec1\""
           ]
         },
         "matchingRules": {
@@ -365,6 +366,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.containers[*].memoryChange": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
                 }
               ]
             },
@@ -2275,6 +2284,284 @@
           }
         }
       },
+      "description": "nodes-agent docker: getAgentContainers (mirror)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose mirror its agent has, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "node": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "containers": [],
+            "logs": [],
+            "mirror": {
+              "environment": {
+                "QITS_MIRROR_NODE_CLIENT_ID": "dyn-node-mirror-1",
+                "QITS_MIRROR_NODE_EVENTS_URL": "https://events.qits.example.org",
+                "QITS_MIRROR_NODE_GITHOST_URL": "https://githost.qits.example.org/git",
+                "QITS_MIRROR_NODE_GO_MODULE_PREFIX": "qits.example.org",
+                "QITS_MIRROR_NODE_PROJECTS_URL": "https://projects.qits.example.org",
+                "QITS_MIRROR_NODE_REGISTRY_URL": "https://registry.qits.example.org",
+                "QITS_MIRROR_NODE_TOKEN_URL": "https://idp.qits.example.org/idp/token"
+              },
+              "image": "registry.qits.example.org/qits/qits-mirror-node-go:2026.1228.125425",
+              "manager": "agent",
+              "resets": {
+                "git": 0,
+                "images": 0,
+                "packages": 0
+              },
+              "sealed": "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yLi7VJurX8aIUpGA1GiUbxk5hqzUoWzDNQ+MPQS6fCPPCZSgj/GLSYzw5CwCWb30MzuZkx0ya5l6HIoUGy7ROBgxv+5D996FX8bISPY6s2snkAjyfOjIM0q0oD3ww9n1MlKYyT30ErkJBba47vqzGGGeF/SR3k10HSSzBfVhAuh0q3FBAdyT7xyW3L9tUyH/aLj/rJkNQ9X49a0AHKBrDlHQZU66Gm8gp/tQ4Ks",
+              "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+              "secretNames": [
+                "QITS_MIRROR_NODE_CLIENT_SECRET"
+              ]
+            },
+            "network": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "nodes-containers"
+            },
+            "removals": [],
+            "revision": 4,
+            "services": [],
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "ETag": [
+            "\"296fd17f1dd38cf66e1147ace1771d42\""
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.mirror.environment.QITS_MIRROR_NODE_CLIENT_ID": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_EVENTS_URL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_GITHOST_URL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_GO_MODULE_PREFIX": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_PROJECTS_URL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_REGISTRY_URL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.environment.QITS_MIRROR_NODE_TOKEN_URL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.resets.git": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.mirror.resets.images": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.mirror.resets.packages": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.mirror.sealed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.sealedFor": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.mirror.secretNames": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.mirror.secretNames[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.network.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.network.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
       "description": "nodes-agent docker: getAgentContainers (rate-limited)",
       "pending": false,
       "providerStates": [
@@ -2488,7 +2775,7 @@
           "name": "containers, asked by the agent of their node that has the list already",
           "params": {
             "agentToken": "contract-agent-of-laptop",
-            "etag": "ab260821499b8fa61f1ebaf43f80c9ba"
+            "etag": "79221b27b71a7fa3688682ea215745a8"
           }
         }
       ],
@@ -2507,7 +2794,7 @@
         },
         "headers": {
           "If-None-Match": [
-            "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+            "\"79221b27b71a7fa3688682ea215745a8\""
           ],
           "Nodes-Agent-Token": [
             "contract-agent-of-laptop"
@@ -2539,7 +2826,7 @@
       "response": {
         "headers": {
           "ETag": [
-            "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+            "\"79221b27b71a7fa3688682ea215745a8\""
           ]
         },
         "matchingRules": {
@@ -4910,6 +5197,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -5348,6 +5637,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -5743,6 +6034,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -5931,6 +6224,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6313,6 +6608,174 @@
           }
         }
       },
+      "description": "nodes-agent docker: putAgentContainers (mirror)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose mirror its agent has, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "node": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "agentVersion": "2026.1224.93000",
+            "containers": [],
+            "directories": true,
+            "docker": {
+              "architecture": "amd64",
+              "kvm": false,
+              "swarm": "none",
+              "swarmNodeId": null,
+              "version": "29.1"
+            },
+            "memory": null,
+            "mirror": {
+              "addresses": {
+                "git": "http://172.20.0.1:47380/git/",
+                "images": "http://172.21.0.1:47381",
+                "packages": "http://172.20.0.1:47380/artifacts/registry/"
+              },
+              "client": "dyn-node-mirror-1",
+              "container": "qits-system-runner-mirror-0198c0de",
+              "directory": "/srv/qits/mirror/githost",
+              "failed": null,
+              "image": "registry.qits.example.org/qits/qits-mirror-node-go:2026.1228.125425",
+              "manager": "agent",
+              "problem": null,
+              "replacement": null,
+              "resetWaits": null,
+              "resets": {
+                "git": 0,
+                "images": 0,
+                "packages": 0
+              },
+              "serves": {
+                "git": true,
+                "images": true,
+                "packages": true
+              },
+              "startedAt": "2026-01-05T07:50:00Z",
+              "state": "serves",
+              "statusVolume": "qits-system-runner-node-git-0198c0de"
+            },
+            "revision": 0,
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "subnets": {
+              "localNetworks": [
+                {
+                  "interface": "eth0",
+                  "subnet": "192.168.1.0/24"
+                }
+              ],
+              "networks": [
+                {
+                  "driver": "bridge",
+                  "name": "bridge",
+                  "scope": "local",
+                  "subnets": [
+                    "172.17.0.0/16"
+                  ]
+                },
+                {
+                  "driver": "host",
+                  "name": "host",
+                  "scope": "local",
+                  "subnets": []
+                }
+              ],
+              "newSwarm": null,
+              "swarmRange": null,
+              "swarmState": "inactive"
+            },
+            "swarm": null,
+            "taskContainers": [],
+            "volumeNames": [],
+            "volumes": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "inspect": [],
+            "inspectServices": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
       "description": "nodes-agent docker: putAgentContainers (rate-limited)",
       "pending": false,
       "providerStates": [
@@ -6340,6 +6803,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6530,6 +6995,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,

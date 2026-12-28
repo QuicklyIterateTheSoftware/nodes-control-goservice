@@ -20,10 +20,11 @@ type volume struct {
 	size         int64
 	paths        map[string]bool
 	anonymous    bool
+	options      map[string]string
 }
 
 func (v *volume) document() map[string]any {
-	return map[string]any{"Name": v.name, "Driver": v.driver, "Labels": v.labels, "Options": nil, "Scope": "local",
+	return map[string]any{"Name": v.name, "Driver": v.driver, "Labels": v.labels, "Options": v.options, "Scope": "local",
 		"Mountpoint": "/var/lib/docker/volumes/" + v.name + "/_data", "CreatedAt": v.created.UTC().Format(time.RFC3339)}
 }
 
@@ -94,7 +95,11 @@ func (e *Engine) createVolume(c call) error {
 		return refuse(404, "create %s: error looking up volume plugin %s: plugin %q not found", body.Name, body.Driver, body.Driver)
 	}
 	e.mu.Lock()
+	was := e.volumes[body.Name]
 	v, err := e.makeVolume(body.Name, body.Labels)
+	if err == nil && was == nil {
+		v.options = body.DriverOpts
+	}
 	var doc map[string]any
 	if err == nil {
 		doc = v.document()
@@ -327,6 +332,15 @@ func (e *Engine) inspectNetwork(c call, name string) error {
 	}
 	answer(c.w, 200, n)
 	return nil
+}
+
+// AddNetwork makes a bridge behind the client's back, with the subnet and the gateway that Docker itself chooses when nobody names them.
+func (e *Engine) AddNetwork(name, subnet string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := &network{ID: newID(), Name: name, Driver: "bridge", Scope: "local", IPAM: plan(subnet), subnet: netip.MustParsePrefix(subnet)}
+	e.networks[n.ID] = n
+	e.emit("network", "create", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
 }
 
 // RemoveNetwork removes one behind the client's back.

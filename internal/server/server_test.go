@@ -133,7 +133,7 @@ var join = testkit.JoinBody
 
 func TestAMachineJoins(t *testing.T) {
 	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop", "ws-proof")
+	e.Sync(t, "platform", "laptop", "node-c")
 
 	var invited struct {
 		Token     string
@@ -160,9 +160,9 @@ func TestAMachineJoins(t *testing.T) {
 		t.Errorf("node %+v", n)
 	}
 
-	e.Join(t, "ws-proof", "ws-proof")
+	e.Join(t, "node-c", "node-c")
 	list := peers(t, e, 2, "laptop")
-	if len(list.Peers) != 1 || list.Peers[0].Address != "100.97.0.2" || list.Peers[0].Role != "node" || list.Peers[0].Endpoints == nil || list.Peers[0].PublicKey != testkit.Key("ws-proof") {
+	if len(list.Peers) != 1 || list.Peers[0].Address != "100.97.0.2" || list.Peers[0].Role != "node" || list.Peers[0].Endpoints == nil || list.Peers[0].PublicKey != testkit.Key("node-c") {
 		t.Errorf("list %+v", list)
 	}
 }
@@ -454,7 +454,7 @@ func TestTheTargetNamesTheNode(t *testing.T) {
 
 func TestLabels(t *testing.T) {
 	e := testkit.Start(t)
-	good := []string{"a", "0", "ubuntu-16gb-fsn1-1", strings.Repeat("a", 63), "public"}
+	good := []string{"a", "0", "node-d", strings.Repeat("a", 63), "public"}
 	bad := []string{"-a", "a-", "A", "a.b", "a_b", "ä", " ", "a\n", strings.Repeat("a", 64)}
 	e.Sync(t, append(slices.Clone(good), bad...)...)
 	for i, name := range append(slices.Clone(good), bad...) {

@@ -70,6 +70,8 @@ type Mount struct {
 	ReadOnly bool
 	// Subpath is a relative path in the volume, which has to be there at the start: 404 otherwise. It needs API 1.45 (Docker 26).
 	Subpath string
+	// NoCopy leaves an empty volume empty. Else Docker fills it from the image, with the owner and the mode that the directory has there.
+	NoCopy bool
 }
 
 // Device is one of the machine's.
@@ -99,7 +101,8 @@ func (s Spec) secretValues() []string {
 }
 
 type volumeOptions struct {
-	Subpath string
+	Subpath string `json:",omitempty"`
+	NoCopy  bool   `json:",omitempty"`
 }
 
 type bindOptions struct {
@@ -151,8 +154,8 @@ func (s Spec) body() createBody {
 	}
 	for _, m := range s.Mounts {
 		b := mountBody{Type: "volume", Source: m.Volume, Target: m.Target, ReadOnly: m.ReadOnly}
-		if m.Subpath != "" {
-			b.VolumeOptions = &volumeOptions{Subpath: m.Subpath}
+		if m.Subpath != "" || m.NoCopy {
+			b.VolumeOptions = &volumeOptions{Subpath: m.Subpath, NoCopy: m.NoCopy}
 		}
 		// Not HostConfig.Binds: for those Docker makes whatever is missing.
 		if m.Directory != "" {
