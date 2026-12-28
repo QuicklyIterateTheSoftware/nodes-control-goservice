@@ -325,7 +325,8 @@ func (r *Runner) Take(l *control.WantedList) {
 		}
 	}
 	r.list, r.wanted, r.removals = l, wanted, removals
-	if same && r.applied == before.Revision {
+	// Before it has settled, 0 is no revision that was carried out, and the look that is under way is not for this list.
+	if same && r.settled && r.applied == before.Revision {
 		r.applied = l.Revision // a question about logs, most of the time
 		return
 	}
