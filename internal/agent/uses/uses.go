@@ -67,6 +67,8 @@ const (
 	// failures in a row, and another way is looked for; proofs in a row, and this one is taken again.
 	failures = 3
 	proofs   = 3
+	// cleared is how many good tests in a row take back what a failed one has said: on a line that loses some, each change is a report.
+	cleared = 2
 	// calm is how long the routes have to stay for the waiting to begin anew.
 	calm = time.Hour
 )
@@ -515,7 +517,7 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 	p := u.o.Pace
 	var (
 		good, bad, lost int
-		withdrawn       bool
+		withdrawn, said bool      // said: that the way does not work
 		failing         time.Time // since when tests fail, zero while they do not
 		changed         = time.Now()
 		hold            = p.Hold
@@ -536,7 +538,7 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			u.says(w.ID, control.UseWaiting, err.Error())
 			return false
 		}
-		*routed, withdrawn, good, bad, lost, changed = true, false, 0, 0, 0, time.Now()
+		*routed, withdrawn, said, good, bad, lost, changed = true, false, false, 0, 0, 0, time.Now()
 		next = changed.Add(p.Check)
 		u.says(w.ID, control.UseOn, "")
 		return true
@@ -614,12 +616,17 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			if time.Since(changed) >= calm {
 				hold = p.Hold
 			}
+			if good++; said && good < cleared {
+				continue
+			}
+			said = false
 			u.says(w.ID, control.UseOn, "")
 			continue
 		}
 		if bad == 0 {
 			failing = began
 		}
+		good, said = 0, true
 		// Said at once, and tested again soon, or an outage of a minute is over before anybody hears of it. The routes stay as long as
 		// before: to change them ends every connection.
 		if bad++; bad < failures || time.Since(failing) < 2*p.Check {

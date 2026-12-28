@@ -492,12 +492,36 @@ func TestAShortOutageIsSaid(t *testing.T) {
 			problem(true)
 			w.after(14*time.Second, control.UseOn, true) // the old VPN works, and the routes stay all the same
 			w.set(func() { w.tunnel = true })
-			w.after(11*time.Second, control.UseOn, true)
+			w.after(11*time.Second, control.UseOn, true) // one good test, and it is said until the next
+			problem(true)
+			w.after(30*time.Second, control.UseOn, true)
 			problem(false)
 			time.Sleep(7 * time.Second)
 		}
 		if n := w.count(&w.changes); n != 1 {
 			t.Errorf("%d changes of the routes", n)
+		}
+	})
+}
+
+// On a line that loses every second connection each test would else be news, and each news a report.
+func TestALossyLineIsOneNews(t *testing.T) {
+	in(t, func(w *world) {
+		w.confirmed()
+		news := 0
+		w.u.o.Changed = func() { w.set(func() { news++ }) }
+		for range 20 {
+			w.set(func() { w.tunnel = false })
+			time.Sleep(36 * time.Second) // one has failed at least
+			w.set(func() { w.tunnel = true })
+			time.Sleep(11 * time.Second) // one was good, and no more
+		}
+		if n := w.count(&news); n != 1 {
+			t.Errorf("%d reports", n)
+		}
+		w.after(time.Minute, control.UseOn, true)
+		if n := w.count(&news); n != 2 || w.u.Report()[0].Problem != nil || w.count(&w.changes) != 1 {
+			t.Errorf("%d reports, %d changes of the routes", n, w.count(&w.changes))
 		}
 	})
 }
