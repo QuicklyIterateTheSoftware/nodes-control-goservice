@@ -9,6 +9,7 @@ package device
 
 import (
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -56,6 +57,13 @@ func (device *Device) crowded() bool {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	return p.count > p.max/2
+}
+
+// HasSession says that packets for the peer leave at once, and will for some time more. Without a session they wait for one.
+func (peer *Peer) HasSession() bool {
+	const more = 10 * time.Second
+	k := peer.keypairs.Current()
+	return k != nil && k.sendNonce.Load() < RekeyAfterMessages && time.Since(k.created) < RejectAfterTime-more
 }
 
 // MinBuffers is what devices can hold for long, and what they need beside it to go on: readers is how many

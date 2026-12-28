@@ -44,6 +44,7 @@ type Pace struct {
 	Prove time.Duration // for a trial until its connection has to stand
 	Ask   time.Duration // between two questions whether a trial is confirmed
 	Check time.Duration // between two tests of a use
+	Again time.Duration // from a failed test of a use to the next one
 	Hold  time.Duration // from one change of the routes to the next; doubles
 	Most  time.Duration // what Hold grows to
 	Late  time.Duration // how long after its time a route is a sign that the agent hangs
@@ -51,7 +52,7 @@ type Pace struct {
 
 func (p Pace) withDefaults() Pace {
 	for at, d := range map[*time.Duration]time.Duration{
-		&p.Look: time.Second, &p.Prove: 20 * time.Second, &p.Ask: 5 * time.Second, &p.Check: 30 * time.Second, &p.Hold: time.Minute, &p.Most: 15 * time.Minute, &p.Late: 10 * time.Second,
+		&p.Look: time.Second, &p.Prove: 20 * time.Second, &p.Ask: 5 * time.Second, &p.Check: 30 * time.Second, &p.Again: 5 * time.Second, &p.Hold: time.Minute, &p.Most: 15 * time.Minute, &p.Late: 10 * time.Second,
 	} {
 		if *at <= 0 {
 			*at = d
@@ -66,6 +67,8 @@ const (
 	// failures in a row, and another way is looked for; proofs in a row, and this one is taken again.
 	failures = 3
 	proofs   = 3
+	// cleared is how many good tests in a row take back what a failed one has said: on a line that loses some, each change is a report.
+	cleared = 2
 	// calm is how long the routes have to stay for the waiting to begin anew.
 	calm = time.Hour
 )
@@ -514,7 +517,8 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 	p := u.o.Pace
 	var (
 		good, bad, lost int
-		withdrawn       bool
+		withdrawn, said bool      // said: that the way does not work
+		failing         time.Time // since when tests fail, zero while they do not
 		changed         = time.Now()
 		hold            = p.Hold
 		next            time.Time // of a test
@@ -534,7 +538,7 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			u.says(w.ID, control.UseWaiting, err.Error())
 			return false
 		}
-		*routed, withdrawn, good, bad, lost, changed = true, false, 0, 0, 0, time.Now()
+		*routed, withdrawn, said, good, bad, lost, changed = true, false, false, 0, 0, 0, time.Now()
 		next = changed.Add(p.Check)
 		u.says(w.ID, control.UseOn, "")
 		return true
@@ -602,19 +606,32 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			}
 			continue
 		}
+		began := time.Now()
 		err := u.connect(ctx, Routed, check)
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil {
-			bad = 0
+			bad, failing = 0, time.Time{}
 			if time.Since(changed) >= calm {
 				hold = p.Hold
 			}
+			if good++; said && good < cleared {
+				continue
+			}
+			said = false
 			u.says(w.ID, control.UseOn, "")
 			continue
 		}
-		if bad++; bad < failures {
+		if bad == 0 {
+			failing = began
+		}
+		good, said = 0, true
+		// Said at once, and tested again soon, or an outage of a minute is over before anybody hears of it. The routes stay as long as
+		// before: to change them ends every connection.
+		if bad++; bad < failures || time.Since(failing) < 2*p.Check {
+			u.says(w.ID, control.UseOn, err.Error())
+			next = time.Now().Add(p.Again)
 			continue
 		}
 		if u.reserve(ctx, w.Subnet, check) {

@@ -25,9 +25,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
-// told is what the listeners of qits-system's events did.
+// told is what the listeners of the events of qits-system and qits-idp did.
 type told struct {
 	deleted []string
+	users   []string
 	pokes   int
 }
 
@@ -36,6 +37,10 @@ func (n *told) TargetDeleted(_ context.Context, id string) error {
 	return nil
 }
 func (n *told) Poke() { n.pokes++ }
+func (n *told) UserDeleted(_ context.Context, id string) error {
+	n.users = append(n.users, id)
+	return nil
+}
 
 // tell hands the event to the listener with that consumer id.
 func tell(ctx context.Context, consumer, name string, payload []byte) (*told, error) {
@@ -58,6 +63,22 @@ func targetDeleted(ctx context.Context, payload []byte) error {
 	}
 	if len(n.deleted) != 1 || n.deleted[0] != event.TargetID {
 		return fmt.Errorf("deleted the nodes of %q, not of the target %q", n.deleted, event.TargetID)
+	}
+	return nil
+}
+
+// userDeleted hands the event to its listener. What counts is whose devices go, as with targetDeleted.
+func userDeleted(ctx context.Context, payload []byte) error {
+	var event struct{ UserID string }
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return err
+	}
+	n, err := tell(ctx, bus.UserConsumerID, bus.UserDeleted, payload)
+	if err != nil {
+		return err
+	}
+	if len(n.users) != 1 || n.users[0] != event.UserID {
+		return fmt.Errorf("removed the devices of %q, not of %q", n.users, event.UserID)
 	}
 	return nil
 }

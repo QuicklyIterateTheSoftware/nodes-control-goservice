@@ -259,7 +259,8 @@ Contract, section 1, says that the first try may not depend on the tunnels. The 
 
 - The old one has `10.231.0.0/20 dev qits0`. The new one adds the two `/21`. The longer prefix wins whatever the metric. The agent never reads, changes or removes a route that is not its own.
 - Interfaces, ports (47812 and 27812), addresses and processes are separate. The companion has a stack and tunnel of its own, so **it works whatever the host's routes say**.
-- **The check of a way is a TCP connection** through the kernel, the tunnel and the relay to the `check` service of the share, every 30 s. A ping would prove nothing about TCP. After three failures the
+- **The check of a way is a TCP connection** through the kernel, the tunnel and the relay to the `check` service of the share, every 30 s. A ping would prove nothing about TCP. When it fails, the use says so
+  at once as its problem, and is tested again every 5 s; two good checks in a row take that back. After a minute of failures the
   agent looks for a reserve: another route that covers the **whole** subnet, over which the same connection succeeds. Only then it takes its own routes back. Otherwise it **keeps** them: when the service
   or the platform is down, or the old VPN is gone, a withdrawal would only add a fault.
 - It adds them again after three good checks in the tunnel, and waits longer after each change (up to 15 minutes), as each one resets connections.

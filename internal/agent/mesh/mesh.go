@@ -244,7 +244,7 @@ func (m *Mesh) depart(b []byte, now time.Time) {
 func (m *Mesh) send(p *peer, b []byte, now time.Time) {
 	p.traffic.Store(now.UnixNano())
 	w := p.now.Load()
-	if w == nil || !w.up.Load() { // it would wait in there for a session that may never come
+	if w == nil || !w.takes() {
 		m.busy.Add(1)
 		return
 	}
@@ -331,7 +331,7 @@ func (m *Mesh) pass(b []byte) bool {
 	if !m.forwards.Load() || there == nil {
 		return false
 	}
-	if w := there.at(0); w == nil || !w.up.Load() { // it would wait for a session, too
+	if w := there.at(0); w == nil || !w.takes() {
 		m.busy.Add(1)
 		return true
 	}

@@ -117,7 +117,7 @@ func (n *Nodes) TellRest(ctx context.Context) error {
 	return nil
 }
 
-// KeepTelling does TellRest every so often, until ctx ends.
+// KeepTelling does TellRest and TellRemovals every so often, until ctx ends.
 func (n *Nodes) KeepTelling(ctx context.Context, every time.Duration) {
 	for {
 		select {
@@ -127,6 +127,9 @@ func (n *Nodes) KeepTelling(ctx context.Context, every time.Duration) {
 		}
 		if err := n.TellRest(ctx); err != nil && ctx.Err() == nil {
 			n.Log.WarnContext(ctx, "the changes cannot be told now", "error", err)
+		}
+		if err := n.TellRemovals(ctx); err != nil && ctx.Err() == nil {
+			n.Log.WarnContext(ctx, "the removal of a device cannot be told now", "error", err)
 		}
 	}
 }

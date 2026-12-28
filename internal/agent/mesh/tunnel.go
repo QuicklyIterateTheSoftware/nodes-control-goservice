@@ -230,6 +230,13 @@ func (t *tunnel) call(key string) {
 	}
 }
 
+// session reports whether packets for the peer leave at once.
+func (t *tunnel) session(key string) bool {
+	raw, _ := base64.StdEncoding.DecodeString(key)
+	p := t.dev.LookupPeer(device.NoisePublicKey(raw))
+	return p != nil && p.HasSession()
+}
+
 // endpoints are the addresses that the peers' last packets came from, by key.
 func (t *tunnel) endpoints() map[string]netip.AddrPort {
 	out := map[string]netip.AddrPort{}
