@@ -34,7 +34,7 @@ RUN --mount=type=secret,id=qits-client-id \
     rm -f /tmp/qits-netrc; \
     exit "$status"
 COPY . .
-# No version goes in: a release that changes only the agent gives the same file, and the running task stays.
+# No version goes in: a release that changes neither the service nor the agent gives the same image, and the running task stays.
 RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/nodes-control-goservice .
 
 # --- the build of the nodes' agent --------------------------------------------------------------
