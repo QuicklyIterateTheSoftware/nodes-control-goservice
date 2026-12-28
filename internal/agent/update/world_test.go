@@ -38,6 +38,7 @@ type world struct {
 	offeredAt time.Time
 	answer    func() (control.UpdateAnswer, error) // instead of all that
 	away      func(time.Time) bool
+	unheard   func(time.Time) bool // only the two processes have no contact
 	asked     []control.UpdateQuestion
 	loads     int
 	load      func(io.Writer) error
@@ -146,7 +147,7 @@ func (w *world) install(v int) {
 }
 
 func (w *world) reload() {
-	for _, unit := range []string{service.Unit, service.DockerUnit, service.UpdateUnit} {
+	for _, unit := range []string{service.Unit, service.DockerUnit, service.UpdateUnit, service.TrialUnit} {
 		w.files[unit] = w.read(w.s.UnitPath(unit))
 	}
 }
@@ -175,20 +176,26 @@ func (w *world) tell(p *proc) {
 		return
 	}
 	kind, runs := w.kind[versionIn(p.program)], w.now.Sub(p.since)
-	if kind == "ends" || kind == "docker ends" && p.name == service.DockerUnit {
+	if kind == "ends" || kind == "ends after 85 s" && runs > 85*time.Second || kind == "docker ends" && p.name == service.DockerUnit {
 		p.active, p.restarts, p.pid = "activating", int(runs/(2*time.Second)), 0
 		return
 	}
 	wrote := p.since.Add(runs.Truncate(30 * time.Second)).Add(time.Millisecond)
 	called := p.since.Add(runs.Truncate(50 * time.Second)).Add(time.Millisecond)
+	if kind == "ends after 85 s" { // and has contact early
+		called = p.since.Add(runs.Truncate(20 * time.Second)).Add(time.Millisecond)
+	}
 	st := map[string]any{"version": version(versionIn(p.program)), "service": "ok", "paths": []map[string]string{{"way": "none"}, {"way": "direct"}}}
+	if kind == "old status" {
+		st["version"] = version(2)
+	}
 	if kind == "hangs" {
 		wrote, called = p.since.Add(time.Millisecond), p.since
 	}
 	if kind == "hangs later" && runs > 65*time.Second {
 		wrote, called = p.since.Add(time.Minute), p.since.Add(time.Minute)
 	}
-	if kind == "silent" || kind == "docker silent" && p.name == service.DockerUnit || w.away(called) {
+	if kind == "silent" || kind == "docker silent" && p.name == service.DockerUnit || w.away(called) || w.unheard != nil && w.unheard(called) {
 		st["service"], called = "no answer: x", time.Time{}
 	}
 	if kind == "alone" {
@@ -318,6 +325,14 @@ func (w *world) systemctl(_ context.Context, args ...string) (out string, err er
 			w.pass(time.Second)
 			w.start(unit)
 		case "reset-failed":
+		case "start":
+			v := versionIn(w.read(w.s.Staged()))
+			if unit != service.TrialUnit || w.files[unit] != string(service.Trial([]byte(unitOf(service.UpdateUnit, v)))) {
+				w.t.Errorf("start %s: %q", unit, w.files[unit])
+			}
+			if w.kind[v] == "updater" {
+				return errors.New("systemctl start: exit status 1")
+			}
 		case "stop":
 			w.cancel()
 		default:
@@ -355,6 +370,9 @@ func (w *world) program(_ context.Context, path string, args ...string) (out str
 			}
 		default:
 			code = 2
+		}
+		if kind == "other start of "+line {
+			out = strings.Replace(out, "/nodes-agent ", "/nodes-agent --x ", 1)
 		}
 		return nil
 	})
@@ -481,7 +499,7 @@ func (w *world) nothingLeft() (well bool) {
 	w.t.Helper()
 	well = true
 	_ = filepath.WalkDir(w.s.Root, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && (slices.Contains([]string{".tmp", ".back"}, filepath.Ext(p)) || filepath.Base(p) == "new") {
+		if err == nil && (slices.Contains([]string{".tmp", ".back"}, filepath.Ext(p)) || filepath.Base(p) == "new" || filepath.Base(p) == service.TrialUnit) {
 			w.t.Errorf("left: %s", w.short(p))
 			well = false
 		}

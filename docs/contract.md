@@ -902,7 +902,7 @@ that the oldest supported release reads (`internal/agent/oldstate_test.go`).
 ### 12.1 The agent's own updater
 
 `nodes-agent-update.service` runs `nodes-agent update` from a file of its own, the **keeper**: a copy of the last program that has proven
-itself (`internal/agent/update`). The start of the network process installs it where it is missing. It is there from the first release that has it, and does
+itself (`internal/agent/update`). The start of the network process installs it where it is missing or does not work. It is there from the first release that has it, and does
 nothing until the control service offers it something: that service's first release with this door leaves the offers to the runner, and a small release
 of its own switches to the updaters.
 
@@ -931,8 +931,22 @@ both processes names the new version and is fresh, their last contact with the c
 What did not work before is not asked for. A process that ends by itself is acted on at once. Otherwise the old version comes back,
 **without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed.
 
-**What an old keeper needs of every new program**, and so never changes: `version`, `unit`, `unit docker`, `unit update`, `update --check` with exit code 0, exit code 2 for a command that is not known, the build
-mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`.
+**The trial of the new updater** comes last, before the new program is kept. systemd runs it once from `/var/lib/nodes-agent-update/new` as `update --try`, in
+`nodes-agent-update-trial.service`: that is the unit that the new program prints, without its `After=` and `Before=`, as `Type=oneshot` with at most 30 seconds. It does all that a
+round does except to ask, and changes nothing. When it fails three times, the old version comes back.
+
+**An updater that does not work is replaced** by `join`, by `install` and at each start of the network process, with the program that does this. That program has to pass the same trial
+first; else nothing changes. An updater works when `/var/lib/nodes-agent-update/life.json` names the SHA-256 of its program (`keeper`) and of its unit (`unit`) as they are now, and has fewer than 5 `starts`: those since it
+last ran for an hour, or ended because it had to. The updater writes that file at its start. One that works is left alone, and one that is disabled or masked, too, whatever its state.
+
+**The lock** is an flock on `/var/lib/nodes-agent-update/lock`, for everybody who changes the programs or the units: the updater, `join`, `install` and `uninstall`. Old and new programs share it, so it
+never moves. The file and its directory belong to root alone (`0600`, `0700`), as whoever can open a file can lock it. It is not in `/run`: the updater sees that read-only. It ends with
+its holder. `uninstall` removes it last, so whoever gets it looks whether the file is still that one. Nobody waits longer than two minutes. **Putting the old version back waits one minute, once, and then goes
+on without the lock.**
+
+**What an old keeper needs of every new program**, and so never changes: `version`, `unit`, `unit docker`, `unit update`, `update --check` with exit code 0, `update --try` as above with exit code 0, exit code 2 for a command that is not known, the build
+mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`. And what every new program needs of an old
+updater: the place of the lock, and `life.json`.
 
 ### 12.2 Who gets the offers
 

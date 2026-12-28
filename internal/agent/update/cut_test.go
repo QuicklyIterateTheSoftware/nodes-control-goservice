@@ -11,14 +11,14 @@ import (
 // changes is of what is cut in more than one place; of the rest nothing stays.
 func changes(op string) bool {
 	return strings.HasPrefix(op, "write") || strings.HasPrefix(op, "rename") || strings.HasPrefix(op, "remove") || op == "systemctl daemon-reload" ||
-		strings.HasPrefix(op, "systemctl re")
+		strings.HasPrefix(op, "systemctl re") || strings.HasPrefix(op, "systemctl start")
 }
 
 // Every row of the table in nodes-17: the updater is ended at each thing that it does, before it, in the middle of it and after it, alone or with the
 // machine. Then it starts anew. At every moment a whole program is installed and has a unit that it can run with (world.fits), and in the end all is of
 // one version: the new one when it works, else the old one with the failure told.
 func TestCutOffAnywhere(t *testing.T) {
-	for _, kind := range []string{"", "silent", "ends", "docker ends", "check"} {
+	for _, kind := range []string{"", "silent", "ends", "docker ends", "check", "updater"} {
 		t.Run("kind "+kind, func(t *testing.T) {
 			t.Parallel()
 			start := func() *world {

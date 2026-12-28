@@ -62,7 +62,8 @@ const usage = `nodes-agent makes this machine a node of the network.
   nodes-agent update
         is what the third service does: it installs the version of the agent that the control service offers, watches it, and puts the
         old one back when that does not work. To switch it off: sudo systemctl disable --now nodes-agent-update
-        With --check it only asks the control service once, and with --install it installs that service where it is missing.
+        With --check it only asks the control service once, and with --install it installs that service where it is missing or does not work.
+        With --try it shows that it could do all that, and changes nothing. An older version asks a new one for it.
   nodes-agent version
   nodes-agent unit
         prints the systemd unit of this version, for the runner of qits-system, which updates the agent.
@@ -91,16 +92,17 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		flags.StringVar(&audience, "audience", "", "")
 		flags.StringVar(&tokenFile, "token-file", "", "")
 	}
-	var installing, checking bool
+	var installing, checking, trying bool
 	if command == "update" {
 		flags.BoolVar(&installing, "install", false, "")
 		flags.BoolVar(&checking, "check", false, "")
+		flags.BoolVar(&trying, "try", false, "")
 	}
 	err := flags.Parse(args)
 	second := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "docker"
 	third := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "update"
 	useOff := command == "use" && flags.NArg() == 1 && flags.Arg(0) == "off"
-	if err != nil || flags.NArg() > 0 && !second && !third && !useOff || installing && checking || command == "use" && !useOff {
+	if err != nil || flags.NArg() > 0 && !second && !third && !useOff || installing && checking || trying && (installing || checking) || command == "use" && !useOff {
 		if err == nil {
 			fmt.Fprint(errs, usage)
 		}
@@ -125,6 +127,8 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 			err = installUpdater(ctx, s, starting)
 		case checking:
 			err = update.Check(ctx, updateOptions(errs, s))
+		case trying:
+			err = update.Try(ctx, updateOptions(errs, s))
 		default:
 			err = update.Run(ctx, updateOptions(errs, s))
 		}

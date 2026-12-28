@@ -29,7 +29,7 @@ func updateOptions(errs io.Writer, s service.Service) update.Options {
 func installUpdater(ctx context.Context, s service.Service, most time.Duration) error {
 	if s.Systemctl == nil {
 		s.Systemctl = func(args ...string) error {
-			ctx, cancel := context.WithTimeout(ctx, most/4)
+			ctx, cancel := context.WithTimeout(ctx, most/3)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "systemctl", args...)
 			cmd.WaitDelay = time.Second

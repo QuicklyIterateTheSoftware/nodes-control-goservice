@@ -363,7 +363,10 @@ runner goes on, and a small release of its own switches over.
 - **Putting back needs no network and no space.** A copy of the program and the units is beside them (`.back`) before anything is exchanged, and comes back by
   a renaming.
 - **Persons go first.** A program that somebody installed by hand, or the runner, is never put back. It becomes the keeper once it works.
-  A stopped process is not started. `join`, `install`, `uninstall` and this process take one lock.
+  A stopped process is not started. `join`, `install`, `uninstall` and this process take one lock, `/var/lib/nodes-agent-update/lock`, which only root can open. Putting
+  the old version back waits for it for one minute at most.
+- **A new version has to show that it can update, too,** under its own unit (`update --try`, in `nodes-agent-update-trial.service`), before it is kept. An updater that does not work is
+  replaced by the next agent that is installed or started and can do it.
 - **To switch it off:** `sudo systemctl disable --now nodes-agent-update`. The next start of the agent respects that.
 - **It gets to a machine** with `join` and `install`, and with the start of the network process (`ExecStartPre=-+… update --install`), which starts whatever becomes of
   that line. The updater changes its own unit itself when it starts as another program.

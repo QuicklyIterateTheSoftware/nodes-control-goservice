@@ -94,6 +94,29 @@ func TestTheOldestKeeperTakesThisProgram(t *testing.T) {
 		t.Error("update --check says that all is well with a service that refuses it")
 	}
 
+	// It runs the new program from this file, with this unit, before it keeps it: under systemd, which here is only a command that says that all is well.
+	raw, err := os.ReadFile(p.Binary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.UpdateDir(), "new"), raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho ActiveState=active\necho MainPID=7\necho NRestarts=0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin+":"+path)
+	if out, code := call("update --try"); code != 0 {
+		t.Errorf("update --try: %d %s", code, out)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, code := call("update --try"); code == 0 {
+		t.Error("update --try says that all is well where systemd says nothing")
+	}
+	t.Setenv("PATH", path)
+
 	// The mark of the build, as docker/Dockerfile puts it into the program.
 	dockerfile, err := os.ReadFile("../../docker/Dockerfile")
 	if err != nil {
@@ -110,7 +133,8 @@ func TestTheOldestKeeperTakesThisProgram(t *testing.T) {
 		at.Binary(): "/usr/local/bin/nodes-agent", at.Keeper(): "/var/lib/nodes-agent-update/nodes-agent", at.Journal(): "/var/lib/nodes-agent-update/state.json",
 		at.StateDir(): "/var/lib/private/nodes-agent", at.RuntimeDir(): "/run/nodes-agent", at.DockerRuntimeDir(): "/run/nodes-agent-docker",
 		at.UnitPath(service.Unit): "/etc/systemd/system/nodes-agent.service", at.UnitPath(service.DockerUnit): "/etc/systemd/system/nodes-agent-docker.service",
-		at.UnitPath(service.UpdateUnit): "/etc/systemd/system/nodes-agent-update.service",
+		at.UnitPath(service.UpdateUnit): "/etc/systemd/system/nodes-agent-update.service", at.Staged(): "/var/lib/nodes-agent-update/new",
+		at.LockFile(): "/var/lib/nodes-agent-update/lock", at.LifeFile(): "/var/lib/nodes-agent-update/life.json",
 	} {
 		if got != want {
 			t.Errorf("%s, not %s", got, want)
@@ -184,4 +208,22 @@ func TestTheJournalOfTheOldestKeeper(t *testing.T) {
 func sha(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+// This program sees by the note of the oldest updater that it works, and leaves it alone.
+func TestTheLifeOfTheOldestKeeper(t *testing.T) {
+	p := joined(t)
+	keeper, unit := []byte("the oldest one"), []byte("its unit")
+	_ = os.WriteFile(p.Keeper(), keeper, 0o755)
+	_ = os.WriteFile(p.UnitPath(service.UpdateUnit), unit, 0o644)
+	if err := os.WriteFile(p.LifeFile(), []byte(`{"keeper":"`+sha(keeper)+`","unit":"`+sha(unit)+`","starts":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.calls = nil
+	if code := run([]string{"update", "--install"}, nil, io.Discard, io.Discard, p.Service); code != 0 || p.calls != nil {
+		t.Errorf("%d, %q", code, p.calls)
+	}
+	if raw, _ := os.ReadFile(p.Keeper()); !bytes.Equal(raw, keeper) {
+		t.Error("the keeper is another one")
+	}
 }

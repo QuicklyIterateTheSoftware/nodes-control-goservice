@@ -125,7 +125,7 @@ func TestAJoinWithoutTheSecondService(t *testing.T) {
 		well := p.Systemctl
 		p.Systemctl = func(args ...string) error {
 			if args[0] == "restart" {
-				units = append(units, args[1])
+				units = append(units, args[len(args)-1])
 			}
 			if fails && slices.Contains(args, service.DockerUnit) {
 				return errors.New("no such thing")
@@ -137,7 +137,7 @@ func TestAJoinWithoutTheSecondService(t *testing.T) {
 		if code != 0 || !p.runs || !strings.Contains(out.String(), "THIS NODE WORKS") || strings.Contains(out.String(), "service for containers could not") != fails {
 			t.Errorf("%d, runs: %t\n%s", code, p.runs, out.String())
 		}
-		if !fails && !slices.Equal(units, []string{service.Unit, service.DockerUnit}) {
+		if !fails && !slices.Equal(units, []string{service.Unit, service.DockerUnit, service.UpdateUnit}) {
 			t.Errorf("%q", units)
 		}
 	}

@@ -10,6 +10,7 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
@@ -41,6 +43,11 @@ const (
 	half = time.Hour
 	// pausing is the timer of a pause of the old VPN.
 	pausing = "qits-node-tunnel-back.timer"
+	// patient is how long putting the old agent back waits for the lock, once. Then it goes on without: an agent that works is worth more than the order of
+	// two who write, and each file is whole at every moment. All who take the lock by right have it for some seconds.
+	patient = time.Minute
+	// calm is how long the updater has to run until its starts before do not count any more.
+	calm = time.Hour
 )
 
 // Options are what the updater runs with. All but the first three are for tests; nil is the real thing.
@@ -120,6 +127,8 @@ type updater struct {
 	own   bool // the unit of this one was looked at
 
 	locked bool
+	alone  bool         // it has waited for the lock long enough
+	life   service.Life // of this run
 }
 
 // lock is Service.Lock, which this program can take while it has it.
@@ -127,15 +136,50 @@ func (u *updater) lock(ctx context.Context, patience time.Duration) (unlock func
 	if u.locked {
 		return func() {}, nil
 	}
-	free, err := u.Service.Lock(ctx, patience)
-	if err != nil {
-		return nil, err
+	for {
+		free, err := u.Service.Lock(ctx, 0)
+		if err == nil {
+			u.locked = true
+			return func() { u.locked = false; free() }, nil
+		}
+		if patience -= time.Second; !errors.Is(err, service.ErrBusy) || patience < 0 || !u.Sleep(ctx, time.Second) {
+			return nil, err
+		}
 	}
-	u.locked = true
-	return func() { u.locked = false; free() }, nil
 }
 
-func (u *updater) staged() string { return filepath.Join(u.Service.UpdateDir(), "new") }
+// lockOr is lock for what has to be done, whoever has it.
+func (u *updater) lockOr(ctx context.Context) (unlock func()) {
+	patience := patient
+	if u.alone {
+		patience = 0
+	}
+	unlock, err := u.lock(ctx, patience)
+	if err != nil {
+		if !u.alone {
+			u.Log.Warn("the lock for changes of the agent cannot be had, and the updates go on without it", "error", err)
+		}
+		u.alone = true
+		return func() {}
+	}
+	u.alone = false
+	return unlock
+}
+
+func (u *updater) staged() string { return u.Service.Staged() }
+
+// lives notes how often this updater has started without an end that is as it should be (service.Life).
+func (u *updater) lives(starts int) {
+	if u.life.Starts == starts {
+		return
+	}
+	u.life.Starts = starts
+	raw, err := json.Marshal(u.life)
+	if err == nil {
+		err = u.Disk.Replace(u.Service.LifeFile(), 0o600, bytesOf(raw))
+	}
+	u.warn("the start of the updates cannot be noted", err)
+}
 
 // Run runs until ctx ends, or until systemd has to start another program or another unit in its place.
 func Run(ctx context.Context, o Options) error {
@@ -145,6 +189,9 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("the program that this one runs: %w", err)
 	}
 	u.Log.Info("the updates of the agent start", "version", u.Version, "build", u.keeper.build)
+	u.life, _ = u.Service.Lives()
+	u.lives(u.life.Starts + 1)
+	begin := u.Now()
 	damaged := u.load()
 	next, done := soon, false
 	switch {
@@ -160,10 +207,72 @@ func Run(ctx context.Context, o Options) error {
 		u.note() // from now on systemd alone starts this
 	}
 	for !done && u.Sleep(ctx, next) {
+		if u.Now().Sub(begin) > calm {
+			u.lives(0)
+		}
 		next, done = u.round(ctx)
+	}
+	if exists(u.Service.LifeFile()) { // this one has not taken itself off
+		u.lives(0)
 	}
 	return nil
 }
+
+// Try is what a new program has to do as the third service, with the rights of its own unit, before it becomes the keeper (service.Trial): all that a round
+// does but the question, and it changes nothing. It asks nobody, as it also runs before the network starts.
+func Try(ctx context.Context, o Options) error {
+	u := &updater{Options: o.withDefaults()}
+	var err error
+	if u.keeper, err = identify(u.staged()); err != nil {
+		return err
+	}
+	is, err := u.installed()
+	if err != nil {
+		return err
+	}
+	if is.sum != u.keeper.sum {
+		return errors.New("this program is not the installed one")
+	}
+	for _, dir := range []string{u.Service.UpdateDir(), filepath.Dir(u.Service.Binary()), filepath.Dir(u.Service.UnitPath(service.UpdateUnit))} {
+		if err := syscall.Access(dir, 2); err != nil { // to write there
+			return fmt.Errorf("%s: %w", dir, err)
+		}
+	}
+	if unlock, err := u.Service.Lock(ctx, 0); err == nil {
+		unlock()
+	} else if !errors.Is(err, service.ErrBusy) { // whoever tries this has it
+		return err
+	}
+	if _, err := u.look(ctx, service.Unit); err != nil {
+		return err
+	}
+	_, close, err := u.Door()
+	if err != nil {
+		return err
+	}
+	close()
+	u.load()
+	u.j = journal{Version: journalVersion}
+	u.own, u.Disk, u.Door = true, nothing{}, func() (Door, func(), error) { return nobody{}, func() {}, nil }
+	if _, done := u.round(ctx); done {
+		return errors.New("it would end")
+	}
+	return ctx.Err()
+}
+
+// nothing is a disk that nobody writes to, and nobody a control service that has nothing to offer.
+type nothing struct{}
+
+func (nothing) Replace(string, fs.FileMode, func(io.Writer) error) error { return fs.ErrPermission }
+func (nothing) Rename(string, string) error                              { return fs.ErrPermission }
+func (nothing) Remove(string) error                                      { return fs.ErrPermission }
+
+type nobody struct{}
+
+func (nobody) Update(context.Context, control.UpdateQuestion) (control.UpdateAnswer, error) {
+	return control.UpdateAnswer{State: "current"}, nil
+}
+func (nobody) Program(context.Context, string, io.Writer) error { return fs.ErrPermission }
 
 // Check is what a new program has to do before it becomes the keeper: one question of its own to the control service, with what is true.
 func Check(ctx context.Context, o Options) error {
@@ -227,7 +336,9 @@ func (u *updater) clean() {
 		}
 	}
 	own := u.Service.UnitPath(service.UpdateUnit)
-	for _, p := range []string{u.staged(), u.staged() + statefile.TempSuffix, u.Service.Journal() + statefile.TempSuffix, own + statefile.TempSuffix} {
+	trial := u.Service.UnitPath(service.TrialUnit)
+	for _, p := range []string{u.staged(), u.staged() + statefile.TempSuffix, u.Service.Journal() + statefile.TempSuffix, u.Service.LifeFile() + statefile.TempSuffix,
+		own + statefile.TempSuffix, trial, trial + statefile.TempSuffix} {
 		if exists(p) {
 			u.warn("a file of an update is left", u.Disk.Remove(p))
 		}
@@ -449,6 +560,11 @@ func (u *updater) adopt(ctx context.Context, is file) (next time.Duration, done 
 	if copied, err := identify(u.staged()); err != nil || copied != is {
 		return later("it is another one again")
 	}
+	if err := u.trial(ctx); ctx.Err() != nil {
+		return 0, false
+	} else if err != nil {
+		return later("it could not be the next to update the agent", "error", err)
+	}
 	if err := u.Disk.Rename(u.staged(), u.Service.Keeper()); err != nil {
 		return later("it cannot be copied", "error", err)
 	}
@@ -479,7 +595,7 @@ func (u *updater) leave(ctx context.Context, why string) (done bool) {
 	}
 	u.Log.Info("the updates of the agent take themselves off", "reason", why)
 	u.clean()
-	u.warn("a file of the updates is left", errors.Join(u.Disk.Remove(u.Service.Journal()), u.Disk.Remove(u.Service.Keeper())))
+	u.warn("a file of the updates is left", errors.Join(u.Disk.Remove(u.Service.Journal()), u.Disk.Remove(u.Service.LifeFile()), u.Disk.Remove(u.Service.Keeper())))
 	_, err = u.Systemctl(ctx, "daemon-reload")
 	if err == nil {
 		_, err = u.Systemctl(ctx, "stop", "--no-block", service.UpdateUnit)
@@ -711,18 +827,17 @@ func (u *updater) restart(ctx context.Context) error {
 func (u *updater) watch(ctx context.Context) (done bool) {
 	v, why := u.prove(ctx, u.j.Before, u.j.Offer.Version, u.j.Offer.SHA256)
 	if v == good {
-		if why = u.confirm(ctx, u.Service.Binary()); why != "" {
-			v = bad
-		} else if ctx.Err() != nil {
+		if why = u.confirm(ctx, u.Service.Binary()); why == "" && ctx.Err() == nil {
+			if done, why = u.keep(ctx); why == "" {
+				return done
+			}
+		}
+		v = bad
+		if ctx.Err() != nil {
 			v = ended
 		}
 	}
 	switch v {
-	case good:
-		if done, why = u.keep(ctx); why != "" {
-			return u.back(ctx, why)
-		}
-		return done
 	case bad:
 		return u.back(ctx, why)
 	case stopped:
@@ -764,6 +879,29 @@ func (u *updater) confirm(ctx context.Context, path string) string {
 	}
 }
 
+// trial lets the staged program show that it can be the updater, under its own unit (service.Trial). Whoever calls it has the lock.
+func (u *updater) trial(ctx context.Context) error {
+	unit, code, err := u.Program(ctx, u.staged(), "unit", "update")
+	if err != nil || code != 0 || !starts([]byte(unit), units[2].start) {
+		return errors.Join(errors.New("it prints no unit for its updates"), err)
+	}
+	path := u.Service.UnitPath(service.TrialUnit)
+	for left := most; ; {
+		if err = u.Disk.Replace(path, 0o644, bytesOf(service.Trial([]byte(unit)))); err == nil {
+			if _, err = u.Systemctl(ctx, "daemon-reload"); err == nil {
+				_, err = u.Systemctl(ctx, "start", service.TrialUnit)
+			}
+		}
+		if left--; err == nil || left == 0 || !u.Sleep(ctx, soon) {
+			break
+		}
+	}
+	u.warn("a file of an update is left", u.Disk.Remove(path))
+	_, err2 := u.Systemctl(ctx, "daemon-reload")
+	u.warn("systemd did not forget the trial of the updates", err2)
+	return err
+}
+
 // keep makes the new program the keeper, by one renaming. why is what stands against it, and is "" when somebody has installed another program meanwhile.
 func (u *updater) keep(ctx context.Context) (done bool, why string) {
 	unlock, err := u.lock(ctx, 2*time.Minute)
@@ -781,6 +919,9 @@ func (u *updater) keep(ctx context.Context) (done bool, why string) {
 	}
 	if again, err := identify(u.staged()); err != nil || again != is { // it was written down, and is another one now
 		return false, "the new program could not be kept: its copy is gone"
+	}
+	if err := u.trial(ctx); err != nil {
+		return false, "it could not be the next to update the agent: " + err.Error()
 	}
 	if err := u.Disk.Rename(u.staged(), u.Service.Keeper()); err != nil {
 		return false, "the new program could not be kept: " + err.Error()
@@ -823,11 +964,7 @@ func (u *updater) back(ctx context.Context, reason string) (done bool) {
 
 // restore puts the old files back once. ours is false when a person has installed another program meanwhile, or has taken the agent off.
 func (u *updater) restore(ctx context.Context) (ours bool, err error) {
-	unlock, err := u.lock(ctx, time.Minute)
-	if err != nil {
-		return true, err
-	}
-	defer unlock()
+	defer u.lockOr(ctx)()
 	is, err := u.installed()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return true, err
@@ -964,10 +1101,9 @@ func (u *updater) guess(ctx context.Context) (done bool) {
 	}
 	// Either the old one was just put back, or nothing was going on. Only a start says for sure that it runs.
 	if err == nil && is.sum == u.keeper.sum {
-		if unlock, err := u.lock(ctx, 0); err == nil {
-			u.warn("the agent could not be started again", u.restart(context.WithoutCancel(ctx)))
-			unlock()
-		}
+		unlock := u.lockOr(ctx)
+		u.warn("the agent could not be started again", u.restart(context.WithoutCancel(ctx)))
+		unlock()
 	}
 	u.clean()
 	return false

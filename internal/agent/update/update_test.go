@@ -3,7 +3,10 @@ package update
 import (
 	"errors"
 	"io"
+	"io/fs"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,9 +43,17 @@ func TestBadPrograms(t *testing.T) {
 		"docker ends":   "containers ended by itself",
 		"docker silent": "containers had no contact",
 		"check":         "it could not ask for its next update",
+		"updater":       "it could not be the next to update the agent",
 		"other version": "names another version",
 		"no updater":    "does not know unit update",
 		"runs nowhere":  "does not run on this machine",
+		// It has contact after 60 s, and would be good before its end.
+		"ends after 85 s": "it ended by itself",
+		"old status":      "did not run in the new version",
+
+		"other start of unit":        "prints no nodes-agent.service",
+		"other start of unit docker": "prints no nodes-agent-docker.service",
+		"other start of unit update": "prints no nodes-agent-update.service",
 	} {
 		t.Run(kind, func(t *testing.T) {
 			w := newWorld(t)
@@ -292,9 +303,12 @@ func TestNothingToDo(t *testing.T) {
 			t.Errorf("%s: %d questions in a day\n%s", name, len(w.asked), w.log.String())
 		}
 		for _, op := range w.did {
-			if op != "ask" && op != "sleep" && !strings.HasPrefix(op, "systemctl show") {
+			if op != "ask" && op != "sleep" && op != "write /var/lib/nodes-agent-update/life.json" && !strings.HasPrefix(op, "systemctl show") {
 				t.Errorf("%s: it does %s", name, op)
 			}
+		}
+		if n := strings.Count(strings.Join(w.did, "\n"), "life.json"); n > 3 { // at the start, after an hour and at the end
+			t.Errorf("%s: %d notes of its life in a day", name, n)
 		}
 		if !w.rests(2) {
 			t.Error(name)
@@ -446,3 +460,213 @@ func TestItTakesItselfOff(t *testing.T) {
 type quietly struct{ *testing.T }
 
 func (quietly) Errorf(string, ...any) {}
+
+// The program is the offered one by its SHA-256, but names another build than the offer: the next question would be about that one.
+func TestAnotherBuildInTheProgram(t *testing.T) {
+	w := newWorld(t)
+	w.answer = func() (control.UpdateAnswer, error) {
+		return control.UpdateAnswer{State: "install", Offer: &control.UpdateOffer{Version: version(3), Build: buildOf(4), SHA256: sumOf([]byte(programOf(3))), OfferedAt: w.offeredAt}}, nil
+	}
+	w.offers = 3
+	w.live(3)
+	if !w.rests(2) || !strings.Contains(w.failure(), "names another build") {
+		t.Errorf("%q\n%s", w.failure(), w.log.String())
+	}
+}
+
+// The old program is back and has contact, but no answer about updates: nobody knows whether the new one was at fault.
+func TestNobodyIsBlamedWithoutTheService(t *testing.T) {
+	w := newWorld(t)
+	w.offers, w.kind[3] = 3, "alone"
+	good := func() (control.UpdateAnswer, error) {
+		return control.UpdateAnswer{State: "install", Offer: &control.UpdateOffer{Version: version(3), Build: buildOf(3), SHA256: sumOf([]byte(programOf(3))), OfferedAt: w.offeredAt}}, nil
+	}
+	w.answer = func() (control.UpdateAnswer, error) {
+		if strings.Contains(w.log.String(), "the old one is put back") && w.loads == 1 && w.now.Sub(w.begin) < 30*time.Minute {
+			return control.UpdateAnswer{}, errors.New("no answer")
+		}
+		return good()
+	}
+	w.live(2)
+	if !w.rests(2) || w.failure() != "" || !strings.Contains(w.log.String(), "does not answer the old one either") {
+		t.Errorf("%q\n%s", w.failure(), w.log.String())
+	}
+}
+
+// After a try that failed for everybody the next one begins only once the agent has contact again.
+func TestTheNextTryWaitsForContact(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	until := w.now.Add(time.Hour)
+	w.unheard = func(at time.Time) bool { return w.loads > 0 && at.Before(until) }
+	w.live(5)
+	if !w.rests(2) || w.loads != 1 || w.failure() != "" {
+		t.Errorf("%d downloads, %q\n%s", w.loads, w.failure(), w.log.String())
+	}
+	w.live(12)
+	if !w.rests(3) || w.loads != 2 {
+		t.Errorf("%d downloads\n%s", w.loads, w.log.String())
+	}
+}
+
+// What is kept is what was proven, also when its copy has become another one meanwhile.
+func TestTheCopyIsComparedBeforeItIsKept(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	w.events[11*time.Minute] = func() { w.write(w.s.Staged(), programOf(5)) }
+	w.live(3)
+	if !w.rests(2) || !strings.Contains(w.failure(), "its copy is gone") {
+		t.Errorf("%q\n%s", w.failure(), w.log.String())
+	}
+}
+
+// What begins during the download holds the exchange back, too: a pause of the old VPN, or the end of the updater.
+func TestTheLastMomentBeforeTheExchange(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	w.load = func(to io.Writer) error {
+		w.paused = true
+		_, err := io.WriteString(to, programOf(3))
+		return err
+	}
+	w.live(2)
+	if !w.rests(2) || slices.Contains(w.did, "write /usr/local/bin/nodes-agent") {
+		t.Error(w.log.String())
+	}
+
+	w = newWorld(t)
+	w.offers, w.idle = 3, 3
+	w.refuses = func(line string) bool {
+		if strings.HasPrefix(line, "reset-failed") {
+			w.cancel()
+		}
+		return false
+	}
+	w.once()
+	if !w.rests(2) || slices.Contains(w.did, "write /usr/local/bin/nodes-agent") {
+		t.Error(w.log.String())
+	}
+}
+
+// Somebody has the lock and does not give it back: the old program comes back all the same, a minute later.
+func TestPuttingBackDoesNotWaitForTheLock(t *testing.T) {
+	for _, damaged := range []bool{false, true} {
+		w := newWorld(t)
+		w.offers, w.kind[3] = 3, "silent"
+		var free func()
+		w.events[11*time.Minute] = func() {
+			var err error
+			if free, err = w.s.Lock(t.Context(), 0); err != nil {
+				t.Fatal(err)
+			}
+			if damaged {
+				w.write(w.s.Journal(), "{")
+				w.cancel()
+			}
+		}
+		back := time.Time{}
+		w.refuses = func(line string) bool {
+			if back.IsZero() && line == "restart "+service.Unit && free != nil {
+				back = w.now
+			}
+			return false
+		}
+		w.live(4)
+		if took := back.Sub(w.begin) - 10*time.Minute; back.IsZero() || took > 5*time.Minute || versionIn(w.procs[service.Unit].program) != 2 ||
+			!strings.Contains(w.log.String(), "go on without it") {
+			t.Fatalf("damaged %v: after %s, version %d\n%s", damaged, took, versionIn(w.procs[service.Unit].program), w.log.String())
+		}
+		free()
+		w.live(3)
+		w.once() // a later start takes away what is left
+		w.nothingLeft()
+	}
+}
+
+// What the updater notes of itself, by which the start of the network sees whether it works.
+func TestTheLifeOfTheUpdater(t *testing.T) {
+	w := newWorld(t)
+	if _, ran := w.s.Lives(); ran {
+		t.Error("it has not run yet")
+	}
+	w.live(1)
+	if is, ran := w.s.Lives(); !ran || is.Starts != 0 {
+		t.Errorf("after a good end: %+v, %v", is, ran)
+	}
+	w.offers = 3
+	for n := 1; n < 7; n++ { // it breaks down with each offer
+		w.when, w.idle = "before", 3
+		w.cutWhen = func(op string) bool { return op == "download" }
+		if !w.once() {
+			t.Fatal("not cut")
+		}
+		if is, ran := w.s.Lives(); !ran || is.Starts != n {
+			t.Fatalf("%d starts: %+v, %v", n, is, ran)
+		}
+	}
+	// It runs for more than an hour, and then the machine ends.
+	w.offers, w.idle = 0, 100
+	w.cutWhen = func(string) bool { return w.log.Len() > 0 && w.now.Sub(w.begin) > 3*time.Hour }
+	if !w.once() {
+		t.Fatal("not cut")
+	}
+	if is, ran := w.s.Lives(); !ran || is.Starts != 0 {
+		t.Errorf("after three hours: %+v, %v", is, ran)
+	}
+	w.write(w.s.Keeper(), programOf(4)+"x")
+	if _, ran := w.s.Lives(); ran {
+		t.Error("another program has not run")
+	}
+}
+
+// The trial of a new program as the updater: it does all that a round does, and changes nothing.
+func TestTry(t *testing.T) {
+	for name, c := range map[string]struct {
+		breaks func(*world)
+		ok     bool
+	}{
+		"good": {func(w *world) {}, true},
+		"the runner is at it": {func(w *world) {
+			w.write(w.s.Binary()+".swap", sumOf([]byte(programOf(2))))
+			_ = os.Chtimes(w.s.Binary()+".swap", w.now, w.now)
+		}, true},
+		"in the middle of it":     {func(w *world) { w.write(w.s.Journal(), `{"version":1,"step":"proof","offer":{}}`) }, true},
+		"another one":             {func(w *world) { w.write(w.s.Staged(), programOf(3)) }, false},
+		"systemd says nothing":    {func(w *world) { w.refuses = func(string) bool { return true } }, false},
+		"no state of the network": {func(w *world) { w.away = nil }, false},
+		"units are read-only":     {func(w *world) { _ = os.Chmod(filepath.Dir(w.s.UnitPath("x")), 0o500) }, false},
+		"programs are read-only":  {func(w *world) { _ = os.Chmod(filepath.Dir(w.s.Binary()), 0o500) }, false},
+	} {
+		w := newWorld(t)
+		w.write(w.s.Staged(), programOf(2))
+		unlock, err := w.s.Lock(t.Context(), 0) // whoever tries it has the lock
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.breaks(w)
+		all := func() string {
+			var b strings.Builder
+			_ = filepath.WalkDir(w.s.Root, func(p string, d fs.DirEntry, err error) error {
+				if err == nil {
+					b.WriteString(p + "\n" + w.read(p) + "\n")
+				}
+				return nil
+			})
+			return b.String()
+		}
+		before := all()
+		err = Try(t.Context(), Options{Service: w.s, Log: slog.New(slog.NewTextHandler(&w.log, nil)), Systemctl: w.systemctl, Now: func() time.Time { return w.now },
+			Door: func() (Door, func(), error) {
+				if w.away == nil {
+					return nil, nil, errors.New("no state")
+				}
+				return w, func() {}, nil
+			}})
+		unlock()
+		if (err == nil) != c.ok || all() != before || len(w.asked) != 0 {
+			t.Errorf("%s: %v, changed: %v, %d questions", name, err, all() != before, len(w.asked))
+		}
+		_ = os.Chmod(filepath.Dir(w.s.UnitPath("x")), 0o755)
+		_ = os.Chmod(filepath.Dir(w.s.Binary()), 0o755)
+	}
+}

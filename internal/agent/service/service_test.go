@@ -70,7 +70,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service",
 		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service",
-		"daemon-reload", "start --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
+		"daemon-reload", "start nodes-agent-update-trial.service", "daemon-reload", "restart --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	if info, err := os.Stat(s.Binary()); err != nil || info.Mode().Perm() != 0o755 {
@@ -257,7 +257,7 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 				"etc/systemd/system/nodes-agent-docker.service", "var/lib/nodes-agent-docker/sealing.key",
 				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "usr/local/bin/nodes-agent.swap", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new",
 				"etc/systemd/system/nodes-agent-docker.service.old", "etc/systemd/system/nodes-agent-docker.service.absent",
-				"etc/systemd/system/nodes-agent-update.service", "var/lib/nodes-agent-update/nodes-agent", "var/lib/nodes-agent-update/state.json",
+				"etc/systemd/system/nodes-agent-update.service", "var/lib/nodes-agent-update/nodes-agent", "var/lib/nodes-agent-update/state.json", "var/lib/nodes-agent-update/lock", "etc/systemd/system/nodes-agent-update-trial.service",
 				"usr/local/bin/nodes-agent.back", "usr/local/bin/nodes-agent.tmp", "etc/systemd/system/nodes-agent.service.back", "etc/systemd/system/nodes-agent-docker.service.back"} {
 				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
 					t.Fatal(err)

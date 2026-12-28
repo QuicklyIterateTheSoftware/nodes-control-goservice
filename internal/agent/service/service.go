@@ -264,7 +264,7 @@ func (s Service) Uninstall() error {
 	}
 	more, stopped = s.remove(DockerUnit, systemd)
 	errs = append(errs, more...)
-	paths := []string{s.UpdateDir(),
+	paths := []string{s.UnitPath(TrialUnit), s.UnitPath(TrialUnit) + statefile.TempSuffix, s.Keeper(), s.Journal(), s.LifeFile(), s.Staged(),
 		s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
 		// What the runner of qits-system keeps from an update.
 		s.Binary() + ".old", s.Binary() + ".new", s.Binary() + ".swap", s.unitFile() + ".old", s.unitFile() + ".new",
@@ -282,7 +282,8 @@ func (s Service) Uninstall() error {
 	if systemd {
 		errs = append(errs, s.systemctl("daemon-reload"))
 	}
-	return errors.Join(errs...)
+	// Last, as the lock is in it: from here on somebody else can have it.
+	return errors.Join(append(errs, os.RemoveAll(s.UpdateDir()))...)
 }
 
 // remove stops a unit and removes what systemd has of it. When it does not stop, it stays.

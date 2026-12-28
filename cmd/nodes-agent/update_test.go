@@ -34,7 +34,7 @@ func joined(t *testing.T) *place {
 	if code := run([]string{"join", "--url", "https://nodes." + testkit.Domain}, strings.NewReader(e.Token(t, "laptop")+"\n"), &out, &out, p.Service); code != 0 {
 		t.Fatal(out.String())
 	}
-	if !strings.Contains(out.String(), "The agent updates itself") || !p.UpdaterEnabled() || p.calls[len(p.calls)-1] != "start" {
+	if !strings.Contains(out.String(), "The agent updates itself") || !p.UpdaterEnabled() || p.calls[len(p.calls)-1] != "restart" {
 		t.Errorf("%q\n%s", p.calls, out.String())
 	}
 	return p
@@ -47,7 +47,7 @@ func TestTheCommandsOfTheUpdates(t *testing.T) {
 		code := run(args, nil, &out, &out, p.Service)
 		return code, out.String()
 	}
-	for _, args := range [][]string{{"update", "now"}, {"update", "--install", "--check"}, {"update", "--x"}, {"unit", "x"}} {
+	for _, args := range [][]string{{"update", "now"}, {"update", "--install", "--check"}, {"update", "--try", "--check"}, {"update", "--x"}, {"unit", "x"}} {
 		if code, out := call(args...); code != 2 || !strings.Contains(out, "nodes-agent join --url") {
 			t.Errorf("%q: %d", args, code)
 		}
@@ -118,8 +118,8 @@ func TestTheStartOfTheNetworkIsNeverHeldUp(t *testing.T) {
 		if took := time.Since(begin); took > starting+5*time.Second || err == nil {
 			t.Errorf("%s: %v after %s, %s", name, err, took, out)
 		}
-		if !p.UpdaterEnabled() { // the start of the machine starts it
-			t.Errorf("%s: it is not installed", name)
+		if p.UpdaterInstalled() { // nobody has seen that it can run
+			t.Errorf("%s: it is installed", name)
 		}
 	}
 }
