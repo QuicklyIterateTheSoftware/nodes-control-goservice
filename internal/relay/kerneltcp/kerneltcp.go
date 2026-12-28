@@ -16,6 +16,7 @@
 package kerneltcp
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -350,7 +351,10 @@ func (d *Device) Discard(src, dst netip.AddrPort) {
 // Open gives the peer's SYN from src to dst to the kernel and returns the
 // connection once the handshake is done. ready is called when the kernel
 // takes the connection's packets: gVisor may forget the SYN then.
-func (d *Device) Open(src, dst netip.AddrPort, ready func()) (*Conn, error) {
+func (d *Device) Open(ctx context.Context, src, dst netip.AddrPort, ready func()) (*Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	t := tupleOf(src, dst)
 	f := &flow{peer: t, accepted: make(chan net.Conn, 1)}
 	f.last.Store(time.Now().UnixNano())
@@ -376,11 +380,16 @@ func (d *Device) Open(src, dst netip.AddrPort, ready func()) (*Conn, error) {
 	}
 	timer := time.NewTimer(acceptTimeout)
 	defer timer.Stop()
+	var err error
 	select {
 	case c := <-f.accepted:
 		return &Conn{Conn: c, f: f}, nil
+	case <-ctx.Done():
+		err = ctx.Err()
 	case <-timer.C:
+		err = os.ErrDeadlineExceeded
 	case <-d.done:
+		err = os.ErrDeadlineExceeded
 	}
 	d.forget(f)
 	select {
@@ -388,7 +397,7 @@ func (d *Device) Open(src, dst netip.AddrPort, ready func()) (*Conn, error) {
 		abort(c)
 	default:
 	}
-	return nil, os.ErrDeadlineExceeded
+	return nil, err
 }
 
 func (d *Device) forget(f *flow) {

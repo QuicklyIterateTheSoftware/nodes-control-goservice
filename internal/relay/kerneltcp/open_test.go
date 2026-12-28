@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -89,6 +90,12 @@ func TestTheRealKernel(t *testing.T) {
 			t.Errorf("send buffer %d, %v", n, err)
 		}
 	})
+	kc := &Conn{Conn: in, f: &flow{}}
+	kc.Abort()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("after Conn.Abort(): %v, want ECONNRESET", err)
+	}
 }
 
 // loopback starts lo, as every container has it and a new namespace has not: calls to an own address go through it.

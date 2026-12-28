@@ -298,3 +298,58 @@ func TestTheShareOfAllDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseAbortsAndRefuses(t *testing.T) {
+	f := &Forwarder{}
+	ctx := f.context()
+	var tcpAborted, lateAborted, udpAborted atomic.Int32
+	s1 := f.admit("tcp", node)
+	s2 := f.admit("tcp", node) // attaches concurrently with Close
+	s3 := f.admit("udp", node)
+	if s1 == nil || s2 == nil || s3 == nil {
+		t.Fatal("admit failed before Close")
+	}
+	s1.attach(func() {
+		tcpAborted.Add(1)
+		f.release(s1)
+	}, func() (int64, bool) { return 0, false })
+	s3.attach(func() {
+		udpAborted.Add(1)
+		f.release(s3)
+	}, func() (int64, bool) { return 0, false })
+
+	done := make(chan int, 1)
+	go func() { done <- f.Close() }()
+
+	// Wait until Close has cancelled the internal context, then attach s2.
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Close did not cancel context")
+	}
+	s2.attach(func() {
+		lateAborted.Add(1)
+		f.release(s2)
+	}, func() (int64, bool) { return 0, false })
+
+	select {
+	case n := <-done:
+		if n != 2 {
+			t.Fatalf("Close returned %d TCP flows, want 2", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not finish after slots released")
+	}
+	if tcpAborted.Load() != 1 || lateAborted.Load() != 1 || udpAborted.Load() != 1 {
+		t.Fatalf("aborts: tcp=%d late=%d udp=%d, want 1/1/1", tcpAborted.Load(), lateAborted.Load(), udpAborted.Load())
+	}
+	if s1.result(flowlogOK) != "reset" || s2.result(flowlogOK) != "reset" || s3.result(flowlogOK) != flowlogOK {
+		t.Fatalf("results: s1=%s s2=%s s3=%s", s1.result(flowlogOK), s2.result(flowlogOK), s3.result(flowlogOK))
+	}
+	if f.admit("tcp", node) != nil || f.admit("udp", node) != nil {
+		t.Fatal("admitted a flow after Close")
+	}
+	if st := f.Stats(); st.Refused != 0 || st.Shed != 0 || st.TCP != 0 || st.UDP != 0 {
+		t.Fatalf("stats after Close: %+v", st)
+	}
+}

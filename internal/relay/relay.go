@@ -65,6 +65,7 @@ type Relay struct {
 	test    *test
 	uploads *lines.Limiter
 	nodes   atomic.Pointer[[]lines.Node] // as the agent says
+	closing atomic.Bool
 
 	mu     sync.Mutex
 	share  wire.Share // its Subnet is not valid before the first one
@@ -82,28 +83,36 @@ func Run(ctx context.Context, o Options) error {
 }
 
 func (r *Relay) run(ctx context.Context) (err error) {
-	ctx, cancel := context.WithCancel(ctx)
+	workCtx, workCancel := context.WithCancel(ctx)
+	linkCtx, linkCancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	defer cancel()
+	defer linkCancel()
+	defer workCancel()
 	broken := make(chan error, 2)
-	wg.Go(func() { r.follow(ctx) })
-	wg.Go(func() { r.link.connect(ctx) })
+	wg.Go(func() { r.follow(workCtx) })
+	wg.Go(func() { r.link.connect(linkCtx) })
 	wg.Go(func() { broken <- r.link.out() })
 	wg.Go(func() { broken <- r.test.out() })
-	wg.Go(func() { r.flows.Run(ctx.Done()) })
-	wg.Go(func() { r.forward.Run(ctx.Done()) })
-	wg.Go(func() { r.uploads.Run(ctx.Done()) })
-	wg.Go(func() { r.testing(ctx) })
-	wg.Go(func() { r.tell(ctx) })
-	wg.Go(func() { r.load(ctx) })
+	wg.Go(func() { r.flows.Run(workCtx.Done()) })
+	wg.Go(func() { r.forward.Run(workCtx.Done()) })
+	wg.Go(func() { r.uploads.Run(workCtx.Done()) })
+	wg.Go(func() { r.testing(workCtx) })
+	wg.Go(func() { r.tell(workCtx) })
+	wg.Go(func() { r.load(workCtx) })
 	select {
 	case <-ctx.Done():
 	case err = <-broken:
 	}
-	cancel()
+	r.closing.Store(true)
+	workCancel()
+	aborted := r.forward.Close()
+	if err == nil && aborted > 0 {
+		r.link.drain(drainQuiet, drainMax)
+	}
 	r.test.close()
 	_ = r.dev.Close()
+	linkCancel()
 	return err
 }
 
@@ -227,6 +236,9 @@ func (r *Relay) connected(is bool) {
 
 // limit takes over what the agent says of the uploads.
 func (r *Relay) limit(u wire.Uploads) {
+	if r.closing.Load() {
+		return
+	}
 	nodes := make([]lines.Node, len(u.Nodes))
 	for i, n := range u.Nodes {
 		nodes[i] = lines.Node{Name: n.Name, Addr: n.Addr, At: n.At}

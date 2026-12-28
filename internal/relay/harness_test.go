@@ -20,10 +20,16 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/waiter"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/flowlog"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/forward"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/kerneltcp"
+	relaynetstack "qits.wohlben.eu/nodes-control-goservice/internal/relay/netstack"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
@@ -128,8 +134,18 @@ func startRelay(t *testing.T, w *world, rec *flows, more ...func(*Options)) (*re
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	g := &relayed{dir: dir}
+	g.write(t, share())
+	p := g.agent(t)
+	g.startInstance(t, w, rec, more...)
+	return g, p
+}
+
+// startInstance starts a relay process against g's existing agent socket and directories.
+func (g *relayed) startInstance(t *testing.T, w *world, rec *flows, more ...func(*Options)) {
+	t.Helper()
 	o := Options{
-		SocketDir: dir, ShareDir: dir, StatusDir: dir, Log: slog.New(slog.DiscardHandler), Lookup: w.lookup, Dial: w.dial, Flows: rec.add,
+		SocketDir: g.dir, ShareDir: g.dir, StatusDir: g.dir, Log: slog.New(slog.DiscardHandler), Lookup: w.lookup, Dial: w.dial, Flows: rec.add,
 		Pressure: func() bool { return false }, Look: 10 * time.Millisecond, Test: 100 * time.Millisecond, TestFirst: 20 * time.Millisecond,
 	}
 	for _, f := range more {
@@ -142,26 +158,35 @@ func startRelay(t *testing.T, w *world, rec *flows, more ...func(*Options)) (*re
 			before(f)
 		}
 	}
-	g := &relayed{dir: dir}
-	g.write(t, share())
+	g.mu.Lock()
+	g.status = nil
+	g.mu.Unlock()
+	var err error
 	if g.Relay, err = start(&o); err != nil {
 		t.Fatal(err)
 	}
-	p := g.agent(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() { defer close(ended); _ = g.run(ctx) }()
-	g.stop = func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		select {
 		case <-ended:
 		case <-time.After(5 * time.Second):
 			t.Error("the relay does not end")
 		}
-	}
-	t.Cleanup(g.stop)
+	})
+	g.stop = stop
+	t.Cleanup(stop)
 	waitUntil(t, "the agent has the relay, which knows the network", func() bool { s := g.told(); return s.Connected && s.Services == 3 })
-	return g, p
+}
+
+// kill ends the relay abruptly without writing any further packets to the agent, like SIGKILL.
+func (g *relayed) kill() {
+	if c := g.link.conn.Swap(nil); c != nil {
+		_ = c.Close()
+	}
+	g.stop()
 }
 
 // peer is another node: its own network stack at the agent's end of the socket.
@@ -378,16 +403,89 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 }
 
 // standInKernel is a second network stack in the kernel's place, so these
-// tests need no NET_ADMIN.
+// tests need no NET_ADMIN. Its accepted connections implement Abort() so
+// kerneltcp.Conn.Abort() sends real TCP RSTs.
 func standInKernel(mtu int) (tun.Device, net.Listener, error) {
-	dev, stack, err := netstack.CreateNetTUN([]netip.Addr{kerneltcp.Local}, nil, mtu)
+	dev, err := relaynetstack.New(kerneltcp.Local, mtu)
 	if err != nil {
 		return nil, nil, err
 	}
-	ln, err := stack.ListenTCPAddrPort(netip.AddrPortFrom(kerneltcp.Local, 4000))
-	if err != nil {
+	var wq waiter.Queue
+	ep, tcpErr := dev.Stack.NewEndpoint(tcp.ProtocolNumber, ipv4.ProtocolNumber, &wq)
+	if tcpErr != nil {
 		dev.Close()
-		return nil, nil, err
+		return nil, nil, errors.New(tcpErr.String())
+	}
+	bind := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(kerneltcp.Local.As4()), Port: 4000}
+	if tcpErr := ep.Bind(bind); tcpErr != nil {
+		ep.Close()
+		dev.Close()
+		return nil, nil, errors.New(tcpErr.String())
+	}
+	if tcpErr := ep.Listen(1024); tcpErr != nil {
+		ep.Close()
+		dev.Close()
+		return nil, nil, errors.New(tcpErr.String())
+	}
+	ln := &standInListener{
+		ep:     ep,
+		wq:     &wq,
+		addr:   net.TCPAddrFromAddrPort(netip.AddrPortFrom(kerneltcp.Local, 4000)),
+		closed: make(chan struct{}),
 	}
 	return dev, ln, nil
 }
+
+type standInListener struct {
+	ep     tcpip.Endpoint
+	wq     *waiter.Queue
+	addr   net.Addr
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *standInListener) Accept() (net.Conn, error) {
+	ep, wq, err := l.ep.Accept(nil)
+	if _, ok := err.(*tcpip.ErrWouldBlock); ok {
+		entry, ch := waiter.NewChannelEntry(waiter.ReadableEvents | waiter.EventHUp | waiter.EventErr)
+		l.wq.EventRegister(&entry)
+		defer l.wq.EventUnregister(&entry)
+		for {
+			ep, wq, err = l.ep.Accept(nil)
+			if _, ok := err.(*tcpip.ErrWouldBlock); !ok {
+				break
+			}
+			select {
+			case <-ch:
+			case <-l.closed:
+				return nil, net.ErrClosed
+			}
+		}
+	}
+	if err != nil {
+		select {
+		case <-l.closed:
+			return nil, net.ErrClosed
+		default:
+			return nil, errors.New(err.String())
+		}
+	}
+	return &abortableConn{TCPConn: gonet.NewTCPConn(wq, ep), ep: ep}, nil
+}
+
+func (l *standInListener) Close() error {
+	l.once.Do(func() {
+		close(l.closed)
+		l.ep.Close()
+	})
+	return nil
+}
+
+func (l *standInListener) Addr() net.Addr { return l.addr }
+
+type abortableConn struct {
+	*gonet.TCPConn
+	ep tcpip.Endpoint
+}
+
+func (c *abortableConn) Abort() { c.ep.Abort() }

@@ -20,6 +20,10 @@ const (
 	// patience is how long the agent may take no packet. It reads all the time, so then something is wrong.
 	patience = 2 * time.Second
 	buffer   = 4 << 20
+	// drainQuiet and drainMax bound how long an orderly stop waits for outbound
+	// TCP resets to be written to the agent's socket.
+	drainQuiet = 200 * time.Millisecond
+	drainMax   = 2 * time.Second
 )
 
 // link is the socket to the agent.
@@ -31,8 +35,9 @@ type link struct {
 	changed func(connected bool)
 	uploads func(wire.Uploads)
 
-	conn    atomic.Pointer[net.UnixConn]
-	dropped atomic.Uint64
+	conn     atomic.Pointer[net.UnixConn]
+	dropped  atomic.Uint64
+	lastSent atomic.Int64 // unix nanoseconds of the last IP packet sent to the agent
 }
 
 // connect keeps the connection: the agent is started anew now and then.
@@ -111,23 +116,53 @@ func (l *link) out() error {
 			}
 			if l.test.is([4]byte(b[16:])) {
 				l.test.take(b)
-			} else {
-				l.send(b)
+			} else if l.send(b) {
+				l.lastSent.Store(time.Now().UnixNano())
 			}
 		}
 	}
 }
 
-func (l *link) send(message []byte) {
+func (l *link) send(message []byte) bool {
 	c := l.conn.Load()
 	if c == nil {
 		l.dropped.Add(1)
-		return
+		return false
 	}
 	_ = c.SetWriteDeadline(time.Now().Add(patience))
 	if _, err := c.Write(message); err != nil {
 		l.dropped.Add(1)
 		_ = c.Close() // connect begins again
+		return false
+	}
+	return true
+}
+
+// drain waits until outbound IP packets to the agent have gone quiet for quiet,
+// or until limit passes, or the agent disconnects.
+func (l *link) drain(quiet, limit time.Duration) {
+	if l.conn.Load() == nil {
+		return
+	}
+	start := time.Now()
+	deadline := start.Add(limit)
+	for {
+		if l.conn.Load() == nil {
+			return
+		}
+		last := time.Unix(0, l.lastSent.Load())
+		if last.Before(start) {
+			last = start
+		}
+		until := last.Add(quiet)
+		if until.After(deadline) {
+			until = deadline
+		}
+		wait := time.Until(until)
+		if wait <= 0 {
+			return
+		}
+		time.Sleep(min(wait, 20*time.Millisecond))
 	}
 }
 
