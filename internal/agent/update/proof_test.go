@@ -115,8 +115,10 @@ func TestTheTriesOfTheTrial(t *testing.T) {
 			return c.refuses(line, starts)
 		}
 		w.live(4)
-		if !w.rests(c.v) || starts != c.starts || (w.failure() != "") != (c.v == 2) {
-			t.Errorf("%s: %d starts, %q\n%s", name, starts, w.failure(), w.log.String())
+		stops := strings.Count(strings.Join(w.did, "\n"), "systemctl stop "+service.TrialUnit)
+		if !w.rests(c.v) || starts != c.starts || stops != 5-c.v || // each one that failed, as it may hang
+			(w.failure() != "") != (c.v == 2) {
+			t.Errorf("%s: %d starts, %d stops, %q\n%s", name, starts, stops, w.failure(), w.log.String())
 		}
 	}
 
