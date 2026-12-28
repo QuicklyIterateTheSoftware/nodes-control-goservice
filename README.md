@@ -35,8 +35,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   a direct connection that passed in one direction is suggested. The same roles accept or dismiss it. Every write
   works out the tests and the open suggestions again.
 - **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
-  fit node with the most free memory (`placement.go`), or `no-space`. It never moves. Each node has a wanted list
+  fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
+  on the machine uses. It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
+  `qits nodes memory`. It stays when the node is removed.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.

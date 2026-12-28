@@ -78,9 +78,9 @@ func (d *docker) headers(t *testing.T, more ...string) []string {
 // free has laptop report that much free memory.
 func (d *docker) free(t *testing.T, mb int64) {
 	t.Helper()
-	const total = 16 << 30
+	total := (mb + 2048) << 20 // the machine keeps 2 GiB
 	d.Must(t, "", "PUT", "/nodes/api/agent/resources", map[string]any{
-		"memory": map[string]any{"totalBytes": total, "availableBytes": mb << 20, "usedBytes": total - mb<<20},
+		"memory": map[string]any{"totalBytes": total, "availableBytes": total, "usedBytes": 0},
 		"cpu":    map[string]any{"cores": 4, "busyPercent": 12.5}, "fileSystems": []any{}, "unmeasurableMountPoints": []any{},
 	}, nil, d.headers(t)...)
 }
