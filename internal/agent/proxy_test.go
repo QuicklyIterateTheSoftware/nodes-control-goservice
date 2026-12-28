@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ type proxying struct {
 	at     string
 }
 
-func newProxying(t *testing.T) *proxying {
+func newProxying(t *testing.T, header ...time.Duration) *proxying {
 	t.Helper()
 	p := &proxying{names: map[string]string{}, here: map[string]string{}}
 	find := func(where string, names map[string]string, host string) ([]netip.Addr, error) {
@@ -40,7 +41,7 @@ func newProxying(t *testing.T) *proxying {
 		return nil, errors.New("no such host")
 	}
 	p.proxy = &proxy{
-		domain: "example.org", idle: time.Minute, node: func() (string, string) { return "laptop", "100.97.0.2" },
+		domain: "example.org", idle: time.Minute, header: append(header, 0)[0], node: func() (string, string) { return "laptop", "100.97.0.2" },
 		used: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("10.231.0.0/20")} },
 		ask: func(_ context.Context, at netip.AddrPort, host string) ([]netip.Addr, error) {
 			return find(at.String(), p.names, host)
@@ -198,6 +199,58 @@ func TestWhatTheProxySaysOfItself(t *testing.T) {
 	p.used = func() []netip.Prefix { return nil }
 	if code, body := get("/healthz"); code != "503" || !strings.Contains(body, "laptop") {
 		t.Error(code, body)
+	}
+}
+
+// Whoever opens connections and says nothing, or not all, holds no more than the bound, and only for a while.
+func TestConnectionsThatSayNothing(t *testing.T) {
+	p := newProxying(t, 2*time.Second)
+	started := func() (n int) { // the server has a goroutine for each that it took
+		raw := make([]byte, 16<<20)
+		return strings.Count(string(raw[:runtime.Stack(raw, true)]), "net/http.(*conn).serve(")
+	}
+	before := started()
+	for i := range 3 * maxAccepted {
+		c, err := net.Dial("tcp4", p.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if i%2 == 0 {
+			_, _ = c.Write([]byte("CONNECT qits.example.org:443 HTTP/1.1\r\nX: "))
+		}
+	}
+	most := 0
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		most = max(most, started()-before)
+	}
+	if most != maxAccepted {
+		t.Errorf("%d are taken at once", most)
+	}
+	c, err := net.Dial("tcp4", p.at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_, _ = c.Write([]byte("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:47813\r\n\r\n"))
+	raw, err := io.ReadAll(c) // to the end: it does not wait for a second question
+	if err != nil || !strings.HasPrefix(string(raw), "HTTP/1.1 200") {
+		t.Errorf("one that asks after them: %.60q, %v", raw, err)
+	}
+}
+
+// A page of another site cannot load the script, which has the platform's domain.
+func TestTheProxyAndOtherSites(t *testing.T) {
+	p := newProxying(t)
+	for from, want := range map[string]string{"cross-site": "403", "none": "200", "same-origin": "200", "": "200"} {
+		for _, path := range []string{"/proxy.pac", "/healthz"} {
+			code, r, _ := p.says(t, "GET "+path+" HTTP/1.1\r\nHost: "+p.at+"\r\nSec-Fetch-Site: "+from+"\r\n\r\n")
+			rest, _ := io.ReadAll(r)
+			if code != want || !strings.Contains(string(rest), "X-Content-Type-Options: nosniff\r\n") || code == "403" && strings.Contains(string(rest), "example.org") {
+				t.Errorf("%s from %q: %s %s", path, from, code, rest)
+			}
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,10 @@ const (
 
 	// Most connections are idle ones of a browser, which hold hardly any memory. One that is stuck holds up to proxySocket twice, in each
 	// direction, in the kernel. With less, a git clone over a long way would be slow: that much can be under way at once.
-	maxProxied  = 128
+	maxProxied = 128
+	// maxAccepted is all open connections: those, and the ones that have not said yet what they want. More of them wait in the kernel.
+	maxAccepted = 256
+	proxyHeader = 10 * time.Second // to say it
 	proxySocket = 128 << 10
 	// proxyIdle is longer than any poll of the platform waits. A connection that is quiet for longer is begun anew by whoever has it.
 	proxyIdle   = 15 * time.Minute
@@ -47,6 +51,7 @@ type proxy struct {
 	system  func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	through func(ctx context.Context, network, address string) (net.Conn, error)
 	idle    time.Duration
+	header  time.Duration // zero is proxyHeader
 
 	mu   sync.Mutex
 	open int
@@ -59,7 +64,10 @@ func (p *proxy) lets(host string) bool {
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff") // no page can load the script as its own, and learn the domain
 	switch {
+	case r.Header.Get("Sec-Fetch-Site") == "cross-site":
+		http.Error(w, "not for other sites", http.StatusForbidden)
 	case r.Method == http.MethodConnect:
 		p.connect(w, r)
 	case r.URL.IsAbs() || r.Method != http.MethodGet && r.Method != http.MethodHead || !local(r.Host):
@@ -143,7 +151,9 @@ func (p *proxy) connect(w http.ResponseWriter, r *http.Request) {
 		_ = from.Close()
 		return
 	}
-	small(from)
+	if c, ok := from.(*placed); ok {
+		small(c.Conn)
+	}
 	holds(to, proxySocket)
 	copyBoth(r.Context(), from, to, p.idle)
 }
@@ -242,9 +252,10 @@ func (p *proxy) give() { p.mu.Lock(); p.open--; p.mu.Unlock() }
 
 // serve ends with ctx, and all its connections with it.
 func (p *proxy) serve(ctx context.Context, ln net.Listener) {
-	s := &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	s := &http.Server{Handler: p, ReadHeaderTimeout: cmp.Or(p.header, proxyHeader), MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	s.SetKeepAlivesEnabled(false) // one that waits for a second question would take the place of another
 	defer context.AfterFunc(ctx, func() { _ = s.Close() })()
-	_ = s.Serve(ln)
+	_ = s.Serve(&bounded{Listener: ln, places: make(chan struct{}, maxAccepted), closed: make(chan struct{})})
 	for { // Close does not know the connections that were taken over; they end with ctx
 		p.mu.Lock()
 		left := p.open
@@ -255,6 +266,40 @@ func (p *proxy) serve(ctx context.Context, ln net.Listener) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// bounded takes a connection only when it has a place for it. The place is free again when the connection is closed.
+type bounded struct {
+	net.Listener
+	places chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *bounded) Accept() (net.Conn, error) {
+	select {
+	case b.places <- struct{}{}:
+	case <-b.closed:
+		return nil, net.ErrClosed
+	}
+	c, err := b.Listener.Accept()
+	if err != nil {
+		<-b.places
+		return nil, err
+	}
+	return &placed{Conn: c, free: sync.OnceFunc(func() { <-b.places })}, nil
+}
+
+func (b *bounded) Close() error {
+	b.once.Do(func() { close(b.closed) })
+	return b.Listener.Close()
+}
+
+type placed struct {
+	net.Conn
+	free func()
+}
+
+func (p *placed) Close() error { defer p.free(); return p.Conn.Close() }
 
 // proxied switches the proxy as the list says.
 func (a *agent) proxied(ctx context.Context, on bool) {
