@@ -458,3 +458,32 @@ func (m *Mesh) peersOf(n *node) *[]*way {
 	}
 	return &[]*way{}
 }
+
+// A line that is full loses the answers, or brings them too late, and carries other packets all the same. The only way is not given up for it.
+func TestTheOnlyWayIsUsedWithoutAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 0)
+	g := w.add(1, "g1", "", "203.0.113.1", true)
+	a := w.add(3, "a", "", "nat", false)
+	g.ports = []control.Port{{Port: 9}}
+	w.start()
+	eventually(t, "a way", 25*time.Second, func() bool { return a.way(g) == "gateway g1" })
+	beat := agenttest.NewBeat(t, a.host, g.host, 9)
+	time.Sleep(time.Second)
+	beat.Mark()
+	w.net.Cut("g1", "a", "wan", true)
+	eventually(t, "no answers", 5*time.Second, func() bool { return a.way(g) == "none" && !a.mesh.Reaches(g.Addr) })
+	time.Sleep(4 * time.Second)
+	if gone := beat.Pause(); gone > time.Second {
+		t.Errorf("nothing was sent for %s", gone)
+	}
+	arrived := g.mesh.Counts().Received
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		a.host.TUN.Inject(raw(17, a.Addr, g.Addr, []byte{0, 1, 0, 9, 0, 8, 0, 0}))
+	}
+	if n := g.mesh.Counts().Received - arrived; n < 2*trickle || n > 8*trickle {
+		t.Errorf("%d packets of a flood went over a way without answers in 3 s", n)
+	}
+	w.net.Cut("g1", "a", "wan", false)
+	eventually(t, "the way is back", 7*time.Second, func() bool { return a.way(g) == "gateway g1" })
+}

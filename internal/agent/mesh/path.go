@@ -22,6 +22,10 @@ const (
 	proofs = 10
 	// onlySmall long questions lost, with answers to the short ones between, and a way is left to any that works.
 	onlySmall = 2
+	// trickle is how many packets a tick still go over the only way when no answers come. A full line loses questions or brings answers
+	// too late, and still carries a part of the rest: enough for calls and for what TCP tries again, about 1 Mbit/s. Not everything: whoever
+	// fills the line would keep it full.
+	trickle = 50
 	// recall is after how many ticks a dead path is called again, at the next address.
 	recall = 10
 	// patient is how long the one that is to be called waits before it calls itself: two calls at once delay each
@@ -78,7 +82,8 @@ type way struct {
 	asked        time.Time
 	dead         int // ticks since it is dead
 
-	up     atomic.Bool // the last answers came: packets may go here
+	up     atomic.Bool  // the last answers came: packets may go here
+	few    atomic.Int32 // how many may until the next tick when it is not up
 	number atomic.Uint32
 	heard  atomic.Bool  // an answer came
 	spoken atomic.Int64 // when the peer's last question came, in Unix nanoseconds
@@ -92,6 +97,11 @@ type place struct {
 
 // shortProbe is a probe without padding, as an IPv4 packet.
 const shortProbe = ipHeader + 5
+
+// takes reports whether a packet may go over the way now.
+func (w *way) takes() bool {
+	return w.up.Load() || w.few.Load() > 0 && w.few.Add(-1) >= 0
+}
 
 // ask sends a question over the way. While the way has not proved itself, every second one is as long as a packet can
 // be: a line that loses those never gets its answers in a row, and is used only when nothing else answers at all.
@@ -163,6 +173,11 @@ func (m *Mesh) step(p *peer, count int, now time.Time) {
 			w.alive = true
 		}
 		w.up.Store(w.missed < misses)
+		few := int32(0)
+		if w.missed >= misses && w.t.session(p.key) { // without a session they would wait for one
+			few = trickle
+		}
+		w.few.Store(few)
 	}
 	m.choose(p, now)
 	for _, w := range *p.ways.Load() {
