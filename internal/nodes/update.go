@@ -24,7 +24,8 @@ const (
 // ErrNotStopped is of a retry with nothing to try again.
 var ErrNotStopped = refusal("not-stopped", "no node has stopped the update of the agents")
 
-// Release is the newest release of the agent. Its build is the same in every release that does not change the agent.
+// Release is the release of the agent that this service offers: the newest one with the agent that was built with the
+// service (internal/programs). Its build is the same in every release that does not change the agent.
 type Release struct{ Version, Build string }
 
 // UpdateAsk is what the runner of a node says of its machine: the build that is installed there, whether it is the
@@ -35,11 +36,14 @@ type UpdateAsk struct {
 	Failed       *apigen.AgentUpdateFailure
 }
 
-// rollout is the update of all nodes to the newest build. They update one after the other, the gateways after the rest
-// and the platform host last. A node that was told to install a build holds up all others until its agent has reported
+// rollout is the update of all nodes to the build that this service offers, which is called the newest here. They update one
+// after the other, the gateways after the rest and the platform host last. A node that was told to install a build holds up all others until its agent has reported
 // from there. So the first failure ends it for all, until there is another build or an admin says to try again.
 //
 // An admin can also skip that node: then the others go on, and it comes after all of them, as if it had not been told yet.
+//
+// A node with the agent of a later release keeps it, and nobody waits for it: the service was put back to an earlier
+// release, whose fault may be the service's alone, and each change of the agent restarts the network of the node.
 type rollout struct {
 	newest Release
 	now    time.Time
@@ -98,8 +102,16 @@ func (r *rollout) sort(gateway map[string]bool) {
 // agent may be installed and start again and again, and it reports each time. Nobody waits for the report of an agent that was silent before.
 func (r *rollout) under(m store.Node) bool {
 	row := r.rows[m.ID]
-	return row.OfferedBuild != nil && *row.OfferedBuild == r.newest.Build &&
+	return row.OfferedBuild != nil && *row.OfferedBuild == r.newest.Build && !r.later(m) &&
 		(row.Installed != r.newest.Build || row.Problem != nil || !row.Silent && older(deref(m.AgentVersion), deref(row.OfferedVersion)))
+}
+
+// later reports whether a node has the agent of a later release than the one of this service: its agent has reported it, or
+// the service of that release told the node to install it.
+func (r *rollout) later(m store.Node) bool {
+	row, ok := r.rows[m.ID]
+	return ok && row.Installed != r.newest.Build && (older(r.newest.Version, deref(m.AgentVersion)) ||
+		row.OfferedBuild != nil && *row.OfferedBuild == row.Installed && older(r.newest.Version, *row.OfferedVersion))
 }
 
 // skipped reports whether the others go on without a node that was told to install the newest build.
@@ -169,6 +181,9 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 				Version: nil, Build: nil, Sha256: nil, OfferedAt: nil, ExpectReport: false}
 			return nil
 		}
+		if r.later(self) {
+			return wait("this node has the agent of a later release than %s, the one of this service, and keeps it", newest.Version)
+		}
 		holder, why := r.holder()
 		if holder != nil && holder.ID != self.ID {
 			stopped, failed = holder, why
@@ -177,7 +192,7 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 		for _, m := range r.nodes[:slices.IndexFunc(r.nodes, func(m store.Node) bool { return m.ID == self.ID })] {
 			switch {
 			case r.asks(m):
-				if r.rows[m.ID].Installed != newest.Build {
+				if r.rows[m.ID].Installed != newest.Build && !r.later(m) {
 					return wait("it is the turn of %s", m.TargetName)
 				}
 			case m.LastContactAt != nil && now.Sub(*m.LastContactAt) < lately && older(deref(m.AgentVersion), newest.Version) &&
@@ -268,7 +283,7 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 				v.State = apigen.AgentRolloutNodeStateSkipped
 			case r.under(m):
 				v.State, out.State = apigen.AgentRolloutNodeStateInstalling, apigen.AgentRolloutStateRunning
-			case ok && row.Installed == is.Build:
+			case ok && (row.Installed == is.Build || r.later(m)):
 				v.State = apigen.AgentRolloutNodeStateCurrent
 			case r.asks(m):
 				v.State, out.State = apigen.AgentRolloutNodeStateWaiting, apigen.AgentRolloutStateRunning
