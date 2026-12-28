@@ -331,7 +331,7 @@ func TestAJobThatRunsGrowsWhileAnotherServiceWaits(t *testing.T) {
 	memory(t, e, releases, cid(1), 7000)
 	noRoom(t, e, releases, cid(3), job(100), "the turn of "+workspaces)
 	has(e, t, releases, cid(1), map[string]any{"consumer": "tests", "image": "another", "memoryMb": 7500, "job": true}) // its next generation too
-	refusedSpace(t, e, releases, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": 10001})                 // only what is free
+	refusedSpace(t, e, releases, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": 10001})         // only what is free
 
 	// Nor does an allotment that is lower, or gone.
 	allot(t, e, "alpha", releases, 1)
