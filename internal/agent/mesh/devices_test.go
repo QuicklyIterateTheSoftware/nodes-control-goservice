@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,7 +34,9 @@ func TestADevice(t *testing.T) {
 	t.Parallel()
 	w, a, b, g1, _ := home(t, 0)
 	g1.share(t)
-	g1.uses, a.uses = []netip.Prefix{apps}, []netip.Prefix{apps}
+	more := netip.MustParsePrefix("10.231.32.0/20") // which the entrance uses, and does not share
+	b.shares = []control.Share{{Subnet: more}}
+	g1.uses, a.uses = []netip.Prefix{apps, more}, []netip.Prefix{apps}
 	for _, n := range w.nodes {
 		n.ports = []control.Port{{TCP: true, Port: 443}, {TCP: true, Port: 27813}, {TCP: false, Port: 53}}
 	}
@@ -72,23 +75,7 @@ func TestADevice(t *testing.T) {
 	phone.Listen(t, 443)
 	closed(t, "the shared network to a device", vip, phone.Host, 443)
 
-	// By hand, each at the relay's side: what comes out there, and what is refused.
-	dns := netip.MustParseAddr("10.231.0.1")
-	fragment := segment(phone.Addr, service, 5000, 443, tcpAck)
-	fragment[6] = 0x20
-	later := segment(phone.Addr, service, 5000, 443, tcpAck)
-	later[7] = 1
-	for what, p := range map[string][]byte{
-		"HTTPS over UDP": datagram(phone.Addr, service, 5000, 443), "DNS at a service": datagram(phone.Addr, service, 5000, 53), "HTTPS at the DNS": segment(phone.Addr, dns, 5000, 443, tcpSyn),
-		"a fragment": fragment, "a later fragment": later, "ICMP": raw(1, phone.Addr, service, make([]byte, 8)), "a question of the agents": raw(protocolProbe, phone.Addr, service, make([]byte, 40)),
-		"no ports": raw(protocolTCP, phone.Addr, service, make([]byte, 6)), "the internet": segment(phone.Addr, netip.MustParseAddr("8.8.8.8"), 5000, 443, tcpSyn),
-		"beside the share": segment(phone.Addr, netip.MustParseAddr("10.231.16.1"), 5000, 443, tcpSyn), "a container": segment(phone.Addr, netip.MustParseAddr("172.17.0.2"), 5000, 443, tcpSyn),
-	} {
-		before := g1.mesh.Counts()
-		phone.TUN.Inject(p)
-		eventually(t, what+" is refused", 2*time.Second, func() bool { return g1.mesh.Counts().Refused > before.Refused })
-	}
-	// And from the relay to a device: only what a service or the DNS answers.
+	// From the relay to a device: only what a service or the DNS answers.
 	for what, p := range map[string][]byte{
 		"another port": segment(service, phone.Addr, 80, 5000, tcpAck), "a new connection": segment(service, phone.Addr, 443, 5000, tcpSyn), "no device": segment(service, netip.MustParseAddr("100.99.0.77"), 443, 5000, tcpAck),
 		"beside the share": segment(netip.MustParseAddr("10.231.16.1"), phone.Addr, 443, 5000, tcpAck), "UDP of a service": datagram(service, phone.Addr, 443, 5000),
@@ -99,6 +86,7 @@ func TestADevice(t *testing.T) {
 	}
 
 	// DNS, there and back.
+	dns := netip.MustParseAddr("10.231.0.1")
 	answers, err := phone.Net.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(dns, 53))
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +103,7 @@ func TestADevice(t *testing.T) {
 		t.Errorf("DNS: %v, refused %d", err, g1.mesh.Counts().Refused-refused)
 	}
 
-	// WireGuard ties the address to the key. A relay that only listens sees what arrives.
+	// By hand, whatever a client could make up. A relay that only listens sees what arrives. WireGuard ties the address to the key.
 	leave()
 	plain, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: g1.relay, Net: "unixpacket"})
 	if err != nil {
@@ -123,7 +111,18 @@ func TestADevice(t *testing.T) {
 	}
 	defer plain.Close()
 	eventually(t, "the relay that listens", 3*time.Second, func() bool { up, _, _ := g1.mesh.Relay(); return up })
-	for what, p := range map[string][]byte{"the address of another device": segment(other.Addr, service, 5000, 443, tcpSyn), "the address of a node": segment(a.Addr, service, 5000, 443, tcpSyn)} {
+	fragment := segment(phone.Addr, service, 5000, 443, tcpAck)
+	fragment[6] = 0x20
+	later := segment(phone.Addr, service, 5000, 443, tcpAck)
+	later[7] = 1
+	for what, p := range map[string][]byte{
+		"HTTPS over UDP": datagram(phone.Addr, service, 5000, 443), "DNS at a service": datagram(phone.Addr, service, 5000, 53), "HTTPS at the DNS": segment(phone.Addr, dns, 5000, 443, tcpSyn),
+		"a fragment": fragment, "a later fragment": later, "ICMP": raw(1, phone.Addr, service, make([]byte, 8)), "a question of the agents": raw(protocolProbe, phone.Addr, service, make([]byte, 40)),
+		"no ports": raw(protocolTCP, phone.Addr, service, make([]byte, 6)), "the internet": segment(phone.Addr, netip.MustParseAddr("8.8.8.8"), 5000, 443, tcpSyn),
+		"beside the share": segment(phone.Addr, netip.MustParseAddr("10.231.16.1"), 5000, 443, tcpSyn), "a container": segment(phone.Addr, netip.MustParseAddr("172.17.0.2"), 5000, 443, tcpSyn),
+		"the share of another node":     segment(phone.Addr, netip.MustParseAddr("10.231.32.5"), 5000, 443, tcpSyn),
+		"the address of another device": segment(other.Addr, service, 5000, 443, tcpSyn), "the address of a node": segment(a.Addr, service, 5000, 443, tcpSyn),
+	} {
 		phone.TUN.Inject(p)
 		phone.TUN.Inject(segment(phone.Addr, service, 6000, 443, tcpAck))
 		buf := make([]byte, 2000)
@@ -133,7 +132,7 @@ func TestADevice(t *testing.T) {
 			if err != nil {
 				t.Fatalf("after %s: %v", what, err)
 			}
-			if [4]byte(buf[12:16]) != phone.Addr.As4() {
+			if [4]byte(buf[12:16]) == other.Addr.As4() || slices.Equal(buf[:n], p) || buf[20] == 5000>>8 && buf[21] == 5000&0xff {
 				t.Errorf("%s gets through", what)
 			}
 			if n > 22 && buf[20] == 6000>>8 && buf[21] == 6000&0xff {
@@ -169,6 +168,9 @@ func TestARemovedDevice(t *testing.T) {
 	start := time.Now()
 	w.apply()
 	t.Logf("the list is applied in %s", time.Since(start))
+	if g1.mesh.outside.session(phone.Key) {
+		t.Error("WireGuard still has the removed one")
+	}
 	time.Sleep(100 * time.Millisecond) // what the relay has already
 	had := up.Received()
 	time.Sleep(7 * time.Second) // more than one new handshake
