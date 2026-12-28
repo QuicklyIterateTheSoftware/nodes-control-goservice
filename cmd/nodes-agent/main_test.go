@@ -106,6 +106,17 @@ func TestTheStatus(t *testing.T) {
 	if _, out = show(st); !strings.Contains(out, "shares 172.16.32.0/24: working, 3 services\n") || !strings.Contains(out, "uses the shared network 10.231.0.0/20: waiting (no way to platform)\n") {
 		t.Error(out)
 	}
+	if strings.Contains(out, "devices") || strings.Contains(out, "proxy") {
+		t.Error("a node without devices and proxy speaks of them: " + out)
+	}
+	st.Devices, st.Proxy = &agent.DevicesStatus{Registered: 3, Connected: 1}, &agent.ProxyStatus{Address: agent.ProxyAddress, Problem: "address already in use"}
+	if _, out = show(st); !strings.Contains(out, "devices that come in here: 3, connected: 1\n") || !strings.Contains(out, "not at 127.0.0.1:47813 yet: address already in use\n") {
+		t.Error(out)
+	}
+	st.Proxy.Problem = ""
+	if _, out = show(st); !strings.Contains(out, "programs of this machine: 127.0.0.1:47813\n") {
+		t.Error(out)
+	}
 	st.Refused = true
 	if code, _ := show(st); code != 1 {
 		t.Error("a refused node is well")
