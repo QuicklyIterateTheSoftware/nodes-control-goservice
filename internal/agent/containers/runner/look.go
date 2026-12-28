@@ -61,7 +61,8 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 		r.host.Changed()
 	}
 	r.volumes = volumes
-	if settles && r.list != nil && l != nil && r.list.Network.ID == l.Network.ID && done(l, func(id string) bool { return !present[id] && !open[id] }, func(id string) bool { return !volumePresent[id] }) && r.applied != l.Revision {
+	// Of a newer list, Take has set the revision itself, or has asked for the look that sets it.
+	if settles && r.list == l && done(l, func(id string) bool { return !present[id] && !open[id] }, func(id string) bool { return !volumePresent[id] }) && r.applied != l.Revision {
 		r.applied = l.Revision
 		r.host.Changed()
 	}

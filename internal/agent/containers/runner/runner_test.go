@@ -3,6 +3,7 @@ package runner
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -577,6 +578,47 @@ func TestTheRevision(t *testing.T) {
 	w.d.Up()
 	w.later(lookEvery)
 	w.carriedOut()
+}
+
+// during runs do in the middle of a look, and returns when that look has ended.
+func during(w *world, do func()) {
+	var once sync.Once
+	w.mu.Lock()
+	w.daemon = func() time.Time { once.Do(do); return w.d.StartedAt() }
+	w.mu.Unlock()
+	w.r.look(w.t.Context(), false) // not asked for: a further look would hide what this one leaves
+}
+
+// settledAt is a world at rest that has carried out its list of this revision.
+func settledAt(t *testing.T, revision int) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.until("it follows the events", func() bool { w.r.mu.Lock(); defer w.r.mu.Unlock(); return w.r.listening })
+	for range revision {
+		w.tell()
+	}
+	w.carriedOut()
+	w.rests()
+	return w
+}
+
+func TestAListDuringALaterLook(t *testing.T) {
+	w := settledAt(t, 5)
+	during(w, w.tell)
+	if n := w.applied(); n != 6 {
+		t.Errorf("revision %d, the list is %d", n, w.revision)
+	}
+}
+
+func TestAListThatWentBackDuringALook(t *testing.T) {
+	w := settledAt(t, 10)
+	back := w.list()
+	back.Revision = 3
+	during(w, func() { w.r.Take(back) })
+	if n := w.applied(); n > 3 {
+		t.Errorf("revision %d, the list is 3", n)
+	}
+	w.until("3 is reported", func() bool { return w.applied() == 3 })
 }
 
 func TestOldNotesAreForgotten(t *testing.T) {
