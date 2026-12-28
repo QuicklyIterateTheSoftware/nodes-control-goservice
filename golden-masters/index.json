@@ -699,7 +699,7 @@
             "Authorization": "{authorization}"
           },
           "status": 404,
-          "file": null,
+          "file": "no-such-target-asked-by-an-admin/getNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -718,7 +718,7 @@
             "manager": "agent"
           },
           "status": 404,
-          "file": null,
+          "file": "no-such-target-asked-by-an-admin/putNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -737,7 +737,7 @@
             "part": "git"
           },
           "status": 404,
-          "file": null,
+          "file": "no-such-target-asked-by-an-admin/resetNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1284,10 +1284,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "nodes-asked-by-an-admin/listMirrors.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].lastCallAt",
+              "$[*].reported.startedAt",
+              "$[*].switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -1300,10 +1306,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "nodes-asked-by-an-admin/getNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -1319,7 +1331,7 @@
             "manager": "agent"
           },
           "status": 409,
-          "file": null,
+          "file": "nodes-asked-by-an-admin/putNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1338,7 +1350,7 @@
             "part": "git"
           },
           "status": 409,
-          "file": null,
+          "file": "nodes-asked-by-an-admin/resetNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1354,10 +1366,12 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "nodes-asked-by-an-admin/listImagePins.json",
           "frozen": {
             "ids": [],
-            "instants": [],
+            "instants": [
+              "$.generatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -2177,7 +2191,7 @@
           "method": "GET",
           "path": "/nodes/api/mirrors",
           "status": 401,
-          "file": null,
+          "file": "nodes-asked-without-a-sign-in/listMirrors.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2190,7 +2204,7 @@
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/mirror",
           "status": 401,
-          "file": null,
+          "file": "nodes-asked-without-a-sign-in/getNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2206,7 +2220,7 @@
             "manager": "agent"
           },
           "status": 401,
-          "file": null,
+          "file": "nodes-asked-without-a-sign-in/putNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2222,7 +2236,7 @@
             "part": "git"
           },
           "status": 401,
-          "file": null,
+          "file": "nodes-asked-without-a-sign-in/resetNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2235,7 +2249,7 @@
           "method": "GET",
           "path": "/nodes/api/pins/images",
           "status": 401,
-          "file": null,
+          "file": "nodes-asked-without-a-sign-in/listImagePins.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -3377,10 +3391,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "no-nodes-asked-by-an-admin/listMirrors.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].lastCallAt",
+              "$[*].reported.startedAt",
+              "$[*].switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -3631,7 +3651,7 @@
             "version": "newest"
           },
           "status": 400,
-          "file": null,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -3650,7 +3670,7 @@
             "part": "everything"
           },
           "status": 400,
-          "file": null,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/resetNodeMirror.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -18899,10 +18919,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-the-runner-of-qits-system-has-asked-by-an-admin/listMirrors.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].lastCallAt",
+              "$[*].reported.startedAt",
+              "$[*].switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18915,10 +18941,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-the-runner-of-qits-system-has-asked-by-an-admin/getNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18934,10 +18966,16 @@
             "manager": "agent"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-the-runner-of-qits-system-has-asked-by-an-admin/putNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18961,10 +18999,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/listMirrors.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [
+              "$[*].lastCallAt",
+              "$[*].reported.startedAt",
+              "$[*].switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18977,10 +19021,16 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/getNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18996,10 +19046,16 @@
             "manager": "runner"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/putNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -19015,10 +19071,16 @@
             "part": "git"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/resetNodeMirror.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -19031,10 +19093,12 @@
             "Authorization": "{authorization}"
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/listImagePins.json",
           "frozen": {
             "ids": [],
-            "instants": [],
+            "instants": [
+              "$.generatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -19059,9 +19123,9 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"141a1c4ece305f661194606c9d79a9de\""
+            "ETag": "\"296fd17f1dd38cf66e1147ace1771d42\""
           },
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-its-agent/getAgentContainers.json",
           "frozen": {
             "ids": [
               "$.network.id"
@@ -19153,7 +19217,7 @@
             }
           },
           "status": 200,
-          "file": null,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-its-agent/putAgentContainers.json",
           "frozen": {
             "ids": [],
             "instants": [],

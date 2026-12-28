@@ -1048,6 +1048,7 @@ components:
     MirrorPart:
       type: string
       enum: [git, packages, images]
+      description: "The part to empty: git, packages or images."
     MirrorParts:
       type: object
       required: [git, packages, images]

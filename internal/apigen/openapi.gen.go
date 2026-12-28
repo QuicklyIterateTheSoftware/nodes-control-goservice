@@ -2032,7 +2032,7 @@ func (e *MirrorManager) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// MirrorPart is the document's schema.
+// MirrorPart: The part to empty: git, packages or images.
 type MirrorPart struct{ isMirrorPart string }
 
 // The values of MirrorPart. There are no others: the zero MirrorPart is no value, and is not written.

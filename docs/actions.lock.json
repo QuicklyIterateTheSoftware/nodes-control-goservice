@@ -263,6 +263,60 @@
         }
       ]
     },
+    "nodes mirrors list": {},
+    "nodes mirrors reset": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--part"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes mirrors show": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes mirrors switch": {
+      "args": [
+        {
+          "names": [
+            "--manager"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--version"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "nodes orphans list": {},
     "nodes orphans remove": {
       "args": [

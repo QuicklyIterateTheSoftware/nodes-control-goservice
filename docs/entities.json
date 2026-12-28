@@ -426,6 +426,25 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MirrorClient",
+      "table": "mirror_client",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Network",
       "table": "network",
       "marking": "domain",
@@ -478,6 +497,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getNodeMirror",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/mirror",
+          "dto": "NodeMirror",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listAgentPins",
           "method": "GET",
           "path": "/nodes/api/pins",
@@ -492,6 +519,14 @@
           "dto": "CleanupOverview",
           "kind": "schema",
           "cardinality": "single"
+        },
+        {
+          "operationId": "listMirrors",
+          "method": "GET",
+          "path": "/nodes/api/mirrors",
+          "dto": "NodeMirror",
+          "kind": "schema",
+          "cardinality": "list"
         },
         {
           "operationId": "listNodes",
@@ -535,6 +570,49 @@
           "dto": "CleanupOverview",
           "kind": "schema",
           "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeMirror",
+      "table": "node_mirror",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getNodeMirror",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/mirror",
+          "dto": "NodeMirror",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/nodes/api/pins/images",
+          "dto": "ImagePins",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listMirrors",
+          "method": "GET",
+          "path": "/nodes/api/mirrors",
+          "dto": "NodeMirror",
+          "kind": "schema",
+          "cardinality": "list"
         }
       ]
     },
