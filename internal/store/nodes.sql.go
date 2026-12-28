@@ -603,7 +603,7 @@ func (q *Queries) LeaveNode(ctx context.Context, id string) error {
 }
 
 const listAgentUpdates = `-- name: ListAgentUpdates :many
-SELECT node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at FROM agent_update
+SELECT node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at, updater, other_asked_at, alone_since, own_offered_at FROM agent_update
 `
 
 func (q *Queries) ListAgentUpdates(ctx context.Context) ([]AgentUpdate, error) {
@@ -628,6 +628,10 @@ func (q *Queries) ListAgentUpdates(ctx context.Context) ([]AgentUpdate, error) {
 			&i.Problem,
 			&i.Silent,
 			&i.SkippedAt,
+			&i.Updater,
+			&i.OtherAskedAt,
+			&i.AloneSince,
+			&i.OwnOfferedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1065,12 +1069,14 @@ func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 }
 
 const putAgentUpdate = `-- name: PutAgentUpdate :exec
-INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at,
+  updater, other_asked_at, alone_since, own_offered_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = excluded.installed, platform_host = excluded.platform_host,
   wanted_build = excluded.wanted_build, wanted_at = excluded.wanted_at, offered_build = excluded.offered_build,
   offered_version = excluded.offered_version, offered_at = excluded.offered_at,
-  problem = excluded.problem, silent = excluded.silent, skipped_at = excluded.skipped_at
+  problem = excluded.problem, silent = excluded.silent, skipped_at = excluded.skipped_at,
+  updater = excluded.updater, other_asked_at = excluded.other_asked_at, alone_since = excluded.alone_since, own_offered_at = excluded.own_offered_at
 `
 
 type PutAgentUpdateParams struct {
@@ -1086,6 +1092,10 @@ type PutAgentUpdateParams struct {
 	Problem        *string
 	Silent         bool
 	SkippedAt      *time.Time
+	Updater        string
+	OtherAskedAt   *time.Time
+	AloneSince     *time.Time
+	OwnOfferedAt   *time.Time
 }
 
 func (q *Queries) PutAgentUpdate(ctx context.Context, arg PutAgentUpdateParams) error {
@@ -1102,6 +1112,10 @@ func (q *Queries) PutAgentUpdate(ctx context.Context, arg PutAgentUpdateParams) 
 		arg.Problem,
 		arg.Silent,
 		arg.SkippedAt,
+		arg.Updater,
+		arg.OtherAskedAt,
+		arg.AloneSince,
+		arg.OwnOfferedAt,
 	)
 	return err
 }

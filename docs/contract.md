@@ -826,7 +826,7 @@ the last change, and a reader that reads again after each event ends with the pr
 
 Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**
 (section 12.1). Only the control service hands out offers, and to one of the two. Neither installs an agent where there is none, or
-starts one that somebody stopped. Until 12.1 this section is about the runner.
+starts one that somebody stopped. Until 12.1 this section is about the runner. The order and the stop are the same for both, and 12.2 says who gets the offers.
 
 **The build.** A release names itself in `nodes-agent version`, and what it was made of in the text
 `nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
@@ -906,7 +906,7 @@ of its own switches to the updaters.
 **The question.** Every 5 minutes, signed as in 4.1: `POST /nodes/api/agent/update`
 
 ```json
-{ "platform": "linux-amd64", "installed": "<build>",
+{ "platform": "linux-amd64", "installed": "<build>", "proven": true,
   "failed": { "offeredAt": "2026-12-29T09:00:00Z", "reason": "it had no contact with the control service within 3 minutes; the old one was put back, and works" } }
 ```
 
@@ -917,10 +917,11 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
 - Any other `state`, a refusal or an answer that cannot be read changes nothing. After a 404, another refusal or such an answer the pauses grow to 30 minutes.
 - It asks nothing during an update, which takes up to 7 minutes, and not while the agent is stopped, or while a program that somebody else installed has not
   proven itself.
-- A new program asks once itself before it is kept (`update --check`), with `installed` as its own build. So this question can come before the proof is
-  complete, and `failed` can still follow. Whatever is offered in the answer to it is not taken: it has to be offered again to the next question.
+- `proven` is `true` when no update is going on and the installed program is the keeper: only then `installed` is a build that stays.
+- A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
+  service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
 - An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. That can take
-  longer than the 15 minutes after which the service calls it failed.
+  longer than 15 minutes. So the service calls it failed after 15 minutes without a question, or after an hour with them.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
 both processes names the new version and is fresh, their last contact with the control service is at least 60 seconds after the start, and another node is reached.
@@ -929,6 +930,31 @@ What did not work before is not asked for. A process that ends by itself is acte
 
 **What an old keeper needs of every new program**, and so never changes: `version`, `unit`, `unit docker`, `unit update`, `update --check` with exit code 0, exit code 2 for a command that is not known, the build
 mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`.
+
+### 12.2 Who gets the offers
+
+`QITS_NODES_AGENT_UPDATES` says who is to update the agents: `runner`, the default, or `agent`. For each node the service notes which of the two does it
+now, and **only that one gets offers**. The other one gets `wait` (the runner `current`, when it has the newest build). It changes hands
+
+- with a question of the one that does it now, when the other one is wanted. Whoever asks is at no update, and is told to wait in the same moment. A runner
+  that waits for the report of the new agent keeps it until then. An updater gets it only when it has asked within 15 minutes, so a node without one stays with its runner;
+- with a question of the other one, when it is wanted and no offer is open;
+- when only the other one has asked for an hour without a pause of 15 minutes, as when somebody has switched the updater off. No update takes that long.
+
+An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
+new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing until the switch.
+
+- `platformHost` is only ever said by the runner, and stays when the updater takes over.
+- Without a release to offer the updater gets `wait`, not `503`: after a refusal it would ask only every 30 minutes.
+- A node whose agent is there and whose updater has not asked is waited for 35 minutes, for the same reason.
+- When the build changes while an updater may be at the one before, no other node begins until it has asked again, for 15 minutes at most.
+
+**The computers of people** come after all nodes that are present, and wait while one of them updates or has stopped the update. They wait for no other
+computer, and nobody waits for them. A failure there is shown as `skipped`, never as `stoppedBy`, and says nothing of the state of the whole. The same build is
+offered there again after 24 hours.
+
+**The answers to an old updater.** A computer can have been off for a year, and has no runner. So this call, its answer and the download keep
+working for the oldest agent that has an updater (`internal/server/oldestupdater_test.go`, `cmd/nodes-agent/oldestupdater_test.go`).
 
 ## 13. The way to the control service through another node
 

@@ -302,6 +302,28 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "a-node-that-was-removed-asked-by-its-agent/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3692,6 +3714,28 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "no build",
+            "proven": true,
+            "failed": null
+          },
+          "status": 400,
+          "file": "nodes-asked-by-the-agent-of-one-with-wrong-values/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3797,6 +3841,30 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "nodes-asked-by-the-agent-of-one-whose-clock-is-ten-minutes-slow/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3890,6 +3958,28 @@
           },
           "status": 401,
           "file": "nodes-asked-by-the-agent-of-one-with-a-token-that-was-used/putAgentResources.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "nodes-asked-by-the-agent-of-one-with-a-token-that-was-used/askOwnAgentUpdate.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -3998,6 +4088,31 @@
             "Retry-After": "5"
           },
           "file": "nodes-asked-too-often-by-the-agent-of-one/putAgentResources.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "nodes-asked-too-often-by-the-agent-of-one/askOwnAgentUpdate.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -4614,6 +4729,107 @@
           },
           "status": 400,
           "file": "nodes-asked-by-the-runner-of-one-with-wrong-values/askAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new release of the agent, asked by the updater of a node",
+      "slug": "a-new-release-of-the-agent-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "a-new-release-of-the-agent-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.offeredAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new release of the agent that another node installs first, asked by the updater of a node",
+      "slug": "a-new-release-of-the-agent-that-another-node-installs-first-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "a-new-release-of-the-agent-that-another-node-installs-first-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the newest agent, asked by the updater of a node",
+      "slug": "the-newest-agent-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "the-newest-agent-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
           "frozen": {
             "ids": [],
             "instants": [],

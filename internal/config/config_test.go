@@ -66,6 +66,20 @@ func TestTheCleanup(t *testing.T) {
 	}
 }
 
+func TestWhoUpdatesTheAgents(t *testing.T) {
+	required(t)
+	for value, own := range map[string]bool{"": false, "runner": false, "agent": true} {
+		t.Setenv("QITS_NODES_AGENT_UPDATES", value)
+		if c, err := Load(); err != nil || c.OwnUpdates != own {
+			t.Errorf("%q: %+v, %v", value, c, err)
+		}
+	}
+	t.Setenv("QITS_NODES_AGENT_UPDATES", "both")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_AGENT_UPDATES") {
+		t.Error(err)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	for key, value := range map[string]string{
 		"QITS_DOMAIN":                   "",

@@ -207,8 +207,8 @@ type AgentUpdate struct {
 	Build *string `json:"build"`
 	// With install: the SHA-256 of the program at /join/nodes-agent/{platform}.
 	Sha256 *string `json:"sha256"`
-	// With install: names this offer. A runner that failed with it does not try again, until
-	// there is another offer.
+	// With install: names this offer. Whoever failed with it does not try again, until there is
+	// another offer.
 	OfferedAt *time.Time `json:"offeredAt"`
 	// With install: the node's agent called here lately. So when the new one does not
 	// (confirmed), although the runner reaches this service, it is put back.
@@ -227,6 +227,18 @@ type AgentUpdateAsk struct {
 	// The runner is on the platform's own machine. It is the last one to update.
 	PlatformHost bool `json:"platformHost"`
 	// The offer that the runner could not carry out, as long as it has no other
+	Failed *AgentUpdateFailure `json:"failed"`
+}
+
+// OwnAgentUpdateAsk is the document's schema.
+type OwnAgentUpdateAsk struct {
+	Platform AgentPlatform `json:"platform"`
+	// The build that the installed program names, or its SHA-256 when it names none.
+	Installed string `json:"installed"`
+	// The installed program has proven itself on this node, and no update is going on. Without it
+	// nothing is offered, and the next node waits on.
+	Proven bool `json:"proven"`
+	// The offer that the updater could not carry out, as long as it has no other
 	Failed *AgentUpdateFailure `json:"failed"`
 }
 
@@ -258,17 +270,19 @@ type AgentRolloutNode struct {
 	State AgentRolloutNodeState `json:"state"`
 	// What its agent last reported.
 	AgentVersion *string `json:"agentVersion"`
-	// The build that its runner last found there.
+	// The build that its updater last found there: the runner of qits-system, or the agent's own
+	// updater.
 	Installed *string `json:"installed"`
-	// When its runner last asked; null when it never did.
+	// When its updater last asked; null when it never did.
 	AskedAt *time.Time `json:"askedAt"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a
 // later release, which it keeps when the service was put back. waiting: its turn comes.
 // installing: it was told to install it. skipped: so it was, and an admin let the others go
-// on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so
-// nobody waits for it.
+// on; it comes after them. The computer of a person is also skipped when its update failed or
+// did not end. unknown: its updater has not asked in the last 15 minutes, so nobody waits for
+// it.
 type AgentRolloutNodeState struct{ isAgentRolloutNodeState string }
 
 // The values of AgentRolloutNodeState. There are no others: the zero AgentRolloutNodeState is no value, and is not written.
@@ -323,10 +337,10 @@ type AgentRolloutRetry struct {
 	Skip *bool `json:"skip,omitempty"`
 }
 
-// AgentRolloutState: current: no node whose runner asks is to be updated, except skipped
-// ones. running: they update, one after the other. stopped: one has failed, and all others
-// wait. unavailable: the service has not found the agent that was built with it, so it offers
-// none.
+// AgentRolloutState: current: no node whose updater asks is to be updated, except skipped
+// ones and the computers of people. running: they update, one after the other. stopped: one
+// has failed, and all others wait. unavailable: the service has not found the agent that was
+// built with it, so it offers none.
 type AgentRolloutState struct{ isAgentRolloutState string }
 
 // The values of AgentRolloutState. There are no others: the zero AgentRolloutState is no value, and is not written.
@@ -379,7 +393,7 @@ type AgentRolloutStop struct {
 	Since   time.Time `json:"since"`
 	Version string    `json:"version"`
 	Build   string    `json:"build"`
-	// The build that its runner last found there.
+	// The build that its updater last found there.
 	Installed string `json:"installed"`
 	// What went wrong, for people.
 	Reason string `json:"reason"`
@@ -7098,6 +7112,55 @@ func PutAgentReport429(body Problem) PutAgentReportAnswer {
 	return PutAgentReportAnswer{apicall.JSON(429, body)}
 }
 
+// OpAskOwnAgentUpdate is the operation askOwnAgentUpdate.
+var OpAskOwnAgentUpdate = apicall.Operation{ID: "askOwnAgentUpdate", Pattern: "POST /nodes/api/agent/update"}
+
+// AskOwnAgentUpdateCall is a call of askOwnAgentUpdate.
+type AskOwnAgentUpdateCall struct{ isAskOwnAgentUpdateCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c AskOwnAgentUpdateCall) NodesAgentToken() string {
+	return c.isAskOwnAgentUpdateCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c AskOwnAgentUpdateCall) Body(limit int64) (OwnAgentUpdateAsk, error) {
+	return apicall.Body[OwnAgentUpdateAsk](c.isAskOwnAgentUpdateCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c AskOwnAgentUpdateCall) ContentType() string { return c.isAskOwnAgentUpdateCall.ContentType() }
+
+// AskOwnAgentUpdateAnswer is an answer of askOwnAgentUpdate. Only the functions below make one.
+type AskOwnAgentUpdateAnswer struct{ isAskOwnAgentUpdateAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a AskOwnAgentUpdateAnswer) With(name, value string) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{a.isAskOwnAgentUpdateAnswer.With(name, value)}
+}
+
+// AskOwnAgentUpdate200 answers 200. What to do
+func AskOwnAgentUpdate200(body AgentUpdate) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(200, body)}
+}
+
+// AskOwnAgentUpdate400 answers 400. invalid-request: the message says what is wrong
+func AskOwnAgentUpdate400(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(400, body)}
+}
+
+// AskOwnAgentUpdate401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func AskOwnAgentUpdate401(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(401, body)}
+}
+
+// AskOwnAgentUpdate429 answers 429. rate-limited: too many calls, try again after Retry-After
+func AskOwnAgentUpdate429(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentResources is the operation putAgentResources.
 var OpPutAgentResources = apicall.Operation{ID: "putAgentResources", Pattern: "PUT /nodes/api/agent/resources"}
 
@@ -7998,6 +8061,9 @@ type AgentsEndpoints interface {
 	// PutAgentReport answers PUT /nodes/api/agent/report.
 	// What an agent says of its machine and of its ways to the peers
 	PutAgentReport(ctx context.Context, call PutAgentReportCall) (PutAgentReportAnswer, error)
+	// AskOwnAgentUpdate answers POST /nodes/api/agent/update.
+	// What the updater of a node's agent is to do about the program there
+	AskOwnAgentUpdate(ctx context.Context, call AskOwnAgentUpdateCall) (AskOwnAgentUpdateAnswer, error)
 	// PutAgentResources answers PUT /nodes/api/agent/resources.
 	// What an agent measured of its machine
 	PutAgentResources(ctx context.Context, call PutAgentResourcesCall) (PutAgentResourcesAnswer, error)
@@ -8028,6 +8094,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentReport.Pattern, gate(OpPutAgentReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentReport(ctx, PutAgentReportCall{c})
 		return a.isPutAgentReportAnswer, err
+	}, options...)))
+	mux.Handle(OpAskOwnAgentUpdate.Pattern, gate(OpAskOwnAgentUpdate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.AskOwnAgentUpdate(ctx, AskOwnAgentUpdateCall{c})
+		return a.isAskOwnAgentUpdateAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentResources.Pattern, gate(OpPutAgentResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentResources(ctx, PutAgentResourcesCall{c})

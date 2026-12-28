@@ -69,10 +69,10 @@ const (
 // platform is the service as it is deployed, behind its gate, and what a state can put in its place.
 type platform struct {
 	*testkit.Env
-	// closed is a deployment without a public host. hasty waits for no answer about logs.
-	usual, busy, broken, closed, hasty *url.URL
-	now                                atomic.Pointer[url.URL]
-	usedToken                          atomic.Value
+	// closed is a deployment without a public host. hasty waits for no answer about logs. In itself the agents update themselves.
+	usual, busy, broken, closed, hasty, itself *url.URL
+	now                                        atomic.Pointer[url.URL]
+	usedToken                                  atomic.Value
 	// leave ends what a state has left running.
 	leave func()
 }
@@ -100,6 +100,10 @@ func start(t *testing.T) (*platform, string) {
 	p.hasty = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		LogWait: 10 * time.Millisecond,
+	}), nil))
+	p.itself = at(p.Serve(t, nodes.New(&nodes.Nodes{
+		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		OwnUpdates: true,
 	}), nil))
 	p.Outside.None = true
 	p.closed = at(p.Serve(t, p.Nodes, nil))
@@ -210,7 +214,25 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		offer := ask(2, testkit.AgentVersion, nil)
 		ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
 	}
+	// itself is what the updater of laptop says of its machine. platform is there too, and has the agent of before.
+	itself := func(installed, offered string) map[string]any {
+		network()
+		e.now.Store(e.itself)
+		for node, name := range map[int]string{1: "platform", 2: "laptop"} {
+			askItself(t, e, node, name)
+		}
+		e.Store.Release(offered)
+		return map[string]any{"agentToken": agent, "installed": testkit.Build(installed)}
+	}
 	out := map[string]func() map[string]any{
+		// platform is a gateway in all of them, so laptop comes first, except where that has to install it too.
+		"a new release of the agent, asked by the updater of a node": func() map[string]any { return itself(testkit.AgentVersion, newer) },
+		"a new release of the agent that another node installs first, asked by the updater of a node": func() map[string]any {
+			out := itself(testkit.AgentVersion, newer)
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/public-addresses", `{"addresses":[]}`, nil)
+			return out
+		},
+		"the newest agent, asked by the updater of a node": func() map[string]any { return itself(testkit.AgentVersion, testkit.AgentVersion) },
 		"a new release of the agent, asked by the runner of a node": func() map[string]any {
 			network()
 			ask(1, testkit.AgentVersion, nil)
@@ -464,6 +486,16 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, deviceStates(t, e, network))
 	maps.Copy(out, cleanupStates(t, laptop))
 	return out
+}
+
+// askItself is a question of the updater of a node with the agent of before.
+func askItself(t *testing.T, e *platform, node int, name string) {
+	t.Helper()
+	usual := e.URL
+	e.URL = e.itself.String()
+	defer func() { e.URL = usual }()
+	e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
+		nil, e.Agent(t, testkit.ID(node), name)...)
 }
 
 func setUp(env *platform) func(*testing.T, string) map[string]any {

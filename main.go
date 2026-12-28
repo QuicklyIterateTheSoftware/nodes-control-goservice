@@ -129,6 +129,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 		OrphanVolumesFor: cfg.OrphanVolumesFor,
 		RemoveUnused:     cfg.RemoveUnused,
+		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
@@ -162,6 +163,11 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		log.Info("this service does not know which agent was built with it, so it offers the newest release", "file", agentBuild)
 	} else {
 		log.Info("this service offers the agent that was built with it, and no other", "build", own)
+	}
+	if cfg.OwnUpdates {
+		log.Info("the agents update themselves")
+	} else {
+		log.Info("the runners of qits-system update the agents")
 	}
 	agents := &programs.Programs{Own: own, Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
 	go agents.Keep(ctx, 5*time.Minute)

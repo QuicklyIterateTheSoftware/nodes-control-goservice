@@ -138,6 +138,19 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		}
 		return client(base, op).Report(ctx, body)
 	}
+	updates := func(state string) func(context.Context, string, contracts.Operation) error {
+		return func(ctx context.Context, base string, op contracts.Operation) error {
+			var body control.UpdateQuestion
+			if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
+				return err
+			}
+			a, err := client(base, op).Update(ctx, body)
+			if err == nil && (a.State != state || (a.Offer != nil) != (state == "install") || (a.Reason != "") != (state == "wait")) {
+				err = fmt.Errorf("read as %+v", a)
+			}
+			return err
+		}
+	}
 	resources := func(ctx context.Context, base string, op contracts.Operation) error {
 		var body control.Resources // the recorded one, through the agent's own types
 		if err := json.Unmarshal(op.Body, &body); err != nil {
@@ -151,6 +164,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		one      = "nodes, asked by the agent of one"
 	)
 	command, loop, docker := contracts.OnCall("nodes-agent join"), contracts.OnSchedule("nodes-agent run"), contracts.OnSchedule("nodes-agent docker")
+	updater := contracts.OnSchedule("nodes-agent update")
 	rows := []contracts.GoldenRow{
 		{
 			Trigger: command, State: "a join token", OperationID: "join", Client: joinCall,
@@ -247,6 +261,18 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		{Trigger: loop, State: "a node that shares a network, asked by its agent", OperationID: "putAgentReport", Variant: "(with a share)", Client: call, Call: report},
 		{Trigger: loop, State: "two nodes at one place, asked by the agent of one", OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},
 		{Trigger: loop, State: one, OperationID: "putAgentResources", Client: call, Call: resources},
+		{
+			Trigger: updater, State: "a new release of the agent, asked by the updater of a node", OperationID: "askOwnAgentUpdate", Variant: "(install)", Client: call,
+			Consumes: []string{"state", "version", "build", "sha256", "offeredAt"}, Exact: []string{"state"}, Call: updates("install"),
+		},
+		{
+			Trigger: updater, State: "a new release of the agent that another node installs first, asked by the updater of a node", OperationID: "askOwnAgentUpdate", Variant: "(wait)",
+			Client: call, Consumes: []string{"state", "reason"}, Exact: []string{"state"}, Call: updates("wait"),
+		},
+		{
+			Trigger: updater, State: "the newest agent, asked by the updater of a node", OperationID: "askOwnAgentUpdate", Variant: "(current)", Client: call,
+			Consumes: []string{"state"}, Exact: []string{"state"}, Call: updates("current"),
+		},
 	}
 
 	for _, r := range []struct {
@@ -280,7 +306,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 		{"nodes, asked too often by the agent of one", 429, control.RateLimited},
 		{one + " with wrong values", 400, control.InvalidRequest},
 	} {
-		for _, operation := range []string{"getAgentPeers", "putAgentReport", "putAgentResources"} {
+		for _, operation := range []string{"getAgentPeers", "putAgentReport", "putAgentResources", "askOwnAgentUpdate"} {
 			if r.status == 400 && operation == "getAgentPeers" {
 				continue
 			}
@@ -293,6 +319,8 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 					_, _, err = c.Peers(ctx, "", 0)
 				case "putAgentReport":
 					err = report(ctx, base, op)
+				case "askOwnAgentUpdate":
+					err = updates("")(ctx, base, op)
 				default:
 					err = resources(ctx, base, op)
 				}
@@ -300,6 +328,9 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 					return fmt.Errorf("the service's time was not read: %w", err)
 				}
 				return refused(err, r.status, r.code)
+			}
+			if operation == "askOwnAgentUpdate" {
+				row.Trigger = updater
 			}
 			rows = append(rows, row)
 		}

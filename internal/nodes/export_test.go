@@ -58,3 +58,6 @@ func (m subnetMap) ConflictsOf(node string, subnet netip.Prefix) []apigen.Subnet
 }
 
 func (m subnetMap) Suggested() *apigen.SwarmSubnet { return m.suggested() }
+
+// AgentOf is the agent of a node that joined with keys, without a token of its own.
+func AgentOf(id string, keys Keys) Agent { return Agent{id: id, keys: keys} }
