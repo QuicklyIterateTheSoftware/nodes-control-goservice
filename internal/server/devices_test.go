@@ -127,6 +127,9 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 	e.Refused(t, 400, "invalid-request", testkit.QitsIdp, "POST", devicesPath, theDevice("new", nil))
+	for _, service := range []string{testkit.QitsIdp, "dev-qits-ci"} { // a service has none, also when it names itself
+		e.Refused(t, 400, "invalid-request", service, "POST", devicesPath, theDevice("own", map[string]any{"owner": service}))
+	}
 	e.Must(t, ann, "DELETE", one, nil, nil)
 	if got := devicesOf(t, e, ann, "") + "|" + devicesOf(t, e, ann, "?removed=true"); got != "tablet|phone tablet" {
 		t.Error(got)

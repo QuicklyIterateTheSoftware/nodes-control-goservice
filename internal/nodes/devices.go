@@ -176,8 +176,8 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 		return out, Invalid("publicKey is no key that WireGuard makes: make a new pair on the device")
 	case !ownerForm.MatchString(owner):
 		return out, Invalid("owner is %.80q, and no subject of the idp", r.Owner)
-	case r.Owner == "" && c.Service:
-		return out, Invalid("owner is missing: a service has no devices of its own")
+	case c.Service && owner == ownerOf(c.Subject): // also when it names itself
+		return out, Invalid("owner is missing, or the service itself: a service has no devices of its own")
 	case owner != c.Subject && !c.ForOthers:
 		return out, ErrOwnerRefused
 	}
