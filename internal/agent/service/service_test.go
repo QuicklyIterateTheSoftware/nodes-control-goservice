@@ -69,7 +69,8 @@ func TestInstallAndUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service",
-		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service"}; !slices.Equal(calls, want) {
+		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service",
+		"daemon-reload", "start --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	if info, err := os.Stat(s.Binary()); err != nil || info.Mode().Perm() != 0o755 {
@@ -227,7 +228,8 @@ func TestTheUnitHasOneRight(t *testing.T) {
 			t.Errorf("without %s", line)
 		}
 	}
-	if strings.Count(text, "=+") != 1 || !strings.Contains(text, "\nExecStartPre=+/usr/local/bin/nodes-agent limit\n") {
+	if strings.Count(text, "=+") != 1 || !strings.Contains(text, "\nExecStartPre=+/usr/local/bin/nodes-agent limit\n") ||
+		strings.Count(text, "=-+") != 1 || !strings.Contains(text, "\nExecStartPre=-+/usr/local/bin/nodes-agent update --install\n") || strings.Count(text, "\nExecStart") != 3 {
 		t.Error("another command as root")
 	}
 }
@@ -240,13 +242,13 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 		lost string
 		want []string
 	}{
-		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent.service", "revert nodes-agent.service",
+		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent-update.service", "revert nodes-agent-update.service", "disable --now nodes-agent.service", "revert nodes-agent.service",
 			"disable --now nodes-agent-docker.service", "revert nodes-agent-docker.service", "daemon-reload"}},
 		{"systemd is off, as in a WSL2", "run/systemd", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
-			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent", "var/lib/nodes-agent-docker"} {
+			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent", "var/lib/nodes-agent-docker", "var/lib/nodes-agent-update"} {
 				if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -254,13 +256,15 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json",
 				"etc/systemd/system/nodes-agent-docker.service", "var/lib/nodes-agent-docker/sealing.key",
 				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "usr/local/bin/nodes-agent.swap", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new",
-				"etc/systemd/system/nodes-agent-docker.service.old", "etc/systemd/system/nodes-agent-docker.service.absent"} {
+				"etc/systemd/system/nodes-agent-docker.service.old", "etc/systemd/system/nodes-agent-docker.service.absent",
+				"etc/systemd/system/nodes-agent-update.service", "var/lib/nodes-agent-update/nodes-agent", "var/lib/nodes-agent-update/state.json",
+				"usr/local/bin/nodes-agent.back", "usr/local/bin/nodes-agent.tmp", "etc/systemd/system/nodes-agent.service.back", "etc/systemd/system/nodes-agent-docker.service.back"} {
 				if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			link := func(unit string) string { return filepath.Join(root, wants, unit) }
-			for _, unit := range []string{Unit, DockerUnit} {
+			for _, unit := range []string{Unit, DockerUnit, UpdateUnit} {
 				if err := os.Symlink("/etc/systemd/system/"+unit, link(unit)); err != nil {
 					t.Fatal(err)
 				}
@@ -315,7 +319,7 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 	if strings.Count(text, "\nCapabilityBoundingSet") != 1 || strings.Count(text, "\nExec") != 1 {
 		t.Error("more capabilities, or another command")
 	}
-	for _, unit := range []string{string(UnitFile()), text} {
+	for _, unit := range []string{string(UnitFile()), text, string(UpdateUnitFile())} {
 		for _, bound := range []string{"Requires", "Requisite", "BindsTo", "PartOf", "Upholds", "Conflicts", "Wants=", "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf"} {
 			if strings.Contains(unit, "\n"+bound) {
 				t.Errorf("one unit depends on the other: %s", bound)
@@ -325,9 +329,9 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 }
 
 // The deployed runner of qits-system compares and replaces this file: a change of it restarts the tunnels of every node.
-// The last one: for the watchdog (nodes-15).
+// The last one: for the start of the third unit (nodes-17).
 func TestTheFirstUnitStays(t *testing.T) {
-	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "fc11fc917937da66b912b4e4679085908750c98c19165a60959223051c144eba" {
+	if sum := fmt.Sprintf("%x", sha256.Sum256(UnitFile())); sum != "f3cec1a1a4f8df21eb8a40470d87cd77e9ee5061d524b852f5ac84bf1dc18a2d" {
 		t.Errorf("the unit of the tunnels is another one: %s", sum)
 	}
 }

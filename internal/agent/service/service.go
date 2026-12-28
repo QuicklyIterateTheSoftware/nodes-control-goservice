@@ -1,4 +1,4 @@
-// Package service puts the agent on a machine with systemd, and takes it off again without a trace.
+// Package service puts the agent on a machine with systemd, and takes it off again without a trace: a program and three units.
 package service
 
 import (
@@ -44,11 +44,11 @@ type Service struct {
 	Systemctl func(args ...string) error
 	// WSL2 says what kind of machine it is, for the advice.
 	WSL2 bool
-	// Warn is told what went wrong with the second unit, which is no failure of anything here; nil tells nobody.
+	// Warn is told what went wrong with the second unit or the third, which is no failure of anything here; nil tells nobody.
 	Warn func(error)
 }
 
-// second tells of a failure of the second unit.
+// second tells of a failure of the second unit, or of the third.
 func (s Service) second(doing string, err error) {
 	if err != nil && s.Warn != nil {
 		s.Warn(fmt.Errorf("%s: %w", doing, err))
@@ -152,6 +152,7 @@ func (s Service) Install(program string) error {
 		err = s.begin(DockerUnit)
 	}
 	s.second("the service for containers could not be started, and the network does not need it", err)
+	s.second("the service that updates the agent could not be started, and the network does not need it", s.InstallUpdater(program))
 	return nil
 }
 
@@ -252,17 +253,26 @@ func (s Service) Uninstall() error {
 		return errors.New("this needs root. Nothing was changed")
 	}
 	systemd := s.systemdRuns()
-	errs, stopped := s.remove(Unit, systemd)
+	errs, stopped := s.remove(UpdateUnit, systemd) // first: it would bring the others back
+	if !stopped {
+		return errors.Join(errs...)
+	}
+	more, stopped := s.remove(Unit, systemd)
+	errs = append(errs, more...)
 	if !stopped {
 		return errors.Join(errs...) // it may still run: nothing is taken away from under it
 	}
-	more, stopped := s.remove(DockerUnit, systemd)
+	more, stopped = s.remove(DockerUnit, systemd)
 	errs = append(errs, more...)
-	paths := []string{s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
+	paths := []string{s.UpdateDir(),
+		s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
 		// What the runner of qits-system keeps from an update.
 		s.Binary() + ".old", s.Binary() + ".new", s.Binary() + ".swap", s.unitFile() + ".old", s.unitFile() + ".new",
 		// What the runner keeps of the second unit: a copy of the old one, or a mark that there was none.
 		s.dockerUnitFile() + ".old", s.dockerUnitFile() + ".absent"}
+	for _, p := range s.Backs() {
+		paths = append(paths, Back(p), Back(p)+statefile.TempSuffix, p+statefile.TempSuffix)
+	}
 	if stopped { // else the program stays, too: it is how to try again
 		paths = append(paths, s.DockerStateDir(), s.DockerRuntimeDir(), s.Binary())
 	}
