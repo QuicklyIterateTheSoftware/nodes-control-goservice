@@ -64,6 +64,8 @@ func cleanReport(r *apigen.AgentContainerReport) error {
 		return Invalid("revision is %d", r.Revision)
 	case r.Docker != nil && (r.Docker.Swarm.IsZero() || !printable(r.Docker.Version, 64) || !printable(r.Docker.Architecture, 64)):
 		return Invalid("docker lacks its version, swarm or architecture")
+	case r.Memory != nil && (r.Memory.UsedBytes < 0 || r.Memory.OwnBytes < 0):
+		return Invalid("memory has a negative number")
 	case r.Containers == nil || r.Volumes == nil:
 		return Invalid("containers or volumes is missing; [] is none")
 	case len(r.Containers) > maxReportedThings || len(r.Volumes) > maxReportedThings:
@@ -223,7 +225,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	}
 	if err := w.SetDockerReport(ctx, store.SetDockerReportParams{NodeID: node, ReportHash: hash, AgentVersion: &r.AgentVersion, SealingKey: &r.SealingKey,
 		DockerVersion: &r.Docker.Version, Swarm: swarm.String(), Kvm: r.Docker.Kvm, Architecture: &r.Docker.Architecture, AppliedRevision: applied,
-		Directories: is(r.Directories), Now: n.now()}); err != nil {
+		Directories: is(r.Directories), MemoryOthersBytes: othersOf(r.Memory), Now: n.now()}); err != nil {
 		return err
 	}
 	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {
@@ -239,6 +241,15 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		return err
 	}
 	return n.takeSubnets(ctx, w, was, r) // after the swarm, whose range it may have
+}
+
+// othersOf is what uses memory beside the containers of the wanted list, nil when the agent has not measured it.
+func othersOf(m *apigen.ReportedMemory) *int64 {
+	if m == nil {
+		return nil
+	}
+	others := max(m.UsedBytes-m.OwnBytes, 0)
+	return &others
 }
 
 // takeContainers writes what is new only: most of a report repeats the last one.

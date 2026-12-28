@@ -30,7 +30,7 @@ ON CONFLICT (node_id) DO UPDATE SET last_call_at = excluded.last_call_at;
 
 -- name: DockerAway :exec
 -- Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL WHERE node_id = $1;
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL WHERE node_id = $1;
 
 -- name: ListDockerAgents :many
 SELECT * FROM docker_agent;
@@ -47,12 +47,13 @@ UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at =
 
 -- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10,
+  memory_others_bytes = $11
 WHERE node_id = $1;
 
 -- name: ListRooms :many
 -- What decides whether a node can take a container.
-SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_available_bytes,
+SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
   d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id;

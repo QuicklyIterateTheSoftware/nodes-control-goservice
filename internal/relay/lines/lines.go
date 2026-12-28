@@ -7,6 +7,9 @@
 // One piece passes at a time. A connection that was quiet goes before the busy ones (see Allowance), so a terminal beside a hundred
 // uploads waits for one piece and not for a hundred. The busy ones share by bytes: whoever sends small pieces has its turn more often.
 //
+// Every byte counts, from the first one of a connection (nodes-57). But nobody waits for the first ones: they are the handshake, or a whole
+// small call. The line has to make up for them, see class.first.
+//
 // The devices of people (nodes-55) have a place of their own in it: while nodes wait, too, these have the larger part, however many connections a
 // device opens. A device whose address is not known yet waits at the line with the most nodes, since it may be there.
 package lines
@@ -25,10 +28,16 @@ import (
 )
 
 const (
-	// Free is what each connection sends without a wait, so that small calls never have one.
-	Free = 1 << 20
+	// First is what each connection sends without a wait, however many others there are. It counts all the same, and whoever waits makes up for it.
+	First = 16 << 10
+	// oneBill is how much of it takes its time at once, and mostFirst the most that is made up for: what 1024 connections, all that there can be,
+	// send so at the same time. Without an end many small calls would slow the busy ones down for long after.
+	oneBill   = 32 << 10
+	mostFirst = 1024 * First
 	// Allowance is what a connection may send before the busy ones, and Refill how much of it comes back in each second in which it has
 	// nothing to send. While it waits here nothing comes back.
+	// All new connections together have the same once more (see class.take), so that one that sends a bit more than First is quick, but
+	// hundreds of new uploads are not.
 	Allowance = 256 << 10
 	Refill    = 128 << 10
 	// quickShare to one is how the bytes are divided when both kinds always wait, so that the busy ones never stand still.
@@ -101,6 +110,51 @@ type class struct {
 	// quick are those of connections that were quiet, busy all others.
 	quick, busy queue
 	owed        int64 // what quick ones have sent while busy ones waited
+
+	// first is what new connections have sent without a wait and the line has not made up for yet. All of it together is like one quick
+	// connection that always has one piece here, the bill, while there is any. Nobody waits for that.
+	first  int64
+	billed bool
+	tag    int64 // of the last bill
+	// fresh is what new connections could send before the busy ones at the time freshAt.
+	fresh   int64
+	freshAt time.Time
+}
+
+// charge counts what a new connection has sent without a wait.
+func (c *class) charge(bytes int64) {
+	c.first = min(mostFirst, c.first+bytes)
+	if !c.billed {
+		c.bill()
+	}
+}
+
+// bill puts the next one, if there is anything to make up for.
+func (c *class) bill() {
+	if c.billed = c.first > 0; c.billed {
+		p := &piece{bytes: min(oneBill, c.first)}
+		c.first -= p.bytes
+		c.tag = c.quick.put(p, c.tag)
+	}
+}
+
+// take reports whether a new connection may send so much before the busy ones, and counts it then.
+func (c *class) take(bytes int64, now time.Time) bool {
+	left := min(Allowance, c.fresh+int64(now.Sub(c.freshAt).Seconds()*Refill))
+	if bytes > left {
+		return false
+	}
+	c.fresh, c.freshAt = left-bytes, now
+	return true
+}
+
+// drop lets those go that do not stay; nil is everybody, and then there is nothing to make up for either.
+func (c *class) drop(stays func(netip.Addr) bool) {
+	c.quick.drop(stays)
+	c.busy.drop(stays)
+	if stays == nil {
+		c.first, c.billed = 0, false
+	}
 }
 
 func (c *class) empty() bool { return c.quick.Len() == 0 && c.busy.Len() == 0 }
@@ -318,9 +372,9 @@ func round(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
 type piece struct {
 	node  netip.Addr
 	bytes int64
-	tag   int64 // its place: the bytes that its connection has had, in the count of the queue
-	turn  int64 // of two with the same place the first one goes first
-	done  chan struct{}
+	tag   int64         // its place: the bytes that its connection has had, in the count of the queue
+	turn  int64         // of two with the same place the first one goes first
+	done  chan struct{} // nil for a bill
 }
 
 // queue holds pieces so that each connection gets the same number of bytes (self-clocked fair queueing).
@@ -364,9 +418,9 @@ func (q *queue) take() *piece {
 func (q *queue) drop(stays func(netip.Addr) bool) {
 	stay := q.all[:0]
 	for _, p := range q.all {
-		if stays != nil && stays(p.node) {
+		if stays != nil && (p.done == nil || stays(p.node)) {
 			stay = append(stay, p)
-		} else {
+		} else if p.done != nil {
 			close(p.done)
 		}
 	}
@@ -378,8 +432,7 @@ func (q *queue) drop(stays func(netip.Addr) bool) {
 // release lets everybody go on who does not stay; nil is everybody.
 func (n *line) release(stays func(netip.Addr) bool) {
 	for _, c := range []*class{&n.own, &n.people} {
-		c.quick.drop(stays)
-		c.busy.drop(stays)
+		c.drop(stays)
 	}
 	if stays == nil || !n.shared() && n.own.empty() && n.people.empty() {
 		n.passing = false
@@ -405,15 +458,25 @@ func (c *class) pick() *piece {
 	case c.busy.Len() == 0 && c.quick.Len() == 0:
 		return nil
 	case c.busy.Len() == 0:
+		p := c.next()
 		c.owed = 0
-		return c.quick.take()
+		return p
 	case c.quick.Len() > 0 && c.owed < quickShare*c.busy.all[0].bytes:
-		p := c.quick.take()
+		p := c.next()
 		c.owed += p.bytes
 		return p
 	}
 	p := c.busy.take()
 	c.owed = max(0, c.owed-quickShare*p.bytes)
+	return p
+}
+
+// next is that of the quick ones. After a bill comes another one.
+func (c *class) next() *piece {
+	p := c.quick.take()
+	if p.done == nil {
+		c.bill()
+	}
 	return p
 }
 
@@ -435,8 +498,10 @@ func (l *Limiter) pass(n *line) {
 			return
 		}
 		n.end = start.Add(time.Duration(float64(p.bytes) * 8000 / float64(l.limit.Mbit)))
-		n.sent[p.node] += p.bytes
-		close(p.done)
+		if p.done != nil {
+			n.sent[p.node] += p.bytes
+			close(p.done)
+		}
 	}
 	next := n.end
 	if end := l.limit.Until; !end.IsZero() && end.Before(next) {
@@ -461,24 +526,24 @@ type Flow struct {
 	node netip.Addr
 	sent int64
 
-	since       time.Time // when its last wait was over: since then it had nothing to send
+	since       time.Time // when it began, or its last wait was over: since then it had nothing to send
 	allowance   int64
+	old         bool  // it has sent more than new ones may before the busy ones
 	line        *line // the one that the tags are of
 	quick, busy int64 // the tags of its last pieces
 }
 
 // Flow begins one.
-func (l *Limiter) Flow(node netip.Addr) *Flow { return &Flow{l: l, node: node} }
+func (l *Limiter) Flow(node netip.Addr) *Flow { return &Flow{l: l, node: node, since: time.Now()} }
 
 // Sent counts a piece that was passed on, and returns when there is room for it on the line: then the next one may be read. Only one goroutine calls it.
 func (f *Flow) Sent(bytes int64) {
 	if f.l == nil {
 		return
 	}
-	if f.sent += bytes; f.sent > Free {
-		f.allowance = min(Allowance, f.allowance+int64(time.Since(f.since).Seconds()*Refill))
-		f.wait(bytes)
-	}
+	f.sent += bytes
+	f.allowance = min(Allowance, f.allowance+int64(time.Since(f.since).Seconds()*Refill))
+	f.wait(bytes)
 	f.since = time.Now()
 }
 
@@ -492,6 +557,14 @@ func (f *Flow) wait(bytes int64) {
 	}
 	l.mu.Lock()
 	n := braked()
+	if n != nil && f.sent <= First {
+		n.sent[f.node] += bytes
+		n.of(f.node).charge(bytes)
+		if !n.passing {
+			l.pass(n)
+		}
+		n = nil // nobody waits for these, so the memory does not matter either
+	}
 	l.mu.Unlock()
 	if n == nil || l.Pressure != nil && l.Pressure() {
 		return
@@ -504,10 +577,17 @@ func (f *Flow) wait(bytes int64) {
 	if f.line != n {
 		f.line, f.quick, f.busy = n, 0, 0
 	}
-	c, done := n.of(f.node), make(chan struct{})
+	c := n.of(f.node)
+	done := make(chan struct{})
 	p := &piece{node: f.node, bytes: bytes, done: done}
-	if bytes <= f.allowance {
+	quick := bytes <= f.allowance
+	if quick {
 		f.allowance -= bytes
+	} else {
+		f.old = f.old || f.sent > Allowance || !c.take(bytes, time.Now())
+		quick = !f.old
+	}
+	if quick {
 		f.quick = c.quick.put(p, f.quick)
 	} else {
 		f.busy = c.busy.put(p, f.busy)

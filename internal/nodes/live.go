@@ -173,7 +173,7 @@ func freeMemory(room store.ListRoomsRow, all loads, now time.Time) *int64 {
 	if unfit(room, needs{}, now) != "" {
 		return nil
 	}
-	free := max(*room.MemoryAvailableBytes-all.reserved(room.ID, ""), 0) / mib
+	free := max(all.free(room, ""), 0) / mib
 	return &free
 }
 

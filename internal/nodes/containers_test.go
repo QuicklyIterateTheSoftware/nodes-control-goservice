@@ -22,19 +22,19 @@ func TestWhatAContainerTakes(t *testing.T) {
 	}{
 		{"nobody took it yet", "running", "", 0, -1, 100},
 		{"running, not measured", "running", "running", 2, -1, 100},
-		{"running", "running", "running", 2, 30, 70},
-		{"over its limit", "running", "running", 2, 130, 0},
+		{"running", "running", "running", 2, 30, 100},
+		{"over its limit", "running", "running", 2, 130, 100},
 		{"being pulled", "running", "pulling", 2, -1, 100},
 		{"ended", "running", "exited", 2, -1, 0},
 		{"failed", "running", "failed", 2, -1, 0},
 		{"disappeared", "running", "gone", 2, -1, 0},
 		{"an older one ended", "running", "exited", 1, -1, 100},
-		{"an older one runs", "running", "running", 1, 40, 60},
-		{"to stop, and running", "stopped", "running", 2, 40, 60},
-		{"to stop, stopping", "stopped", "stopping", 2, 40, 60},
+		{"an older one runs", "running", "running", 1, 40, 100},
+		{"to stop, and running", "stopped", "running", 2, 40, 100},
+		{"to stop, stopping", "stopped", "stopping", 2, 40, 100},
 		{"stopped", "stopped", "stopped", 2, -1, 0},
 		{"stopped before it was made", "stopped", "", 0, -1, 0},
-		{"ending", "ended", "running", 2, 10, 90},
+		{"ending", "ended", "running", 2, 10, 100},
 		{"ended for good", "ended", "", 0, -1, 0},
 	} {
 		row := store.ListLoadsRow{ID: "c", NodeID: "n", MemoryMb: 100, Generation: 2, Wanted: c.wanted}
@@ -46,7 +46,7 @@ func TestWhatAContainerTakes(t *testing.T) {
 		}
 		other := row
 		other.NodeID = "other"
-		if got := nodes.Reserved([]store.ListLoadsRow{row, other}, "n") / mib; got != c.want {
+		if got := nodes.Limits([]store.ListLoadsRow{row, other}, "n") / mib; got != c.want {
 			t.Errorf("%s: %d MiB, want %d", c.name, got, c.want)
 		}
 	}

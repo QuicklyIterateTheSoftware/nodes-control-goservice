@@ -107,12 +107,21 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 		for _, row := range rows {
 			byNode[row.NodeID] = row
 		}
+		rooms, err := q.ListRooms(ctx)
+		if err != nil {
+			return err
+		}
+		all, err := q.ListLoads(ctx)
+		if err != nil {
+			return err
+		}
 		now := n.now()
 		for _, node := range nodes {
 			v, err := resourcesView(node, byNode, now)
 			if err != nil {
 				return err
 			}
+			v.ContainerMemory = loads(all).containerMemory(roomOf(rooms, node.ID))
 			out = append(out, v)
 		}
 		return nil
@@ -123,7 +132,7 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 func resourcesView(node store.Node, rows map[string]store.NodeResource, now time.Time) (apigen.NodeResources, error) {
 	out := apigen.NodeResources{
 		NodeID: node.ID, Target: node.TargetName, State: apigen.NodeResourcesStateMissing, ReceivedAt: nil, AgeSeconds: nil,
-		Memory: nil, Cpu: nil, FileSystems: []apigen.FileSystemUsage{}, UnmeasurableMountPoints: []string{},
+		Memory: nil, ContainerMemory: nil, Cpu: nil, FileSystems: []apigen.FileSystemUsage{}, UnmeasurableMountPoints: []string{},
 	}
 	row, ok := rows[node.ID]
 	if !ok {
