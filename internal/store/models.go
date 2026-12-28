@@ -142,27 +142,28 @@ type DirectConnection struct {
 }
 
 type DockerAgent struct {
-	NodeID           string
-	LastCallAt       *time.Time
-	ReportedAt       *time.Time
-	ReportHash       []byte
-	AgentVersion     *string
-	SealingKey       *string
-	DockerVersion    *string
-	Swarm            string
-	Kvm              bool
-	Architecture     *string
-	AppliedRevision  int64
-	WantedRevision   int64
-	ServedRevision   int64
-	SwarmNodeID      *string
-	SwarmAnswers     bool
-	ServicesRevision int64
-	VolumeNames      []string
-	UpstreamDns      []string
-	Directories      bool
-	SwarmBefore      *string
-	ServiceAbilities []string
+	NodeID            string
+	LastCallAt        *time.Time
+	ReportedAt        *time.Time
+	ReportHash        []byte
+	AgentVersion      *string
+	SealingKey        *string
+	DockerVersion     *string
+	Swarm             string
+	Kvm               bool
+	Architecture      *string
+	AppliedRevision   int64
+	WantedRevision    int64
+	ServedRevision    int64
+	SwarmNodeID       *string
+	SwarmAnswers      bool
+	ServicesRevision  int64
+	VolumeNames       []string
+	UpstreamDns       []string
+	Directories       bool
+	SwarmBefore       *string
+	MemoryOthersBytes *int64
+	ServiceAbilities  []string
 }
 
 type DownloadKey struct {
@@ -224,6 +225,7 @@ type Node struct {
 	SwarmNetworkSize *int32
 	Proxy            bool
 	ProxyProblem     *string
+	UsableMemoryMb   *int32
 }
 
 type NodeCleanup struct {

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -64,17 +65,17 @@ func TestTwoPushersShareALine(t *testing.T) {
 
 		began := time.Now()
 		call := l.Flow(tunnel(1))
-		for range Free / piece32 {
-			call.Sent(piece32)
+		for range 4 {
+			call.Sent(First / 4)
 		}
 		if d := time.Since(began); d != 0 {
 			t.Errorf("a small call waited %v", d)
 		}
 		time.Sleep(5 * time.Second)
 		stop.Store(true)
-		// 10 s at 80 Mbit/s, and what is free.
-		between(t, "MB of both", float64(one.Load()+two.Load())/1e6, 100, 103)
-		between(t, "MB of the first", float64(one.Load())/1e6, 50, 52)
+		// 10 s at 80 Mbit/s.
+		between(t, "MB of both", float64(one.Load()+two.Load())/1e6, 99.5, 100.2)
+		between(t, "MB of the first", float64(one.Load())/1e6, 49.7, 50.3)
 		if other.Load() < 5*one.Load() {
 			t.Errorf("a node alone at its address was braked: %d bytes, %d of a braked one", other.Load(), one.Load())
 		}
@@ -82,10 +83,10 @@ func TestTwoPushersShareALine(t *testing.T) {
 	})
 }
 
-// used is a connection that has used up what is free.
+// used is a connection that is no new one any more.
 func used(l *Limiter, node int) *Flow {
 	f := l.Flow(tunnel(node))
-	f.Sent(Free)
+	f.sent = Allowance
 	return f
 }
 
@@ -274,7 +275,7 @@ func TestThousandsOfConnections(t *testing.T) {
 			go func() {
 				defer done.Add(1)
 				f := l.Flow(tunnel(1 + i%2))
-				f.sent = Free
+				f.sent = Allowance
 				for !stop.Load() {
 					f.Sent(piece32)
 					each[i].Add(piece32)
@@ -419,6 +420,243 @@ func TestTheLogSaysWhoIsBraked(t *testing.T) {
 	})
 }
 
+// short sends upload after upload, each of 1 MB on a new connection, until stop.
+func short(l *Limiter, who netip.Addr, stop *atomic.Bool, sent *atomic.Int64) {
+	for !stop.Load() {
+		f := l.Flow(who)
+		for _, bytes := range []int64{1500, 8000, 20000} { // the first ones are small, as TCP begins
+			f.Sent(bytes)
+			sent.Add(bytes)
+		}
+		for range 30 {
+			f.Sent(piece32)
+			sent.Add(piece32)
+		}
+		time.Sleep(20 * time.Millisecond) // the next handshake
+	}
+}
+
+func rate(sent *atomic.Int64, during time.Duration) float64 {
+	return float64(sent.Load()) * 8 / 1e6 / during.Seconds()
+}
+
+// Uploads of 1 MB, each on a new connection, keep to the limit like one large upload, many at once or one after the other, and a busy one and a
+// terminal beside them go on (nodes-57).
+func TestManyShortUploadsKeepToTheLimit(t *testing.T) {
+	for _, c := range []struct{ mbit, uploads int }{{60, 1}, {60, 200}, {10, 200}} {
+		synctest.Test(t, func(t *testing.T) {
+			l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+			l.Set(Limit{Mbit: c.mbit})
+			var stop atomic.Bool
+			var busy, shorts atomic.Int64
+			many(l, 1, &stop, &busy)
+			for range c.uploads {
+				go short(l, tunnel(1), &stop, &shorts)
+			}
+			terminal := used(l, 2)
+			time.Sleep(30 * time.Second) // each has passed a piece on before it waits: that is over by then
+			busy.Store(0)
+			shorts.Store(0)
+			began, onePiece, slowest := time.Now(), time.Duration(piece32*8000/c.mbit), time.Duration(0)
+			for time.Since(began) < 60*time.Second {
+				at := time.Now()
+				terminal.Sent(200)
+				slowest = max(slowest, time.Since(at))
+				time.Sleep(50 * time.Millisecond)
+			}
+			took := time.Since(began)
+			between(t, "Mbit/s of all", rate(&busy, took)+rate(&shorts, took), 0.97*float64(c.mbit), 1.01*float64(c.mbit))
+			if busy.Load() < shorts.Load()/int64(2*c.uploads) {
+				t.Errorf("the large upload got %d bytes, %d short ones %d", busy.Load(), c.uploads, shorts.Load())
+			}
+			// The piece that passes, one that makes up for first bytes, a new one that is quick, and one of the busy ones between them.
+			if slowest > 4*onePiece+time.Millisecond {
+				t.Errorf("%d short uploads at %d Mbit/s: a key waited %v", c.uploads, c.mbit, slowest)
+			}
+			stop.Store(true)
+			l.Set(Limit{})
+			time.Sleep(time.Second)
+		})
+	}
+}
+
+// The first bytes of a connection never wait, whatever the others do: a handshake, a small call.
+func TestTheFirstBytesNeverWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+		l.Set(Limit{Mbit: 10})
+		var stop atomic.Bool
+		var sent atomic.Int64
+		many(l, 700, &stop, &sent)
+		for range 200 { // these use up what new ones may send before the busy ones
+			go short(l, tunnel(1), &stop, &sent)
+		}
+		time.Sleep(20 * time.Second)
+		for i := range 200 {
+			began, call := time.Now(), l.Flow(tunnel(1+i%2))
+			for _, bytes := range []int64{500, 3000, 400, First - 3900} {
+				call.Sent(bytes)
+			}
+			if d := time.Since(began); d != 0 {
+				t.Fatalf("a handshake waited %v", d)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		stop.Store(true)
+		l.Set(Limit{})
+		time.Sleep(time.Second)
+	})
+}
+
+// A single new connection beside many busy ones is quick, also when it sends some more than that.
+func TestANewCallIsQuick(t *testing.T) {
+	for _, c := range []struct{ mbit, uploads int }{{60, 100}, {10, 950}} {
+		synctest.Test(t, func(t *testing.T) {
+			l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+			l.Set(Limit{Mbit: c.mbit})
+			var stop atomic.Bool
+			var sent atomic.Int64
+			many(l, c.uploads, &stop, &sent)
+			time.Sleep(3 * time.Second)
+			onePiece := time.Duration(piece32 * 8000 / c.mbit)
+			for _, call := range []struct {
+				pieces int
+				most   time.Duration
+			}{{1, onePiece + time.Millisecond}, {4, 7 * onePiece}} {
+				began, f := time.Now(), l.Flow(tunnel(2))
+				for range call.pieces {
+					f.Sent(piece32)
+				}
+				if d := time.Since(began); d > call.most {
+					t.Errorf("%d uploads at %d Mbit/s: a new call of %d pieces waited %v", c.uploads, c.mbit, call.pieces, d)
+				}
+				time.Sleep(2 * time.Second)
+			}
+			stop.Store(true)
+			l.Set(Limit{})
+			synctest.Wait()
+		})
+	}
+}
+
+// Calls so small that they never wait count all the same: the busy ones make room for them. When the calls alone are more than the line
+// carries, the busy ones keep a quarter, and have it all again soon after.
+func TestSmallCallsAreMadeUpFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+		l.Set(Limit{Mbit: 20})
+		var stop, end atomic.Bool
+		var busy, calls atomic.Int64
+		var every atomic.Int64
+		every.Store(int64(10 * time.Millisecond)) // 100 calls a second are 13 Mbit/s
+		many(l, 5, &stop, &busy)
+		go func() {
+			for !end.Load() {
+				l.Flow(tunnel(2)).Sent(First)
+				calls.Add(First)
+				time.Sleep(time.Duration(every.Load()))
+			}
+		}()
+		during := func(d time.Duration) (float64, float64) {
+			busy.Store(0)
+			calls.Store(0)
+			time.Sleep(d)
+			return rate(&busy, d), rate(&calls, d)
+		}
+		time.Sleep(time.Second)
+		b, c := during(20 * time.Second)
+		between(t, "Mbit/s of all", b+c, 19.7, 20.3)
+		between(t, "Mbit/s of the calls", c, 13, 13.2)
+		every.Store(int64(2 * time.Millisecond)) // 65 Mbit/s
+		time.Sleep(time.Minute)
+		b, _ = during(20 * time.Second)
+		between(t, "Mbit/s of the busy ones beside too many calls", b, 4.8, 5.3)
+		end.Store(true)
+		time.Sleep(15 * time.Second) // 16 MiB take 9 s at three quarters of 20 Mbit/s
+		b, _ = during(20 * time.Second)
+		between(t, "Mbit/s of the busy ones after it", b, 19.7, 20.3)
+
+		// Another limit lets everybody go, in the middle of making up for the calls. It counts them again at once.
+		end.Store(false)
+		go func() {
+			for !end.Load() {
+				l.Flow(tunnel(2)).Sent(First)
+				calls.Add(First)
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		time.Sleep(time.Second + time.Millisecond)
+		l.Set(Limit{Mbit: 30})
+		b, c = during(20 * time.Second)
+		between(t, "Mbit/s of all with another limit", b+c, 29.5, 30.5)
+		end.Store(true)
+		stop.Store(true)
+		l.Set(Limit{})
+		time.Sleep(time.Second)
+	})
+}
+
+// Whatever changes while they wait, the limit, the nodes of a line or the memory, nobody is forgotten, and the limit holds again after it.
+func TestNobodyIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := []string{home, home, home, home}
+		var mu sync.Mutex
+		var pressed atomic.Bool
+		l := limiter(&bytes.Buffer{})
+		l.Pressure = pressed.Load
+		l.Nodes = func() (out []Node) {
+			mu.Lock()
+			defer mu.Unlock()
+			for i, a := range at {
+				out = append(out, node(i+1, a))
+			}
+			return out
+		}
+		l.Set(Limit{Mbit: 60})
+		var stop atomic.Bool
+		var sent atomic.Int64
+		for i := range 100 {
+			go short(l, tunnel(1+i%4), &stop, &sent)
+			go func() {
+				f := used(l, 1+i%4)
+				for !stop.Load() {
+					f.Sent(piece32)
+					sent.Add(piece32)
+					time.Sleep(time.Millisecond)
+				}
+			}()
+		}
+		for i := range 200 {
+			time.Sleep(time.Duration(7+i%13) * time.Millisecond)
+			mu.Lock()
+			at[i%4] = []string{home, office, ""}[i%3]
+			mu.Unlock()
+			pressed.Store(i%7 == 0)
+			switch i % 5 {
+			case 0:
+				l.Set(Limit{Mbit: 10 + i})
+			case 1:
+				l.Set(Limit{})
+			case 2:
+				l.Set(Limit{Mbit: 30, Until: time.Now().Add(9 * time.Millisecond)})
+			default:
+				l.look()
+			}
+		}
+		mu.Lock()
+		at = []string{home, home, home, home}
+		mu.Unlock()
+		pressed.Store(false)
+		l.Set(Limit{Mbit: 60})
+		time.Sleep(5 * time.Second)
+		sent.Store(0)
+		time.Sleep(10 * time.Second)
+		between(t, "Mbit/s after all that", rate(&sent, 10*time.Second), 58, 61)
+		stop.Store(true)
+		time.Sleep(20 * time.Second) // all end by themselves, else synctest finds them
+	})
+}
+
 // device is a phone, with its address.
 func device(n int, at string) Node {
 	d := node(n, at)
@@ -430,7 +668,7 @@ func device(n int, at string) Node {
 func sends(l *Limiter, who Node, connections int, stop *atomic.Bool, sent *atomic.Int64) {
 	for range connections {
 		f := l.Flow(who.Addr)
-		f.Sent(Free)
+		f.sent = Allowance
 		go func() {
 			for !stop.Load() {
 				f.Sent(piece32)
@@ -487,7 +725,7 @@ func TestADeviceSomewhereElse(t *testing.T) {
 		quick := func(what string, want bool) {
 			t.Helper()
 			f := l.Flow(phone.Addr)
-			f.Sent(Free)
+			f.sent = Allowance
 			began := time.Now()
 			f.Sent(1_000_000)
 			f.Sent(1_000_000)
@@ -501,7 +739,7 @@ func TestADeviceSomewhereElse(t *testing.T) {
 		quick("at the nodes", false)
 		var gone atomic.Bool
 		f := l.Flow(phone.Addr)
-		f.Sent(Free)
+		f.sent = Allowance
 		go func() { f.Sent(100 << 20); f.Sent(100 << 20); gone.Store(true) }()
 		synctest.Wait()
 		nodes[2].At = other.At
@@ -547,4 +785,59 @@ func TestADeviceOfUnknownAddress(t *testing.T) {
 			time.Sleep(time.Second)
 		}
 	})
+}
+
+// Short uploads of a device keep to the limit, too, also when its address is not known, and the nodes keep their three quarters beside any
+// number of them. A small new call of either is quick meanwhile (nodes-57).
+func TestShortUploadsOfADevice(t *testing.T) {
+	for name, at := range map[string]string{"at the node": home, "of unknown address": ""} {
+		synctest.Test(t, func(t *testing.T) {
+			phone, n := device(1, at), node(1, home)
+			away := device(2, office)
+			l := limiter(&bytes.Buffer{}, n, node(2, home), phone, away)
+			l.Set(Limit{Mbit: 60})
+			var stop atomic.Bool
+			var fromPhone, fromNode atomic.Int64
+			during := func(d time.Duration) (float64, float64) {
+				fromPhone.Store(0)
+				fromNode.Store(0)
+				time.Sleep(d)
+				return rate(&fromPhone, d), rate(&fromNode, d)
+			}
+			for range 200 {
+				go short(l, phone.Addr, &stop, &fromPhone)
+			}
+			time.Sleep(10 * time.Second)
+			alone, _ := during(20 * time.Second)
+			between(t, name+": Mbit/s of the device alone", alone, 58, 61)
+
+			sends(l, n, 1, &stop, &fromNode)
+			time.Sleep(3 * time.Second)
+			p, b := during(20 * time.Second)
+			between(t, name+": Mbit/s of both", p+b, 58, 61)
+			between(t, name+": Mbit/s of the node", b, 43, 46)
+
+			const onePiece = time.Duration(piece32 * 8000 / 60)
+			call := func(who string, a netip.Addr, pieces int, most time.Duration) {
+				t.Helper()
+				began, f := time.Now(), l.Flow(a)
+				f.Sent(First)
+				if d := time.Since(began); d != 0 {
+					t.Errorf("%s: the first bytes of %s waited %v", name, who, d)
+				}
+				for range pieces {
+					f.Sent(piece32)
+				}
+				if d := time.Since(began); d > most {
+					t.Errorf("%s: a call of %s waited %v", name, who, d)
+				}
+			}
+			call("the node", n.Addr, 3, 10*onePiece)
+			call("the device", phone.Addr, 0, 0)
+			call("a device somewhere else", away.Addr, 100, 0)
+			stop.Store(true)
+			l.Set(Limit{})
+			time.Sleep(time.Second)
+		})
+	}
 }
