@@ -637,11 +637,12 @@ type AllotmentsSwitch struct {
 	State AllotmentsState `json:"state"`
 }
 
-// AllotmentPercent is the document's schema.
+// AllotmentPercent: percent has to be there: without it the call is refused, so that a
+// forgotten one is never 0.
 type AllotmentPercent struct {
 	// The most that the service may use, in percent of the usable memory of the node. 0 leaves
 	// its jobs the memory that is free, and it gets no permanent container.
-	Percent int32 `json:"percent"`
+	Percent *int32 `json:"percent,omitempty"`
 }
 
 // AllowedPort: A port that the other nodes may open on a node.
@@ -824,7 +825,9 @@ type Container struct {
 	Consumer string `json:"consumer"`
 	// What it is for the consumer, for people.
 	Reference *string `json:"reference"`
-	Node      NodeRef `json:"node"`
+	// True: it was requested as a job. Left out for a permanent one.
+	Job  *bool   `json:"job,omitempty"`
+	Node NodeRef `json:"node"`
 	// The most memory it may use, in MiB. There is no other limit.
 	MemoryMb int32 `json:"memoryMb"`
 	// Rises with each request that makes a new container in the place of the old one, and with

@@ -359,7 +359,7 @@ components:
         state: { $ref: "#/components/schemas/AllotmentsState" }
     AllotmentPercent:
       type: object
-      required: [percent]
+      description: "percent has to be there: without it the call is refused, so that a forgotten one is never 0."
       properties:
         percent: { type: integer, format: int32, minimum: 0, maximum: 100, description: "The most that the service may use, in percent of the usable memory of the node. 0 leaves its jobs the memory that is free, and it gets no permanent container." }
     AllowedPort:
@@ -443,6 +443,7 @@ components:
         id: { type: string, description: "The UUID that the consumer chose." }
         consumer: { type: string, description: "Who requested it." }
         reference: { type: [string, "null"], description: "What it is for the consumer, for people." }
+        job: { type: boolean, description: "True: it was requested as a job. Left out for a permanent one." }
         node: { $ref: "#/components/schemas/NodeRef" }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB. There is no other limit." }
         generation: { type: integer, format: int64, minimum: 1, description: "Rises with each request that makes a new container in the place of the old one, and with each start." }
@@ -3679,7 +3680,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
           service: { option: --service }
-          body.percent: { option: --percent }
+          body.percent: { option: --percent, required: true }
         output:
           columns: *allotment
       security:

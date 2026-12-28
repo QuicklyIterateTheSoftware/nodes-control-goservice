@@ -112,6 +112,11 @@ func Register(mux Mux, d Deps) {
 		apigen.OpAcceptSuggestion:       readers,
 		apigen.OpDismissSuggestion:      readers,
 
+		apigen.OpListAllotments:     readers,
+		apigen.OpPutAllotment:       writers,
+		apigen.OpDeleteAllotment:    writers,
+		apigen.OpPutAllotmentsState: writers,
+
 		apigen.OpStreamLive:            readers,
 		apigen.OpListContainers:        readers,
 		apigen.OpGetContainer:          readers,
@@ -142,6 +147,7 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterAllotments(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterServices(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	// Each looks itself whose devices the caller may have: a person has their own ones without any role.

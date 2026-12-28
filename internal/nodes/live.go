@@ -158,10 +158,15 @@ func (l *liveContainers) frames(ctx context.Context, rev int64) (out []live.Fram
 			out = append(out, live.Frame{Kind: liveContainer, ID: c.ID, Row: liveView(v), Rev: rev, Scope: owner})
 		}
 		now := l.n.now()
+		shared, err := readAllotments(ctx, q, now)
+		if err != nil {
+			return err
+		}
 		for _, id := range slices.Sorted(maps.Keys(d.rooms)) {
 			room := d.rooms[id]
 			out = append(out, live.Frame{Kind: liveNode, ID: room.ID, Rev: rev,
-				Row: apigen.LiveNode{ID: room.ID, Target: room.TargetName, FreeMemoryMb: freeMemory(room, all, now)}})
+				Row: apigen.LiveNode{ID: room.ID, Target: room.TargetName, FreeMemoryMb: freeMemory(room, all, now),
+					AllotmentsApply: room.AllotmentsApply, Services: shared.services(room, all, now)}})
 		}
 		return nil
 	})

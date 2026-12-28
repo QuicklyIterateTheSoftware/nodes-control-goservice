@@ -50,7 +50,10 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 }
 
 // needs is what a request asks of its node beside memory.
-type needs struct{ kvm, directories bool }
+type needs struct {
+	kvm, directories bool
+	asker
+}
 
 func needsOf(r apigen.ContainerRequest) needs {
 	return needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
@@ -102,7 +105,7 @@ func (w *work) situation(ctx context.Context) ([]store.ListRoomsRow, loads, erro
 // place is the node for a new container: the named one, or the one with the most free memory, the lowest id first. size is
 // how many bytes the request adds to the wanted list, and used what the container has already on its node: it may run there
 // while the database does not know it.
-func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
+func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
 		return none, err
@@ -124,6 +127,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 	if len(rooms) == 0 {
 		return none, noSpace(r.MemoryMb, 0, "")
 	}
+	var short error
 	if most := free(rooms[0]); most < asked {
 		why := ""
 		for _, room := range rooms { // the first that would have had room without its setting
@@ -131,7 +135,10 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 				why = setBelow(room, free(room), asked)
 			}
 		}
-		return none, noSpace(r.MemoryMb, most, why)
+		short = noSpace(r.MemoryMb, most, why)
+	}
+	if rooms, err = w.share(ctx, rooms, all, who, free, r.MemoryMb, short, now); err != nil {
+		return none, err
 	}
 	for _, room := range rooms {
 		if free(room) < asked {
@@ -174,17 +181,23 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if need.directories && !is(room.Directories) {
 		return room, nodeUnfit(room.TargetName, noDirectories)
 	}
-	if takes(own) && memoryMb <= c.MemoryMb {
+	anew, err := need.anew(room, c, takes(own))
+	if err != nil {
+		return room, err
+	}
+	if takes(own) && memoryMb <= c.MemoryMb && !anew {
 		return room, nil
 	}
 	if why := unfit(room, need, now); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
 	free, asked := all.free(room, c.ID), int64(memoryMb)*mib // what it has already counts as free for it
+	var short error
 	if free < asked {
-		return room, noSpace(memoryMb, free, setBelow(room, free, asked))
+		short = noSpace(memoryMb, free, setBelow(room, free, asked))
 	}
-	return room, nil
+	_, err = w.share(ctx, []store.ListRoomsRow{room}, all, need.asker, func(store.ListRoomsRow) int64 { return free }, memoryMb, short, now)
+	return room, err
 }
 
 func roomOf(rooms []store.ListRoomsRow, id string) store.ListRoomsRow {
