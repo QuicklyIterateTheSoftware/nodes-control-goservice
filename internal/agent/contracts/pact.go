@@ -230,7 +230,19 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 				return nil
 			}),
 		},
+		{
+			Trigger: loop, State: "an entrance for devices, asked by the agent of its node", OperationID: "getAgentPeers", Variant: "(with a device)",
+			Client: call, ReadsHeaders: []string{"ETag"}, Exact: []string{"self.publicKey"},
+			Consumes: append([]string{"self.devices[].id", "self.devices[].address", "self.devices[].publicKey", "peers[].endpoints"}, list...),
+			Call: peers(func(l *control.List) error {
+				if len(l.Self.Devices) != 1 {
+					return fmt.Errorf("no device in %+v", l)
+				}
+				return nil
+			}),
+		},
 		{Trigger: loop, State: one, OperationID: "putAgentReport", Client: call, Call: report},
+		{Trigger: loop, State: "an entrance for devices, asked by the agent of its node", OperationID: "putAgentReport", Variant: "(with a device)", Client: call, Call: report},
 		{Trigger: loop, State: "a trial of a shared network, asked by the agent of the node", OperationID: "putAgentReport", Variant: "(with a use)", Client: call, Call: report},
 		{Trigger: loop, State: "a node that shares a network, asked by its agent", OperationID: "putAgentReport", Variant: "(with a share)", Client: call, Call: report},
 		{Trigger: loop, State: "two nodes at one place, asked by the agent of one", OperationID: "putAgentReport", Variant: "(with a test)", Client: call, Call: report},

@@ -192,6 +192,10 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 		m.refused.Add(1)
 		return
 	}
+	if ofDevices(to[:3]) {
+		m.toDevice(s, b)
+		return
+	}
 	if to == m.addr {
 		if m.firewall.InFromRelay(b, now) {
 			m.received.Add(1)

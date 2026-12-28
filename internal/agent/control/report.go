@@ -13,6 +13,13 @@ type Report struct {
 	Tests        []TestResult      `json:"tests,omitempty"`
 	Shares       []ReportedShare   `json:"shares,omitempty"`
 	Uses         []ReportedUse     `json:"uses,omitempty"`
+	Devices      []ReportedDevice  `json:"devices,omitempty"`
+}
+
+// ReportedDevice says when a device last made a session with this node.
+type ReportedDevice struct {
+	ID     string    `json:"id"`
+	SeenAt time.Time `json:"seenAt"`
 }
 
 // The states of a share.
@@ -99,6 +106,10 @@ func (r Report) fitted(now time.Time) Report {
 	r.Paths, r.Tests = append([]Path{}, r.Paths...), append([]TestResult(nil), r.Tests...)
 	for i := range r.Paths {
 		r.Paths[i].Since = fit(r.Paths[i].Since)
+	}
+	r.Devices = append([]ReportedDevice(nil), r.Devices...)
+	for i := range r.Devices {
+		r.Devices[i].SeenAt = fit(r.Devices[i].SeenAt)
 	}
 	for i := range r.Tests {
 		r.Tests[i].TestedAt = fit(r.Tests[i].TestedAt)

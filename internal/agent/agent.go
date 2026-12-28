@@ -123,9 +123,11 @@ type Status struct {
 	Hidden     []string           `json:"hidden,omitempty"`
 	MeasuredAt time.Time          `json:"measuredAt,omitzero"` // memory and processors; the file systems are up to a minute older
 	// Shares are the networks that this node shares, and Uses those that it uses.
-	Shares    []control.ReportedShare `json:"shares,omitempty"`
-	Uses      []control.ReportedUse   `json:"uses,omitempty"`
-	WrittenAt time.Time               `json:"writtenAt"`
+	Shares []control.ReportedShare `json:"shares,omitempty"`
+	Uses   []control.ReportedUse   `json:"uses,omitempty"`
+	// Devices is nil on every node but the entrance.
+	Devices   *DevicesStatus `json:"devices,omitempty"`
+	WrittenAt time.Time      `json:"writtenAt"`
 }
 
 // StatusFile is its file.
@@ -147,7 +149,8 @@ type agent struct {
 	state    *State
 	status   Status
 	measured measured
-	closed   string // why nobody can come to control.ForwardPort
+	clients  []mesh.Client // the devices as they were last written down
+	closed   string        // why nobody can come to control.ForwardPort
 }
 
 // Run runs the node until ctx ends, or something needs a new start.
@@ -202,6 +205,9 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	o.Limit(memory.Soft)
+	if a.clients, err = loadDevices(o.StateDir); err != nil {
+		o.Log.Warn("the devices are not called, and come back a little later", "error", err)
+	}
 
 	a.line = newLine(o.Outside, state.Addresses, func(now []netip.Addr) { a.save(func(s *State) { s.Addresses = now }) })
 	a.line.through = a.reached
@@ -238,6 +244,7 @@ func Run(ctx context.Context, o Options) error {
 		closeUp()
 		a.works.Store(nil)
 		a.uses.Close()
+		a.keepDevices(true)
 		a.mu.Lock()
 		m := a.mesh
 		a.mesh, a.uses = nil, nil
@@ -261,7 +268,7 @@ func (a *agent) connect(memory mesh.Memory) error {
 	}
 	o := mesh.Options{
 		PrivateKey: a.state.WireGuard, Port: a.port(l), Memory: memory, TUN: dev, Log: a.o.Log, Results: results, Bind: a.o.Bind(),
-		Now: func() time.Time { return a.o.Now().Add(a.client.Skew()) }, Relay: RelaySocket(a.o.StateDir),
+		Now: func() time.Time { return a.o.Now().Add(a.client.Skew()) }, Relay: RelaySocket(a.o.StateDir), Clients: a.clients,
 	}
 	m, err := mesh.Start(o, l)
 	if err != nil {
@@ -400,6 +407,7 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 			}
 			a.writeStatus()
 		case <-ticks.C:
+			a.keepDevices(false)
 			a.writeStatus()
 		case l := <-lists:
 			before := a.list
@@ -415,6 +423,7 @@ func (a *agent) serve(ctx context.Context, lists <-chan *control.List) error {
 				return err
 			}
 			a.uses.Apply(l)
+			a.keepDevices(false)
 			a.o.Log.Info("new list", "revision", l.Revision, "peers", len(l.Peers), "gateway", l.Self.Gateway)
 			a.writeStatus()
 		}
@@ -449,7 +458,7 @@ func (a *agent) writeStatus() {
 		}
 	}
 	if a.mesh != nil {
-		s.Paths, s.Counts = a.mesh.Paths(), a.mesh.Counts()
+		s.Paths, s.Counts, s.Devices = a.mesh.Paths(), a.mesh.Counts(), a.devicesStatus()
 	}
 	s.Shares, s.Uses = a.shares(), a.used()
 	if l, err := a.state.list(); err == nil {
@@ -682,6 +691,6 @@ func (a *agent) current() (control.Report, bool) {
 	}
 	return control.Report{
 		AgentVersion: a.o.Version, Port: a.mesh.Port(), WSL2NAT: a.o.WSL2NAT(), Addresses: a.o.Addresses(network),
-		Paths: a.mesh.Paths(), Tests: a.mesh.Results(), Shares: a.shares(), Uses: a.used(),
+		Paths: a.mesh.Paths(), Tests: a.mesh.Results(), Shares: a.shares(), Uses: a.used(), Devices: a.seenDevices(),
 	}, true
 }

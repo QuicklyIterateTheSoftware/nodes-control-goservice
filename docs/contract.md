@@ -1899,7 +1899,12 @@ One node at most. `PUT` is refused unless the node fits:
 - Left out: there is none, or this node is not the entrance (any more). Then the agent lets no device in.
 - It is the whole list. A device that is not in it any more loses its connection at once. While the entrance is on, each new and each removed device
   is a new revision, so an agent that waits (section 4.2) hears of it at once.
-- **Every device may reach what `self.shares` has**, its ports and its `dns`, and nothing else of the node or of the network.
+- **A device reaches HTTPS and the DNS of what `self.shares` has**: TCP 443 of the services, when the share has that port, and port 53 of the first
+  address, where the share's `dns` is. Other ports of the share stay closed to it, and so does everything else: the node, its host, its containers,
+  other nodes and other devices. Nothing opens a connection to a device.
+- One that the agent cannot use is left out: a wrong address or key, or the id or key of a node. The others stay.
+- After a restart the agent calls the devices that it saw within the last 15 minutes at their last place, which it keeps in `devices.json` in its
+  state directory. So they are back in under a second instead of 15 s. That file is there on the entrance only.
 - **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
 
 The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. An

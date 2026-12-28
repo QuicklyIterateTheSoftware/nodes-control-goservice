@@ -46,6 +46,8 @@ type node struct {
 	shares  []control.Share
 	uses    []netip.Prefix
 	relay   string // the path of its socket
+	devices []control.Device
+	clients []Client
 }
 
 func newWorld(t testing.TB, delay time.Duration) *world {
@@ -82,7 +84,7 @@ func (w *world) list(a *node) *control.List {
 		Revision: w.lists, Network: netip.MustParsePrefix("100.97.0.0/24"), MTU: MaxMTU,
 		Self: control.Self{Node: a.Node, Ports: a.ports, MemoryMb: int(w.limit >> 20)},
 	}
-	l.Self.Shares = a.shares
+	l.Self.Shares, l.Self.Devices = a.shares, a.devices
 	for _, u := range a.uses {
 		l.Self.Uses = append(l.Self.Uses, control.Use{Subnet: u, ID: u.String(), On: true, Time: time.Minute})
 	}
@@ -119,7 +121,7 @@ func (w *world) start(nodes ...*node) {
 			bind = a.machine
 		}
 		a.mesh, err = Start(Options{
-			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now, Relay: a.relay,
+			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now, Relay: a.relay, Clients: a.clients,
 			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
 		}, w.list(a))
 		if err != nil {

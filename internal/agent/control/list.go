@@ -68,6 +68,8 @@ type Self struct {
 	// Shares are the networks of Docker that this node shares, and Uses those that it is to use, of others or its own.
 	Shares []Share
 	Uses   []Use
+	// Devices are those that come in here. Only the entrance has any.
+	Devices []Device
 }
 
 // Share is a network of Docker whose services other nodes may reach. No two in a list overlap.
@@ -166,6 +168,8 @@ type wireNode struct {
 	// Read one by one: a wrong one closes itself, and not the network.
 	Shares []json.RawMessage `json:"shares"`
 	Uses   []json.RawMessage `json:"uses"`
+	// Only of self.
+	Devices []json.RawMessage `json:"devices"`
 }
 
 type wireEndpoint struct {
@@ -259,6 +263,7 @@ func parseList(raw []byte, key string) (*List, error) {
 		l.Peers = append(l.Peers, p)
 	}
 	l.share(*doc.Self, *doc.Peers)
+	l.Self.Devices = readDevices(doc.Self.Devices, seen)
 	return l, nil
 }
 

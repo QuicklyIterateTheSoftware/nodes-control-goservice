@@ -55,6 +55,8 @@ type Options struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Relay is the path of the socket for the relay of the network that this node shares; "" shares nothing.
 	Relay string
+	// Clients is what an earlier Mesh knew of the devices.
+	Clients []Client
 }
 
 // Mesh is this machine's part of the network.
@@ -69,6 +71,8 @@ type Mesh struct {
 	mine   share // the packets of this machine
 	others share // those of all other nodes together
 	probes share // the questions of this machine
+	// A part of others, so that nothing is left out of the sum: all devices together leave two thirds of it to the nodes.
+	devices share
 
 	addr      [4]byte
 	n         byte // the last number of addr
@@ -78,6 +82,7 @@ type Mesh struct {
 	outside   *tunnel
 	via       [256]atomic.Pointer[tunnel]
 	peers     [256]atomic.Pointer[peer]
+	clients   [256]atomic.Pointer[client]
 	forwards  atomic.Bool
 	firewall  firewall.Firewall
 	questions *questions
@@ -127,6 +132,7 @@ func Start(o Options, l *control.List) (*Mesh, error) {
 		addr:   l.Self.Addr.As4(), n: l.Self.N(), id: l.Self.ID, network: l.Network,
 		key: base64.StdEncoding.EncodeToString(private.PublicKey().Bytes()), events: make(chan struct{}, 1),
 	}
+	m.devices = share{most: int32(o.Memory.waiting / 8), of: &m.others}
 	m.ctx, m.stop = context.WithCancel(context.Background())
 	m.questions = newQuestions(m, private, o.Results)
 	bind := o.Bind
@@ -268,6 +274,10 @@ func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
 			m.refused.Add(1)
 			continue
 		}
+		if t.gate == 0 && ofDevices(b[12:15]) { // before all that looks a sender up by its last number
+			m.fromDevice(b)
+			continue
+		}
 		if [4]byte(b[16:20]) != m.addr {
 			if !m.toRelay(b, now) && (t.gate != 0 || !m.pass(b)) {
 				m.refused.Add(1)
@@ -388,6 +398,7 @@ func (m *Mesh) Apply(l *control.List) error {
 	m.gateway = l.Self.Gateway
 	m.forwards.Store(m.gateway)
 
+	m.dropDevices(l)
 	want := map[byte]*control.Peer{}
 	for i := range l.Peers {
 		want[l.Peers[i].N()] = &l.Peers[i]
@@ -449,6 +460,7 @@ func (m *Mesh) Apply(l *control.List) error {
 		m.connect(w, gates[n], sharedBy(l, w))
 	}
 	m.setShares(l)
+	m.addDevices(l)
 	m.questions.want(l)
 	m.changed()
 	return nil
