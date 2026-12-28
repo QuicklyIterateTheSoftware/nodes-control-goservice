@@ -45,6 +45,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
     On a node that also runs services of the platform it is never less than 3 GiB. ubuntu-16gb-fsn1-1 sets aside about 4 GiB, so that about 6 GiB stay free for containers.
   - The memory that qits-system reserves on a target (9 GiB there) includes what the services use. It is another number: do not make the two equal.
+- **Allotments** (`allotment.go`, contract section 14.11): the percentage of the usable memory of a node that a service may use, set with `qits nodes allotments set`. A permanent container never takes its
+  service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
+  `--state off` goes back. Set every percentage first: a service without one gets nothing there. `memory_turn` keeps whose turn it is, and is written by refusals only.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.

@@ -944,6 +944,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 | `POST /nodes/api/containers/<id>/stop`, `/start` | stops it, starts it again |
 | `PUT /nodes/api/containers/<id>/memory` `{"memoryMb": 4096}` | changes its memory without a restart |
 | `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
+| `GET /nodes/api/allotments?node=&service=` | shows what each service may use on each node, and what it can still get: section 14.11 |
 | `GET /nodes/api/live` | a stream that tells each change at once: section 14.10 |
 | `DELETE /nodes/api/containers/<id>/volumes/<name>` | removes one of its volumes |
 | `DELETE /nodes/api/containers/<id>` | gives it up |
@@ -1049,7 +1050,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has,
 and when the setting for the usable memory of a node is the reason: without it, the container would have got its place there.
 With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
-caller tries again. It also comes when the requests on one node are together larger than 3 MiB of JSON; its message says so.
+caller tries again. **It also comes when the allotment of the service is the reason** (section 14.11), and when the requests on one node are together larger than 3 MiB of JSON; its message says so.
 
 A container that is stopped, has exited or has failed takes no memory, and nobody keeps its place in the memory. So `start` can be
 refused with `no-space`.
@@ -1184,7 +1185,7 @@ milliseconds after it happened. For the readers of section 14.
 ```
 data:{"kind":"container","id":"<id>","row":{"id":"<id>","state":"running","memoryMb":128,"memoryChange":2,"memoryInForce":{"memoryMb":6000,"change":1}, ...}}
 
-data:{"kind":"node","id":"<node>","row":{"id":"<node>","target":"laptop","freeMemoryMb":7872}}
+data:{"kind":"node","id":"<node>","row":{"id":"<node>","target":"laptop","freeMemoryMb":7872,"allotmentsApply":false,"services":[]}}
 
 data:{"kind":"ready"}
 
@@ -1193,15 +1194,71 @@ data:{"kind":"container","id":"<id>","gone":true}
 
 - **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
 - **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
-  refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
+  refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster. Where `allotmentsApply` is `true`, free memory
+  alone does not say it: look at the row of the service in `services` (section 14.11).
 - **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
-  gets every node: only its name and one number.
+  gets every node, with what each service has there.
 - `gone` means that the container is not known any more. One that ended while nobody listened is just missing in the next state.
 - Ignore a kind and a field that you do not know. `ping` comes when nothing else has for 25 s.
 - **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
   During a deployment two tasks serve streams, and each tells what is written through the other.
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
   containers that ended meanwhile; `Container.InForce` is the rule of section 14.4.
+
+### 14.11 How much memory a service may use
+
+An admin can give each service an **allotment** on each node: a percentage of its usable memory (section 14.3). It is a maximum and guarantees nothing, and the
+percentages of a node may add up to more than 100.
+
+- **It counts only on a node where an admin has switched the allotments on** (`allotmentsApply` of the node). Everywhere else they are shown and decide nothing. Switching them off goes back at once.
+  Once they are on for any node, a target that is new has them on from the start: a machine that joins gets no work until somebody says whose.
+- **A service** is the subject of its token, for example `dev-qits-release`, not the word `consumer`. A container counts for the service that requested it, also when a person starts it or requests it anew.
+  What a person requests counts for no service, only against the memory of the node.
+- **What counts** is the memory limits of its containers there, as in section 14.3.
+- **A service without an allotment** gets nothing there. With 0 % it gets no permanent container either, but its jobs get what is free.
+
+| | A permanent container | A job (`"job": true` in the request) |
+|---|---|---|
+| Past the allotment | never: a new one, a start and more memory are refused | yes, while memory is free, but see "taking turns" |
+| Example | workspaces, image builders | the containers of a release, those that prepare a workspace |
+
+A request that does not say `job` is for a permanent container. Another `job` for the same id is another request, with a new generation.
+
+- **A lower allotment stops nothing that runs.** It only refuses new memory. A container may always get less memory, and a new generation with as much as before.
+- **A job that runs may always grow** while memory is free, whatever its allotment is and whoever waits.
+- **Releases always have room only where the permanent services leave it.** Those never pass their percentages, so on a node that builds releases these together have to stay below 100. Nothing checks that.
+
+**Taking turns.** When a service that uses less than its allotment is refused on a node because too little memory is free, it is its turn there. As long as it is, services that have used up theirs get no new job on that node.
+
+- **To keep the turn, ask again within 3 minutes,** with the same container id: every 2 minutes, and at once when the stream says that there is enough. There is no queue: who does not ask loses the turn.
+- **The turn ends** when that container gets its memory, on any node, or 3 minutes after it was refused last, or when the service has used up its allotment. Another container of the service does not end it.
+- A refusal because of the service's own allotment gives no turn, and neither does a request for more than the usable memory of the node.
+- It survives a restart of this service. Two services that are both below their allotment do not wait for each other: the first to ask gets the memory.
+
+**The refusal** is `no-space`, as ever. When the allotment is the reason, the message names it, or whose turn it is:
+
+```
+no space available: 6144 MiB were asked for, and the most that a fitting node has free is 1024 MiB for dev-qits-workspaces-goservice. Its allotment on the
+node ws-proof is the reason: 55 %, which is 22528 MiB, and its other containers have 21504 MiB of it
+```
+
+**What a service may still use** is in `GET /nodes/api/allotments?service=<its subject>`, a row for each node, and in `services` of the `node` rows of the live stream (section 14.10). It is the same row:
+
+```json
+{ "node": {"id": "<node>", "target": "ws-proof"}, "service": "dev-qits-workspaces-goservice", "applies": true, "percent": 55, "allottedMb": 22528,
+  "usedMb": 21504, "newPermanentMb": 1024, "newJobMb": 15000, "waits": false }
+```
+
+- **`newPermanentMb` and `newJobMb`** are the largest container of each kind that it can get there now: ask again when that is enough. More memory for a permanent container that runs: up to
+  `newPermanentMb` more. For a job that runs: up to `freeMemoryMb` more. Both numbers are `null` while the node takes no container.
+- **Without a row** a service has neither an allotment nor a container there. Then it gets nothing where `allotmentsApply`, and `freeMemoryMb` elsewhere.
+- While `applies` is `false`, both numbers are the free memory. `allottedMb` and `usedMb` then show what the allotment would do.
+
+| Call, for the admin roles | What it does |
+|---|---|
+| `PUT /nodes/api/nodes/<name or id>/allotments/<service>` `{"percent": 45}` | sets an allotment |
+| `DELETE /nodes/api/nodes/<name or id>/allotments/<service>` | takes it back |
+| `PUT /nodes/api/nodes/<name or id>/allotments` `{"state": "on"}` | switches the allotments of the node on, or `off` |
 
 ## 15. Containers: what the agent calls
 
