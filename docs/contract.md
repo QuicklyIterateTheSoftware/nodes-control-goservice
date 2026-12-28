@@ -3,6 +3,7 @@
 Version 2, 2026-12-26 (qits-5011, nodes-13, nodes-14). It replaces the version with a gateway and a door. New since 2026-12-24:
 sections 14 and 15, the containers, sections 16 and 17, the swarm services, gateways that nobody has to record (section 6), and since
 2026-12-27 section 18, the subnets and the switch of a node to a swarm (nodes-12), and section 20, what the agent cleans up (nodes-16).
+Since 2026-12-28 section 21, the devices of people (nodes-45).
 The control service's `docs/openapi.yml` holds the same operations. When the two differ, tell the
 author of qits-5011: one of them is wrong.
 
@@ -25,6 +26,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15) and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
 | consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
+| person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
 | runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
@@ -68,6 +70,7 @@ How the agents build and choose the paths between them is in section 10. The con
   never by `message`. An unknown `code` counts as its status alone. The `401` and
   `403` of the operations with roles come from the platform's sign-in check: decide by the status alone. **One exception:** the request
   for a container has a `403` of its own too, with the code `directory-refused` (section 14.1). The one of the sign-in check has another body.
+  So have the calls about devices: `people-only` and `owner-refused` (section 21.2).
 - No document holds a private key. A join token stands in two places only: the answer that makes it and
   the join request. Neither may be logged, by anybody.
 - The secrets of a container stand readable in one place only: the request for it (section 14.6). Nobody may log that either.
@@ -1568,7 +1571,7 @@ It is only a suggestion: any subnet that keeps the rules of section 18.3 can be 
 | `setting` | that of a node, only in `settingConflicts` and in the refusal of a switch | `null` | the node |
 | `network` | a Docker network | its name | who has it |
 | `local-network` | a network that a machine is in | the interface | the node |
-| `vpn` | this network, `100.97.0.0/24`, or the one before it, `100.96.0.0/24` | `nodes` or `qits-network-access` | `[]` |
+| `vpn` | this network, `100.97.0.0/24`, that of its devices, `100.99.0.0/24`, or the one before them, `100.96.0.0/24` | `nodes`, `devices` or `qits-network-access` | `[]` |
 | `share` | the shared network of a node, only in the conflicts of section 19 | its name | the node that shares |
 
 `first` is always one of the first three kinds. It conflicts with an overlapping
@@ -1652,7 +1655,7 @@ The roles are those of section 18. Read again after a `NodesChanged` with `setti
 | Status and `code` | When |
 |---|---|
 | `404` `unknown-node` | |
-| `409` `share-in-use` | a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, ports can be added and `dns` set or replaced. Nothing can be taken away: no port, no `dns`, not the network, its subnet or the share |
+| `409` `share-in-use` | the node is the entrance for devices (section 21), or a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, ports can be added and `dns` set or replaced. Nothing can be taken away: no port, no `dns`, not the network, its subnet or the share |
 | `409` `no-manager` | the node manages no swarm, by the last that is known |
 | `409` `no-such-network` | it has not reported a network of the scope `swarm` with this name and subnet |
 | `409` `subnet-conflict` | the subnet overlaps with a Docker network or a local network of any node, or with another share. `conflicts` has all, `first` with the kind `share` |
@@ -1804,3 +1807,105 @@ The five roles of section 14 may read them. Nothing here is written by a call.
 - `lookedAt`, `found` and `others` are those of the last report only. A removal of the node and a new join drop them.
 - **`removals` are history:** the control service has each one once, for 30 days, also when the agent has forgotten it or the node has left the network.
 - Nobody is told of a change here: there is no `NodesChanged`. Read again.
+
+## 21. Devices
+
+A device is a phone or a WireGuard client of a person. It is **no node**: it has a table of its own, no list of nodes, names, versions or
+resources has it, and nothing can be placed on it. It has no way to a node either: it reaches the shared network (section 19) of one node, the
+**entrance**, and nothing else.
+
+**The entrance is off by default.** Then devices can be added, listed and removed, and none can connect. No agent hears of any.
+
+| What | Value |
+|---|---|
+| Addresses of devices | `100.99.0.0/24`, `.1` to `.254`, lowest free first |
+| What a device sends into its tunnel | `10.231.0.0/16` |
+| MTU | `1280` |
+
+### 21.1 The calls
+
+| Call | What it does |
+|---|---|
+| `GET /nodes/api/devices?owner=&removed=` | the devices. `owner` is `me` or a subject at the idp. With `removed=true` also the removed ones |
+| `POST /nodes/api/devices` | adds one: `201`. The one that this owner has with this key already: `200`, as it is, whatever name and `managed` were sent |
+| `GET /nodes/api/devices/{id}` | one, also a removed one |
+| `DELETE /nodes/api/devices/{id}` | removes it for good: `200` with the device. Again: the same answer, and nothing changes |
+| `GET /nodes/api/devices/{id}/connection` | how it connects, as fields and as the text of a WireGuard config |
+| `GET`, `PUT`, `DELETE /nodes/api/device-entrance` | which node lets devices in; sets it, `{"node": "<name or id>"}`; switches it off |
+
+- **The private key stays on the device.** Nobody asks for it, and `config` has `<PRIVATE_KEY>` in its place.
+- **Removed is for good.** The row stays, so its key and its id never get in again, for anybody. Its name and address are free at once. To
+  come back, a device makes a new pair.
+- **The same id as before.** A device of qits-network-access can be added with the `id` it has there.
+- `lastSeenAt` is what the entrance last reported (21.4). `null`: it was never seen.
+
+### 21.2 Who may do what
+
+| Caller | Own devices | Those of others |
+|---|---|---|
+| a person: `credential_type` is `cli`, and there is no `context_kind` | all calls, without any role | `404` `unknown-device`; adding one for somebody else is `403` `owner-refused` |
+| `qits:admin`, `qits:admin-agent`, `qits:desk-admin` | all calls. Who adds one without an `owner` is its owner | all calls |
+| a service, `qits:system` | none: it has to say the `owner` | all calls |
+| everybody else, also `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
+
+Everybody who is signed in may read the entrance. Only the three admin roles set it and switch it off.
+
+| Status, `code` | When |
+|---|---|
+| `409` `key-removed` | a device with this key was removed |
+| `409` `key-in-use` | a node, a device of another owner, or one with another id than the sent one has this key |
+| `409` `id-in-use` | another device or a node has or had this id |
+| `409` `name-taken` | the owner has a device of this name |
+| `503` `network-full` | all 254 addresses are taken |
+| `409` `no-entrance` | of the connection: the entrance is off, or cannot be called now |
+| `409` `device-removed` | of the connection |
+
+A join (section 5) with the key of a device, also of a removed one, is refused with `key-in-use`.
+
+### 21.3 The entrance
+
+One node at most. `PUT` is refused unless the node fits:
+
+| `409` | When |
+|---|---|
+| `not-joined` | it has not joined |
+| `no-public-address` | it has no public address under a name. The configs have `public.<node>.nodes.<domain>`, so that a new address of the machine changes none |
+| `no-shared-dns` | it shares no network, one without `dns`, or one outside `10.231.0.0/16` |
+| `entrance-elsewhere` | another node is the entrance. Switch it off first: every device needs a new config then |
+
+- While it is on, its share cannot be deleted and keeps its `dns` (`share-in-use`, section 19.1).
+- It stays on when the node loses its public address or is removed: then `problem` says why no config can be made. A deleted target takes it along.
+- Setting it and switching it off tell `NodesChanged` with `settings`.
+
+### 21.4 In the lists and the report of the agent
+
+`self` of the peer list (section 3) of the entrance, and of no other node, has the devices that are not removed:
+
+```json
+"devices": [
+  {"id": "0d3c...", "address": "100.99.0.1", "publicKey": "<44 characters>"}
+]
+```
+
+- Left out: there is none, or this node is not the entrance (any more). Then the agent lets no device in.
+- It is the whole list. A device that is not in it any more loses its connection at once. While the entrance is on, each new and each removed device
+  is a new revision, so an agent that waits (section 4.2) hears of it at once.
+- **Every device may reach what `self.shares` has**, its ports and its `dns`, and nothing else of the node or of the network.
+- **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
+
+The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. A
+`seenAt` more than a minute ahead refuses the report. A device that is not known, an older time than the last one, and what a node reports that is not
+the entrance are ignored. It is no new revision, and nobody is told.
+
+### 21.5 The events
+
+**`DeviceRemoved`** is published for each removed device, whoever removed it, and kept for 30 days:
+
+```json
+{"deviceId": "0d3c...", "owner": "<subject>", "name": "phone", "publicKey": "<44 characters>", "address": "100.99.0.1", "reason": "removed"}
+```
+
+`reason` is `removed` or `user-deleted`. It comes once as a rule, and again after a crash at the wrong moment: a reader has to bear that. While the event bus
+cannot take it, it is tried again every second. Nobody is told of a new device.
+
+The service reads **`UserDeleted`** of qits-idp and removes the devices whose `owner` is its `userId`.

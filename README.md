@@ -55,6 +55,12 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Shared networks** (`shares.go`, contract section 19): an admin has a node share one Docker network of its swarm, and switches each other node to use it: first a trial, which
   the agent undoes by itself, then `on`, which is refused without a trial that has passed. The control service only keeps the settings and puts them in the lists. What the agents do
   with them is in [Shared networks](#shared-networks).
+- **Devices** (`devices.go`, contract section 21): a person adds their phones and WireGuard clients by the public key, and an admin has those of everybody. They are
+  no nodes: they have a table of their own, `device`, and addresses of their own, `100.99.0.0/24`. A removed one stays in the table, so that its key never gets in
+  again. **The entrance**, the one node that they call, is off by default. While it is off, no agent hears of a device and none can connect. An admin sets
+  it with `qits devices entrance set --node <node>`: a node with a public address that shares a network with DNS. Its agent has to know devices, and the one of today does not.
+  Who is a person is in `internal/server/devices.go`. `UserDeleted` of qits-idp removes the devices of that person.
+  A rollback to a release before them ignores both tables: the devices stay, and nobody can see or remove them until the next release.
 - **Private keys** never come here.
 - **The memory of an agent** is a setting of its node, 128 MiB unless a join token or an admin says
   otherwise.
@@ -64,10 +70,10 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+- **Three events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
   address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
   seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
-  qits-events keeps both for 30 days.
+  `DeviceRemoved` comes for each removed device, and is tried again until it is published. qits-events keeps them for 30 days.
 
 ## What is public
 
