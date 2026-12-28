@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // proxying is a proxy on a node that uses one network, with a service in it that sends back what it gets.
@@ -196,5 +198,53 @@ func TestWhatTheProxySaysOfItself(t *testing.T) {
 	p.used = func() []netip.Prefix { return nil }
 	if code, body := get("/healthz"); code != "503" || !strings.Contains(body, "laptop") {
 		t.Error(code, body)
+	}
+}
+
+// The DNS of the shared network is asked itself: /etc/hosts of this machine has localhost, and has no say.
+func TestTheDNSOfTheSharedNetworkIsAsked(t *testing.T) {
+	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	go func() {
+		buf := make([]byte, 1500)
+		for n := 0; ; n++ {
+			k, from, err := server.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if n == 0 || m.Unpack(buf[:k]) != nil { // the first one is lost
+				continue
+			}
+			m.Response = true
+			wrong := m
+			wrong.ID++
+			answer := func(m dnsmessage.Message, a [4]byte) {
+				q := m.Questions[0]
+				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class}, Body: &dnsmessage.AResource{A: a}}}
+				raw, _ := m.Pack()
+				_, _ = server.WriteTo(raw, from)
+			}
+			answer(wrong, [4]byte{10, 231, 6, 6}) // to another question
+			answer(m, [4]byte{10, 231, 0, 5})
+		}
+	}()
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	at := netip.MustParseAddrPort(server.LocalAddr().String())
+	if got, err := askDNS(ctx, dial, at, "localhost"); err != nil || fmt.Sprint(got) != "[10.231.0.5]" {
+		t.Errorf("%v, %v", got, err)
+	}
+	_ = server.Close()
+	short, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if got, err := askDNS(short, dial, at, "localhost"); err == nil {
+		t.Errorf("without a server: %v", got)
 	}
 }

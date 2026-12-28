@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 )
@@ -177,6 +181,53 @@ func (p *proxy) lookup(ctx context.Context, host string) (netip.Addr, error) {
 	return netip.Addr{}, fmt.Errorf("%s has no address in a shared network that this node uses", host)
 }
 
+// askDNS asks one server for the IPv4 addresses of a name. Go's resolver would look into /etc/hosts first, where a machine can still have an
+// address of before.
+func askDNS(ctx context.Context, dial func(ctx context.Context, network, address string) (net.Conn, error), at netip.AddrPort, host string) (out []netip.Addr, err error) {
+	name, err := dnsmessage.NewName(host + ".")
+	if err != nil {
+		return nil, err
+	}
+	question := dnsmessage.Question{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	m := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.Uint32()), RecursionDesired: true}, Questions: []dnsmessage.Question{question}}
+	raw, err := m.Pack()
+	if err != nil {
+		return nil, err
+	}
+	c, err := dial(ctx, "udp", at.String())
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
+	buf := make([]byte, 1500)
+	for ctx.Err() == nil { // one that is lost is asked again
+		if _, err := c.Write(raw); err != nil {
+			return nil, err
+		}
+		_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		for {
+			n, err := c.Read(buf)
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				break
+			} else if err != nil {
+				return nil, err
+			}
+			var a dnsmessage.Message
+			if a.Unpack(buf[:n]) != nil || a.ID != m.ID || !a.Response || len(a.Questions) != 1 || a.Questions[0].Type != question.Type || !strings.EqualFold(a.Questions[0].Name.String(), name.String()) {
+				continue
+			}
+			for _, r := range a.Answers {
+				if r, ok := r.Body.(*dnsmessage.AResource); ok {
+					out = append(out, netip.AddrFrom4(r.A))
+				}
+			}
+			return out, nil
+		}
+	}
+	return nil, ctx.Err()
+}
+
 func (p *proxy) take() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -219,10 +270,7 @@ func (a *agent) proxied(ctx context.Context, on bool) {
 	domain, ok := strings.CutPrefix(strings.ToLower(host), "nodes.")
 	ok = ok && domainForm.MatchString(domain)
 	p := &proxy{domain: domain, node: a.itself, used: a.routed, system: a.line.Lookup, through: a.o.Through, idle: proxyIdle, ask: func(ctx context.Context, at netip.AddrPort, host string) ([]netip.Addr, error) {
-		r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return a.o.Through(ctx, network, at.String())
-		}}
-		return r.LookupNetIP(ctx, "ip4", host+".")
+		return askDNS(ctx, a.o.Through, at, host)
 	}}
 	ctx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup

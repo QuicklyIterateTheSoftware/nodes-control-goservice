@@ -1941,7 +1941,7 @@ removed loses the setting.
 | `GET /proxy.pac` | the same script as that of the companion |
 | Everything else | `403`: other names and ports, numbers, plain HTTP, and `/healthz` or `/proxy.pac` for another `Host` than `127.0.0.1` or `localhost` |
 
-- A name is asked at the DNS of the shared network first, and at that of the machine when it does not know.
+- A name is asked at the DNS of the shared network first, whatever `/etc/hosts` says, and as the machine does when that one does not know.
 - It connects through the tunnel, whatever the routes say. So it opens nothing that the shared network does not open to this node anyway.
 - At most 128 connections, `503` beyond that. One without a byte for 15 minutes is closed. `502`: the service does not answer.
 - The agent does not report whether it serves: `sudo nodes-agent status` and `/healthz` on the machine say so.
