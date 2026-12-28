@@ -364,6 +364,12 @@ func (w *world) program(_ context.Context, path string, args ...string) (out str
 func (w *world) Update(_ context.Context, q control.UpdateQuestion) (a control.UpdateAnswer, err error) {
 	err = w.op("ask", nil, func() error {
 		w.asked = append(w.asked, q)
+		// The service goes on to the next node on the word of such a question.
+		var j struct{ Step string }
+		_ = json.Unmarshal([]byte(w.read(w.s.Journal())), &j)
+		if q.Proven && (j.Step != "" || q.Installed != buildOf(versionIn(w.read(w.s.Keeper())))) {
+			w.t.Errorf("a proven question at step %q, with %s", j.Step, q.Installed)
+		}
 		if w.away(w.now) {
 			return errors.New("no answer")
 		}

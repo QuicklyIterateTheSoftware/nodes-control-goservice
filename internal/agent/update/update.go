@@ -173,7 +173,7 @@ func Check(ctx context.Context, o Options) error {
 
 func platform() string { return runtime.GOOS + "-" + runtime.GOARCH }
 
-// ask is a question whose answer nobody follows.
+// ask is a question whose answer nobody follows, so it does not say that the installed program is proven: during an update it may be the new one.
 func (u *updater) ask(ctx context.Context) error {
 	is, err := u.installed()
 	if err != nil {
@@ -305,7 +305,7 @@ func (u *updater) round(ctx context.Context) (next time.Duration, done bool) {
 		return every, false
 	}
 	defer close()
-	a, err := door.Update(ctx, control.UpdateQuestion{Platform: platform(), Installed: is.build, Failed: u.j.Failed})
+	a, err := door.Update(ctx, control.UpdateQuestion{Platform: platform(), Installed: is.build, Proven: true, Failed: u.j.Failed})
 	switch {
 	case ctx.Err() != nil:
 		return 0, false

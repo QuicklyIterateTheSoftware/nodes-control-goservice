@@ -27,6 +27,10 @@ type UpdateQuestion struct {
 	Platform string `json:"platform"`
 	// Installed is the build of the installed program, or its SHA-256 when it names none.
 	Installed string `json:"installed"`
+	// Proven says that the updater runs this very program itself, so it has proven itself here, and that no update is going on: whatever is offered now is
+	// begun now. Without it the question only finds out whether the control service answers, and nothing is offered. The service lets the next node go on
+	// only once a program is proven.
+	Proven bool `json:"proven"`
 	// Failed is the offer that could not be carried out, for as long as there is no other one; nil for none.
 	Failed *UpdateFailure `json:"failed"`
 }

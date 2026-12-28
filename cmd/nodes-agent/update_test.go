@@ -155,7 +155,7 @@ func TestTheQuestionOfANewProgram(t *testing.T) {
 		}
 	}
 	raw, _ := os.ReadFile(p.Binary())
-	want := fmt.Sprintf(`POST https://nodes.%s/nodes/api/agent/update {"platform":"%s-%s","installed":"%x","failed":null}`, testkit.Domain, runtime.GOOS, runtime.GOARCH, sha256.Sum256(raw))
+	want := fmt.Sprintf(`POST https://nodes.%s/nodes/api/agent/update {"platform":"%s-%s","installed":"%x","proven":false,"failed":null}`, testkit.Domain, runtime.GOOS, runtime.GOARCH, sha256.Sum256(raw))
 	if d.asked[0] != want {
 		t.Errorf("%s, not %s", d.asked[0], want)
 	}

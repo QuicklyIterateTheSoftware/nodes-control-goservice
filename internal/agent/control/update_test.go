@@ -53,7 +53,7 @@ func TestTheQuestionAboutUpdates(t *testing.T) {
 			t.Errorf("%s: %+v, %v", one.answer, got, err)
 		}
 	}
-	if want := `POST /nodes/api/agent/update application/json {"platform":"linux-amd64","installed":"` + ones + `","failed":null}`; asked != want {
+	if want := `POST /nodes/api/agent/update application/json {"platform":"linux-amd64","installed":"` + ones + `","proven":false,"failed":null}`; asked != want {
 		t.Errorf("asked %s", asked)
 	}
 	_, _ = c.Update(t.Context(), UpdateQuestion{Platform: "linux-arm64", Installed: ones, Failed: &UpdateFailure{OfferedAt: at, Reason: "it ended"}})
@@ -64,7 +64,7 @@ func TestTheQuestionAboutUpdates(t *testing.T) {
 	if _, err := c.Update(t.Context(), UpdateQuestion{}); !Is(err, 404, "not-found") {
 		t.Error(err)
 	}
-	if raw, _ := json.Marshal(UpdateQuestion{}); string(raw) != `{"platform":"","installed":"","failed":null}` {
+	if raw, _ := json.Marshal(UpdateQuestion{}); string(raw) != `{"platform":"","installed":"","proven":false,"failed":null}` {
 		t.Errorf("%s", raw)
 	}
 }
