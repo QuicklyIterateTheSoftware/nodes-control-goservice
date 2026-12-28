@@ -42,6 +42,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
+  - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
+    On a node that also runs services of the platform it is never less than 3 GiB. ubuntu-16gb-fsn1-1 sets aside about 4 GiB, so that about 6 GiB stay free for containers.
+  - The memory that qits-system reserves on a target (9 GiB there) includes what the services use. It is another number: do not make the two equal.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
@@ -55,7 +58,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   release of the mirror, which qits-maintenance raises. Each such mirror gets a client of its own at qits-idp (`internal/idp`).
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
-  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
+  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. It can also ask what a definition would change, which changes nothing,
+  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task. The agent of
   one manager per swarm, the acting manager, carries it out.
 - **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and

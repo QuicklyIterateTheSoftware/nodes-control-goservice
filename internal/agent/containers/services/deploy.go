@@ -37,16 +37,19 @@ func (l *Loop) deploy(ctx context.Context, s *situation) result {
 	if err != nil && !engine.IsNotFound(err) {
 		return l.blame(ctx, s, "its image cannot be looked at", err)
 	}
-	next.Digest = im.Digest(d.Image)
+	local := s.local
+	next.Digest, next.Local = im.Digest(d.Image), &local
 	next.Deployed = next.Digest
 	if s.live == nil {
 		return l.send(ctx, s, doc, login, next)
 	}
-	same := im.ContentKey != "" && im.ContentKey == s.note.Content
-	but := engine.Ignoring{Env: d.Volatile.Environment, ContainerLabels: d.Volatile.ContainerLabels, Image: true, Placement: next.Node != ""}
-	if same && l.atRest(s) && s.live.Replicated && s.live.Replicas > 0 && *s.want.Replicas > 0 && engine.SameTasks(s.live.Spec, doc, but) {
+	p := planned(s, doc, im)
+	if p.kept {
 		// Nothing that means something to the program is new: the tasks run on, so the template stays as it is, to the letter.
 		kept, err := s.live.Spec.WithLabels(l.keptLabels(s, doc))
+		if err == nil {
+			kept, err = kept.WithUpdatesOf(doc)
+		}
 		if err == nil {
 			kept, err = kept.WithReplicas(uint64(*s.want.Replicas))
 		}
@@ -56,8 +59,7 @@ func (l *Loop) deploy(ctx context.Context, s *situation) result {
 		next.Kept = true
 		return l.send(ctx, s, kept, nil, next) // no login: another one could count as a change
 	}
-	fixed := strings.Contains(d.Image, "@") || next.Digest != "" && next.Digest == s.note.Deployed
-	if !same && !fixed && s.live.Image == d.Image {
+	if p.moved {
 		// The name has another image by now, or could have. Swarm compares only the name.
 		if doc, err = doc.WithForceUpdate(s.live.Spec.ForceUpdate() + 1); err != nil {
 			return l.fails(ctx, s, control.ReasonRefused, err.Error())
@@ -67,12 +69,32 @@ func (l *Loop) deploy(ctx context.Context, s *situation) result {
 	return l.send(ctx, s, doc, login, next)
 }
 
+// plan is what a definition does to the tasks of the live service.
+type plan struct {
+	// but is what makes no difference between them.
+	but engine.Ignoring
+	// kept: they run on. moved: the name of the image is the same, and has another image by now, or could have.
+	kept, moved bool
+}
+
+// planned decides it. im is the image of the definition on this node, its zero value when it is not here.
+func planned(s *situation, doc engine.ServiceDocument, im engine.Image) plan {
+	d := s.want.Definition
+	digest := im.Digest(d.Image)
+	fixed := s.live.Image == d.Image && (strings.Contains(d.Image, "@") || digest != "" && digest == s.note.Deployed)
+	same := fixed || im.ContentKey != "" && im.ContentKey == s.note.Content
+	p := plan{but: engine.Ignoring{Env: d.Volatile.Environment, ContainerLabels: d.Volatile.ContainerLabels, Image: same, Placement: s.note.Node != "", Health: im.Health},
+		moved: !same && s.live.Image == d.Image}
+	p.kept = same && atRest(s) && s.live.Replicated && s.live.Replicas > 0 && *s.want.Replicas > 0 && engine.SameTasks(s.live.Spec, doc, p.but)
+	return p
+}
+
 // atRest reports whether the live service is a good one that nobody works on.
-func (l *Loop) atRest(s *situation) bool {
+func atRest(s *situation) bool {
 	if u := s.live.Update; u != nil && u.State != engine.UpdateCompleted && u.State != engine.UpdateRollbackCompleted {
 		return false
 	}
-	return l.converged(s)
+	return converged(s)
 }
 
 // keptLabels are the new labels of a service whose tasks stay. They have the environment of before, so what was secret in it still is.
@@ -157,6 +179,8 @@ func (l *Loop) prepare(ctx context.Context, s *situation, strict bool) (doc engi
 	for _, f := range d.SecretFiles {
 		id, err := l.secret(ctx, s, f, secrets.Files)
 		switch {
+		case errors.Is(err, errNoContent) && f.Existing:
+			return stop(control.ReasonNotFound, "the secret "+f.Secret+" is not there, and the request has no content for it")
 		case errors.Is(err, errNoContent):
 			return stop(control.ReasonSecretsLost, "the content of the secret "+f.Secret+" was not sealed for this node: send the request again")
 		case err != nil && silent(err):
@@ -295,11 +319,24 @@ func (l *Loop) pull(ctx context.Context, s *situation, login *engine.Login, stri
 		l.log.Warn("the image of a service that was gone cannot be pulled", "service", s.id, "error", l.redactor(s).Text(engine.Words(err)))
 		return result{}, true
 	}
+	failure := engine.ClassifyPull(err)
+	if failure != engine.PullImageMissing {
+		switch _, missing := l.docker.Image(ctx, image); {
+		case ctx.Err() != nil:
+			return result{}, false
+		case missing == nil:
+			s.local = true
+			l.log.Warn("the registry does not give the image of a service, so the one that is here is used", "service", s.id, "image", image, "error", l.redactor(s).Text(engine.Words(err)))
+			return result{}, true
+		case !engine.IsNotFound(missing):
+			return l.blame(ctx, s, "its image cannot be looked at", missing), false
+		}
+	}
 	reason := engine.Words(err)
 	if engine.IsTimeout(err) { // Docker answers, so it is the registry that does not
 		reason = "nothing came from the registry for too long"
 	}
-	return l.fails(ctx, s, string(engine.ClassifyPull(err)), "the image "+image+" could not be pulled: "+reason), false
+	return l.fails(ctx, s, string(failure), "the image "+image+" could not be pulled: "+reason), false
 }
 
 func (l *Loop) pullNow(ctx context.Context, s *situation, image string, login *engine.Login) error {

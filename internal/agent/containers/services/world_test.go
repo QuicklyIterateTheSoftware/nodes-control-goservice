@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,7 +51,8 @@ type world struct {
 	want     map[string]control.WantedService
 	removals []control.Removal
 	end      func()
-	seen     bytes.Buffer // all that was ever reported
+	seen     bytes.Buffer  // all that was ever reported
+	patience time.Duration // of until, 10 s when it is 0
 }
 
 type syncBuffer struct {
@@ -230,7 +232,7 @@ func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock(
 // until waits until something is so.
 func (w *world) until(what string, is func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(cmp.Or(w.patience, 10*time.Second)); time.Now().Before(end); time.Sleep(cmp.Or(w.patience/600, time.Millisecond)) {
 		if is() {
 			return
 		}

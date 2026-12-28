@@ -478,6 +478,7 @@ func (m *Mesh) connect(c *control.Peer, gates []byte, shares string) {
 	added := p == nil
 	if added {
 		p = &peer{Peer: *c, id: c.ID, key: c.Key, addr: c.Addr.As4(), share: share{most: int32(m.o.Memory.waiting / 8), of: &m.others}, since: now, way: "none"}
+		p.relay = share{most: int32(m.o.Memory.waiting / 16), of: &p.share}
 		p.ways.Store(&[]*way{})
 		p.traffic.Store(now.UnixNano()) // probe fast at first
 	}

@@ -1,5 +1,6 @@
 -- name: SetDockerSwarm :exec
-UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6 WHERE node_id = $1;
+UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6,
+  service_abilities = $7 WHERE node_id = $1;
 
 -- name: SetSwarmSilent :exec
 UPDATE docker_agent SET swarm_answers = false WHERE node_id = $1;
@@ -140,8 +141,76 @@ INSERT INTO service_result (service_id, generation, operation, deployment, outco
 DELETE FROM service_result WHERE service_id = $1 AND generation <= $2;
 
 -- name: SettleService :execrows
-UPDATE service_result SET outcome = $3, kept = $4, reason = $5, problem = $6, failed_tasks = $7, image_digest = $8, at = sqlc.arg(at)::timestamptz
+UPDATE service_result SET outcome = $3, kept = $4, reason = $5, problem = $6, failed_tasks = $7, image_digest = $8, at = sqlc.arg(at)::timestamptz,
+  healthy_since = $9, image_local = $10
 WHERE service_id = $1 AND generation = $2 AND outcome = 'pending';
+
+-- name: SetServiceProgress :execrows
+-- What a pending result says already.
+UPDATE service_result SET healthy_since = $3, image_local = $4
+WHERE service_id = $1 AND generation = $2 AND outcome = 'pending' AND (healthy_since, image_local) IS DISTINCT FROM ($3, $4);
+
+-- name: SetServiceReturns :exec
+UPDATE service_result SET returns_to = $3 WHERE service_id = $1 AND generation = $2;
+
+-- name: KeepServiceVersion :exec
+-- The present definition, before another one takes its place.
+INSERT INTO service_version (service_id, generation, spec, consumer, replicas, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac)
+SELECT id, spec_generation, spec, consumer, replicas, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac FROM service WHERE id = $1;
+
+-- name: KeepServiceVersionSecrets :exec
+INSERT INTO service_version_secret (service_id, generation, node_id, sealed, sealed_for)
+SELECT s.id, s.spec_generation, x.node_id, x.sealed, x.sealed_for FROM service s JOIN service_secret x ON x.service_id = s.id WHERE s.id = $1;
+
+-- name: ListServiceVersions :many
+-- The newest first.
+SELECT * FROM service_version WHERE sqlc.narg(service)::uuid IS NULL OR service_id = sqlc.narg(service) ORDER BY service_id, generation DESC;
+
+-- name: ReturnService :exec
+-- The present generation has the definition of an earlier one again.
+UPDATE service SET spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
+  secret_names = v.secret_names, asked_swarm = v.asked_swarm, asked_node = v.asked_node, asked_replicas = v.asked_replicas, salt = v.salt, request_mac = v.request_mac
+FROM service_version v WHERE service.id = $1 AND v.service_id = service.id AND v.generation = $2;
+
+-- name: ReturnServiceSecrets :exec
+INSERT INTO service_secret (service_id, node_id, sealed, sealed_for)
+SELECT x.service_id, x.node_id, x.sealed, x.sealed_for FROM service_version_secret x WHERE x.service_id = $1 AND x.generation = $2;
+
+-- name: DeleteServiceVersion :exec
+DELETE FROM service_version WHERE service_id = $1 AND generation = $2;
+
+-- name: DeleteServiceVersionsBefore :exec
+DELETE FROM service_version WHERE service_id = $1 AND generation < $2;
+
+-- name: SizeOfService :one
+-- As SumServices counts it.
+SELECT (1024 + coalesce(octet_length(spec::text), 0) + (
+  SELECT coalesce(max(octet_length(x.sealed)), 0) FROM service_secret x WHERE x.service_id = service.id) * 4 / 3)::bigint AS bytes
+FROM service WHERE id = $1;
+
+-- name: ListNodesWithVolumes :many
+-- The swarm nodes that have all of these volumes.
+SELECT DISTINCT n.id FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id
+WHERE n.swarm_id = $1 AND d.volume_names @> sqlc.arg(names)::text[] ORDER BY n.id;
+
+-- name: InsertServiceQuestion :exec
+INSERT INTO service_question (id, node_id, service, asked_at) VALUES ($1, $2, $3, $4);
+
+-- name: NextServiceQuestion :many
+-- One at a time: each has a whole definition, and the wanted list has a limit.
+SELECT id, service FROM service_question WHERE node_id = $1 AND answer IS NULL ORDER BY asked_at, id LIMIT 1;
+
+-- name: AnswerServiceQuestion :execrows
+UPDATE service_question SET answer = $3 WHERE id = $1 AND node_id = $2 AND answer IS NULL;
+
+-- name: GetServiceAnswer :one
+SELECT answer FROM service_question WHERE id = $1;
+
+-- name: DropServiceQuestion :execrows
+DELETE FROM service_question WHERE id = $1;
+
+-- name: DropOldServiceQuestions :many
+DELETE FROM service_question WHERE asked_at < sqlc.arg(before)::timestamptz RETURNING node_id;
 
 -- name: GetServiceResult :one
 SELECT * FROM service_result WHERE service_id = $1 AND generation = $2;

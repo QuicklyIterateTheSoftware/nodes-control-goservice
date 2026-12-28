@@ -2861,6 +2861,985 @@
           }
         }
       },
+      "description": "nodes-agent docker: getAgentContainers (with a comparison)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a question about a definition, asked by the agent of the manager",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "question": "00000000-0000-4000-8000-000000000001",
+            "service": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "comparisons": [
+              {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "service": {
+                  "application": null,
+                  "begun": false,
+                  "consumer": "qits-deployments",
+                  "dataNodes": [
+                    "l4p7t0p1k9m3c7r5b8n4d6f0g"
+                  ],
+                  "definition": {
+                    "binds": [
+                      {
+                        "path": "/etc/ssl/certs",
+                        "readOnly": true,
+                        "source": "/etc/ssl/certs"
+                      }
+                    ],
+                    "capabilities": [
+                      "NET_ADMIN"
+                    ],
+                    "command": [
+                      "serve"
+                    ],
+                    "consumer": "qits-deployments",
+                    "containerLabels": {
+                      "deployment": "deployment-1"
+                    },
+                    "deployment": "deployment-1",
+                    "dns": {
+                      "resolver": {
+                        "network": "example-net",
+                        "service": "dev-dns"
+                      },
+                      "servers": []
+                    },
+                    "entrypoint": [
+                      "/usr/bin/run"
+                    ],
+                    "environment": {
+                      "LOG_LEVEL": "info",
+                      "VERSION": "1"
+                    },
+                    "groups": [
+                      "44"
+                    ],
+                    "health": {
+                      "command": "curl -fsS http://localhost:8080/ready || exit 1",
+                      "intervalSeconds": 3,
+                      "retries": 3,
+                      "startPeriodSeconds": 60,
+                      "timeoutSeconds": 5
+                    },
+                    "image": "registry.example.org/example:1",
+                    "init": true,
+                    "labels": {
+                      "app": "example"
+                    },
+                    "memoryMb": 256,
+                    "name": "dev-example",
+                    "networks": [
+                      {
+                        "aliases": [
+                          "example"
+                        ],
+                        "create": {
+                          "encrypted": true,
+                          "labels": {
+                            "app": "example"
+                          },
+                          "subnet": "10.231.0.0/20"
+                        },
+                        "name": "example-net"
+                      }
+                    ],
+                    "node": "l4p7t0p1k9m3c7r5b8n4d6f0g",
+                    "ports": [
+                      {
+                        "mode": "host",
+                        "protocol": "tcp",
+                        "published": 18080,
+                        "target": 8080
+                      }
+                    ],
+                    "replicas": 1,
+                    "secretFiles": [
+                      {
+                        "gid": "1000",
+                        "labels": {
+                          "app": "example"
+                        },
+                        "mode": 288,
+                        "path": "tls.key",
+                        "secret": "example-tls-1-key",
+                        "uid": "1000"
+                      }
+                    ],
+                    "stopGraceSeconds": 10,
+                    "swarm": "qv1t2x0k9m3c7r5b8n4d6f0gh",
+                    "sysctls": {
+                      "net.core.somaxconn": "1024"
+                    },
+                    "timeoutSeconds": 180,
+                    "update": {
+                      "monitorSeconds": 60,
+                      "order": "start-first"
+                    },
+                    "user": "1000:1000",
+                    "volatile": {
+                      "containerLabels": [
+                        "deployment"
+                      ],
+                      "environment": [
+                        "VERSION"
+                      ]
+                    },
+                    "volumes": [
+                      {
+                        "name": "example-data",
+                        "path": "/data",
+                        "readOnly": false
+                      }
+                    ],
+                    "workingDirectory": "/srv"
+                  },
+                  "generation": 1,
+                  "id": "00000000-0000-4000-8000-000000000002",
+                  "name": "dev-example",
+                  "operation": "deploy",
+                  "recreate": false,
+                  "replicas": 1,
+                  "sealed": "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yIGJzFbPHKSd40b2GI3bBL15hqyUoGoGtQ/\na4IGrM2uVVlngnCXJjspj5z4WTm02Jj0JEl+w+k1qTkoR2SgGqUwk5GmCcVnQCoSZ3SRrcuqmg01\njqrzNcxm0YOlgAMozdpLfyG63wLkbVHX/qqz3m7OZhzvI10H/Eqs8Tf+9CnDv4/pNyFNJMNHLUjW\nkWKl1JPssPxjcFta+9auUC3X4jlVTJU392WvnN30BIbz0uk=",
+                  "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+                  "secretNames": [
+                    "TOKEN"
+                  ],
+                  "settled": false,
+                  "wanted": "running"
+                }
+              }
+            ],
+            "containers": [],
+            "logs": [],
+            "network": {
+              "id": "00000000-0000-4000-8000-000000000003",
+              "name": "nodes-containers"
+            },
+            "removals": [],
+            "revision": 4,
+            "services": [],
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "ETag": [
+            "\"05d7593a596a830938e8014cceb8c8c3\""
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.comparisons": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.comparisons[*].service.begun": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.consumer": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.dataNodes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.dataNodes[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.binds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.binds[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.binds[*].readOnly": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.binds[*].source": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.capabilities": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.capabilities[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.command": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.command[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.consumer": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.containerLabels.deployment": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.deployment": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.dns.resolver.network": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.dns.resolver.service": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.entrypoint": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.entrypoint[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.environment.LOG_LEVEL": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.environment.VERSION": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.groups": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.groups[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.health.command": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.health.intervalSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.health.retries": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.health.startPeriodSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.health.timeoutSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.init": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.labels.app": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.memoryMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].aliases": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].aliases[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].create.encrypted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].create.labels.app": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].create.subnet": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.networks[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.node": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.ports": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.ports[*].mode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.ports[*].protocol": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.ports[*].published": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.ports[*].target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.replicas": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].gid": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].labels.app": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].mode": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].secret": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.secretFiles[*].uid": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.stopGraceSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.swarm": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.sysctls['net.core.somaxconn']": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.timeoutSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.update.monitorSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.update.order": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.user": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volatile.containerLabels": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volatile.containerLabels[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volatile.environment": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volatile.environment[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volumes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volumes[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volumes[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.volumes[*].readOnly": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.definition.workingDirectory": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.comparisons[*].service.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.operation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.recreate": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.replicas": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.comparisons[*].service.sealed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.sealedFor": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.secretNames": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.comparisons[*].service.secretNames[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.settled": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.comparisons[*].service.wanted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.network.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.network.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
       "description": "nodes-agent docker: getAgentContainers (with a share)",
       "pending": false,
       "providerStates": [
@@ -5394,6 +6373,12 @@
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": {
+              "abilities": [
+                "compare",
+                "existing-secret",
+                "healthy-since",
+                "image-here"
+              ],
               "id": "qv1t2x0k9m3c7r5b8n4d6f0gh",
               "managers": 1,
               "nodes": [
@@ -5436,7 +6421,9 @@
                       }
                     ],
                     "generation": 1,
+                    "healthySince": "2026-01-05T08:00:00Z",
                     "imageDigest": "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+                    "imageLocal": false,
                     "kept": false,
                     "outcome": "healthy",
                     "problem": null,
@@ -6405,6 +7392,12 @@
             "revision": 1,
             "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
             "swarm": {
+              "abilities": [
+                "compare",
+                "existing-secret",
+                "healthy-since",
+                "image-here"
+              ],
               "id": "no id",
               "managers": 1,
               "nodes": [
@@ -6447,7 +7440,9 @@
                       }
                     ],
                     "generation": 1,
+                    "healthySince": "2026-01-05T08:00:00Z",
                     "imageDigest": "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+                    "imageLocal": false,
                     "kept": false,
                     "outcome": "healthy",
                     "problem": null,
@@ -7130,6 +8125,958 @@
           }
         },
         "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a question about a definition, asked by the agent of the manager",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "question": "00000000-0000-4000-8000-000000000001",
+            "service": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (agent-refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers of a node that was removed, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "agent-refused",
+            "message": "no joined node has signed this: the node was removed or replaced, or the token is wrong"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (clock-skew)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node whose clock is ten minutes slow",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-ten-minutes-ago",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-ten-minutes-ago"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "clock-skew",
+            "message": "the token is expired or not valid yet: sign with the time of serverTime",
+            "serverTime": "2026-01-01T00:00:00Z"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.serverTime": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (invalid-request)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node with wrong values",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "moved",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "invalid-request",
+            "message": "a value of the body is no ServiceChangeKind"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 400
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (rate-limited)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked too often by the agent of their node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "rate-limited",
+            "message": "too many calls: try again later"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Retry-After": [
+            "5"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "Retry-After": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 429
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (token-replayed)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node with a token that was used",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-used",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-used"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "token-replayed",
+            "message": "the token was used already: sign a new one for each call"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentServiceComparison"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentServiceComparison (unknown-question)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no such container, asked by the agent of a node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "changes": [
+              {
+                "change": "changed",
+                "field": "image",
+                "name": null,
+                "replacesTasks": true
+              },
+              {
+                "change": "changed",
+                "field": "environment",
+                "name": "VERSION",
+                "replacesTasks": false
+              }
+            ],
+            "found": true,
+            "problem": null,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "replacesTasks": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/agent/service-comparisons/${question}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/service-comparisons/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unknown-question",
+            "message": "nobody waits for this answer any more"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
       },
       "transport": "http",
       "type": "Synchronous/HTTP"

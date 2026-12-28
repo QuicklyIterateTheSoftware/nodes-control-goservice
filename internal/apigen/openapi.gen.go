@@ -1346,7 +1346,7 @@ type DefinedPort struct {
 	Mode      ServicePublishMode `json:"mode"`
 }
 
-// DefinedSecretFile: Its content is in sealed.
+// DefinedSecretFile: Its content is in sealed, but for one that is existing.
 type DefinedSecretFile struct {
 	// The name of the Docker secret. One that is there is used as it is, so new content needs a
 	// new name.
@@ -1359,6 +1359,8 @@ type DefinedSecretFile struct {
 	Uid string `json:"uid"`
 	// The number of the group, 0 when left out.
 	Gid string `json:"gid"`
+	// The request had no content, so the secret has to be there. Left out: it had one.
+	Existing *bool `json:"existing,omitempty"`
 	// Of the Docker secret, when the agent makes it. At most 1000.
 	Labels map[string]string `json:"labels"`
 }
@@ -3040,6 +3042,18 @@ func (e *ReportedContainerState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// ReportedComparison is the document's schema.
+type ReportedComparison struct {
+	Found         bool            `json:"found"`
+	Changes       []ServiceChange `json:"changes"`
+	ReplacesTasks bool            `json:"replacesTasks"`
+	// The service keeps the first 1000 characters of each, in one line.
+	Problems []string `json:"problems"`
+	// Why there is no comparison. The rest means nothing then. The service keeps the first 1000
+	// characters, in one line.
+	Problem *string `json:"problem"`
+}
+
 // ReportedFailedTask is the document's schema.
 type ReportedFailedTask struct {
 	ID       string  `json:"id"`
@@ -3124,6 +3138,11 @@ type ReportedServiceResult struct {
 	ImageDigest *string              `json:"imageDigest"`
 	// When it was decided.
 	At *time.Time `json:"at"`
+	// As in ServiceResult. Left out: they are not healthy, or the agent is from before nodes-72.
+	HealthySince *time.Time `json:"healthySince"`
+	// As in ServiceResult. Left out: the agent is from before nodes-72, or has not come to it
+	// yet.
+	ImageLocal *bool `json:"imageLocal"`
 }
 
 // ReportedServiceState: As in ServiceState.
@@ -3226,6 +3245,9 @@ type ReportedSwarm struct {
 	Nodes []ReportedSwarmNode `json:"nodes"`
 	// The DNS servers of this machine, by address.
 	UpstreamDns []string `json:"upstreamDns"`
+	// What the agent can do with services beyond its first version: see Swarm. Left out by an
+	// agent from before nodes-72.
+	Abilities []string `json:"abilities,omitempty"`
 	// As the revision of the report, for the services: ended, released and the removals of
 	// services are carried out.
 	Revision int64 `json:"revision"`
@@ -3349,6 +3371,8 @@ type Service struct {
 	Update  *ServiceUpdateStatus `json:"update"`
 	// What became of this generation.
 	Result *ServiceResult `json:"result"`
+	// What rollBackService puts back. Null: there is none.
+	VersionBefore *ServiceVersion `json:"versionBefore"`
 	// The last report of the acting manager.
 	ReportedAt *time.Time `json:"reportedAt"`
 	// Those that are wanted, and the last ones that failed. Null in listServices.
@@ -3422,6 +3446,89 @@ type ServiceDefinition struct {
 	// check.
 	TimeoutSeconds int32           `json:"timeoutSeconds"`
 	Volatile       DefinedVolatile `json:"volatile"`
+}
+
+// ServiceChange: A field that a definition would change. Values are never shown, as any could
+// be a secret.
+type ServiceChange struct {
+	// As in ServiceRequest, for example health.timeoutSeconds. What no request can say begins
+	// with docker. and is the path in Docker's specification of a service, for example
+	// docker.TaskTemplate.LogDriver.
+	Field string `json:"field"`
+	// Which entry of the field: the name of the variable, the label or the network, the path of
+	// the volume, the bind or the secret file, the number and the protocol of the port. Null: the
+	// field has none.
+	Name   *string           `json:"name"`
+	Change ServiceChangeKind `json:"change"`
+	// This field alone would replace the tasks that run now.
+	ReplacesTasks bool `json:"replacesTasks"`
+}
+
+// ServiceChangeKind is the document's schema.
+type ServiceChangeKind struct{ isServiceChangeKind string }
+
+// The values of ServiceChangeKind. There are no others: the zero ServiceChangeKind is no value, and is not written.
+var (
+	ServiceChangeKindAdded   = ServiceChangeKind{"added"}
+	ServiceChangeKindRemoved = ServiceChangeKind{"removed"}
+	ServiceChangeKindChanged = ServiceChangeKind{"changed"}
+)
+
+// ParseServiceChangeKind is the ServiceChangeKind that s names, or an *apicall.EnumError.
+func ParseServiceChangeKind(s string) (ServiceChangeKind, error) {
+	switch s {
+	case "added":
+		return ServiceChangeKindAdded, nil
+	case "removed":
+		return ServiceChangeKindRemoved, nil
+	case "changed":
+		return ServiceChangeKindChanged, nil
+	}
+	return ServiceChangeKind{}, &apicall.EnumError{Enum: "ServiceChangeKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceChangeKind.
+func (e ServiceChangeKind) String() string { return e.isServiceChangeKind }
+
+// IsZero reports whether e is no value.
+func (e ServiceChangeKind) IsZero() bool { return e == ServiceChangeKind{} }
+
+// MarshalText refuses the zero ServiceChangeKind.
+func (e ServiceChangeKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceChangeKind"}
+	}
+	return []byte(e.isServiceChangeKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceChangeKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceChangeKind(string(text))
+	return err
+}
+
+// ServiceComparison: What a definition would change in the service that is there. Nothing was
+// changed.
+type ServiceComparison struct {
+	// The id of the swarm.
+	Swarm string `json:"swarm"`
+	Name  string `json:"name"`
+	// The id of the service with this name here. Null: it was neither requested nor taken over.
+	Service *string `json:"service"`
+	// Docker has a service of this name, whoever started it. When not, everything is new and
+	// changes is empty. Null with a problem.
+	Found *bool `json:"found"`
+	// Empty when the service is as the definition says. What means the same to Docker is not in
+	// it.
+	Changes []ServiceChange `json:"changes"`
+	// The tasks that run now would be replaced, or ended. False: they run on, also when changes
+	// is not empty. Null: not known, see problem.
+	ReplacesTasks *bool `json:"replacesTasks"`
+	// For people: what would let the definition fail now, for example a secret that is not there,
+	// and what could not be seen.
+	Problems []string `json:"problems"`
+	// Why there is no comparison, for people.
+	Problem *string `json:"problem"`
 }
 
 // ServiceDns: Either servers or a resolver.
@@ -3761,6 +3868,15 @@ type ServiceRestart struct {
 	Deployment string `json:"deployment,omitempty"`
 }
 
+// ServiceQuestion: Somebody waits to hear what a definition would change. The agent answers
+// with putAgentServiceComparison, and changes nothing.
+type ServiceQuestion struct {
+	ID string `json:"id"`
+	// As if it was requested. Its id is that of the service with this name, or one that nobody
+	// has.
+	Service WantedService `json:"service"`
+}
+
 // ServiceResult is the document's schema.
 type ServiceResult struct {
 	Generation int64            `json:"generation"`
@@ -3784,6 +3900,24 @@ type ServiceResult struct {
 	RequestedBy string `json:"requestedBy"`
 	// When it was decided. Null while pending.
 	At *time.Time `json:"at"`
+	// Since when all tasks run this version and are healthy, also while the outcome is pending
+	// because Swarm still watches them. Null while they are not, after rolled-back and failed,
+	// and when the agent does not have the ability healthy-since.
+	HealthySince *time.Time `json:"healthySince"`
+	// The registry did not give the image, and the node had it: the version was made with that.
+	// Null until the image was looked at, and when the agent does not have the ability
+	// image-here.
+	ImageLocal *bool `json:"imageLocal"`
+	// The generation whose definition this one brings back: see rollBackService. Null for every
+	// other one.
+	ReturnsTo *int64 `json:"returnsTo"`
+}
+
+// ServiceRollback is the document's schema.
+type ServiceRollback struct {
+	// Your word for this generation: its result has it, and the same call again with it changes
+	// nothing. Left out, each call goes back.
+	Deployment string `json:"deployment,omitempty"`
 }
 
 // ServiceSecretFile: A Docker secret as a file in the container.
@@ -3794,8 +3928,9 @@ type ServiceSecretFile struct {
 	// Below /run/secrets/, relative.
 	Path string `json:"path"`
 	// What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in
-	// no answer.
-	Content string `json:"content"`
+	// no answer. Left out: the secret is there already. When it is not, the version fails with
+	// not-found and the name of the secret.
+	Content string `json:"content,omitempty"`
 	// The permissions as a number: 288 is 0440.
 	Mode *int32 `json:"mode,omitempty"`
 	// The number of the owner, 0 when left out.
@@ -3971,6 +4106,15 @@ type ServiceUpdateStatus struct {
 	State     string     `json:"state"`
 	StartedAt *time.Time `json:"startedAt"`
 	Message   *string    `json:"message"`
+}
+
+// ServiceVersion: A definition that was healthy before the present one.
+type ServiceVersion struct {
+	// The one that brought it.
+	Generation int64 `json:"generation"`
+	// The word of the caller for it.
+	Deployment string `json:"deployment"`
+	Image      string `json:"image"`
 }
 
 // ServiceVolatile: What differs in every version and means nothing to the program. When
@@ -4441,6 +4585,13 @@ type Swarm struct {
 	Nodes []SwarmNode `json:"nodes"`
 	// The DNS servers of the acting manager's machine.
 	UpstreamDns []string `json:"upstreamDns"`
+	// What the agent of the acting manager can do with services beyond its first version, by
+	// name: compare (compareService), existing-secret (a secret file without content),
+	// healthy-since and image-here (the fields of the result; and a version is made from an image
+	// that the node has when the registry does not give it). Agents are updated one after the
+	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
+	// nothing.
+	Abilities []string `json:"abilities"`
 	// What can be taken over, by name.
 	Unmanaged []UnmanagedService `json:"unmanaged"`
 }
@@ -4644,6 +4795,9 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []WantedRemoval `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// Definitions that somebody waits to have compared. Only for an agent that has the ability
+	// compare. Left out: none.
+	Comparisons []ServiceQuestion `json:"comparisons,omitempty"`
 	// A switch that has not ended. Null: none.
 	NewSwarm *NewSwarm `json:"newSwarm"`
 	// The networks of its swarm that this node shares. Left out: none.
@@ -4747,6 +4901,9 @@ type WantedService struct {
 	Begun bool `json:"begun"`
 	// The definition got healthy, so the service is made again when it is gone.
 	Recreate bool `json:"recreate"`
+	// Docker secrets that the definition does not name and that stay all the same: the version
+	// before has them. Left out: none.
+	KeepSecrets []string `json:"keepSecrets,omitempty"`
 	// The machines of the swarm that have all volumes of the definition, by their ids in it.
 	// Empty without volumes.
 	DataNodes []string `json:"dataNodes"`
@@ -7287,6 +7444,70 @@ func ListServices404(body Problem) ListServicesAnswer {
 	return ListServicesAnswer{apicall.JSON(404, body)}
 }
 
+// OpCompareService is the operation compareService.
+var OpCompareService = apicall.Operation{ID: "compareService", Pattern: "POST /nodes/api/services/comparison"}
+
+// CompareServiceCall is a call of compareService.
+type CompareServiceCall struct{ isCompareServiceCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c CompareServiceCall) Body(limit int64) (ServiceRequest, error) {
+	return apicall.Body[ServiceRequest](c.isCompareServiceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c CompareServiceCall) ContentType() string { return c.isCompareServiceCall.ContentType() }
+
+// CompareServiceAnswer is an answer of compareService. Only the functions below make one.
+type CompareServiceAnswer struct{ isCompareServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CompareServiceAnswer) With(name, value string) CompareServiceAnswer {
+	return CompareServiceAnswer{a.isCompareServiceAnswer.With(name, value)}
+}
+
+// CompareService200 answers 200. The names of the fields that differ, never their values
+func CompareService200(body ServiceComparison) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(200, body)}
+}
+
+// CompareService400 answers 400. invalid-request: the message says what is wrong. It never
+// repeats a value of the request that is secret
+func CompareService400(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(400, body)}
+}
+
+// CompareService401 answers 401. Not signed in
+func CompareService401() CompareServiceAnswer { return CompareServiceAnswer{apicall.Empty(401)} }
+
+// CompareService403 answers 403. The caller has none of the roles
+func CompareService403() CompareServiceAnswer { return CompareServiceAnswer{apicall.Empty(403)} }
+
+// CompareService404 answers 404. unknown-swarm, or unknown-node: the request names one that
+// is not known
+func CompareService404(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(404, body)}
+}
+
+// CompareService409 answers 409. agent-too-old: the agent of the acting manager cannot
+// compare yet: it is updated by itself; too-large: the definitions in this swarm are together
+// larger than its agent reads beside another one; swarm-away: the request has secrets, and
+// the acting manager has never reported a key for them
+func CompareService409(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(409, body)}
+}
+
+// CompareService503 answers 503. node-away: the acting manager has not called for 60 s, or
+// there is none
+func CompareService503(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(503, body)}
+}
+
+// CompareService504 answers 504. no-answer: it has not answered in time
+func CompareService504(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(504, body)}
+}
+
 // OpGetService is the operation getService.
 var OpGetService = apicall.Operation{ID: "getService", Pattern: "GET /nodes/api/services/{service}"}
 
@@ -7515,6 +7736,61 @@ func RestartService404(body Problem) RestartServiceAnswer {
 // handed back
 func RestartService409(body Problem) RestartServiceAnswer {
 	return RestartServiceAnswer{apicall.JSON(409, body)}
+}
+
+// OpRollBackService is the operation rollBackService.
+var OpRollBackService = apicall.Operation{ID: "rollBackService", Pattern: "POST /nodes/api/services/{service}/rollback"}
+
+// RollBackServiceCall is a call of rollBackService.
+type RollBackServiceCall struct{ isRollBackServiceCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c RollBackServiceCall) Service() string { return c.isRollBackServiceCall.Text("path", "service") }
+
+// Body is the call's body, of at most limit bytes.
+func (c RollBackServiceCall) Body(limit int64) (*ServiceRollback, error) {
+	return apicall.OptionalBody[ServiceRollback](c.isRollBackServiceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RollBackServiceCall) ContentType() string { return c.isRollBackServiceCall.ContentType() }
+
+// RollBackServiceAnswer is an answer of rollBackService. Only the functions below make one.
+type RollBackServiceAnswer struct{ isRollBackServiceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RollBackServiceAnswer) With(name, value string) RollBackServiceAnswer {
+	return RollBackServiceAnswer{a.isRollBackServiceAnswer.With(name, value)}
+}
+
+// RollBackService200 answers 200. The service
+func RollBackService200(body Service) RollBackServiceAnswer {
+	return RollBackServiceAnswer{apicall.JSON(200, body)}
+}
+
+// RollBackService400 answers 400. invalid-request: the message says what is wrong
+func RollBackService400(body Problem) RollBackServiceAnswer {
+	return RollBackServiceAnswer{apicall.JSON(400, body)}
+}
+
+// RollBackService401 answers 401. Not signed in
+func RollBackService401() RollBackServiceAnswer { return RollBackServiceAnswer{apicall.Empty(401)} }
+
+// RollBackService403 answers 403. The caller has none of the roles
+func RollBackService403() RollBackServiceAnswer { return RollBackServiceAnswer{apicall.Empty(403)} }
+
+// RollBackService404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func RollBackService404(body Problem) RollBackServiceAnswer {
+	return RollBackServiceAnswer{apicall.JSON(404, body)}
+}
+
+// RollBackService409 answers 409. no-version-before: no definition was healthy before the
+// present one, or it was put back already; update-running: the present generation has no
+// result yet; too-large: the definitions in this swarm would be together larger than its
+// agent reads; ended: it is removed or handed back
+func RollBackService409(body Problem) RollBackServiceAnswer {
+	return RollBackServiceAnswer{apicall.JSON(409, body)}
 }
 
 // OpPutServiceReplicas is the operation putServiceReplicas.
@@ -8227,6 +8503,68 @@ func PutAgentServiceInspect429(body Problem) PutAgentServiceInspectAnswer {
 	return PutAgentServiceInspectAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentServiceComparison is the operation putAgentServiceComparison.
+var OpPutAgentServiceComparison = apicall.Operation{ID: "putAgentServiceComparison", Pattern: "PUT /nodes/api/agent/service-comparisons/{question}"}
+
+// PutAgentServiceComparisonCall is a call of putAgentServiceComparison.
+type PutAgentServiceComparisonCall struct{ isPutAgentServiceComparisonCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentServiceComparisonCall) NodesAgentToken() string {
+	return c.isPutAgentServiceComparisonCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Question is the path parameter question. The id of the question in the wanted list.
+func (c PutAgentServiceComparisonCall) Question() string {
+	return c.isPutAgentServiceComparisonCall.Text("path", "question")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentServiceComparisonCall) Body(limit int64) (ReportedComparison, error) {
+	return apicall.Body[ReportedComparison](c.isPutAgentServiceComparisonCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentServiceComparisonCall) ContentType() string {
+	return c.isPutAgentServiceComparisonCall.ContentType()
+}
+
+// PutAgentServiceComparisonAnswer is an answer of putAgentServiceComparison. Only the functions below make one.
+type PutAgentServiceComparisonAnswer struct{ isPutAgentServiceComparisonAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentServiceComparisonAnswer) With(name, value string) PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{a.isPutAgentServiceComparisonAnswer.With(name, value)}
+}
+
+// PutAgentServiceComparison204 answers 204. Whoever asked gets it
+func PutAgentServiceComparison204() PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{apicall.Empty(204)}
+}
+
+// PutAgentServiceComparison400 answers 400. invalid-request: the message says what is wrong
+func PutAgentServiceComparison400(body Problem) PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentServiceComparison401 answers 401. agent-refused: no such node, or not its
+// signature; clock-skew, with serverTime; or token-replayed
+func PutAgentServiceComparison401(body Problem) PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentServiceComparison404 answers 404. unknown-question: nobody waits for it any more
+func PutAgentServiceComparison404(body Problem) PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentServiceComparison429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentServiceComparison429(body Problem) PutAgentServiceComparisonAnswer {
+	return PutAgentServiceComparisonAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentContainerLogs is the operation putAgentContainerLogs.
 var OpPutAgentContainerLogs = apicall.Operation{ID: "putAgentContainerLogs", Pattern: "PUT /nodes/api/agent/container-logs/{question}"}
 
@@ -8777,6 +9115,9 @@ type ServicesEndpoints interface {
 	// ListServices answers GET /nodes/api/services.
 	// The services of all swarms
 	ListServices(ctx context.Context, call ListServicesCall) (ListServicesAnswer, error)
+	// CompareService answers POST /nodes/api/services/comparison.
+	// What a definition would change
+	CompareService(ctx context.Context, call CompareServiceCall) (CompareServiceAnswer, error)
 	// GetService answers GET /nodes/api/services/{service}.
 	// One service, with its tasks and its inspect document
 	GetService(ctx context.Context, call GetServiceCall) (GetServiceAnswer, error)
@@ -8792,6 +9133,9 @@ type ServicesEndpoints interface {
 	// RestartService answers POST /nodes/api/services/{service}/restart.
 	// Restart a service
 	RestartService(ctx context.Context, call RestartServiceCall) (RestartServiceAnswer, error)
+	// RollBackService answers POST /nodes/api/services/{service}/rollback.
+	// Put the version before back
+	RollBackService(ctx context.Context, call RollBackServiceCall) (RollBackServiceAnswer, error)
 	// PutServiceReplicas answers PUT /nodes/api/services/{service}/replicas.
 	// Scale a service
 	PutServiceReplicas(ctx context.Context, call PutServiceReplicasCall) (PutServiceReplicasAnswer, error)
@@ -8816,6 +9160,10 @@ func RegisterServices(mux apicall.Mux, h ServicesEndpoints, gate apicall.Gate, f
 		a, err := h.ListServices(ctx, ListServicesCall{c})
 		return a.isListServicesAnswer, err
 	}, options...)))
+	mux.Handle(OpCompareService.Pattern, gate(OpCompareService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CompareService(ctx, CompareServiceCall{c})
+		return a.isCompareServiceAnswer, err
+	}, options...)))
 	mux.Handle(OpGetService.Pattern, gate(OpGetService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetService(ctx, GetServiceCall{c})
 		return a.isGetServiceAnswer, err
@@ -8835,6 +9183,10 @@ func RegisterServices(mux apicall.Mux, h ServicesEndpoints, gate apicall.Gate, f
 	mux.Handle(OpRestartService.Pattern, gate(OpRestartService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RestartService(ctx, RestartServiceCall{c})
 		return a.isRestartServiceAnswer, err
+	}, options...)))
+	mux.Handle(OpRollBackService.Pattern, gate(OpRollBackService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RollBackService(ctx, RollBackServiceCall{c})
+		return a.isRollBackServiceAnswer, err
 	}, options...)))
 	mux.Handle(OpPutServiceReplicas.Pattern, gate(OpPutServiceReplicas, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutServiceReplicas(ctx, PutServiceReplicasCall{c})
@@ -8884,6 +9236,9 @@ type AgentsEndpoints interface {
 	// PutAgentServiceInspect answers PUT /nodes/api/agent/services/{service}/inspect.
 	// Docker's inspect document of a swarm service
 	PutAgentServiceInspect(ctx context.Context, call PutAgentServiceInspectCall) (PutAgentServiceInspectAnswer, error)
+	// PutAgentServiceComparison answers PUT /nodes/api/agent/service-comparisons/{question}.
+	// The answer to a question about a definition
+	PutAgentServiceComparison(ctx context.Context, call PutAgentServiceComparisonCall) (PutAgentServiceComparisonAnswer, error)
 	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
 	// The answer to a question about logs
 	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
@@ -8923,6 +9278,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentServiceInspect.Pattern, gate(OpPutAgentServiceInspect, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentServiceInspect(ctx, PutAgentServiceInspectCall{c})
 		return a.isPutAgentServiceInspectAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentServiceComparison.Pattern, gate(OpPutAgentServiceComparison, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentServiceComparison(ctx, PutAgentServiceComparisonCall{c})
+		return a.isPutAgentServiceComparisonAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentContainerLogs.Pattern, gate(OpPutAgentContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})

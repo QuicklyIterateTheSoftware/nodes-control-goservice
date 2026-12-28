@@ -60,6 +60,10 @@ func (l *servicesLoop) Add(r *control.ContainersReport) bool {
 	return true
 }
 
+func (l *servicesLoop) Compare(context.Context, control.ServiceQuestion) control.ServiceComparison {
+	return control.ServiceComparison{}
+}
+
 func (l *servicesLoop) InspectService(_ context.Context, id string) ([]byte, string, error) {
 	return []byte(`{"of":"` + id + `"}`), strings.Repeat("a", 64), nil
 }

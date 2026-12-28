@@ -29,6 +29,9 @@ type serviceResult struct {
 	ImageDigest        *string
 	At                 *time.Time
 	RequestedBy        string
+	HealthySince       *time.Time
+	ImageLocal         *bool
+	ReturnsTo          *int64
 	FailedTasks        []struct {
 		ID, State string
 		Node      *struct {
@@ -50,7 +53,11 @@ type service struct {
 	StateSince                                      time.Time
 	ReportedAt                                      *time.Time
 	Result                                          *serviceResult
-	Tasks                                           []struct {
+	VersionBefore                                   *struct {
+		Generation        int64
+		Deployment, Image string
+	}
+	Tasks []struct {
 		ID, Health, State string
 		Node              *struct {
 			ID               string
@@ -69,6 +76,7 @@ type wantedService struct {
 	Replicas                        *int
 	Settled, Begun, Recreate        bool
 	DataNodes, SecretNames          []string
+	KeepSecrets                     []string
 	Definition                      map[string]any
 	Sealed, SealedFor               *string
 }
@@ -80,6 +88,7 @@ type member struct {
 	nodes                             []any
 	services, unmanaged, tasks, names []any
 	asked                             []string // for inspect documents
+	abilities                         []any    // nil: an agent from before them
 }
 
 func (m *member) add(body map[string]any, revision int64) {
@@ -93,6 +102,9 @@ func (m *member) add(body map[string]any, revision int64) {
 	} else if m.role == "manager" {
 		body["swarm"] = map[string]any{"id": m.id, "managers": 1, "nodes": m.nodes, "upstreamDns": []any{"192.0.2." + m.node[1:]}, "revision": revision,
 			"unmanaged": m.unmanaged, "services": m.services}
+		if m.abilities != nil {
+			body["swarm"].(map[string]any)["abilities"] = m.abilities
+		}
 	}
 }
 

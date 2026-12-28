@@ -89,7 +89,13 @@ func (l *Loop) isNamed(name string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, w := range l.wanted {
-		if w.Wanted != control.WantedRunning || w.Definition == nil {
+		if w.Wanted != control.WantedRunning {
+			continue
+		}
+		if slices.Contains(w.KeepSecrets, name) {
+			return true
+		}
+		if w.Definition == nil {
 			continue
 		}
 		for _, f := range w.Definition.SecretFiles {

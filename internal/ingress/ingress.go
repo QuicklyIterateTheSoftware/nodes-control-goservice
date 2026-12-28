@@ -36,6 +36,7 @@ var OpenPaths = []string{
 var OpenPrefixes = []string{
 	"/nodes/api/agent/containers",
 	"/nodes/api/agent/container-logs",
+	"/nodes/api/agent/service-comparisons",
 	"/nodes/api/agent/services",
 }
 

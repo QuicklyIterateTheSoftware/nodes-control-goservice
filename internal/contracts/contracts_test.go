@@ -796,12 +796,15 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"orphan_removal":    entitydocs.Domain("listOrphans", "getAgentContainers"),
 			// As with the containers: salt and request_mac go nowhere, and of spec only the image, the memory and the readable environment are shown to
 			// others than the agent.
-			"swarm":            entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "listSubnets"),
-			"swarm_node":       entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "getService"),
-			"service":          entitydocs.Domain("getService", "listServices", "getAgentContainers"),
-			"service_secret":   entitydocs.Technical("the secrets of a definition, sealed once for each manager: only that manager's agent gets its box, and opens it"),
-			"service_result":   entitydocs.Domain("getService", "listServices", "listServiceResults"),
-			"reported_service": entitydocs.Domain("getService", "listServices", "listOrphans"),
+			"swarm":          entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "listSubnets"),
+			"swarm_node":     entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "getService"),
+			"service":        entitydocs.Domain("getService", "listServices", "getAgentContainers"),
+			"service_secret": entitydocs.Technical("the secrets of a definition, sealed once for each manager: only that manager's agent gets its box, and opens it"),
+			"service_result": entitydocs.Domain("getService", "listServices", "listServiceResults"),
+			// Only the generation, the caller's word and the image are shown. What it is for: rollBackService makes it the definition again.
+			"service_version":        entitydocs.Domain("getService", "listServices"),
+			"service_version_secret": entitydocs.Technical("the secrets of the version before, sealed as in service_secret: only an agent opens them, after a rollback"),
+			"reported_service":       entitydocs.Domain("getService", "listServices", "listOrphans"),
 			// The agent has blanked the secrets of the document before it left the machine.
 			"service_inspect":      entitydocs.Domain("getService"),
 			"unmanaged_service":    entitydocs.Domain("listSwarms"),
@@ -818,6 +821,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"device_entrance_lost": entitydocs.Domain("getDeviceEntrance"),
 			"deleted_person":       entitydocs.Technical("Who was deleted at qits-idp, so that nobody adds a device for them"),
 			"share_use":            entitydocs.Domain("listShares", "getAgentPeers"),
+			"service_question":     entitydocs.Technical("a definition that somebody waits to have compared, for seconds, with its secrets sealed for the agent that compares it"),
 			"log_question":         entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}

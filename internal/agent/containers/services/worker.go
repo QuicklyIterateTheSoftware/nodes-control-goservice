@@ -35,6 +35,7 @@ type situation struct {
 
 	live  *engine.Service // the one with the ID in its label, nil when Swarm says that there is none
 	tasks []engine.Task   // of live
+	local bool            // the image is not from the registry this time, but was here
 }
 
 // kick lets the worker of a service look, soon. forced does not wait for the end of a pause. The lock is held.
