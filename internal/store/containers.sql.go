@@ -207,7 +207,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, abilities FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -235,6 +235,7 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.Directories,
 		&i.SwarmBefore,
 		&i.MemoryOthersBytes,
+		&i.Abilities,
 	)
 	return i, err
 }
@@ -571,7 +572,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, abilities FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -605,6 +606,7 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.Directories,
 			&i.SwarmBefore,
 			&i.MemoryOthersBytes,
+			&i.Abilities,
 		); err != nil {
 			return nil, err
 		}
@@ -965,7 +967,7 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id
 `
@@ -984,6 +986,7 @@ type ListRoomsRow struct {
 	DockerVersion     *string
 	Kvm               *bool
 	Directories       *bool
+	Abilities         []string
 	SealingKey        *string
 }
 
@@ -1011,6 +1014,7 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.DockerVersion,
 			&i.Kvm,
 			&i.Directories,
+			&i.Abilities,
 			&i.SealingKey,
 		); err != nil {
 			return nil, err
@@ -1325,7 +1329,7 @@ func (q *Queries) SetContainerMemory(ctx context.Context, arg SetContainerMemory
 
 const setDockerReport = `-- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = $12::timestamptz, reported_at = $12::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10,
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10, abilities = $13,
   memory_others_bytes = $11
 WHERE node_id = $1
 `
@@ -1343,6 +1347,7 @@ type SetDockerReportParams struct {
 	Directories       bool
 	MemoryOthersBytes *int64
 	Now               time.Time
+	Abilities         []string
 }
 
 func (q *Queries) SetDockerReport(ctx context.Context, arg SetDockerReportParams) error {
@@ -1359,6 +1364,7 @@ func (q *Queries) SetDockerReport(ctx context.Context, arg SetDockerReportParams
 		arg.Directories,
 		arg.MemoryOthersBytes,
 		arg.Now,
+		arg.Abilities,
 	)
 	return err
 }

@@ -121,6 +121,10 @@ type AgentContainerReport struct {
 	// The agent can mount directories. Left out by an agent from before nodes-32, which gets no
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
+	// What the agent can do with containers beyond its first versions: tmpfs, swap,
+	// process-sandbox (docs/contract.md, section 14.11). Others are kept and mean nothing here.
+	// Left out by an agent from before nodes-70, which gets no container that needs one.
+	Abilities []string `json:"abilities,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
 	VolumeNames []string `json:"volumeNames,omitempty"`
@@ -1027,8 +1031,13 @@ type ContainerRequest struct {
 	Consumer string `json:"consumer"`
 	// What it is for the consumer, for people. Printable characters.
 	Reference string `json:"reference,omitempty"`
-	// The most memory it may use, in MiB, swap included. The only limit there is.
+	// The most memory it may use, in MiB, with what is in its tmpfs and without swapMb. The only
+	// limit there is.
 	MemoryMb int32 `json:"memoryMb"`
+	// How much swap it may use beside memoryMb, in MiB. Left out or 0: none. It does not count as
+	// memory of the node, and a change of the memory keeps it. On a node without swap the
+	// container runs without any.
+	SwapMb *int32 `json:"swapMb,omitempty"`
 	// The node's target, by its name in qits-system or its id. Left out, the node with the most
 	// free memory is chosen, which is the default. A consumer may choose the node, for speed too,
 	// for example where its data is.
@@ -1060,6 +1069,9 @@ type ContainerRequest struct {
 	Init *bool `json:"init,omitempty"`
 	// The size of /dev/shm in MiB. Left out, it is Docker's 64.
 	SharedMemoryMb *int32 `json:"sharedMemoryMb,omitempty"`
+	// Directories in memory, empty at each start of the container. What is in them counts as
+	// memory of the container.
+	Tmpfs []ContainerTmpfs `json:"tmpfs,omitempty"`
 	// How long it may take to end by itself when it is stopped.
 	StopTimeoutSeconds *int32 `json:"stopTimeoutSeconds,omitempty"`
 	// Takes every Linux capability from it.
@@ -1068,6 +1080,9 @@ type ContainerRequest struct {
 	// What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with
 	// dropCapabilities, and without noNewPrivileges.
 	ImageBuilds *bool `json:"imageBuilds,omitempty"`
+	// Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID
+	// namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows.
+	ProcessSandbox *bool `json:"processSandbox,omitempty"`
 	// Its own volumes. They stay for every later generation, and are orphans once the container
 	// is given up. The same name may be mounted several times.
 	Volumes []ContainerMount `json:"volumes,omitempty"`
@@ -1206,6 +1221,15 @@ func (e ContainerState) MarshalText() ([]byte, error) {
 func (e *ContainerState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseContainerState(string(text))
 	return err
+}
+
+// ContainerTmpfs is the document's schema.
+type ContainerTmpfs struct {
+	// Where it is in the container: absolute, not /, not in /proc, /sys or /dev, and each path
+	// once, over volumes and directories too.
+	Path string `json:"path"`
+	// The most that fits in, in MiB. Not more than memoryMb.
+	SizeMb int32 `json:"sizeMb"`
 }
 
 // ContainerVolume is the document's schema.
@@ -4804,6 +4828,12 @@ type WantedSpec struct {
 	Volumes            []WantedMount     `json:"volumes"`
 	SharedVolumes      []WantedMount     `json:"sharedVolumes"`
 	Directories        []WantedDirectory `json:"directories"`
+	// Left out: none.
+	Tmpfs []ContainerTmpfs `json:"tmpfs,omitempty"`
+	// The swap beside memoryMb. Left out: none.
+	SwapMb *int32 `json:"swapMb,omitempty"`
+	// Left out: false.
+	ProcessSandbox *bool `json:"processSandbox,omitempty"`
 }
 
 // OpJoin is the operation join.

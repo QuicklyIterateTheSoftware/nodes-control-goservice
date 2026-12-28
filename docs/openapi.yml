@@ -105,6 +105,11 @@ components:
           - $ref: "#/components/schemas/ReportedMemory"
           - type: "null"
         directories: { type: boolean, description: "The agent can mount directories. Left out by an agent from before nodes-32, which gets no container with directories." }
+        abilities:
+          type: array
+          maxItems: 100
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.11). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
           maxItems: 10000
@@ -548,7 +553,8 @@ components:
       properties:
         consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-workspaces. Printable characters." }
         reference: { type: string, maxLength: 200, description: "What it is for the consumer, for people. Printable characters." }
-        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB, swap included. The only limit there is." }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB, with what is in its tmpfs and without swapMb. The only limit there is." }
+        swapMb: { type: integer, format: int32, minimum: 0, maximum: 1048576, description: "How much swap it may use beside memoryMb, in MiB. Left out or 0: none. It does not count as memory of the node, and a change of the memory keeps it. On a node without swap the container runs without any." }
         node: { type: string, description: "The node's target, by its name in qits-system or its id. Left out, the node with the most free memory is chosen, which is the default. A consumer may choose the node, for speed too, for example where its data is." }
         image: { type: string, minLength: 1, maxLength: 512 }
         registryLogin: { $ref: "#/components/schemas/ContainerRegistryLogin" }
@@ -587,10 +593,16 @@ components:
         restart: { $ref: "#/components/schemas/ContainerRestart" }
         init: { type: boolean, description: "Docker's own init is process 1 and collects what others leave behind." }
         sharedMemoryMb: { type: integer, format: int32, minimum: 1, maximum: 1048576, description: "The size of /dev/shm in MiB. Left out, it is Docker's 64." }
+        tmpfs:
+          type: array
+          maxItems: 64
+          description: "Directories in memory, empty at each start of the container. What is in them counts as memory of the container."
+          items: { $ref: "#/components/schemas/ContainerTmpfs" }
         stopTimeoutSeconds: { type: integer, format: int32, minimum: 0, maximum: 300, default: 10, description: "How long it may take to end by itself when it is stopped." }
         dropCapabilities: { type: boolean, description: "Takes every Linux capability from it." }
         noNewPrivileges: { type: boolean }
         imageBuilds: { type: boolean, description: "What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with dropCapabilities, and without noNewPrivileges." }
+        processSandbox: { type: boolean, description: "Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows." }
         volumes:
           type: array
           maxItems: 64
@@ -624,6 +636,12 @@ components:
         waiting: the node has not taken it over yet. pulling: its image. exited: it ended by itself. failed: it could not be pulled,
         made or started; that is tried once, see problem. gone: it was there and is not any more; startContainer makes it again. ending: it was given up.
         node-away: nothing new came from the node for 60 s, neither from the agent's Docker process nor its resources, see lastState.
+    ContainerTmpfs:
+      type: object
+      required: [path, sizeMb]
+      properties:
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, not in /proc, /sys or /dev, and each path once, over volumes and directories too." }
+        sizeMb: { type: integer, format: int32, minimum: 1, maximum: 1048576, description: "The most that fits in, in MiB. Not more than memoryMb." }
     ContainerVolume:
       type: object
       required: [id, name, dockerName, mounted, sizeBytes]
@@ -2721,6 +2739,12 @@ components:
         directories:
           type: array
           items: { $ref: "#/components/schemas/WantedDirectory" }
+        tmpfs:
+          type: array
+          description: "Left out: none."
+          items: { $ref: "#/components/schemas/ContainerTmpfs" }
+        swapMb: { type: integer, format: int32, minimum: 1, description: "The swap beside memoryMb. Left out: none." }
+        processSandbox: { type: boolean, description: "Left out: false." }
 paths:
   /join/nodes-agent/{platform}:
     get:

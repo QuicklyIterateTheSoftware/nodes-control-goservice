@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
@@ -50,10 +51,42 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 }
 
 // needs is what a request asks of its node beside memory.
-type needs struct{ kvm, directories bool }
+type needs struct {
+	kvm, directories bool
+	abilities        []string
+}
+
+// The abilities of an agent that a request can need. One without them would run the container, and leave out what it does not know.
+const (
+	abilityTmpfs   = "tmpfs"
+	abilitySwap    = "swap"
+	abilitySandbox = "process-sandbox"
+)
 
 func needsOf(r apigen.ContainerRequest) needs {
-	return needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
+	need := needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
+	if len(r.Tmpfs) > 0 {
+		need.abilities = append(need.abilities, abilityTmpfs)
+	}
+	if r.SwapMb != nil && *r.SwapMb > 0 {
+		need.abilities = append(need.abilities, abilitySwap)
+	}
+	if is(r.ProcessSandbox) {
+		need.abilities = append(need.abilities, abilitySandbox)
+	}
+	return need
+}
+
+// tooOld is why the agent of a node cannot make a container as it was asked for, "" when it can.
+func tooOld(room store.ListRoomsRow, need needs) string {
+	if need.directories && !is(room.Directories) {
+		return noDirectories
+	}
+	missing := slices.DeleteFunc(slices.Clone(need.abilities), func(a string) bool { return slices.Contains(room.Abilities, a) })
+	if len(missing) > 0 {
+		return "its agent does not know " + strings.Join(missing, ", ") + " yet and needs an update"
+	}
+	return ""
 }
 
 const (
@@ -75,10 +108,8 @@ func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 		return "its agent has no key for secrets"
 	case need.kvm && !*room.Kvm:
 		return noKVM
-	case need.directories && !is(room.Directories):
-		return noDirectories
 	}
-	return ""
+	return tooOld(room, need)
 }
 
 // noSpace refuses for want of memory. why is what setBelow says, "" when no setting is the reason.
@@ -117,7 +148,15 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 		}
 		rooms = []store.ListRoomsRow{room}
 	} else {
-		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool { return unfit(room, needsOf(r), now) != "" })
+		need := needsOf(r)
+		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool {
+			return unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
+		})
+		able := slices.DeleteFunc(slices.Clone(rooms), func(room store.ListRoomsRow) bool { return tooOld(room, need) != "" })
+		if len(rooms) > 0 && len(able) == 0 { // to wait for memory would not help
+			return none, nodeUnfit(rooms[0].TargetName, tooOld(rooms[0], need)+", as do those of all other nodes that could take it")
+		}
+		rooms = able
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 	}
 	asked := int64(r.MemoryMb) * mib
@@ -160,7 +199,7 @@ func (w *work) listFull(ctx context.Context, node, without string, size int) (bo
 }
 
 // stays checks that the node of a container can give it so much memory, and what else it needs. Nothing is asked of the node when
-// the container has as much already: then a change waits for a node that is away. Only its agent has to know directories in any case.
+// the container has as much already: then a change waits for a node that is away. Only its agent has to know what the request has in any case.
 func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, need needs, now time.Time) (room store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
@@ -171,8 +210,8 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if need.kvm && room.Kvm != nil && !*room.Kvm && !isAway(room, now) {
 		return room, nodeUnfit(room.TargetName, noKVM)
 	}
-	if need.directories && !is(room.Directories) {
-		return room, nodeUnfit(room.TargetName, noDirectories)
+	if why := tooOld(room, need); why != "" {
+		return room, nodeUnfit(room.TargetName, why)
 	}
 	if takes(own) && memoryMb <= c.MemoryMb {
 		return room, nil

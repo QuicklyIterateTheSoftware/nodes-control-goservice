@@ -165,6 +165,7 @@ type DockerAgent struct {
 	Directories       bool
 	SwarmBefore       *string
 	MemoryOthersBytes *int64
+	Abilities         []string
 }
 
 type DownloadKey struct {
