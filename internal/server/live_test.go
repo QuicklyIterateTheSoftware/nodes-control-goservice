@@ -30,14 +30,16 @@ type inForce struct {
 }
 
 type liveRow struct {
-	ID, State     string
-	ExitCode      *int
-	Generation    int64
-	MemoryMb      int
-	MemoryChange  int64
-	MemoryInForce *inForce
-	Target        string
-	FreeMemoryMb  *int64
+	ID, State       string
+	ExitCode        *int
+	Generation      int64
+	MemoryMb        int
+	MemoryChange    int64
+	MemoryInForce   *inForce
+	Target          string
+	FreeMemoryMb    *int64
+	AllotmentsApply bool
+	Services        []allotment
 }
 
 // stream is an open GET /nodes/api/live.
