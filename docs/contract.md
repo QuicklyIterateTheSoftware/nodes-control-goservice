@@ -824,8 +824,9 @@ the last change, and a reader that reads again after each event ends with the pr
 
 ## 12. Updates of the agent
 
-An agent never updates by itself. The runner of qits-system, which is on every target, does it. It never installs an agent
-where there is none, and never starts one that somebody stopped.
+Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**
+(section 12.1). Only the control service hands out offers, and to one of the two. Neither installs an agent where there is none, or
+starts one that somebody stopped. Until 12.1 this section is about the runner.
 
 **The build.** A release names itself in `nodes-agent version`, and what it was made of in the text
 `nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
@@ -885,6 +886,40 @@ back to how it was.
 
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).
+
+### 12.1 The agent's own updater
+
+`nodes-agent-update.service` runs `nodes-agent update` from a file of its own, the **keeper**: a copy of the last program that has proven
+itself (`internal/agent/update`). The start of the network process installs it where it is missing. It is there from the first release that has it, and does
+nothing until the control service offers it something: that service's first release with this door leaves the offers to the runner, and a small release
+of its own switches to the updaters.
+
+**The question.** Every 5 minutes, signed as in 4.1: `POST /nodes/api/agent/update`
+
+```json
+{ "platform": "linux-amd64", "installed": "<build>",
+  "failed": { "offeredAt": "2026-12-29T09:00:00Z", "reason": "it had no contact with the control service within 3 minutes; the old one was put back, and works" } }
+```
+
+The answer has the fields that the runner gets. The updater reads `state`, `reason` and, with `install`, `version`, `build`, `sha256` and
+`offeredAt`, which must all be there. The program comes from `GET /join/nodes-agent/<platform>`, over the same connection.
+
+- `failed` is told again with each question until there is an offer with another `offeredAt`. The same offer is not tried again after it.
+- Any other `state`, a refusal or an answer that cannot be read changes nothing. After a 404, another refusal or such an answer the pauses grow to 30 minutes.
+- It asks nothing during an update, which takes up to 7 minutes, and not while the agent is stopped, or while a program that somebody else installed has not
+  proven itself.
+- A new program asks once itself before it is kept (`update --check`), with `installed` as its own build. So this question can come before the proof is
+  complete, and `failed` can still follow. Whatever is offered in the answer to it is not taken: it has to be offered again to the next question.
+- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. That can take
+  longer than the 15 minutes after which the service calls it failed.
+
+**The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
+both processes names the new version and is fresh, their last contact with the control service is at least 60 seconds after the start, and another node is reached.
+What did not work before is not asked for. A process that ends by itself is acted on at once. Otherwise the old version comes back,
+**without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed.
+
+**What an old keeper needs of every new program**, and so never changes: `version`, `unit`, `unit docker`, `unit update`, `update --check` with exit code 0, exit code 2 for a command that is not known, the build
+mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`.
 
 ## 13. The way to the control service through another node
 

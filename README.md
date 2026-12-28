@@ -210,8 +210,8 @@ there. The script sends the key to curl on its input, never in a command line. B
 without a token there, as the new machine will (`internal/server/outside.go`). When it does not reach this service, it refuses
 with a sentence that says why, and an earlier token still works.
 
-The runner of qits-system keeps the agent up to date (**Releases** below). Only where no runner runs, or it does not reach the
-service, somebody runs the same line there without the token, and enters nothing when it asks for one.
+The runner of qits-system keeps the agent up to date, or the agent does it itself ([The third process](#the-third-process-updates)). The same line
+without the token, with nothing entered when it asks for one, does it by hand.
 
 ### Without the old tunnel
 
@@ -335,11 +335,31 @@ in `services.state` in its state directory, so that a version is tried once, wha
 The tests run it against a fake Docker with a fake swarm (`internal/agent/engine/enginetest`). With a real swarm of one machine, deploying, updating, scaling, a rollback, a takeover, a handback and removing were
 tried on 2026-12-26 (nodes-14).
 
+### The third process: updates
+
+`nodes-agent update` runs as `nodes-agent-update.service`. It exchanges the program of the other two when the control service offers another build,
+watches the new one for up to 3 minutes, and puts the old one back by itself ([contract](docs/contract.md), section 12.1). In the first release that has it, the service offers it nothing: the
+runner goes on, and a small release of its own switches over.
+
+- **It runs another file:** `/var/lib/nodes-agent-update/nodes-agent`, the last program that has proven itself. So a bad agent cannot take it along.
+  `state.json` beside it is its journal, written before each step: after a power cut the next start goes on or puts back.
+- **Putting back needs no network and no space.** A copy of the program and the units is beside them (`.back`) before anything is exchanged, and comes back by
+  a renaming.
+- **Persons go first.** A program that somebody installed by hand, or the runner, is never put back. It becomes the keeper once it works.
+  A stopped process is not started. `join`, `install`, `uninstall` and this process take one lock.
+- **To switch it off:** `sudo systemctl disable --now nodes-agent-update`. The next start of the agent respects that.
+- **It gets to a machine** with `join` and `install`, and with the start of the network process (`ExecStartPre=-+… update --install`), which starts whatever becomes of
+  that line. The updater changes its own unit itself when it starts as another program.
+- **Its log:** `sudo journalctl -u nodes-agent-update`. It says only what is new.
+- **Its rights:** root, with `/usr/local/bin`, `/etc/systemd/system` and its own directory to write to, systemd's socket, and one capability, to read the files of the others.
+- **Not** in the container of `docker/agent.Dockerfile`, and not where SELinux lets systemd start nothing from `/var/lib`.
+- **Its tests** end it at each write, renaming and command and start it anew (`internal/agent/update/cut_test.go`), on a machine that is only pretended.
+
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 [docs/shared-networks.md](docs/shared-networks.md) is the design of the shared networks, with the trials on the first machines.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
-`nodes-agent join`, which installs both systemd services, says whether the node works, and compares the machine before and
+`nodes-agent join`, which installs the three systemd services, says whether the node works, and compares the machine before and
 after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, which it also watches meanwhile). `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
 `systemd=true` in `/etc/wsl.conf`.
 
@@ -355,13 +375,13 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 - The service reads the newest ones from qits-artifacts (`internal/programs`) and has them in memory. Its own image
   contains neither the agent nor a version, so a release that changes only the agent gives the same image, and
   qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of the service.
-- An agent never updates by itself. The runner of qits-system on the machine updates it, one node after the other, and
+- The runner of qits-system on the machine updates the agent, or the agent's own updater does, one node after the other, and
   only to another **build**: the checksum of the agent without its version, which `docker/Dockerfile` writes into the
   program. So a release that does not change the agent restarts none. `internal/nodes/update.go` has the order and stops
   at the first failure; `qits nodes update show` says why, and `qits nodes update retry` tries again,
   or with `--skip` goes on without that node
   ([contract](docs/contract.md), section 12).
-- The runner may put an old agent back, but never its state. So the oldest supported release has to read the newest
+- An old agent may be put back, but never its state. So the oldest supported release has to read the newest
   state: `internal/agent/oldstate_test.go`.
 - `docker/agent.Dockerfile`, for a machine whose services all run in Docker, is not released: qits-release takes from
   a repository that is deployed only the image that is deployed.
@@ -384,7 +404,8 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   One port of the agent's own is open to the other nodes, see [Without the old tunnel](#without-the-old-tunnel).
 - `internal/agent/machine`: what it reads and changes of the machine: the interface with its address, nothing else. No
   DNS, no firewall, no forwarding, no route of its own.
-- `internal/agent/service`: the two systemd units. The first runs as a user of its own with `CAP_NET_ADMIN` only.
+- `internal/agent/update`: the third process. Everything that it touches is behind small seams (`Disk`, `Door`, systemctl, the clock).
+- `internal/agent/service`: the three systemd units. The first runs as a user of its own with `CAP_NET_ADMIN` only.
 - `internal/agent/containers`: the second process: its calls, its status, and the key for secrets. `containers/runner` is the loop that decides
   and acts, one worker for each container. `containers/join.go` puts it and the loop for services together: one list in, one report out.
 - `internal/agent/containers/services`: the loop for swarm services, one worker for each. Its tests run it against the fake swarm of `enginetest`.
