@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	lookEvery    = time.Minute
+	lookEvery    = containers.LookEvery
 	measureEvery = 30 * time.Second
 	sizesEvery   = 15 * time.Minute
 	// ownAfter is how long a daemon has to go on after an exit until that counts as the container's own.
@@ -108,8 +108,7 @@ type Runner struct {
 	everUp    bool
 	listening bool
 	asked     int // for a look: 1 a short one, 2 a whole one
-	failures  int // of looks, one after the other
-	nextLook  time.Time
+	looks     containers.Looks
 	measured  time.Time
 	sized     time.Time
 	measuring bool
@@ -227,13 +226,10 @@ func (r *Runner) turn(ctx context.Context) {
 		}
 	}
 	asked := r.asked
-	if !now.Before(r.nextLook) {
+	if r.looks.Begin(now, asked > 0) {
 		asked = 2
 	}
-	if asked > 0 {
-		// In case that the look panics.
-		r.asked, r.nextLook = 0, now.Add(lookEvery)
-	}
+	r.asked = 0
 	r.mu.Unlock()
 	if asked > 0 {
 		r.look(ctx, asked == 2)
@@ -325,7 +321,8 @@ func (r *Runner) Take(l *control.WantedList) {
 		}
 	}
 	r.list, r.wanted, r.removals = l, wanted, removals
-	if same && r.applied == before.Revision {
+	// Before it has settled, 0 is no revision that was carried out, and the look that is under way is not for this list.
+	if same && r.settled && r.applied == before.Revision {
 		r.applied = l.Revision // a question about logs, most of the time
 		return
 	}
