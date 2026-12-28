@@ -114,6 +114,9 @@ type AgentContainerReport struct {
 	Containers []ReportedContainer `json:"containers"`
 	// Each id once. An entry whose id is no UUID is ignored: somebody else made its label.
 	Volumes []ReportedVolume `json:"volumes"`
+	// Null or left out: not measured yet, or an agent from before nodes-64. The service then
+	// works it out of the last values of putAgentResources and of the containers.
+	Memory *ReportedMemory `json:"memory"`
 	// The agent can mount directories. Left out by an agent from before nodes-32, which gets no
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
@@ -1648,6 +1651,21 @@ type LogQuestion struct {
 	Limit  int32   `json:"limit"`
 }
 
+// MemoryForContainers: free = usable - limits - others, and never below 0. A new container
+// gets free memory only (docs/contract.md, section 14.3).
+type MemoryForContainers struct {
+	// What containers may use: the setting of the node, or without one what was measured less 2
+	// GiB.
+	UsableBytes int64 `json:"usableBytes"`
+	// The limits of the containers that run there or are on their way, whatever they use.
+	LimitsBytes int64 `json:"limitsBytes"`
+	// What everything else on the machine uses, without the files that Linux only keeps in
+	// memory.
+	OthersBytes int64 `json:"othersBytes"`
+	// The largest limit that a new container can have there, if the node can take one at all.
+	FreeBytes int64 `json:"freeBytes"`
+}
+
 // MemoryLimit is the document's schema.
 type MemoryLimit struct {
 	// The memory in MiB that the node's agent may use.
@@ -1802,6 +1820,9 @@ type Node struct {
 	AllowedPorts       []AllowedPort   `json:"allowedPorts"`
 	// The memory in MiB that the node's agent may use.
 	MemoryLimitMb int32 `json:"memoryLimitMb"`
+	// The memory of the machine in MiB that containers may use, as an admin set it. Null: no
+	// setting. listNodeResources has what that comes to.
+	UsableMemoryMb *int32 `json:"usableMemoryMb"`
 	// The proxy for the programs of this machine is switched on (docs/contract.md, section 22).
 	Proxy bool `json:"proxy"`
 	// Null until its agent has reported.
@@ -1974,7 +1995,9 @@ type NodeResources struct {
 	// Whole seconds since receivedAt, at the time of this answer. Null while missing.
 	AgeSeconds *int64       `json:"ageSeconds"`
 	Memory     *MemoryUsage `json:"memory"`
-	Cpu        *CpuUsage    `json:"cpu"`
+	// How the memory is given to containers. Null while missing.
+	ContainerMemory *MemoryForContainers `json:"containerMemory"`
+	Cpu             *CpuUsage            `json:"cpu"`
 	// Empty while missing.
 	FileSystems []FileSystemUsage `json:"fileSystems"`
 	// File systems that the agent could not measure, because another mount covers them where it
@@ -2608,6 +2631,14 @@ type ReportedFailedTask struct {
 	ExitCode *int32  `json:"exitCode"`
 	// The end of its output. The service keeps the last 6 KiB. Null when there is none.
 	Log *string `json:"log"`
+}
+
+// ReportedMemory: Both at one moment, and without the files that Linux only keeps in memory.
+type ReportedMemory struct {
+	// What is in use on the machine: MemTotal less MemAvailable.
+	UsedBytes int64 `json:"usedBytes"`
+	// What the containers of the wanted list use of it.
+	OwnBytes int64 `json:"ownBytes"`
 }
 
 // ReportedPath is the document's schema.
@@ -4174,6 +4205,12 @@ type WantedContainer struct {
 	SealedFor *string `json:"sealedFor"`
 }
 
+// UsableMemory is the document's schema.
+type UsableMemory struct {
+	// The memory of the machine in MiB that containers may use.
+	UsableMemoryMb int32 `json:"usableMemoryMb"`
+}
+
 // WantedList: What the node's Docker is to run. Whatever is not in it is left alone, except
 // for what cleanup says: else only wanted ended and removals remove something.
 type WantedList struct {
@@ -4851,6 +4888,89 @@ func PutMemoryLimit403() PutMemoryLimitAnswer { return PutMemoryLimitAnswer{apic
 // PutMemoryLimit404 answers 404. unknown-node: no target of that name or id is known
 func PutMemoryLimit404(body Problem) PutMemoryLimitAnswer {
 	return PutMemoryLimitAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutUsableMemory is the operation putUsableMemory.
+var OpPutUsableMemory = apicall.Operation{ID: "putUsableMemory", Pattern: "PUT /nodes/api/nodes/{node}/usable-memory"}
+
+// PutUsableMemoryCall is a call of putUsableMemory.
+type PutUsableMemoryCall struct{ isPutUsableMemoryCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutUsableMemoryCall) Node() string { return c.isPutUsableMemoryCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutUsableMemoryCall) Body(limit int64) (UsableMemory, error) {
+	return apicall.Body[UsableMemory](c.isPutUsableMemoryCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutUsableMemoryCall) ContentType() string { return c.isPutUsableMemoryCall.ContentType() }
+
+// PutUsableMemoryAnswer is an answer of putUsableMemory. Only the functions below make one.
+type PutUsableMemoryAnswer struct{ isPutUsableMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutUsableMemoryAnswer) With(name, value string) PutUsableMemoryAnswer {
+	return PutUsableMemoryAnswer{a.isPutUsableMemoryAnswer.With(name, value)}
+}
+
+// PutUsableMemory200 answers 200. The node with its new setting
+func PutUsableMemory200(body Node) PutUsableMemoryAnswer {
+	return PutUsableMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// PutUsableMemory400 answers 400. invalid-request: the message says what is wrong
+func PutUsableMemory400(body Problem) PutUsableMemoryAnswer {
+	return PutUsableMemoryAnswer{apicall.JSON(400, body)}
+}
+
+// PutUsableMemory401 answers 401. Not signed in
+func PutUsableMemory401() PutUsableMemoryAnswer { return PutUsableMemoryAnswer{apicall.Empty(401)} }
+
+// PutUsableMemory403 answers 403. The caller has none of the roles
+func PutUsableMemory403() PutUsableMemoryAnswer { return PutUsableMemoryAnswer{apicall.Empty(403)} }
+
+// PutUsableMemory404 answers 404. unknown-node: no target of that name or id is known
+func PutUsableMemory404(body Problem) PutUsableMemoryAnswer {
+	return PutUsableMemoryAnswer{apicall.JSON(404, body)}
+}
+
+// OpDeleteUsableMemory is the operation deleteUsableMemory.
+var OpDeleteUsableMemory = apicall.Operation{ID: "deleteUsableMemory", Pattern: "DELETE /nodes/api/nodes/{node}/usable-memory"}
+
+// DeleteUsableMemoryCall is a call of deleteUsableMemory.
+type DeleteUsableMemoryCall struct{ isDeleteUsableMemoryCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteUsableMemoryCall) Node() string { return c.isDeleteUsableMemoryCall.Text("path", "node") }
+
+// DeleteUsableMemoryAnswer is an answer of deleteUsableMemory. Only the functions below make one.
+type DeleteUsableMemoryAnswer struct{ isDeleteUsableMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteUsableMemoryAnswer) With(name, value string) DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{a.isDeleteUsableMemoryAnswer.With(name, value)}
+}
+
+// DeleteUsableMemory200 answers 200. The node, without a setting
+func DeleteUsableMemory200(body Node) DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteUsableMemory401 answers 401. Not signed in
+func DeleteUsableMemory401() DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{apicall.Empty(401)}
+}
+
+// DeleteUsableMemory403 answers 403. The caller has none of the roles
+func DeleteUsableMemory403() DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{apicall.Empty(403)}
+}
+
+// DeleteUsableMemory404 answers 404. unknown-node: no target of that name or id is known
+func DeleteUsableMemory404(body Problem) DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{apicall.JSON(404, body)}
 }
 
 // OpPutProxy is the operation putProxy.
@@ -7609,6 +7729,12 @@ type NodesEndpoints interface {
 	// PutMemoryLimit answers PUT /nodes/api/nodes/{node}/memory-limit.
 	// Say how much memory the agent of a node may use
 	PutMemoryLimit(ctx context.Context, call PutMemoryLimitCall) (PutMemoryLimitAnswer, error)
+	// PutUsableMemory answers PUT /nodes/api/nodes/{node}/usable-memory.
+	// Say how much memory of a node containers may use
+	PutUsableMemory(ctx context.Context, call PutUsableMemoryCall) (PutUsableMemoryAnswer, error)
+	// DeleteUsableMemory answers DELETE /nodes/api/nodes/{node}/usable-memory.
+	// Take back the setting for the usable memory of a node
+	DeleteUsableMemory(ctx context.Context, call DeleteUsableMemoryCall) (DeleteUsableMemoryAnswer, error)
 	// PutProxy answers PUT /nodes/api/nodes/{node}/proxy.
 	// Switch the proxy for the programs of a machine
 	PutProxy(ctx context.Context, call PutProxyCall) (PutProxyAnswer, error)
@@ -7707,6 +7833,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutMemoryLimit.Pattern, gate(OpPutMemoryLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutMemoryLimit(ctx, PutMemoryLimitCall{c})
 		return a.isPutMemoryLimitAnswer, err
+	}, options...)))
+	mux.Handle(OpPutUsableMemory.Pattern, gate(OpPutUsableMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutUsableMemory(ctx, PutUsableMemoryCall{c})
+		return a.isPutUsableMemoryAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteUsableMemory.Pattern, gate(OpDeleteUsableMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteUsableMemory(ctx, DeleteUsableMemoryCall{c})
+		return a.isDeleteUsableMemoryAnswer, err
 	}, options...)))
 	mux.Handle(OpPutProxy.Pattern, gate(OpPutProxy, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutProxy(ctx, PutProxyCall{c})

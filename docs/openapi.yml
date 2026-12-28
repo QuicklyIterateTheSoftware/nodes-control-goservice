@@ -94,6 +94,11 @@ components:
           maxItems: 10000
           description: "Each id once. An entry whose id is no UUID is ignored: somebody else made its label."
           items: { $ref: "#/components/schemas/ReportedVolume" }
+        memory:
+          description: "Null or left out: not measured yet, or an agent from before nodes-64. The service then works it out of the last values of putAgentResources and of the containers."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedMemory"
+          - type: "null"
         directories: { type: boolean, description: "The agent can mount directories. Left out by an agent from before nodes-32, which gets no container with directories." }
         volumeNames:
           type: array
@@ -890,6 +895,15 @@ components:
         container: { type: string }
         cursor: { type: [string, "null"], description: "nextCursor of the page before. Null: from the first line that there is." }
         limit: { type: integer, format: int32, minimum: 1, maximum: 1000 }
+    MemoryForContainers:
+      type: object
+      required: [usableBytes, limitsBytes, othersBytes, freeBytes]
+      description: "free = usable - limits - others, and never below 0. A new container gets free memory only (docs/contract.md, section 14.3)."
+      properties:
+        usableBytes: { type: integer, format: int64, minimum: 0, description: "What containers may use: the setting of the node, or without one what was measured less 2 GiB." }
+        limitsBytes: { type: integer, format: int64, minimum: 0, description: "The limits of the containers that run there or are on their way, whatever they use." }
+        othersBytes: { type: integer, format: int64, minimum: 0, description: "What everything else on the machine uses, without the files that Linux only keeps in memory." }
+        freeBytes: { type: integer, format: int64, minimum: 0, description: "The largest limit that a new container can have there, if the node can take one at all." }
     MemoryLimit:
       type: object
       required: [memoryLimitMb]
@@ -948,7 +962,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, proxy, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, proxy, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -970,6 +984,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
+        usableMemoryMb: { type: [integer, "null"], format: int32, minimum: 1, description: "The memory of the machine in MiB that containers may use, as an admin set it. Null: no setting. listNodeResources has what that comes to." }
         proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
@@ -1078,7 +1093,7 @@ components:
           - type: "null"
     NodeResources:
       type: object
-      required: [nodeId, target, state, receivedAt, ageSeconds, memory, cpu, fileSystems, unmeasurableMountPoints]
+      required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, fileSystems, unmeasurableMountPoints]
       description: What the agent of a node last measured of its machine.
       properties:
         nodeId: { type: string, format: uuid, description: The id of its target. }
@@ -1089,6 +1104,11 @@ components:
         memory:
           oneOf:
           - $ref: "#/components/schemas/MemoryUsage"
+          - type: "null"
+        containerMemory:
+          description: "How the memory is given to containers. Null while missing."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryForContainers"
           - type: "null"
         cpu:
           oneOf:
@@ -1374,6 +1394,13 @@ components:
         error: { type: [string, "null"] }
         exitCode: { type: [integer, "null"], format: int32 }
         log: { type: [string, "null"], description: "The end of its output. The service keeps the last 6 KiB. Null when there is none." }
+    ReportedMemory:
+      type: object
+      required: [usedBytes, ownBytes]
+      description: "Both at one moment, and without the files that Linux only keeps in memory."
+      properties:
+        usedBytes: { type: integer, format: int64, minimum: 0, description: "What is in use on the machine: MemTotal less MemAvailable." }
+        ownBytes: { type: integer, format: int64, minimum: 0, description: "What the containers of the wanted list use of it." }
     ReportedPath:
       type: object
       required: [peer, way, since]
@@ -2283,6 +2310,11 @@ components:
           items: { type: string }
         sealed: { type: [string, "null"], description: "{\"secrets\": {name: value}, \"registryLogin\": {\"username\", \"password\"} or null} as JSON, in an anonymous NaCl box for sealedFor, base64. Null when the request has neither." }
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
+    UsableMemory:
+      type: object
+      required: [usableMemoryMb]
+      properties:
+        usableMemoryMb: { type: integer, format: int32, minimum: 1, maximum: 16777216, description: "The memory of the machine in MiB that containers may use." }
     WantedList:
       type: object
       required: [version, revision, network, containers, services, removals, logs, newSwarm, cleanup]
@@ -3051,6 +3083,95 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/usable-memory:
+    put:
+      summary: Say how much memory of a node containers may use
+      description: >-
+        It counts from now on for every container that is placed, started or gets more memory. Nothing that runs is stopped.
+        A value above what the machine has is taken and has no effect.
+      operationId: putUsableMemory
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes usable-memory set
+        summary: "Set how much memory of a node containers may use, when the machine reports more than it has or should keep some for itself."
+        notes:
+        - "It counts for new containers, starts and more memory. Nothing that runs is stopped."
+        - "Without a setting it is what the machine has less 2 GiB. A value above what the machine has is taken and has no effect."
+        - "`qits nodes resources` shows what the machine has and what of it containers may use. `qits nodes memory` is another setting: the memory of the agent itself."
+        examples:
+        - qits nodes usable-memory set --node buildbox --memory 40960
+        args:
+          node: { option: --node, completes: nodes list }
+          body.usableMemoryMb: { option: --memory }
+        output:
+          columns: *node
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UsableMemory" }
+      responses:
+        "200":
+          description: The node with its new setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Take back the setting for the usable memory of a node
+      operationId: deleteUsableMemory
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes usable-memory clear
+        summary: "Take back the setting for the usable memory of a node: containers may use what the machine has less 2 GiB."
+        examples:
+        - qits nodes usable-memory clear --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: *node
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The node, without a setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":

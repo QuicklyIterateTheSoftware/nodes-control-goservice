@@ -37,6 +37,9 @@ UPDATE node SET address = NULL, public_key = NULL, signing_key = NULL, joined_at
 -- name: SetMemoryLimit :exec
 UPDATE node SET memory_limit_mb = $2 WHERE id = $1;
 
+-- name: SetUsableMemory :exec
+UPDATE node SET usable_memory_mb = $2 WHERE id = $1;
+
 -- name: SetProxy :exec
 UPDATE node SET proxy = $2 WHERE id = $1;
 

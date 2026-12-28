@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -47,6 +48,7 @@ type world struct {
 	pauses  []time.Duration
 	daemon  func() time.Time
 	timeout time.Duration
+	memory  func() int64 // what is in use on the machine
 
 	revision int64
 	want     map[string]control.WantedContainer
@@ -119,7 +121,7 @@ func (w *world) start() {
 	w.t.Helper()
 	docker := engine.New(w.d.Socket)
 	docker.Timeout = w.timeout
-	r, err := newRunner(w, Options{Docker: docker, Tick: 2 * time.Millisecond,
+	r, err := newRunner(w, Options{Docker: docker, Tick: 2 * time.Millisecond, Memory: w.machine,
 		DaemonStart: func() time.Time { w.mu.Lock(); f := w.daemon; w.mu.Unlock(); return f() },
 		Lstat:       w.lstat,
 		Device:      func(p string) (int, bool) { w.mu.Lock(); f := w.device; w.mu.Unlock(); return f(p) },
@@ -189,6 +191,19 @@ func (w *world) change(id string, do func(*control.WantedContainer)) {
 	do(&c)
 	w.ask(c)
 }
+
+// machine is Options.Memory.
+func (w *world) machine() (int64, error) {
+	w.mu.Lock()
+	f := w.memory
+	w.mu.Unlock()
+	if f == nil {
+		return 0, errors.New("nobody knows")
+	}
+	return f(), nil
+}
+
+func (w *world) uses(f func() int64) { w.mu.Lock(); w.memory = f; w.mu.Unlock() }
 
 func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 

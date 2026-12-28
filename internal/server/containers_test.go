@@ -108,6 +108,7 @@ type machine struct {
 	old        bool    // its agent is from before directories
 	subnets    any     // nil for an agent from before nodes-12
 	cleanup    any     // nil for an agent from before nodes-16
+	memory     any     // nil for an agent from before nodes-64
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -131,8 +132,15 @@ func (m *machine) headers(t *testing.T, more ...string) []string {
 
 func (m *machine) free(t *testing.T, mb int) {
 	t.Helper()
+	m.measures(t, mb, 0)
+}
+
+// measures has it report a memory of which containers may use mb without a setting, and how much of all is in use.
+func (m *machine) measures(t *testing.T, mb, used int) {
+	t.Helper()
 	body := resources("/")
-	body["memory"] = map[string]any{"totalBytes": 64 << 30, "availableBytes": int64(mb) * mebi, "usedBytes": 1 << 30}
+	total := int64(mb+2048) * mebi
+	body["memory"] = map[string]any{"totalBytes": total, "availableBytes": total - int64(used)*mebi, "usedBytes": int64(used) * mebi}
 	putResources(t, m.Env, m.n, m.name, body)
 }
 
@@ -152,6 +160,9 @@ func (m *machine) body() map[string]any {
 	}
 	if m.cleanup != nil {
 		out["cleanup"] = m.cleanup
+	}
+	if m.memory != nil {
+		out["memory"] = m.memory
 	}
 	return out
 }
@@ -252,10 +263,10 @@ func TestAContainerGoesWhereMostMemoryIsFree(t *testing.T) {
 	if c := put(t, e, cid(2), request(1000, nil)); c.Node.Target != "alpha" {
 		t.Fatalf("the second is on %s", c.Node.Target)
 	}
-	// 3000 each now: the lowest id. What alpha's container uses is no longer available, and not counted twice.
+	// 3000 each now: the lowest id. What alpha's container uses is not counted beside its limit.
 	alpha.take(t)
 	alpha.containers = []any{reported(cid(2), 1, "running", map[string]any{"memoryUsedBytes": 600 * mebi})}
-	alpha.free(t, 3400)
+	alpha.measures(t, 4000, 600)
 	alpha.report(t)
 	if c := put(t, e, cid(3), request(3000, nil)); c.Node.Target != "alpha" {
 		t.Fatalf("the third is on %s", c.Node.Target)
@@ -271,7 +282,7 @@ func TestAContainerGoesWhereMostMemoryIsFree(t *testing.T) {
 
 	// One that has ended takes nothing any more.
 	alpha.containers = []any{reported(cid(2), 1, "exited", nil), reported(cid(3), 1, "running", map[string]any{"memoryUsedBytes": 3000 * mebi})}
-	alpha.free(t, 1000)
+	alpha.measures(t, 4000, 3000)
 	alpha.report(t)
 	put(t, e, cid(5), request(1000, map[string]any{"node": "alpha"}))
 }
@@ -402,7 +413,7 @@ func TestStartStopMemoryAndTheEnd(t *testing.T) {
 	alpha.take(t)
 	alpha.volumes = []any{reportedVolume(volume.ID, volume.DockerName)}
 	alpha.containers = []any{reported(cid(1), 1, "running", map[string]any{"memoryUsedBytes": 1000 * mebi})}
-	alpha.free(t, 3000)
+	alpha.measures(t, 4000, 1000)
 	alpha.report(t)
 
 	var c container
@@ -410,7 +421,7 @@ func TestStartStopMemoryAndTheEnd(t *testing.T) {
 	if c.Generation != 1 || c.State != "running" {
 		t.Errorf("start of a running one: %+v", c)
 	}
-	// It uses 1000 and 3000 are free: 4000 is all there is.
+	// 4000 is all there is, whatever it uses of that.
 	e.Refused(t, 409, "no-space", testkit.Admin, "PUT", at("/memory"), map[string]any{"memoryMb": 4001})
 	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", at("/memory"), map[string]any{"memoryMb": 15})
 	e.Must(t, testkit.Admin, "PUT", at("/memory"), map[string]any{"memoryMb": 4000}, &c)

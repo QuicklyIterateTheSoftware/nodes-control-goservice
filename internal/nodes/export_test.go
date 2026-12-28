@@ -4,6 +4,7 @@ import (
 	"net/netip"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 )
 
 // What the tests of the rules reach, which need no database.
@@ -14,8 +15,16 @@ var (
 	SwarmSubnet  = swarmSubnet
 )
 
-// Reserved is what the containers of a node may still take.
-func Reserved(all loads, node string) int64 { return all.reserved(node, "") }
+// Limits is what the containers of a node take together.
+func Limits(all loads, node string) int64 { return all.limits(node, "") }
+
+// The memory of a node.
+var (
+	Usable   = usable
+	SetBelow = setBelow
+)
+
+func Free(all loads, room store.ListRoomsRow, without string) int64 { return all.free(room, without) }
 
 // The subnets, as plain values.
 type (
