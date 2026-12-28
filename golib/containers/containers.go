@@ -6,7 +6,7 @@
 //		HTTP:      httpx.NewClient(tokens),
 //		Container: func(c containers.Container) { views.put(c); wake(c.ID) },
 //		Gone:      func(id string) { views.end(id) },
-//		Node:      func(n containers.Node) { queue.mayFit(n.ID, n.FreeMemoryMb) },
+//		Node:      func(n containers.Node) { retry(func(r containers.Refusal) bool { return r.MayFit(n) }) },
 //		Ready:     func() { wakeAll() },
 //		Lost:      func(error) { pollMeanwhile() },
 //	})
@@ -19,6 +19,12 @@
 //
 // A node whose agent is from before nodes-68 never says which limit is in force: MemoryInForce stays nil while the container
 // runs, for as long as that agent is there. Agents are updated a few minutes after nodes-control.
+//
+// # Refused for memory
+//
+// A 409 with the code no-space is a Refusal. Keep it, and make the same call again once Refusal.MayFit of a Node is true; look at
+// the nodes that came before the refusal too. Do not compare the wanted limit with FreeMemoryMb: a raise from 2048 to 6000 needs
+// 3952, and a node that has them may never have 6000.
 package containers
 
 import "time"
@@ -90,4 +96,31 @@ type Node struct {
 	Target string `json:"target"`
 	// FreeMemoryMb is nil while the node takes no container, as when it is away.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
+}
+
+// Refusal is the body of an answer 409 to a request, a start or a change of memory.
+type Refusal struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Node is the id of the only node that can take it, "" for any.
+	Node string `json:"node"`
+	// FreeMemoryNeededMb is there with CodeNoSpace.
+	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb"`
+}
+
+const (
+	// CodeNoSpace: no node has the memory now. Wait until Refusal.MayFit, and make the same call again.
+	CodeNoSpace = "no-space"
+	// CodeTooLarge: the requests on the node are together too large. That has nothing to do with memory, and no news says when
+	// it is over.
+	CodeTooLarge = "too-large"
+)
+
+// MayFit reports whether the call that was refused for memory can succeed now that a node has so much free. Another one may
+// still be faster: then the next refusal has the number to wait for.
+//
+// Never compare FreeMemoryMb with the wanted limit instead: a raise needs only what is more than the container has already, so
+// it would wait for too much, perhaps for ever.
+func (r Refusal) MayFit(n Node) bool {
+	return r.FreeMemoryNeededMb != nil && n.FreeMemoryMb != nil && (r.Node == "" || r.Node == n.ID) && *n.FreeMemoryMb >= *r.FreeMemoryNeededMb
 }

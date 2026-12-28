@@ -983,7 +983,8 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 | `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
 | `403` | `directory-refused` | the request has a directory that is not of the caller's project, or the caller's token names no project: section 14.7. Without this code it is the sign-in check: the caller has none of the roles |
 | `404` | `unknown-container`, `unknown-node`, `unknown-volume` | there is none. A container is also unknown when it was given up and is gone |
-| `409` | `no-space` | no node has the memory: section 14.3. Try again later, or ask for less |
+| `409` | `no-space` | no node has the memory: section 14.3. Wait for it with `freeMemoryNeededMb` (section 14.10), or ask for less |
+| `409` | `too-large` | the requests for containers on the node are together larger than 3 MiB of JSON. **It has nothing to do with memory, and nothing tells when it is over:** make the request smaller, or give containers up there |
 | `409` | `node-unfit` | the node that the request names, or the one that the container is on, cannot take it now. The message says why. It also comes when the request has directories and the node's agent is from before them: update it |
 | `409` | `ended` | a container with this id was given up. Take a new id |
 | `409` | `secrets-lost` | only from `start`: section 14.6. Request it again, with its secrets |
@@ -1049,7 +1050,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has,
 and when the setting for the usable memory of a node is the reason: without it, the container would have got its place there.
 With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
-caller tries again. It also comes when the requests on one node are together larger than 3 MiB of JSON; its message says so.
+caller tries again, once a node has what `freeMemoryNeededMb` of the refusal says (section 14.10).
 
 A container that is stopped, has exited or has failed takes no memory, and nobody keeps its place in the memory. So `start` can be
 refused with `no-space`.
@@ -1195,6 +1196,15 @@ data:{"kind":"container","id":"<id>","gone":true}
 - **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
 - **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
   refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
+- **What to compare it with:** the refusal has `freeMemoryNeededMb`, and `node` when only that one can take it. Make the same call again once `freeMemoryMb` of the node, or of any node without `node`,
+  is not lower. **Never compare it with the wanted limit:** `freeMemoryMb` is free for a new container, and what a container has already is not in it. A container with 2048 that is to get 6000 needs 3952, and a
+  node may never have 6000 free. Each refusal has the number as it is then, so take the last one. Look at the last `node` frames too when the refusal comes: there is no new frame for what was free before.
+
+```json
+{ "code": "no-space", "message": "no space available: 6000 MiB were asked for, and the most that a fitting node has free is 3048 MiB",
+  "node": "<node>", "freeMemoryNeededMb": 3952 }
+```
+
 - **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
   gets every node: only its name and one number.
 - `gone` means that the container is not known any more. One that ended while nobody listened is just missing in the next state.
@@ -1202,7 +1212,7 @@ data:{"kind":"container","id":"<id>","gone":true}
 - **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
   During a deployment two tasks serve streams, and each tells what is written through the other.
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
-  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4.
+  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`.
 
 ## 15. Containers: what the agent calls
 

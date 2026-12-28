@@ -1729,8 +1729,8 @@ type LiveNode struct {
 	// The target's name in qits-system.
 	Target string `json:"target"`
 	// What a new container can have there now, in MiB: by it a service that was refused for
-	// no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no
-	// container now.
+	// no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the
+	// refusal. Nothing is kept for anybody. Null: the node takes no container now.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
 }
 
@@ -2781,6 +2781,12 @@ type Problem struct {
 	Code string `json:"code"`
 	// The same for people.
 	Message string `json:"message"`
+	// With no-space, the id of the only node that can take it. Left out when any node can.
+	Node string `json:"node,omitempty"`
+	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any
+	// node when there is no node here, before the same call can succeed. Of a container that has
+	// memory already it is only what is more than that.
+	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
 	// With subnet-conflict, every one. The message has the first few.
@@ -7002,7 +7008,9 @@ func PutContainer404(body Problem) PutContainerAnswer {
 }
 
 // PutContainer409 answers 409. no-space: no node has so much free memory, and the message
-// says how much there is; node-unfit: the named node, or the one that it is on, is away or
+// says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the
+// requests on each node with the memory are together larger than its agent reads, so waiting
+// for memory does not help; node-unfit: the named node, or the one that it is on, is away or
 // has no Docker or no /dev/kvm, or the request has directories and the agent there is from
 // before them; ended: a container with this id was given up, take another id
 func PutContainer409(body Problem) PutContainerAnswer {
@@ -7084,10 +7092,11 @@ func StartContainer404(body Problem) StartContainerAnswer {
 	return StartContainerAnswer{apicall.JSON(404, body)}
 }
 
-// StartContainer409 answers 409. no-space: its node has not so much free memory; node-unfit:
-// its node is away, or has no Docker, or the request has directories and the agent there is
-// from before them; secrets-lost: the node has another key than the one that the secrets were
-// sealed with, so request it again with putContainer; ended: it was given up
+// StartContainer409 answers 409. no-space: its node has not so much free memory, and
+// freeMemoryNeededMb says how much there has to be; node-unfit: its node is away, or has no
+// Docker, or the request has directories and the agent there is from before them;
+// secrets-lost: the node has another key than the one that the secrets were sealed with, so
+// request it again with putContainer; ended: it was given up
 func StartContainer409(body Problem) StartContainerAnswer {
 	return StartContainerAnswer{apicall.JSON(409, body)}
 }
@@ -7184,8 +7193,9 @@ func PutContainerMemory404(body Problem) PutContainerMemoryAnswer {
 	return PutContainerMemoryAnswer{apicall.JSON(404, body)}
 }
 
-// PutContainerMemory409 answers 409. no-space: its node has not so much free memory;
-// node-unfit: its node is away, or has no Docker; ended: it was given up
+// PutContainerMemory409 answers 409. no-space: its node has not so much free memory, and
+// freeMemoryNeededMb says how much there has to be, which is only what is more than the
+// container has; node-unfit: its node is away, or has no Docker; ended: it was given up
 func PutContainerMemory409(body Problem) PutContainerMemoryAnswer {
 	return PutContainerMemoryAnswer{apicall.JSON(409, body)}
 }

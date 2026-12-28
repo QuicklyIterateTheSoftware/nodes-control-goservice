@@ -300,6 +300,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			running().free(t, 1024)
 			return params(admin, "other", otherID)
 		},
+		"a node whose requests for containers are too large together" + byAdmin: func() map[string]any {
+			running().Exec(t, `UPDATE container SET spec = jsonb_set(spec, '{environment,LARGE}', to_jsonb(repeat('x', 3 << 20)))`)
+			return map[string]any{"authorization": admin, "other": otherID}
+		},
 		"a stopped container on a node without free memory" + byAdmin: func() map[string]any { stopped().free(t, 1024); return params(admin) },
 		"a stopped container whose secrets its node cannot open any more" + byAdmin: func() map[string]any {
 			d := stopped()

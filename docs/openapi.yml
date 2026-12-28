@@ -954,7 +954,7 @@ components:
       properties:
         id: { type: string }
         target: { type: string, description: "The target's name in qits-system." }
-        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no container now." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. Nothing is kept for anybody. Null: the node takes no container now." }
     LocalNetwork:
       type: object
       required: [interface, subnet]
@@ -1463,6 +1463,8 @@ components:
       properties:
         code: { type: string, description: "What went wrong, for programs." }
         message: { type: string, description: The same for people. }
+        node: { type: string, description: "With no-space, the id of the only node that can take it. Left out when any node can." }
+        freeMemoryNeededMb: { type: integer, format: int64, minimum: 1, description: "With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any node when there is no node here, before the same call can succeed. Of a container that has memory already it is only what is more than that." }
         serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
         conflicts:
           type: array
@@ -5032,7 +5034,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: no node has so much free memory, and the message says how much there is; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
+          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5119,7 +5121,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
+          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5208,7 +5210,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker; ended: it was given up"
+          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be, which is only what is more than the container has; node-unfit: its node is away, or has no Docker; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
