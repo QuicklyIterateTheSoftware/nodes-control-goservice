@@ -37,6 +37,11 @@ const (
 	// trialGrace is for how long after its time a trial is still in the peer list. The agent counts from when it began, and ends
 	// it by itself. One that has lost what it knew of it must not begin it again much later.
 	trialGrace = 5 * time.Minute
+
+	// The bounds of an upload limit are those of qits-network-access. A lower one would keep many connections waiting for minutes.
+	minUploadMbit    = 5
+	maxUploadMbit    = 10000
+	maxUploadSeconds = 86400
 )
 
 var (
@@ -152,8 +157,8 @@ func (m subnetMap) overlapping(s store.NodeShare, shares []store.NodeShare) []ap
 	return out
 }
 
-func (f *subnetFacts) viewShare(s store.NodeShare, shares []store.NodeShare, uses []store.ShareUse) (out apigen.Share, err error) {
-	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy,
+func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store.NodeShare, uses []store.ShareUse) (out apigen.Share, err error) {
+	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy, UploadLimit: uploadLimit(s, now),
 		State: nil, Services: s.Services, Check: s.CheckAt, Problem: s.Problem, ReportedAt: s.ReportedAt, Uses: []apigen.ShareUse{}, Conflicts: f.all.overlapping(s, shares)}
 	if s.State != nil {
 		state, err := apigen.ParseShareState(*s.State)
@@ -197,7 +202,7 @@ func (n *Nodes) Shares(ctx context.Context) (apigen.ShareList, error) {
 			return err
 		}
 		for _, s := range shares {
-			v, err := f.viewShare(s, shares, uses)
+			v, err := f.viewShare(s, n.now(), shares, uses)
 			if err != nil {
 				return err
 			}
@@ -234,11 +239,19 @@ func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, sto
 			return err
 		}
 		if s := shareOf(shares, node.ID); s != nil {
-			out, err = f.viewShare(*s, shares, uses)
+			out, err = f.viewShare(*s, n.now(), shares, uses)
 		}
 		return err
 	})
 	return out, err
+}
+
+// uploadLimit is the one in force; nil is none.
+func uploadLimit(s store.NodeShare, now time.Time) *apigen.UploadLimit {
+	if s.UploadMbit == nil || s.UploadUntil != nil && !now.Before(*s.UploadUntil) {
+		return nil
+	}
+	return &apigen.UploadLimit{Mbit: *s.UploadMbit, Until: s.UploadUntil}
 }
 
 // isUsed reports whether a node uses the share, or the devices that come in at its node do.
@@ -350,6 +363,37 @@ func (n *Nodes) DeleteShare(ctx context.Context, target, by string) error {
 	return err
 }
 
+// LimitUploads sets what the nodes behind one internet address may send together into the network that a node shares (nodes-47).
+func (n *Nodes) LimitUploads(ctx context.Context, target string, r apigen.UploadLimitRequest, by string) (none apigen.Share, _ error) {
+	switch {
+	case r.Mbit != 0 && (r.Mbit < minUploadMbit || r.Mbit > maxUploadMbit):
+		return none, Invalid("mbit is %d, not between %d and %d, nor 0 for no limit", r.Mbit, minUploadMbit, maxUploadMbit)
+	case r.Seconds != nil && (*r.Seconds < 1 || *r.Seconds > maxUploadSeconds):
+		return none, Invalid("seconds is %d, not between 1 and %d", *r.Seconds, maxUploadSeconds)
+	}
+	return n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, _ []store.ShareUse) error {
+		if shareOf(shares, node.ID) == nil {
+			return ErrNoShare
+		}
+		row := store.SetUploadLimitParams{NodeID: node.ID}
+		if r.Mbit != 0 {
+			row.UploadMbit = &r.Mbit
+			if r.Seconds != nil {
+				until := n.now().Add(time.Duration(*r.Seconds) * time.Second)
+				row.UploadUntil = &until
+			}
+		}
+		n.Log.InfoContext(ctx, "the upload limit of a shared network is set", "node", node.ID, "target", node.TargetName, "mbit", r.Mbit, "until", row.UploadUntil, "by", by)
+		if err := t.SetUploadLimit(ctx, row); err != nil {
+			return err
+		}
+		if _, err := t.change(ctx); err != nil { // the node's own part of its list
+			return err
+		}
+		return t.tell(ctx, changeSettings, node.ID)
+	})
+}
+
 // UseShare says whether a node uses a shared network: that of another one, or its own. The machine that shares is itself outside of its
 // swarm's network, as all others are.
 func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.ShareUseRequest, by string) (none apigen.Share, _ error) {
@@ -454,7 +498,7 @@ func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now 
 		return err
 	}
 	if s := shareOf(shares, out.Self.ID); s != nil {
-		out.Self.Shares = []apigen.OwnShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, Users: []string{}}}
+		out.Self.Shares = []apigen.OwnShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, Users: []string{}, UploadLimit: uploadLimit(*s, now)}}
 	}
 	for i := range out.Peers {
 		if s := shareOf(shares, out.Peers[i].ID); s != nil {

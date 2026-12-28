@@ -89,6 +89,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpDeleteDeviceEntrance: writers,
 		apigen.OpPutShare:             writers,
 		apigen.OpDeleteShare:          writers,
+		apigen.OpPutShareUploadLimit:  writers,
 		apigen.OpPutShareUse:          writers,
 		apigen.OpListNodePaths:        readers,
 		apigen.OpAskAgentUpdate:       {runnerRole},

@@ -88,7 +88,9 @@ type Mesh struct {
 	questions *questions
 	shares    atomic.Pointer[[]shared]
 	exit      atomic.Pointer[exit]
-	noExit    string // why there is none, guarded by mu
+	noExit    string              // why there is none, guarded by mu
+	uploads   control.UploadLimit // of the own share, guarded by mu
+	told      told                // the relay of it, guarded by mu
 
 	mu      sync.Mutex // changes
 	gateway bool
@@ -372,6 +374,9 @@ func (m *Mesh) watch() {
 				if p := m.peers[i].Load(); p != nil {
 					m.step(p, count, now)
 				}
+			}
+			if count%int(tellUploads/tick) == 0 {
+				m.sayUploads()
 			}
 			if count%int(better/tick) == 0 {
 				m.tryDirect()

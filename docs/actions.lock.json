@@ -514,6 +514,30 @@
       ],
       "stdin": "json"
     },
+    "nodes shares upload-limit": {
+      "args": [
+        {
+          "names": [
+            "--mbit"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--seconds"
+          ],
+          "type": "integer"
+        }
+      ]
+    },
     "nodes shares use": {
       "args": [
         {

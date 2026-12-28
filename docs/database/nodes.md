@@ -253,6 +253,8 @@ erDiagram
     text set_by "not null"
     text state
     cidr subnet "not null"
+    integer upload_mbit
+    timestamptz upload_until
   }
   %% node_subnets: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeSubnet (service)
   node_subnets {

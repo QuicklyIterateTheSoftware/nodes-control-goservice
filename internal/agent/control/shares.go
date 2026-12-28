@@ -25,16 +25,35 @@ func Shareable(p netip.Prefix) bool {
 		slices.ContainsFunc(shareable, func(in netip.Prefix) bool { return in.Bits() <= p.Bits() && in.Contains(p.Addr()) })
 }
 
+const maxUploadMbit = 100_000 // more is no limit, and a mistake
+
+// uploads reads an upload limit. One that cannot be is none: it is no reason to close the network.
+func uploads(raw json.RawMessage) UploadLimit {
+	var w struct {
+		Mbit  int        `json:"mbit"`
+		Until *time.Time `json:"until"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &w) != nil || w.Mbit <= 0 || w.Mbit > maxUploadMbit {
+		return UploadLimit{}
+	}
+	l := UploadLimit{Mbit: w.Mbit}
+	if w.Until != nil {
+		l.Until = *w.Until
+	}
+	return l
+}
+
 // share reads the shares and the uses. One that cannot be is left out, and nothing else changes.
 func (l *List) share(self wireNode, peers []wireNode) {
 	var all []netip.Prefix
 	read := func(entries []json.RawMessage) (out []Share) {
 		for _, raw := range entries {
 			var w struct {
-				Network string       `json:"network"`
-				Subnet  string       `json:"subnet"`
-				Check   *string      `json:"check"`
-				Users   []netip.Addr `json:"users"`
+				Network string          `json:"network"`
+				Subnet  string          `json:"subnet"`
+				Check   *string         `json:"check"`
+				Users   []netip.Addr    `json:"users"`
+				Uploads json.RawMessage `json:"uploadLimit"`
 			}
 			if json.Unmarshal(raw, &w) != nil {
 				continue
@@ -43,7 +62,7 @@ func (l *List) share(self wireNode, peers []wireNode) {
 			if err != nil || !Shareable(p) || slices.ContainsFunc(all, p.Overlaps) {
 				continue
 			}
-			s := Share{Network: w.Network, Subnet: p, Users: w.Users}
+			s := Share{Network: w.Network, Subnet: p, Users: w.Users, Uploads: uploads(w.Uploads)}
 			if w.Check != nil {
 				if at, err := netip.ParseAddrPort(*w.Check); err == nil && p.Contains(at.Addr()) && at.Port() != 0 {
 					s.Check = at

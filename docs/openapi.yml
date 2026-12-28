@@ -1990,7 +1990,7 @@ components:
       description: "ended: it is removed. released: it is handed back."
     Share:
       type: object
-      required: [node, network, subnet, ports, dns, setAt, setBy, state, services, check, problem, reportedAt, uses, conflicts]
+      required: [node, network, subnet, ports, dns, setAt, setBy, uploadLimit, state, services, check, problem, reportedAt, uses, conflicts]
       description: A Docker network whose services other nodes can reach through the network of the nodes.
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
@@ -2003,6 +2003,11 @@ components:
         dns: { type: [string, "null"] }
         setAt: { type: string, format: date-time }
         setBy: { type: string }
+        uploadLimit:
+          description: "What the nodes behind one internet address may send into it together. Null: there is no limit now."
+          oneOf:
+          - $ref: "#/components/schemas/UploadLimit"
+          - type: "null"
         state:
           description: "What the agent of the node last said. Null: nothing yet."
           oneOf:
@@ -2060,6 +2065,18 @@ components:
           - type: "null"
         problem: { type: [string, "null"] }
         stateSince: { type: [string, "null"], format: date-time }
+    UploadLimit:
+      type: object
+      required: [mbit, until]
+      properties:
+        mbit: { type: integer, format: int32, description: In Mbit/s. }
+        until: { type: [string, "null"], format: date-time, description: "When it ends by itself. Null: it stays." }
+    UploadLimitRequest:
+      type: object
+      required: [mbit]
+      properties:
+        mbit: { type: integer, format: int32, minimum: 0, maximum: 10000, description: "The limit in Mbit/s, 5 to 10000. 0 is no limit." }
+        seconds: { type: integer, format: int32, minimum: 1, maximum: 86400, description: "How long it is there, for example for a measurement. Left out: it stays." }
     ShareUseRequest:
       type: object
       required: [state]
@@ -2381,6 +2398,9 @@ components:
           type: array
           description: "The addresses of the nodes that are to use it. The agent lets no other node in."
           items: { type: string }
+        uploadLimit:
+          description: "What the nodes behind one internet address may send into it together. Left out: there is no limit."
+          $ref: "#/components/schemas/UploadLimit"
     WantedUse:
       type: object
       required: [subnet, state, id, seconds]
@@ -3107,7 +3127,7 @@ paths:
         - qits nodes shares list -o json
         output:
           rows: shares
-          columns: &shares [node.target, network, subnet, ports, dns, state, services, check, problem, uses, conflicts]
+          columns: &shares [node.target, network, subnet, ports, dns, uploadLimit.mbit, uploadLimit.until, state, services, check, problem, uses, conflicts]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -3207,6 +3227,60 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: "share-in-use: a node or the devices use it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/share/upload-limit:
+    put:
+      summary: Limit what the nodes behind one internet address send together into the shared network of a node
+      operationId: putShareUploadLimit
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes shares upload-limit
+        summary: "Limit what the nodes behind one internet address upload together into the shared network of a node, so that one big upload does not cut off the others on that line."
+        notes:
+        - "It counts for each internet address behind which the node that shares has heard two nodes or more. A node that is alone behind its address has no limit. The first MB of each connection is free."
+        - "The relay has it within seconds, without a restart, and connections stay. With --seconds it ends by itself."
+        - "While it brakes, the relay on the node that shares logs `upload limit` every 5 s with the address, the nodes and what each sent."
+        - "The way over qits-gateway has a limit of its own: `qits network-access upload-limit`. Two limits on one line add up."
+        examples:
+        - qits nodes shares upload-limit --node buildbox --mbit 60 --seconds 600
+        - qits nodes shares upload-limit --node buildbox --mbit 0
+        args:
+          node: { option: --node, completes: nodes list }
+          body.mbit: { option: --mbit }
+          body.seconds: { option: --seconds }
+        output:
+          columns: *shares
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UploadLimitRequest" }
+      responses:
+        "200":
+          description: The shared network with its limit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; no-share: the node shares no network"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

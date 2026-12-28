@@ -34,6 +34,7 @@ type exit struct {
 	conn  atomic.Pointer[net.UnixConn]
 	said  atomic.Pointer[said]
 	queue chan *pkt
+	words chan []byte // the newest one for the relay
 	done  chan struct{}
 	wg    sync.WaitGroup
 }
@@ -97,7 +98,7 @@ func (m *Mesh) openExit(path string) (*exit, error) {
 		return nil, err
 	}
 	// Half of it is less than all other nodes together may fill, so a relay that hangs does not stop what this node passes on.
-	e := &exit{m: m, ln: ln, queue: make(chan *pkt, m.pool.most/4), done: make(chan struct{})}
+	e := &exit{m: m, ln: ln, queue: make(chan *pkt, m.pool.most/4), words: make(chan []byte, 1), done: make(chan struct{})}
 	e.wg.Go(e.accept)
 	e.wg.Go(e.write)
 	return e, nil
@@ -238,13 +239,19 @@ func (e *exit) write() {
 		case <-e.done:
 			return
 		case q := <-e.queue:
-			if c := e.conn.Load(); c != nil {
-				_ = c.SetWriteDeadline(time.Now().Add(relayPatience))
-				if _, err := c.Write(q.bytes()); err != nil {
-					e.gone(c)
-				}
-			}
+			e.send(q.bytes())
 			e.m.pool.put(q)
+		case message := <-e.words:
+			e.send(message)
+		}
+	}
+}
+
+func (e *exit) send(message []byte) {
+	if c := e.conn.Load(); c != nil {
+		_ = c.SetWriteDeadline(time.Now().Add(relayPatience))
+		if _, err := c.Write(message); err != nil {
+			e.gone(c)
 		}
 	}
 }

@@ -41,6 +41,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/flowlog"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/kerneltcp"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/lines"
 )
 
 // Rules say where a flow goes. They are replaced as a whole, never changed.
@@ -105,6 +106,8 @@ type Forwarder struct {
 	// Pressure is true when the heap is near the memory limit: new flows are
 	// refused and idle flows are closed. nil is never.
 	Pressure func() bool
+	// Uploads brakes what the nodes behind one internet address send (nodes-47); nil never does.
+	Uploads *lines.Limiter
 	// Log is for failures of the forwarder itself.
 	Log *slog.Logger
 	// AliasTTL is how long a lookup of an alias is reused; zero is 5 s. It is
@@ -304,7 +307,13 @@ func (f *Forwarder) TCP(req *tcp.ForwarderRequest) {
 		stalled := sl.stalled()
 		return peer.held(stalled), stalled
 	})
-	in := func(n int64) { flow.In(n); sl.touch() }
+	upload := f.Uploads.Flow(src.Addr())
+	in := func(n int64) {
+		flow.In(n)
+		sl.touch()
+		upload.Sent(n) // may wait
+		sl.touch()
+	}
 	out := func(n int64) { flow.Out(n); sl.touch() }
 	flow.End(sl.result(relayTCP(&blockWatch{Conn: peer, s: sl}, upstream, in, out)))
 }

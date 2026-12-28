@@ -88,12 +88,14 @@ func sharedBy(l *control.List, p *control.Peer) (addrs string) {
 func (m *Mesh) setShares(l *control.List) {
 	now := []shared{}
 	before := m.shares.Load()
+	m.uploads = control.UploadLimit{}
 	var ids [256]string
 	ids[m.n] = l.Self.ID
 	for _, p := range l.Peers {
 		ids[p.N()] = p.ID
 	}
 	for _, s := range l.Self.Shares {
+		m.uploads = s.Uploads
 		own := shared{subnet: s.Subnet, n: m.n, own: true, used: l.Uses(s.Subnet)}
 		if s.Users != nil {
 			own.users = &[256]string{}
@@ -123,6 +125,7 @@ func (m *Mesh) setShares(l *control.List) {
 		}
 	}
 	m.keepExit()
+	m.sayUploads()
 }
 
 // departToShare sends a packet of this machine to a shared network.

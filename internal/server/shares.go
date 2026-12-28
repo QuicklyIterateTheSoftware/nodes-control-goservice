@@ -48,3 +48,17 @@ func (d Deps) PutShareUse(ctx context.Context, call apigen.PutShareUseCall) (api
 	}
 	return apigen.PutShareUse200(share), nil
 }
+
+func (d Deps) PutShareUploadLimit(ctx context.Context, call apigen.PutShareUploadLimitCall) (apigen.PutShareUploadLimitAnswer, error) {
+	body, err := call.Body(maxBody)
+	var share apigen.Share
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		share, err = d.Nodes.LimitUploads(ctx, call.Node(), body, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutShareUploadLimitAnswer]{400: apigen.PutShareUploadLimit400, 404: apigen.PutShareUploadLimit404})
+	}
+	return apigen.PutShareUploadLimit200(share), nil
+}

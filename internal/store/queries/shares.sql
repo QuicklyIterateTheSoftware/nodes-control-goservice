@@ -43,3 +43,6 @@ UPDATE share_use SET said_state = $3, said_problem = $4, said_at = $5 WHERE node
 
 -- name: ForgetShareUseReports :exec
 UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHERE node_id = $1;
+
+-- name: SetUploadLimit :exec
+UPDATE node_share SET upload_mbit = $2, upload_until = $3 WHERE node_id = $1;

@@ -3569,6 +3569,9 @@ type Share struct {
 	Dns   *string   `json:"dns"`
 	SetAt time.Time `json:"setAt"`
 	SetBy string    `json:"setBy"`
+	// What the nodes behind one internet address may send into it together. Null: there is no
+	// limit now.
+	UploadLimit *UploadLimit `json:"uploadLimit"`
 	// What the agent of the node last said. Null: nothing yet.
 	State *ShareState `json:"state"`
 	// How many services can be reached.
@@ -3660,6 +3663,22 @@ type ShareUse struct {
 	State      *ShareUseState `json:"state"`
 	Problem    *string        `json:"problem"`
 	StateSince *time.Time     `json:"stateSince"`
+}
+
+// UploadLimit is the document's schema.
+type UploadLimit struct {
+	// In Mbit/s.
+	Mbit int32 `json:"mbit"`
+	// When it ends by itself. Null: it stays.
+	Until *time.Time `json:"until"`
+}
+
+// UploadLimitRequest is the document's schema.
+type UploadLimitRequest struct {
+	// The limit in Mbit/s, 5 to 10000. 0 is no limit.
+	Mbit int32 `json:"mbit"`
+	// How long it is there, for example for a measurement. Left out: it stays.
+	Seconds *int32 `json:"seconds,omitempty"`
 }
 
 // ShareUseRequest is the document's schema.
@@ -4256,6 +4275,9 @@ type OwnShare struct {
 	Dns   *string `json:"dns"`
 	// The addresses of the nodes that are to use it. The agent lets no other node in.
 	Users []string `json:"users"`
+	// What the nodes behind one internet address may send into it together. Left out: there is no
+	// limit.
+	UploadLimit *UploadLimit `json:"uploadLimit,omitempty"`
 }
 
 // WantedUse is the document's schema.
@@ -4972,6 +4994,61 @@ func DeleteShare404(body Problem) DeleteShareAnswer {
 // DeleteShare409 answers 409. share-in-use: a node or the devices use it
 func DeleteShare409(body Problem) DeleteShareAnswer {
 	return DeleteShareAnswer{apicall.JSON(409, body)}
+}
+
+// OpPutShareUploadLimit is the operation putShareUploadLimit.
+var OpPutShareUploadLimit = apicall.Operation{ID: "putShareUploadLimit", Pattern: "PUT /nodes/api/nodes/{node}/share/upload-limit"}
+
+// PutShareUploadLimitCall is a call of putShareUploadLimit.
+type PutShareUploadLimitCall struct{ isPutShareUploadLimitCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutShareUploadLimitCall) Node() string {
+	return c.isPutShareUploadLimitCall.Text("path", "node")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutShareUploadLimitCall) Body(limit int64) (UploadLimitRequest, error) {
+	return apicall.Body[UploadLimitRequest](c.isPutShareUploadLimitCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutShareUploadLimitCall) ContentType() string {
+	return c.isPutShareUploadLimitCall.ContentType()
+}
+
+// PutShareUploadLimitAnswer is an answer of putShareUploadLimit. Only the functions below make one.
+type PutShareUploadLimitAnswer struct{ isPutShareUploadLimitAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutShareUploadLimitAnswer) With(name, value string) PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{a.isPutShareUploadLimitAnswer.With(name, value)}
+}
+
+// PutShareUploadLimit200 answers 200. The shared network with its limit
+func PutShareUploadLimit200(body Share) PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.JSON(200, body)}
+}
+
+// PutShareUploadLimit400 answers 400. invalid-request: the message says what is wrong
+func PutShareUploadLimit400(body Problem) PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.JSON(400, body)}
+}
+
+// PutShareUploadLimit401 answers 401. Not signed in
+func PutShareUploadLimit401() PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.Empty(401)}
+}
+
+// PutShareUploadLimit403 answers 403. The caller has none of the roles
+func PutShareUploadLimit403() PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.Empty(403)}
+}
+
+// PutShareUploadLimit404 answers 404. unknown-node: no target of that name or id is known;
+// no-share: the node shares no network
+func PutShareUploadLimit404(body Problem) PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.JSON(404, body)}
 }
 
 // OpPutShareUse is the operation putShareUse.
@@ -7470,6 +7547,10 @@ type NodesEndpoints interface {
 	// DeleteShare answers DELETE /nodes/api/nodes/{node}/share.
 	// Share the network of a node no longer
 	DeleteShare(ctx context.Context, call DeleteShareCall) (DeleteShareAnswer, error)
+	// PutShareUploadLimit answers PUT /nodes/api/nodes/{node}/share/upload-limit.
+	// Limit what the nodes behind one internet address send together into the shared network of a
+	// node
+	PutShareUploadLimit(ctx context.Context, call PutShareUploadLimitCall) (PutShareUploadLimitAnswer, error)
 	// PutShareUse answers PUT /nodes/api/nodes/{node}/shares/{other}.
 	// Say whether a node uses a shared network
 	PutShareUse(ctx context.Context, call PutShareUseCall) (PutShareUseAnswer, error)
@@ -7569,6 +7650,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpDeleteShare.Pattern, gate(OpDeleteShare, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DeleteShare(ctx, DeleteShareCall{c})
 		return a.isDeleteShareAnswer, err
+	}, options...)))
+	mux.Handle(OpPutShareUploadLimit.Pattern, gate(OpPutShareUploadLimit, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutShareUploadLimit(ctx, PutShareUploadLimitCall{c})
+		return a.isPutShareUploadLimitAnswer, err
 	}, options...)))
 	mux.Handle(OpPutShareUse.Pattern, gate(OpPutShareUse, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutShareUse(ctx, PutShareUseCall{c})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
@@ -54,6 +55,15 @@ func TestSharesInTheList(t *testing.T) {
 	}
 	if l := with(share(apps, `,"users":["x"]`), "", ""); len(l.Self.Shares) != 0 {
 		t.Errorf("users that cannot be read: %+v", l.Self.Shares)
+	}
+	const until = "2100-01-01T00:00:00Z"
+	for raw, want := range map[string]control.UploadLimit{
+		`{"mbit":60,"until":null}`: {Mbit: 60}, `{"mbit":60,"until":"` + until + `"}`: {Mbit: 60, Until: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)},
+		`null`: {}, `{}`: {}, `7`: {}, `{"mbit":-1}`: {}, `{"mbit":"60"}`: {}, `{"mbit":60,"until":"soon"}`: {},
+	} {
+		if l := with(share(apps, `,"uploadLimit":`+raw), "", ""); len(l.Self.Shares) != 1 || l.Self.Shares[0].Uploads != want {
+			t.Errorf("the upload limit %s: %+v", raw, l.Self.Shares)
+		}
 	}
 	for _, bad := range []string{
 		"0.0.0.0/0", "10.0.0.0/8", "10.230.0.0/15", "10.231.0.0/29", "8.8.0.0/20", "100.96.0.0/24", "100.97.0.0/24", "100.64.0.0/16", "10.231.0.1/20", "172.32.0.0/16", "192.169.0.0/24",

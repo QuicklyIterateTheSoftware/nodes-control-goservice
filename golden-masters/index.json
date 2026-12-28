@@ -584,6 +584,26 @@
           }
         },
         {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 60,
+            "seconds": 600
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putShareUploadLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putShareUse",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/shares/{other}",
@@ -1920,6 +1940,23 @@
           }
         },
         {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "body": {
+            "mbit": 60,
+            "seconds": 600
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putShareUploadLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putShareUse",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/shares/{other}",
@@ -2454,6 +2491,26 @@
           }
         },
         {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 60,
+            "seconds": 600
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putShareUse",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/shares/{other}",
@@ -2740,6 +2797,26 @@
           "path": "/nodes/api/nodes/{node}/share",
           "headers": {
             "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 60,
+            "seconds": 600
           },
           "status": 403,
           "file": null,
@@ -3112,6 +3189,25 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/putShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 2
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putShareUploadLimit.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -15355,6 +15451,26 @@
           }
         },
         {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 60,
+            "seconds": 600
+          },
+          "status": 404,
+          "file": "a-network-that-can-be-shared-asked-by-an-admin-about-its-node/putShareUploadLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putDeviceEntrance",
           "method": "PUT",
           "path": "/nodes/api/device-entrance",
@@ -15497,6 +15613,49 @@
             {
               "name": "NodesChanged",
               "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/putShare.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "putShareUploadLimit",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/share/upload-limit",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "mbit": 60,
+            "seconds": 600
+          },
+          "status": 200,
+          "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/putShareUploadLimit.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.setBy"
+            ],
+            "instants": [
+              "$.setAt",
+              "$.reportedAt",
+              "$.uploadLimit.until"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-shared-network-that-nobody-uses-asked-by-an-admin-about-its-node/putShareUploadLimit.NodesChanged.json",
               "frozen": {
                 "ids": [
                   "$.nodes[*].nodeId"

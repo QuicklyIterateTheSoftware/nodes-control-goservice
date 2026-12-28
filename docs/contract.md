@@ -1645,6 +1645,7 @@ subnet. Without a setting the lists of the agents are what they were before.
 | `GET /nodes/api/shares` | all shared networks, how they do, who uses them, and what overlaps with them |
 | `PUT /nodes/api/nodes/<node>/share` `{"network": "apps", "subnet": "172.20.0.0/20", "ports": [443], "dns": "dns:5300"}` | shares a network, or changes its ports and DNS |
 | `DELETE /nodes/api/nodes/<node>/share` | shares it no longer |
+| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes behind one internet address send into it together (nodes-47): 5 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays |
 | `PUT /nodes/api/nodes/<node>/shares/<other>` `{"state": "trial", "seconds": 600}` | says whether `<node>` uses what `<other>` shares |
 
 The roles are those of section 18. Read again after a `NodesChanged` with `settings` or `report`, which names the sharing node or the one that uses it.
@@ -1697,7 +1698,7 @@ In the peer list, each field left out where there is nothing:
 
 | Field | Meaning |
 |---|---|
-| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node; one that is no user any more has two more minutes, because it hears of that over this very way. Without the field, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off |
+| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node; one that is no user any more has two more minutes, because it hears of that over this very way. Without the field, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off. With an upload limit also `uploadLimit`: `mbit`, and `until` or null. The agent hands it to the relay; one from before it does nothing with it |
 | `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
 | `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself |
 
