@@ -319,6 +319,9 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 // managerNode is the node of the recorded lists of services and of a new swarm. It is in no param of those states.
 const managerNode = "00000000-0000-4000-8000-000000000002"
 
+// askedNode is that of the recorded question about a definition.
+const askedNode = "00000000-0000-4000-8000-000000000003"
+
 // inspectHash is the hash of the recorded inspect document.
 const inspectHash = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
 
@@ -442,7 +445,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				if err != nil {
 					return err
 				}
-				l, err := control.ParseWanted(raw, managerNode)
+				l, err := control.ParseWanted(raw, askedNode)
 				if err == nil && (len(l.Comparisons) != 1 || l.Comparisons[0].ID != op.Params["question"] || l.Comparisons[0].Service.Sealed == nil) {
 					err = fmt.Errorf("read as %+v", l)
 				}

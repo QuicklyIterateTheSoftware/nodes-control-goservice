@@ -336,6 +336,10 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 				"tasks": []any{m.task(firstTask, firstImage, firstContainer, "running", nil)},
 			})
 		}),
+		"a service whose version before does not fit any more" + byAdmin: state(func() {
+			updated()
+			e.Exec(t, `UPDATE service_version SET spec = jsonb_set(spec, '{environment,LARGE}', to_jsonb(repeat('x', 12 << 20)))`)
+		}),
 		"a swarm whose manager answers what a definition would change" + byAdmin: state(func() { healthy().compares(t) }),
 		"a swarm whose manager does not answer what a definition would change" + byAdmin: state(func() {
 			healthy()

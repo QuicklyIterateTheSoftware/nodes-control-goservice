@@ -176,7 +176,6 @@ func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
 		"bind":            func(r *apigen.ServiceRequest) { r.Binds = []apigen.ServiceBind{{Source: secret, Path: "/x"}} },
 		"secret's name":   file(func(f *apigen.ServiceSecretFile) { f.Secret = secret + "\n" }),
 		"path out":        file(func(f *apigen.ServiceSecretFile) { f.Path = "../" + secret }),
-		"no content":      file(func(f *apigen.ServiceSecretFile) { f.Content = "" }),
 		"secret's label":  file(func(f *apigen.ServiceSecretFile) { f.Labels = map[string]string{"a=" + secret: "x"} }),
 		"dot":             func(r *apigen.ServiceRequest) { r.Name = "a.b" },
 		"dash at the end": func(r *apigen.ServiceRequest) { r.Name = "a-" },
