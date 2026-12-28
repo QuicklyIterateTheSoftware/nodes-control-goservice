@@ -275,9 +275,11 @@ A node reaches the services of another node's swarm through the tunnels, where a
 - **An upload limit** (nodes-47): a big upload of one node at home fills the internet line, and the router there cuts off the other nodes behind it.
   `qits nodes shares upload-limit --node <the one that shares> --mbit 60 --seconds 600` has the nodes behind one internet address share a rate for what they send into the shared network. Without
   `--seconds` it stays, `--mbit 0` ends it, and there is none at first. The agent tells the relay the limit and where each node comes from, over the socket (`wire.Uploads`), and the relay
-  (`internal/relay/lines`, the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. The first MB of each connection is free, a node alone behind its address
-  has no limit, and while memory is short nobody waits. Only nodes that the sharing node hears itself count: not those whose packets come through another gateway.
-  **To see it:** `docker logs` of the relay has `the upload limit is set` with the nodes of each line, and while it brakes every 5 s `upload limit` with `sentMbit`, `nodesMbit` and `waitingConnections`.
+  (`internal/relay/lines`, but for the devices the same as in qits-gateway-service: change both) reads later, so that TCP slows the sender down. Quiet connections go before busy ones. The first MB of each connection is free, a node alone behind its address
+  has no limit, and while memory is short nobody waits. **Devices** behind the same address count, too (nodes-55; only here, not in the gateway): while both send, the nodes have three quarters, however many
+  connections a device opens. A device that changes its network counts for the new address within about a second; until its address is known, it waits at the line with the most nodes. Without a node at its
+  address it has no limit. Only nodes that the sharing node hears itself count: not those whose packets come through another gateway.
+  **To see it:** `docker logs` of the relay has `the upload limit is set` with the nodes and devices of each line, and while it brakes every 5 s `upload limit` with `sentMbit`, `nodesMbit` and `waitingConnections`.
 - **A build without the relay** (`go build ./cmd/nodes-agent`) says so in the status. For one with it, first
   `CGO_ENABLED=0 go build -trimpath -o /tmp/nodes-relay ./cmd/nodes-relay && gzip -n9 < /tmp/nodes-relay > internal/agent/containers/relays/program/nodes-relay.gz`, as `docker/Dockerfile` does.
 

@@ -386,3 +386,133 @@ func TestTheLogSaysWhoIsBraked(t *testing.T) {
 		has(`msg="the upload limit counts for other nodes now" lines="198.51.100.7: node-1, node-2; 203.0.113.9: node-3, node-4"`)
 	})
 }
+
+// device is a phone, with its address.
+func device(n int, at string) Node {
+	d := node(n, at)
+	d.Name, d.Addr = fmt.Sprintf("device-%d", n), netip.AddrFrom4([4]byte{100, 99, 0, byte(n)})
+	return d
+}
+
+// sends has connections of a node or device send all they may, and counts.
+func sends(l *Limiter, who Node, connections int, stop *atomic.Bool, sent *atomic.Int64) {
+	for range connections {
+		f := l.Flow(who.Addr)
+		f.Sent(Free)
+		go func() {
+			for !stop.Load() {
+				f.Sent(piece32)
+				sent.Add(piece32)
+				time.Sleep(time.Millisecond) // one that is not braked must let the clock go on
+			}
+		}()
+	}
+}
+
+// A device and the nodes behind its address stay below the limit together, and the nodes have the larger part however many connections the
+// device has. A terminal of a node stays quick. Alone, the device has all of it (nodes-55).
+func TestADeviceSharesTheLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone, n := device(1, home), node(1, home)
+		l := limiter(&bytes.Buffer{}, n, phone)
+		l.Set(Limit{Mbit: 60})
+		var stop atomic.Bool
+		var fromPhone, fromNode atomic.Int64
+		sends(l, phone, 100, &stop, &fromPhone)
+		time.Sleep(10 * time.Second)
+		between(t, "Mbit/s of the device alone", float64(fromPhone.Load())*8/1e6/10, 58, 61)
+
+		terminal := used(l, 1)
+		time.Sleep(3 * time.Second)
+		for range 100 {
+			began := time.Now()
+			terminal.Sent(200)
+			if d := time.Since(began); d > 2*piece32*8000/60 {
+				t.Errorf("a key waited %v", d)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+
+		sends(l, n, 1, &stop, &fromNode)
+		fromPhone.Store(0)
+		fromNode.Store(0)
+		time.Sleep(20 * time.Second)
+		between(t, "Mbit/s of both", float64(fromPhone.Load()+fromNode.Load())*8/1e6/20, 58, 60.5)
+		between(t, "Mbit/s of one connection of the node", float64(fromNode.Load())*8/1e6/20, 43, 46)
+		stop.Store(true)
+		time.Sleep(time.Second)
+	})
+}
+
+// A device at an address without a node has no limit. When it comes to that of the nodes it is braked, and when it leaves it goes on at once.
+func TestADeviceSomewhereElse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone, other := device(1, office), device(2, office)
+		nodes := []Node{node(1, home), node(2, home), phone, other}
+		l := limiter(&bytes.Buffer{})
+		l.Nodes = func() []Node { return nodes }
+		l.Set(Limit{Mbit: 8})
+		quick := func(what string, want bool) {
+			t.Helper()
+			f := l.Flow(phone.Addr)
+			f.Sent(Free)
+			began := time.Now()
+			f.Sent(1_000_000)
+			f.Sent(1_000_000)
+			if d := time.Since(began); (d == 0) != want {
+				t.Errorf("%s: it waited %v", what, d)
+			}
+		}
+		quick("two devices, and no node", true)
+		nodes[2].At = nodes[0].At
+		l.look()
+		quick("at the nodes", false)
+		var gone atomic.Bool
+		f := l.Flow(phone.Addr)
+		f.Sent(Free)
+		go func() { f.Sent(100 << 20); f.Sent(100 << 20); gone.Store(true) }()
+		synctest.Wait()
+		nodes[2].At = other.At
+		l.look()
+		if synctest.Wait(); !gone.Load() {
+			t.Error("it waits at a line that it has left")
+		}
+		quick("away again", true)
+	})
+}
+
+// A device whose address is not known waits at the line with the most nodes, also when that is one node, and shares it with them.
+func TestADeviceOfUnknownAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone := device(1, "")
+		for name, nodes := range map[string][]Node{
+			"not in the list":            {node(1, home), node(2, home), node(3, office)},
+			"one node":                   {node(1, home)},
+			"in the list, but not where": {node(1, home), node(2, home), phone},
+			"with an address of Docker":  {node(1, home), node(2, home), device(1, "172.18.0.1")},
+		} {
+			l := limiter(&bytes.Buffer{}, nodes...)
+			l.Set(Limit{Mbit: 60})
+			var stop atomic.Bool
+			var fromPhone, fromNode atomic.Int64
+			sends(l, phone, 20, &stop, &fromPhone)
+			time.Sleep(time.Second)
+			fromPhone.Store(0)
+			sharing := len(nodes) > 1
+			if sharing {
+				sends(l, nodes[0], 1, &stop, &fromNode)
+			}
+			for range 10 {
+				time.Sleep(time.Second)
+				l.look() // each second, as in Run: who waits stays
+			}
+			all := float64(fromPhone.Load()+fromNode.Load()) * 8 / 1e6 / 10
+			between(t, name+": Mbit/s of all", all, 57, 62)
+			if sharing {
+				between(t, name+": Mbit/s of the node", float64(fromNode.Load())*8/1e6/10, 42, 47)
+			}
+			stop.Store(true)
+			time.Sleep(time.Second)
+		}
+	})
+}

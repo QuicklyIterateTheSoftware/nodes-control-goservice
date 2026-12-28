@@ -9,7 +9,8 @@ import (
 )
 
 // tellUploads is how often is looked whether the relay needs to know something else.
-const tellUploads = 5 * time.Second
+// A phone takes its uploads along from one network to another, and a full line cuts off the others there within two seconds.
+const tellUploads = time.Second
 
 // told is what a relay heard last of the upload limit.
 type told struct {
@@ -17,7 +18,7 @@ type told struct {
 	what string
 }
 
-// sayUploads tells the relay the upload limit of the share, and where each node that this one hears comes from: the relay sees only their
+// sayUploads tells the relay the upload limit of the share, and where each node and device that this one hears comes from: the relay sees only their
 // addresses in the tunnel. A relay hears nothing of it before there is a limit. It has m.mu.
 func (m *Mesh) sayUploads() {
 	e := m.exit.Load()
@@ -43,7 +44,7 @@ func (m *Mesh) sayUploads() {
 	}
 }
 
-// heard are the nodes that this one hears itself, with the address that their packets come from. It has m.mu.
+// heard are the nodes that this one hears itself and the devices with a session, with the address that their packets come from. It has m.mu.
 func (m *Mesh) heard() []wire.UploadNode {
 	seen, out := m.outside.endpoints(), []wire.UploadNode{}
 	for i := range m.peers {
@@ -53,6 +54,12 @@ func (m *Mesh) heard() []wire.UploadNode {
 		}
 		if w, at := p.at(0), seen[p.key]; w != nil && w.missed < misses && at.IsValid() {
 			out = append(out, wire.UploadNode{Name: p.String(), Addr: netip.AddrFrom4(p.addr), At: at.Addr().Unmap()})
+		}
+	}
+	for i := range m.clients {
+		if c := m.clients[i].Load(); c != nil && c.peer.HasSession() && seen[c.key].IsValid() {
+			addr := netip.AddrFrom4(c.addr)
+			out = append(out, wire.UploadNode{Name: "device " + addr.String(), Addr: addr, At: seen[c.key].Addr().Unmap()})
 		}
 	}
 	return out

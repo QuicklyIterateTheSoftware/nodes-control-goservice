@@ -48,3 +48,16 @@ func (p *Phone) On(t testing.TB, entrance string, endpoint netip.AddrPort, allow
 		t.Fatal(err)
 	}
 }
+
+// Move takes it to another network, behind another router. It notices nothing.
+func (p *Phone) Move(wan string) {
+	n := p.at.net
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p.at.wan = netip.MustParseAddr(wan)
+	for at, have := range n.at {
+		if have.to == p.at {
+			delete(n.at, at)
+		}
+	}
+}

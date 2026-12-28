@@ -1,4 +1,4 @@
-// Package lines lets the nodes behind one internet address share a rate for what they upload (nodes-47): a big upload of one node fills
+// Package lines lets the nodes and devices behind one internet address share a rate for what they upload (nodes-47): a big upload of one fills
 // the line, and the router there then cuts off the others.
 //
 // The brake is TCP's own. Whoever relays an upload waits here after each piece it has passed on, reads later, and the sender's window
@@ -6,6 +6,9 @@
 //
 // One piece passes at a time. A connection that was quiet goes before the busy ones (see Allowance), so a terminal beside a hundred
 // uploads waits for one piece and not for a hundred. The busy ones share by bytes: whoever sends small pieces has its turn more often.
+//
+// The devices of people (nodes-55) have a place of their own in it: while nodes wait, too, these have the larger part, however many connections a
+// device opens. A device whose address is not known yet waits at the line with the most nodes, since it may be there.
 package lines
 
 import (
@@ -17,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
 const (
@@ -28,6 +33,8 @@ const (
 	Refill    = 128 << 10
 	// quickShare to one is how the bytes are divided when both kinds always wait, so that the busy ones never stand still.
 	quickShare = 3
+	// nodeShare to one is how they are divided between the nodes and the devices of a line.
+	nodeShare = 3
 	// Every is how often a brake is logged, and glance how often the nodes are asked for again.
 	Every  = 5 * time.Second
 	glance = time.Second
@@ -44,7 +51,7 @@ type Limit struct {
 
 func (l Limit) on(now time.Time) bool { return l.Mbit > 0 && (l.Until.IsZero() || now.Before(l.Until)) }
 
-// Node is one that was heard lately.
+// Node is one that was heard lately, or a device.
 type Node struct {
 	Name string
 	// Addr is its address in the tunnel, At the one its packets come from.
@@ -65,25 +72,57 @@ type Limiter struct {
 	limit  Limit
 	said   bool // that the limit is there
 	lines  map[netip.Prefix]*line
-	byNode map[netip.Addr]*line
+	byNode map[netip.Addr]*line // nil for a device that is known to be behind none of the lines
+	// strange is the line of the devices that nobody knows an address of; nil without any line.
+	strange *line
 }
 
-// line is an internet address with two nodes or more behind it.
+// line is an internet address with a node behind it. It brakes only when somebody else is there, too, and who is strange.
 type line struct {
 	nodes map[netip.Addr]string
+	hosts int // how many of them are no devices
 
 	passing bool // a piece takes its time, until end
 	end     time.Time
 	timer   *time.Timer
-	// quick are the pieces of connections that were quiet, busy all others.
-	quick, busy queue
-	owed        int64 // what quick ones have sent while busy ones waited
+	// own are the pieces of the nodes, and people those of the devices.
+	own, people class
+	due         int64 // what the nodes may send before the next piece of a device
 	waiting     int   // connections that wait now
 
 	// Since the last look at it:
 	sent   map[netip.Addr]int64
 	waited time.Duration
 	most   int
+}
+
+// class holds the pieces that wait of the nodes, or of the devices.
+type class struct {
+	// quick are those of connections that were quiet, busy all others.
+	quick, busy queue
+	owed        int64 // what quick ones have sent while busy ones waited
+}
+
+func (c *class) empty() bool { return c.quick.Len() == 0 && c.busy.Len() == 0 }
+
+// shared reports whether there is somebody to cut off.
+func (n *line) shared() bool { return len(n.nodes) > 1 }
+
+// of is the class of an address.
+func (n *line) of(a netip.Addr) *class {
+	if wire.Devices.Contains(a) {
+		return &n.people
+	}
+	return &n.own
+}
+
+// at is the line that a node or device waits at, nil for none. It has l.mu.
+func (l *Limiter) at(a netip.Addr) *line {
+	n, known := l.byNode[a]
+	if !known && wire.Devices.Contains(a) {
+		return l.strange
+	}
+	return n
 }
 
 // Public reports whether an address is one of the internet. Docker's own say nothing of a line.
@@ -133,6 +172,9 @@ func until(t time.Time) string {
 func (l *Limiter) text() string {
 	var out []string
 	for at, n := range l.lines {
+		if !n.shared() {
+			continue
+		}
 		var names []string
 		for _, name := range n.nodes {
 			names = append(names, name)
@@ -193,23 +235,37 @@ func (l *Limiter) look() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	before, was := l.lines, l.text()
-	l.lines, l.byNode = map[netip.Prefix]*line{}, map[netip.Addr]*line{}
+	l.lines, l.byNode, l.strange = map[netip.Prefix]*line{}, map[netip.Addr]*line{}, nil
+	var strange netip.Prefix
 	for p, nodes := range at {
-		if len(nodes) < 2 {
-			continue // alone: there is nobody to cut off
+		hosts := 0
+		for a := range nodes {
+			if wire.Devices.Contains(a) {
+				l.byNode[a] = nil
+			} else {
+				hosts++
+			}
+		}
+		if hosts == 0 {
+			continue // devices only: there is no node to cut off
 		}
 		n := before[p]
 		if n == nil {
 			n = &line{sent: map[netip.Addr]int64{}}
 		}
-		n.nodes, l.lines[p] = nodes, n
-		for a := range nodes {
-			l.byNode[a] = n
+		n.nodes, n.hosts, l.lines[p] = nodes, hosts, n
+		if n.shared() {
+			for a := range nodes {
+				l.byNode[a] = n
+			}
+		}
+		if s := l.strange; s == nil || hosts > s.hosts || hosts == s.hosts && p.Addr().Less(strange.Addr()) {
+			l.strange, strange = n, p
 		}
 	}
 	for p, n := range before {
 		if l.lines[p] == n {
-			n.release(n.nodes)
+			n.release(func(a netip.Addr) bool { return l.at(a) == n })
 		} else {
 			n.release(nil)
 		}
@@ -295,11 +351,11 @@ func (q *queue) take() *piece {
 	return p
 }
 
-// drop lets those go whose node is not among the nodes.
-func (q *queue) drop(nodes map[netip.Addr]string) {
+// drop lets those go that do not stay; nil is everybody.
+func (q *queue) drop(stays func(netip.Addr) bool) {
 	stay := q.all[:0]
 	for _, p := range q.all {
-		if _, ok := nodes[p.node]; ok {
+		if stays != nil && stays(p.node) {
 			stay = append(stay, p)
 		} else {
 			close(p.done)
@@ -310,30 +366,45 @@ func (q *queue) drop(nodes map[netip.Addr]string) {
 	heap.Init(q)
 }
 
-// release lets everybody go on whose node is not among the nodes; nil is everybody.
-func (n *line) release(nodes map[netip.Addr]string) {
-	n.quick.drop(nodes)
-	n.busy.drop(nodes)
-	if nodes == nil {
+// release lets everybody go on who does not stay; nil is everybody.
+func (n *line) release(stays func(netip.Addr) bool) {
+	for _, c := range []*class{&n.own, &n.people} {
+		c.quick.drop(stays)
+		c.busy.drop(stays)
+	}
+	if stays == nil || !n.shared() && n.own.empty() && n.people.empty() {
 		n.passing = false
 	}
 }
 
 // pick is the next piece to pass, nil for none.
 func (n *line) pick() *piece {
-	switch {
-	case n.busy.Len() == 0 && n.quick.Len() == 0:
-		return nil
-	case n.busy.Len() == 0:
-		n.owed = 0
-		return n.quick.take()
-	case n.quick.Len() > 0 && n.owed < quickShare*n.busy.all[0].bytes:
-		p := n.quick.take()
-		n.owed += p.bytes
+	if n.people.empty() || n.due > 0 && !n.own.empty() {
+		p := n.own.pick()
+		if p != nil {
+			n.due = max(0, n.due-p.bytes)
+		}
 		return p
 	}
-	p := n.busy.take()
-	n.owed = max(0, n.owed-quickShare*p.bytes)
+	p := n.people.pick()
+	n.due = nodeShare * p.bytes
+	return p
+}
+
+func (c *class) pick() *piece {
+	switch {
+	case c.busy.Len() == 0 && c.quick.Len() == 0:
+		return nil
+	case c.busy.Len() == 0:
+		c.owed = 0
+		return c.quick.take()
+	case c.quick.Len() > 0 && c.owed < quickShare*c.busy.all[0].bytes:
+		p := c.quick.take()
+		c.owed += p.bytes
+		return p
+	}
+	p := c.busy.take()
+	c.owed = max(0, c.owed-quickShare*p.bytes)
 	return p
 }
 
@@ -408,7 +479,7 @@ func (f *Flow) wait(bytes int64) {
 		if !l.limit.on(time.Now()) {
 			return nil
 		}
-		return l.byNode[f.node]
+		return l.at(f.node)
 	}
 	l.mu.Lock()
 	n := braked()
@@ -424,13 +495,13 @@ func (f *Flow) wait(bytes int64) {
 	if f.line != n {
 		f.line, f.quick, f.busy = n, 0, 0
 	}
-	done := make(chan struct{})
+	c, done := n.of(f.node), make(chan struct{})
 	p := &piece{node: f.node, bytes: bytes, done: done}
 	if bytes <= f.allowance {
 		f.allowance -= bytes
-		f.quick = n.quick.put(p, f.quick)
+		f.quick = c.quick.put(p, f.quick)
 	} else {
-		f.busy = n.busy.put(p, f.busy)
+		f.busy = c.busy.put(p, f.busy)
 	}
 	n.waiting++
 	n.most = max(n.most, n.waiting)

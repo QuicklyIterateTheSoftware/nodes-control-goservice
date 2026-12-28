@@ -122,17 +122,17 @@ func plain(text string) string {
 }
 
 // Uploads is what the agent tells a relay when its share has an upload limit (nodes-47). Only the agent sees where the packets of a node
-// come from. It is not in the Share: that file makes a container, and a relay from before this passes the message by.
+// or a device come from. It is not in the Share: that file makes a container, and a relay from before this passes the message by.
 type Uploads struct {
-	// Mbit is what the nodes behind one internet address may send together, 0 for no limit.
+	// Mbit is what the nodes and devices behind one internet address may send together, 0 for no limit.
 	Mbit int `json:"mbit"`
 	// Until is when that ends by itself; zero is not.
 	Until time.Time `json:"until,omitzero"`
-	// Nodes are those that the agent hears itself.
+	// Nodes are those that the agent hears itself, and the Devices with a session.
 	Nodes []UploadNode `json:"nodes"`
 }
 
-// UploadNode is a node, its address in the tunnel and the one its packets come from.
+// UploadNode is a node or a device, its address in the tunnel and the one its packets come from.
 type UploadNode struct {
 	Name string     `json:"name"`
 	Addr netip.Addr `json:"addr"`
