@@ -394,34 +394,35 @@ func TestNeverTwoUpdatersAndNeverNone(t *testing.T) {
 	}
 	given := map[string]int{}
 	for seed := from; seed < from+seeds; seed++ {
-		c := newChaos(t, uint64(seed))
-		for range 1200 {
-			c.step()
-		}
-		for who, n := range c.offers {
-			given[who] += n
-		}
-		c.calm, c.away = true, 0
-		c.latest++
-		if c.newest = c.latest; c.own != (seed%2 == 0) {
-			c.own = !c.own
-			c.services = append(c.services, c.serve(c.own))
-		}
-		c.stopped = 0
-		c.say("calm: build %d, own updates %t", c.newest, c.own)
-		for _, m := range c.machines {
-			m.on, m.skipped = true, false
-		}
-		behind := func(m *box) bool { return m.installed != c.newest && (m.runner.there || m.updater.there && c.own) }
-		for range 1700 {
-			if c.step(); !slices.ContainsFunc(c.machines, behind) {
-				break
+		t.Run(strconv.Itoa(seed), func(t *testing.T) {
+			c := newChaos(t, uint64(seed))
+			for range 1200 {
+				c.step()
 			}
-		}
-		if i := slices.IndexFunc(c.machines, behind); i >= 0 {
-			c.wrong("%s is never updated: %+v", c.machines[i].name, *c.machines[i])
-		}
-		c.Pool.Close()
+			for who, n := range c.offers {
+				given[who] += n
+			}
+			c.calm, c.away = true, 0
+			c.latest++
+			if c.newest = c.latest; c.own != (seed%2 == 0) {
+				c.own = !c.own
+				c.services = append(c.services, c.serve(c.own))
+			}
+			c.stopped = 0
+			c.say("calm: build %d, own updates %t", c.newest, c.own)
+			for _, m := range c.machines {
+				m.on, m.skipped = true, false
+			}
+			behind := func(m *box) bool { return m.installed != c.newest && (m.runner.there || m.updater.there && c.own) }
+			for range 1700 {
+				if c.step(); !slices.ContainsFunc(c.machines, behind) {
+					break
+				}
+			}
+			if i := slices.IndexFunc(c.machines, behind); i >= 0 {
+				c.wrong("%s is never updated: %+v", c.machines[i].name, *c.machines[i])
+			}
+		})
 	}
 	t.Logf("offers: %v", given)
 	if given["runner"] == 0 || given["updater"] == 0 {
