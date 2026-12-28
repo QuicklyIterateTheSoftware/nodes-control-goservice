@@ -205,7 +205,7 @@ func (l *Loop) turn(ctx context.Context) {
 	now := l.host.Now()
 	l.mu.Lock()
 	asked := l.asked
-	if l.looks.Begin(now, asked > 0) {
+	if l.looks.Begin(now, asked == 2) {
 		asked = 2
 	}
 	l.asked = 0

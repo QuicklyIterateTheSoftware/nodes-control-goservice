@@ -86,3 +86,72 @@ func TestAShortLookWhileTheSwarmIsAway(t *testing.T) {
 	w.later(time.Second)
 	w.until("the swarm is seen again", w.hasSwarm)
 }
+
+// Short looks while Docker is well do not put off the whole look by the clock.
+func TestShortLooksDoNotPutOffWholeLooks(t *testing.T) {
+	w := newWorld(t)
+	w.runs(of(one, 1, "app:1"))
+	w.rests()
+
+	next := func() time.Time {
+		w.l.mu.Lock()
+		defer w.l.mu.Unlock()
+		return w.l.looks.Next
+	}
+	before := next()
+	w.later(30 * time.Second)
+	w.asks(1, 2)
+	if after := next(); !after.Equal(before) {
+		t.Fatalf("short looks moved the next whole look by %s", after.Sub(before))
+	}
+
+	wholeBefore := w.count("GET /nodes")
+	for range 20 { // 10 minutes in 30 s steps, with a short look each step
+		w.later(30 * time.Second)
+		w.asks(1, 1)
+	}
+	w.until("whole looks came by the clock", func() bool { return w.count("GET /nodes")-wholeBefore >= 10 })
+}
+
+// After a first outage is over, a second one begins at a second again rather than carrying on the old backoff.
+func TestASecondOutageIsSeenInASecond(t *testing.T) {
+	w := newWorld(t)
+	w.runs(of(one, 1, "app:1"))
+	w.rests()
+	state := func() (int, time.Time) {
+		w.l.mu.Lock()
+		defer w.l.mu.Unlock()
+		return w.l.looks.Failures, w.l.looks.Next
+	}
+
+	// First outage: back off through two clock-driven failures (Failures >= 3).
+	w.d.Shutdown()
+	w.asks(2, 1)
+	w.allSawIt()
+	for range 2 {
+		before, next := state()
+		w.later(next.Sub(w.Now()))
+		w.until("the look by the clock has failed", func() bool { n, _ := state(); return n > before })
+	}
+	if n, _ := state(); n < 3 {
+		t.Fatalf("expected at least 3 failures before recovery, got %d", n)
+	}
+
+	// Recover on the due look and let the loop settle.
+	_, next := state()
+	w.d.Up()
+	w.later(next.Sub(w.Now()))
+	w.until("the swarm is seen again", w.hasSwarm)
+	w.rests()
+
+	// Second outage must schedule the next look in a second and recover within it.
+	w.d.Shutdown()
+	w.asks(2, 1)
+	w.allSawIt()
+	if _, next := state(); next.Sub(w.Now()) > time.Second {
+		t.Fatalf("after a second outage the next look is in %s, want at most 1s", next.Sub(w.Now()))
+	}
+	w.d.Up()
+	w.later(time.Second)
+	w.until("the swarm is seen again after the second outage", w.hasSwarm)
+}

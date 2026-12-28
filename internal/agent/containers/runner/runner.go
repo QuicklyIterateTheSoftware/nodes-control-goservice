@@ -226,7 +226,7 @@ func (r *Runner) turn(ctx context.Context) {
 		}
 	}
 	asked := r.asked
-	if r.looks.Begin(now, asked > 0) {
+	if r.looks.Begin(now, asked == 2) {
 		asked = 2
 	}
 	r.asked = 0

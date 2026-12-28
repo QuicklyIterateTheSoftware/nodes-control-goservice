@@ -38,6 +38,8 @@ const (
 	prove = 30 * time.Second
 	// lately is how long ago a relay that works may have worked last. It tests itself every 30 s.
 	lately = 90 * time.Second
+	// stopTimeout is how long a relay has to reset its connections on SIGTERM before Docker kills it.
+	stopTimeout = 5 * time.Second
 
 	memory = 512 << 20
 )
@@ -186,6 +188,14 @@ func (l *Loop) without(ctx context.Context) error {
 
 func (l *Loop) remove(ctx context.Context, c engine.Container) error {
 	l.log.Info("a relay is removed", "container", c.ID, "of", c.Labels[labelRelay])
+	if c.State == engine.StateRunning || c.State == engine.StateRestarting || c.State == engine.StatePaused {
+		if _, err := l.docker.Stop(ctx, c.ID, stopTimeout); err != nil && !engine.IsNoContainer(err) {
+			if ctx.Err() != nil {
+				return err
+			}
+			l.log.Warn("a relay could not be stopped before removal", "container", c.ID, "error", err)
+		}
+	}
 	if err := l.docker.Remove(ctx, c.ID, engine.Removal{Force: true}); err != nil && !engine.IsNoContainer(err) {
 		return err
 	}

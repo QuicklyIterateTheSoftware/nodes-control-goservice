@@ -1,14 +1,18 @@
 package relay
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -180,4 +184,163 @@ func syn(from, to string, port uint16) []byte {
 	binary.BigEndian.PutUint16(b[10:], sum(b[:20]))
 	binary.BigEndian.PutUint16(b[36:], sum(b[12:20], []byte{0, 6, 0, 20}, b[20:]))
 	return b
+}
+
+// silentService accepts connections, replies "ok\n" to the first line, and then
+// reads silently until the peer resets or closes the connection.
+func silentService(t *testing.T) (addr string, errs <-chan error) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	ch := make(chan error, 4)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				if _, err := r.ReadString('\n'); err != nil {
+					ch <- err
+					return
+				}
+				if _, err := fmt.Fprint(c, "ok\n"); err != nil {
+					ch <- err
+					return
+				}
+				_, err := r.ReadByte()
+				ch <- err
+			}()
+		}
+	}()
+	return l.Addr().String(), ch
+}
+
+func isReset(err error) bool {
+	return err != nil && (errors.Is(err, syscall.ECONNRESET) || strings.Contains(err.Error(), "reset"))
+}
+
+// On an orderly stop, an idle TCP connection with no keepalive ends with a reset
+// on both sides within seconds, and a replacement relay serves new connections (nodes-54).
+func TestOrderlyStopResetsIdleConnections(t *testing.T) {
+	t.Run("gVisor carries TCP", func(t *testing.T) { t.Parallel(); testOrderlyStop(t, nil) })
+	t.Run("the kernel carries TCP", func(t *testing.T) { t.Parallel(); testOrderlyStop(t, standInKernel) })
+}
+
+func testOrderlyStop(t *testing.T, kernel func(int) (tun.Device, net.Listener, error)) {
+	w, rec := newWorld(t), &flows{}
+	svcAddr, upstreamErr := silentService(t)
+	w.set("tcp 10.231.0.6:443", svcAddr)
+	g, p := startRelay(t, w, rec, func(o *Options) { o.Kernel = kernel })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c, err := p.net.DialContextTCPAddrPort(ctx, netip.MustParseAddrPort("10.231.0.6:443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := fmt.Fprint(c, "hi\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if line, err := bufio.NewReader(c).ReadString('\n'); err != nil || line != "ok\n" {
+		t.Fatalf("handshake: %q, %v", line, err)
+	}
+
+	peerErr := make(chan error, 1)
+	go func() {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := c.Read(make([]byte, 1))
+		peerErr <- err
+	}()
+
+	g.stop()
+
+	select {
+	case err := <-peerErr:
+		if !isReset(err) {
+			t.Errorf("peer got %v, want a reset", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("peer connection hung after orderly relay stop")
+	}
+	select {
+	case err := <-upstreamErr:
+		if !isReset(err) {
+			t.Errorf("upstream got %v, want a reset", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream connection hung after orderly relay stop")
+	}
+	r := rec.waitFor(t, "the aborted flow", func(r flowlog.Record) bool { return r.DstIP == "10.231.0.6" })
+	if r.Result != flowlog.Reset {
+		t.Errorf("flow result = %q, want %q", r.Result, flowlog.Reset)
+	}
+
+	// A replacement relay takes over and serves new connections.
+	g.startInstance(t, w, rec, func(o *Options) { o.Kernel = kernel })
+	if got, err := p.tcp(t, "10.231.0.5:443", "after"); err != nil || got != "tcp-service:after" {
+		t.Fatalf("replacement relay: %q, %v", got, err)
+	}
+}
+
+// After a kill (SIGKILL), a new relay cannot reset a completely silent connection
+// without keepalive, but answers any packet of that unknown connection with a TCP reset (nodes-54).
+func TestKilledRelayResetsOnNextPacket(t *testing.T) {
+	t.Run("gVisor carries TCP", func(t *testing.T) { t.Parallel(); testKilledRelay(t, nil) })
+	t.Run("the kernel carries TCP", func(t *testing.T) { t.Parallel(); testKilledRelay(t, standInKernel) })
+}
+
+func testKilledRelay(t *testing.T, kernel func(int) (tun.Device, net.Listener, error)) {
+	w, rec := newWorld(t), &flows{}
+	svcAddr, _ := silentService(t)
+	w.set("tcp 10.231.0.6:443", svcAddr)
+	g, p := startRelay(t, w, rec, func(o *Options) { o.Kernel = kernel })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c, err := p.net.DialContextTCPAddrPort(ctx, netip.MustParseAddrPort("10.231.0.6:443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := fmt.Fprint(c, "hi\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if line, err := bufio.NewReader(c).ReadString('\n'); err != nil || line != "ok\n" {
+		t.Fatalf("handshake: %q, %v", line, err)
+	}
+
+	g.kill()
+	g.startInstance(t, w, rec, func(o *Options) { o.Kernel = kernel })
+	if got, err := p.tcp(t, "10.231.0.5:443", "fresh"); err != nil || got != "tcp-service:fresh" {
+		t.Fatalf("new relay: %q, %v", got, err)
+	}
+
+	// While the peer stays completely silent, no packet reaches the new relay so the connection hangs.
+	_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, err := c.Read(make([]byte, 1)); !isTimeout(err) {
+		t.Fatalf("silent connection after kill got %v, want timeout", err)
+	}
+
+	// Once the peer sends a non-SYN packet, the new relay answers with a TCP reset.
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte("ping\n")); err != nil && !isReset(err) {
+		t.Fatalf("write after kill: %v", err)
+	}
+	if _, err := c.Read(make([]byte, 1)); !isReset(err) {
+		t.Fatalf("read after non-SYN packet got %v, want reset", err)
+	}
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
