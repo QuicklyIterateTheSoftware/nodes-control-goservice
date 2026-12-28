@@ -1856,6 +1856,7 @@ Everybody who is signed in may read the entrance. Only the three admin roles set
 | `409` `key-in-use` | a node, a device of another owner, or one with another id than the sent one has this key |
 | `409` `id-in-use` | another device or a node has or had this id |
 | `409` `name-taken` | the owner has a device of this name |
+| `409` `too-many-devices` | the owner has 20 devices, whoever added them. Removed ones do not count |
 | `503` `network-full` | all 254 addresses are taken |
 | `409` `no-entrance` | of the connection: the entrance is off, or cannot be called now |
 | `409` `device-removed` | of the connection |

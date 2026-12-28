@@ -455,6 +455,31 @@ func TestARemovalIsTold(t *testing.T) {
 	}
 }
 
+func TestAnOwnerHasTwentyDevicesAtMost(t *testing.T) {
+	e := testkit.Start(t)
+	var first dev
+	for n := range 20 {
+		caller, more := ann, map[string]any(nil)
+		if n%2 == 1 { // what an admin adds for them counts for them
+			caller, more = testkit.Admin, map[string]any{"owner": annID}
+		}
+		if d := addDevice(t, e, caller, fmt.Sprintf("d%d", n), more); n == 0 {
+			first = d
+		}
+	}
+	e.Refused(t, 409, "too-many-devices", ann, "POST", devicesPath, theDevice("more", nil))
+	e.Refused(t, 409, "too-many-devices", testkit.Admin, "POST", devicesPath, theDevice("more", map[string]any{"owner": annID}))
+	addDevice(t, e, ann, "d0", nil) // one that is there already
+	addDevice(t, e, bob, "bobs", nil)
+	e.Must(t, ann, "DELETE", devicesPath+"/"+first.ID, nil, nil)
+	addDevice(t, e, ann, "more", nil)
+
+	for n := range 20 {
+		addDevice(t, e, testkit.Admin, fmt.Sprintf("a%d", n), nil)
+	}
+	e.Refused(t, 409, "too-many-devices", testkit.Admin, "POST", devicesPath, theDevice("a20", nil))
+}
+
 func TestTheNetworkOfDevicesIsFull(t *testing.T) {
 	e := testkit.Start(t)
 	e.Exec(t, `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by)

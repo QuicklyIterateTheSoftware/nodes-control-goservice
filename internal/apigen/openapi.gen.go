@@ -5033,7 +5033,8 @@ func CreateDevice403(body Problem) CreateDeviceAnswer {
 
 // CreateDevice409 answers 409. key-removed: a device with this key was removed; key-in-use: a
 // node, a device of another owner or one with another id has this key; id-in-use: another
-// device or a node has or had this id; name-taken: the owner has a device of this name
+// device or a node has or had this id; name-taken: the owner has a device of this name;
+// too-many-devices: the owner has 20 devices, which is the limit
 func CreateDevice409(body Problem) CreateDeviceAnswer {
 	return CreateDeviceAnswer{apicall.JSON(409, body)}
 }

@@ -3278,6 +3278,7 @@ paths:
         notes:
         - "Make the keys on the device: `wg genkey | tee private.key | wg pubkey`. Give the public one here, and the private one to nobody."
         - "The key of a removed device is refused for ever: make a new one."
+        - "One owner can have 20 devices. Removed ones do not count."
         - "`qits devices config` then prints its WireGuard config, once the entrance is on."
         examples:
         - qits devices add --name macbook --public-key 'bm9kZS1rZXktb2YtYm94LTAwMDAwMDAwMDAwMDAwMDA='
@@ -3316,7 +3317,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name"
+          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name; too-many-devices: the owner has 20 devices, which is the limit"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

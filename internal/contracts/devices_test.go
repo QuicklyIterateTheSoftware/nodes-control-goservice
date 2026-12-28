@@ -58,6 +58,11 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 			add(personID)
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/devices/"+deviceID, nil, nil)
 		}),
+		"as many devices as one person can have, asked by the person": as(person, func() {
+			network()
+			e.Exec(t, `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by)
+				SELECT gen_random_uuid(), $1, 'd' || n, 'key' || n, '100.99.0.0'::inet + n, false, now(), 'test' FROM generate_series(1, 20) n`, personID)
+		}),
 		"as many devices as there can be, asked by a person": as(person, func() {
 			network()
 			e.Exec(t, `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by)

@@ -27,6 +27,7 @@ var (
 	ErrDeviceIDInUse   = refusal("id-in-use", "this id is or was in use: leave it out for a new one")
 	ErrDeviceNameTaken = refusal("name-taken", "the owner has a device of this name already")
 	ErrDeviceRemoved   = refusal("device-removed", "the device was removed")
+	ErrTooManyDevices  = refusal("too-many-devices", "the owner has %d devices, which is the limit: remove one first", maxOwned)
 	ErrEntranceTaken   = refusal("entrance-elsewhere", "another node is the entrance, and the configs of all devices name it: switch it off first")
 )
 
@@ -42,6 +43,9 @@ const privateKeyPlaceholder = "<PRIVATE_KEY>"
 
 // maxDevices is as many as there are addresses.
 const maxDevices = 254
+
+// maxOwned is how many devices one owner can have, so that nobody takes all addresses. Removed ones do not count.
+const maxOwned = 20
 
 // ownerForm is a subject of the idp.
 var ownerForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`)
@@ -231,7 +235,7 @@ func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams
 	if err != nil {
 		return err
 	}
-	taken := map[netip.Addr]bool{}
+	taken, owned := map[netip.Addr]bool{}, 0
 	for _, d := range devices {
 		if d.ID == row.ID {
 			return ErrDeviceIDInUse
@@ -239,10 +243,16 @@ func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams
 		if d.RemovedAt != nil {
 			continue
 		}
-		if d.Owner == row.Owner && d.Name == row.Name {
-			return ErrDeviceNameTaken
+		if d.Owner == row.Owner {
+			owned++
+			if d.Name == row.Name {
+				return ErrDeviceNameTaken
+			}
 		}
 		taken[d.Address] = true
+	}
+	if owned >= maxOwned {
+		return ErrTooManyDevices
 	}
 	free, ok := Network{CIDR: deviceCIDR}.free(taken)
 	if !ok {
