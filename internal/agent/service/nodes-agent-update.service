@@ -1,7 +1,7 @@
 [Unit]
 Description=Updates of the agent of the qits nodes network
-# An order only: it brings the other two back, so it never waits for them and never ends with them.
-After=network.target nodes-agent.service
+# In no order with the other two: it starts them while it is being stopped itself, and systemd would hold such a start back until it has ended.
+After=network.target
 StartLimitIntervalSec=0
 
 [Service]

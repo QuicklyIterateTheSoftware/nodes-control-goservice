@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
@@ -45,7 +46,7 @@ type before struct {
 	Docker  bool `json:"docker"`  // it had contact
 }
 
-const journalVersion = 1
+const journalVersion = service.JournalVersion
 
 // load reads the journal. One that cannot be read is damaged, and says nothing.
 func (u *updater) load() (damaged bool) {

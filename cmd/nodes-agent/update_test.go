@@ -103,6 +103,18 @@ func TestTheStartOfTheNetworkIsNeverHeldUp(t *testing.T) {
 		t.Error("no error")
 	}
 
+	// Somebody has the lock, as during an exchange, which is what starts the network then.
+	p = newPlace(t)
+	unlock, err := p.Lock(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin = time.Now()
+	if err := installUpdater(t.Context(), p.Service, 10*time.Second); err != nil || time.Since(begin) > 2*time.Second || p.UpdaterInstalled() {
+		t.Errorf("with the lock of somebody else: %v after %s", err, time.Since(begin))
+	}
+	unlock()
+
 	// The whole program, with a systemctl that hangs with a child of its own, and one that is not there.
 	for name, script := range map[string]string{"hangs": "#!/bin/sh\nsleep 60\n", "missing": ""} {
 		p, bin := newPlace(t), t.TempDir()

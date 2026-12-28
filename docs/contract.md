@@ -864,7 +864,7 @@ does not answer the runner, nothing is put back for that reason.
 
 **The proof.** The runner tells of the new build (`installed`) only when systemd has not restarted the new agent within 90
 seconds of its start (`NRestarts`). Otherwise it puts the old program back together with its unit. So the watchdog of the
-agent, which ends one that hangs after 30 seconds, counts as well. While the runner swaps the files,
+agent, which ends one that hangs after 30 seconds, counts as well, but only while the node has routes to a shared network. While the runner swaps the files,
 `/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
 
 **The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
@@ -927,17 +927,27 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
   longer than 15 minutes. So the service calls it failed after 15 minutes without a question, or after an hour with them.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
-both processes names the new version and is fresh, their last contact with the control service is at least 60 seconds after the start, and another node is reached.
+both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
 What did not work before is not asked for. A process that ends by itself is acted on at once. Otherwise the old version comes back,
-**without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed.
+**without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed. While systemd has not started the network process yet, as at a slow start of the machine, the time does not begin: nobody has
+stopped it.
 
 **The trial of the new updater** comes last, before the new program is kept. systemd runs it once from `/var/lib/nodes-agent-update/new` as `update --try`, in
 `nodes-agent-update-trial.service`: that is the unit that the new program prints, without its `After=` and `Before=`, as `Type=oneshot` with at most 30 seconds. It does all that a
-round does except to ask, and changes nothing. When it fails three times, the old version comes back.
+round does except to ask, and changes nothing. When it fails three times, the old version comes back, and the offer has failed. A program whose trial fails writes why into `/var/lib/nodes-agent-update/trial`,
+in one line, for the reason that people see; without that file the reason is what `systemctl` says. When the trial could not be started, or the new program could not be copied, as without space on the disk, the old version comes
+back too, but that is not the fault of the new one: the offer is tried again, and only the third time is told as failed.
 
 **An updater that does not work is replaced** by `join`, by `install` and at each start of the network process, with the program that does this. That program has to pass the same trial
 first; else nothing changes. An updater works when `/var/lib/nodes-agent-update/life.json` names the SHA-256 of its program (`keeper`) and of its unit (`unit`) as they are now, and has fewer than 5 `starts`: those since it
 last ran for an hour, or ended because it had to. The updater writes that file at its start. One that works is left alone, and one that is disabled or masked, too, whatever its state.
+The one that comes takes the last offer over from the journal, and that it has failed: so that offer is not installed once more.
+
+**During a proof the new version cannot replace the updater**, which is there to put the old one back. The start of the network process runs with the installed program, so it leaves the updater alone while
+`/usr/local/bin/nodes-agent.back` is there and neither that file nor the keeper is the installed program. `install` with the installed program does the same. Only another program that a person installs may replace an updater that does not work.
+**When the updater itself fails during a proof:** systemd starts it again and again, and it goes on from its journal; after three cuts it puts the old version back. When its program is damaged or gone, the next start of the network process
+copies it from `nodes-agent.back`, which is the same program, and it goes on. Until then the new version runs without a proof. Not mended by itself: a damaged unit, one that somebody has removed, or a new version that does not even
+get to its start line at the same time. Then a person has to `install` a good one.
 
 **The lock** is an flock on `/var/lib/nodes-agent-update/lock`, for everybody who changes the programs or the units: the updater, `join`, `install` and `uninstall`. Old and new programs share it, so it
 never moves. The file and its directory belong to root alone (`0600`, `0700`), as whoever can open a file can lock it. It is not in `/run`: the updater sees that read-only. It ends with

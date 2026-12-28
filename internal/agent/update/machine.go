@@ -129,14 +129,21 @@ func systemctl(ctx context.Context, args ...string) (string, error) {
 type process struct {
 	active   string
 	pid      int
-	restarts int // since somebody started it, -1 when this systemd does not say
+	restarts int  // since somebody started it, -1 when this systemd does not say
+	job      bool // systemd has something to do with it that waits, or goes on
 }
 
 // stopped is of one that a person has stopped, or that is not there: one that crashes is "activating" or "failed".
-func (p process) stopped() bool { return p.active == "inactive" }
+func (p process) stopped() bool { return p.active == "inactive" && !p.job }
+
+// waits is of one that systemd starts in a moment, as at a start of the machine.
+func (p process) waits() bool { return p.active == "inactive" && p.job }
+
+// off is of one that nobody else may start: a person has stopped it, or systemd starts it itself, with the files that are there then.
+func (p process) off() bool { return p.active == "inactive" || p.active == "deactivating" }
 
 func (u *updater) look(ctx context.Context, unit string) (process, error) {
-	out, err := u.Systemctl(ctx, "show", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", unit)
+	out, err := u.Systemctl(ctx, "show", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts", "-p", "Job", unit)
 	if err != nil {
 		return process{}, err
 	}
@@ -151,6 +158,8 @@ func (u *updater) look(ctx context.Context, unit string) (process, error) {
 			p.pid = n
 		case name == "NRestarts":
 			p.restarts = n
+		case name == "Job":
+			p.job = n != 0
 		}
 	}
 	if p.active == "" {

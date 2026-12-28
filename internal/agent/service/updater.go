@@ -38,6 +38,9 @@ func (s Service) UpdateDir() string { return s.path("/var/lib/nodes-agent-update
 // Keeper is the program that the third service runs: the last one that has proven itself. The units are in it, so it is a whole version.
 func (s Service) Keeper() string { return filepath.Join(s.UpdateDir(), "nodes-agent") }
 
+// JournalVersion is that of the journal.
+const JournalVersion = 1
+
 // Journal is where the third service notes what it is at. It is there from its first start on.
 func (s Service) Journal() string { return filepath.Join(s.UpdateDir(), "state.json") }
 
@@ -98,12 +101,15 @@ func (s Service) Lock(ctx context.Context, patience time.Duration) (unlock func(
 	}
 }
 
+// root is who this runs as; a test makes it somebody else.
+var root = os.Geteuid
+
 // openLock opens the file, and makes it where it is missing. Nobody but root may ever have it open, as whoever has can lock it: so one that is a link, or that
 // others could open, is replaced. To lock one that is there needs neither space nor a disk that can be written to.
 func (s Service) openLock() (*os.File, error) {
 	private := func(info fs.FileInfo) bool {
 		owner, ok := info.Sys().(*syscall.Stat_t)
-		return ok && int(owner.Uid) == os.Geteuid() && info.Mode().Perm()&0o077 == 0
+		return ok && int(owner.Uid) == root() && info.Mode().Perm()&0o077 == 0
 	}
 	dir, path := s.UpdateDir(), s.LockFile()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -214,14 +220,28 @@ ExecStart=
 ExecStart=/var/lib/nodes-agent-update/new update --try
 TimeoutStartSec=30
 TimeoutStopSec=5
+KillSignal=SIGKILL
 `)
 	return []byte(b.String())
+}
+
+// TrialFile is where a new program says why its trial has failed: systemd only says that it has. Without the file nothing is missing but the reason.
+func (s Service) TrialFile() string { return filepath.Join(s.UpdateDir(), "trial") }
+
+// TrialSays is err, or what the program itself has said.
+func (s Service) TrialSays(err error) error {
+	if raw, err2 := statefile.Read(s.TrialFile(), 4096); err2 == nil && len(raw) > 0 {
+		return errors.New(string(raw))
+	}
+	return err
 }
 
 // try runs the staged program with the unit of this one.
 func (s Service) try() error {
 	path := s.UnitPath(TrialUnit)
 	defer os.Remove(path)
+	_ = os.Remove(s.TrialFile())
+	defer os.Remove(s.TrialFile())
 	if err := write(path, bytes.NewReader(Trial(updateUnit)), 0o644); err != nil {
 		return err
 	}
@@ -230,14 +250,84 @@ func (s Service) try() error {
 	}
 	err := s.systemctl("start", TrialUnit)
 	if err != nil { // else the installation goes on, and has a reload of its own
+		err = s.TrialSays(err)
+		_ = s.systemctl("stop", TrialUnit) // it may hang, and without its file it would have no limits
 		_ = os.Remove(path)
 		_ = s.systemctl("daemon-reload")
 	}
 	return err
 }
 
+// inProof reports whether program is the installed one and has not proven itself: the one before is still beside it, and neither that one nor the keeper is
+// the same. Then the updater is there to put the one before back, and program may not take its place. When the keeper is broken, it comes back from the one
+// before, which is a copy of it, and goes on where it was.
+func (s Service) inProof(program string) (bool, error) {
+	is, err := os.Stat(program)
+	if err != nil {
+		return false, err
+	}
+	back := Back(s.Binary())
+	if now, err := os.Stat(s.Binary()); err != nil || !os.SameFile(is, now) || !there(back) {
+		return false, nil
+	}
+	before, err := sum(back)
+	if err != nil {
+		return true, err
+	}
+	installed, err := sum(program)
+	if err != nil {
+		return true, err
+	}
+	keeper, _ := sum(s.Keeper())
+	if installed == before || installed == keeper {
+		return false, nil
+	}
+	if _, ran := s.Lives(); ran || keeper == before {
+		return true, nil
+	}
+	if err := replace(s.Keeper(), back, 0o755); err != nil {
+		return true, err
+	}
+	return true, s.systemctl("restart", "--no-block", UpdateUnit)
+}
+
+// handOver leaves of the journal what program has to know as the next keeper: the last offer, and whether it has failed.
+func (s Service) handOver(program string) error {
+	is, err := sum(program)
+	if err != nil {
+		return err
+	}
+	var j map[string]json.RawMessage
+	var known struct {
+		Version int `json:"version"`
+		Offer   struct {
+			SHA256 string `json:"sha256"`
+		} `json:"offer"`
+	}
+	raw, err := statefile.Read(s.Journal(), 1<<20)
+	if err == nil && json.Unmarshal(raw, &j) == nil && json.Unmarshal(raw, &known) == nil && known.Version == JournalVersion &&
+		known.Offer.SHA256 != "" && known.Offer.SHA256 != is { // when it is the offered one, that has worked after all
+		for _, name := range []string{"step", "units", "reason"} {
+			delete(j, name)
+		}
+		if raw, err = json.Marshal(j); err != nil {
+			return err
+		}
+		return write(s.Journal(), bytes.NewReader(raw), 0o600)
+	}
+	return gone(s.Journal())
+}
+
+func gone(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // InstallUpdater installs the third service where it is missing, or where it does not work, with program as its first one, and starts it. One that works stays
-// as it is, as it sees to its program and its unit itself; and so does one that a person has switched off or masked. Whoever calls it has the lock.
+// as it is, as it sees to its program and its unit itself; and so does one that a person has switched off or masked, and one that is just proving program
+// (inProof). Whoever calls it has the lock.
 //
 // Nothing changes before program has shown that it can do it. Then it can be cut off anywhere: the next start of the network, or the next installation, sees that
 // what is there has not run yet, and does it again. The unit comes last, and the link that starts it with the machine is there before: so a unit without the
@@ -252,6 +342,11 @@ func (s Service) InstallUpdater(program string) error {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || !s.UpdaterEnabled() {
 			return err
 		}
+	}
+	if proving, err := s.inProof(program); proving || err != nil {
+		return err
+	}
+	if !first {
 		if life, ran := s.Lives(); ran && life.Starts < tooOften {
 			return nil
 		}
@@ -266,11 +361,8 @@ func (s Service) InstallUpdater(program string) error {
 	if err := s.try(); err != nil {
 		return fmt.Errorf("this program cannot update the agent here: %w", err)
 	}
-	// What the one before was at is nothing for this one.
-	for _, p := range []string{s.Journal(), s.LifeFile()} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+	if err := errors.Join(s.handOver(s.Staged()), gone(s.LifeFile())); err != nil {
+		return err
 	}
 	if err := os.Rename(s.Staged(), s.Keeper()); err != nil {
 		return err

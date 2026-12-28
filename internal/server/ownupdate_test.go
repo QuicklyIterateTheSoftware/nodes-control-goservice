@@ -233,6 +233,20 @@ func TestTheOffersChangeHandsBetweenTwoUpdates(t *testing.T) {
 	m.updates("platform")
 }
 
+// A new program that asks in the middle of its update is no updater that is ready: the runner goes on.
+func TestAQuestionInTheMiddleOfAnUpdateTakesNothingOver(t *testing.T) {
+	m := fleet(t)
+	m.Nodes.OwnUpdates = true
+	for range 20 {
+		m.says(m.check("laptop"), "wait", "the runner of qits-system")
+		m.ask("laptop")
+		m.Clock.Add(5 * time.Minute)
+	}
+	m.Store.Release(next)
+	m.says(m.check("laptop"), "wait", "the runner of qits-system")
+	m.wants("laptop", "install", "")
+}
+
 func TestTheRunnerTakesOverFromAnUpdaterThatIsSilent(t *testing.T) {
 	m := ownFleet(t)
 	runs := func(minutes int) {

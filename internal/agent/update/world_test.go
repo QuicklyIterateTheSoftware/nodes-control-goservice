@@ -63,6 +63,7 @@ type world struct {
 type proc struct {
 	name     string
 	active   string
+	job      int // that waits
 	program  string
 	unit     string
 	pid      int
@@ -195,6 +196,11 @@ func (w *world) tell(p *proc) {
 	if kind == "hangs later" && runs > 65*time.Second {
 		wrote, called = p.since.Add(time.Minute), p.since.Add(time.Minute)
 	}
+	if kind == "hangs at last" && runs > 85*time.Second { // after its contact at 75 s, and shortly before the proof could end
+		wrote, called = p.since.Add(80*time.Second), p.since.Add(75*time.Second)
+	} else if kind == "hangs at last" {
+		wrote, called = p.since.Add(runs.Truncate(5*time.Second)).Add(time.Millisecond), p.since.Add(runs.Truncate(25*time.Second)).Add(time.Millisecond)
+	}
 	if kind == "silent" || kind == "docker silent" && p.name == service.DockerUnit || w.away(called) || w.unheard != nil && w.unheard(called) {
 		st["service"], called = "no answer: x", time.Time{}
 	}
@@ -312,6 +318,9 @@ func (w *world) systemctl(_ context.Context, args ...string) (out string, err er
 				return nil
 			}
 			out = fmt.Sprintf("ActiveState=%s\nMainPID=%d\nNRestarts=%d\n", p.active, p.pid, p.restarts)
+			if p.job != 0 {
+				out += fmt.Sprintf("Job=%d\n", p.job)
+			}
 		case "is-active":
 			if out = "inactive\n"; w.paused {
 				out = "active\n"
@@ -331,10 +340,15 @@ func (w *world) systemctl(_ context.Context, args ...string) (out string, err er
 				w.t.Errorf("start %s: %q", unit, w.files[unit])
 			}
 			if w.kind[v] == "updater" {
+				w.write(w.s.TrialFile(), "it finds no disk")
 				return errors.New("systemctl start: exit status 1")
 			}
 		case "stop":
-			w.cancel()
+			if unit == service.UpdateUnit {
+				w.cancel()
+			} else if w.files[unit] == "" || !exists(w.s.UnitPath(unit)) {
+				w.t.Errorf("%s is stopped without its file", unit)
+			}
 		default:
 			w.t.Errorf("systemctl %s", line)
 		}
@@ -499,7 +513,7 @@ func (w *world) nothingLeft() (well bool) {
 	w.t.Helper()
 	well = true
 	_ = filepath.WalkDir(w.s.Root, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && (slices.Contains([]string{".tmp", ".back"}, filepath.Ext(p)) || filepath.Base(p) == "new" || filepath.Base(p) == service.TrialUnit) {
+		if err == nil && (slices.Contains([]string{".tmp", ".back"}, filepath.Ext(p)) || filepath.Base(p) == "new" || p == w.s.TrialFile() || filepath.Base(p) == service.TrialUnit) {
 			w.t.Errorf("left: %s", w.short(p))
 			well = false
 		}

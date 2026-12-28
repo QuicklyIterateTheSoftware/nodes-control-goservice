@@ -43,7 +43,8 @@ func TestBadPrograms(t *testing.T) {
 		"docker ends":   "containers ended by itself",
 		"docker silent": "containers had no contact",
 		"check":         "it could not ask for its next update",
-		"updater":       "it could not be the next to update the agent",
+		"updater":       "it could not be the next to update the agent: it finds no disk",
+		"hangs at last": "it did not say how it does",
 		"other version": "names another version",
 		"no updater":    "does not know unit update",
 		"runs nowhere":  "does not run on this machine",
@@ -515,7 +516,7 @@ func TestTheCopyIsComparedBeforeItIsKept(t *testing.T) {
 	w.offers = 3
 	w.events[11*time.Minute] = func() { w.write(w.s.Staged(), programOf(5)) }
 	w.live(3)
-	if !w.rests(2) || !strings.Contains(w.failure(), "its copy is gone") {
+	if !w.rests(3) || w.loads != 2 || !strings.Contains(w.log.String(), "its copy is gone") { // no fault of the program, so it is tried again
 		t.Errorf("%q\n%s", w.failure(), w.log.String())
 	}
 }
@@ -644,10 +645,15 @@ func TestTry(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.breaks(w)
+		said := ""
 		all := func() string {
 			var b strings.Builder
 			_ = filepath.WalkDir(w.s.Root, func(p string, d fs.DirEntry, err error) error {
 				if err == nil {
+					if p == w.s.TrialFile() {
+						said = w.read(p)
+						return nil
+					}
 					b.WriteString(p + "\n" + w.read(p) + "\n")
 				}
 				return nil
@@ -663,8 +669,8 @@ func TestTry(t *testing.T) {
 				return w, func() {}, nil
 			}})
 		unlock()
-		if (err == nil) != c.ok || all() != before || len(w.asked) != 0 {
-			t.Errorf("%s: %v, changed: %v, %d questions", name, err, all() != before, len(w.asked))
+		if (err == nil) != c.ok || all() != before || len(w.asked) != 0 || err != nil && said != oneLine(err.Error()) || err == nil && said != "" {
+			t.Errorf("%s: %v, changed: %v, %d questions, said %q", name, err, all() != before, len(w.asked), said)
 		}
 		_ = os.Chmod(filepath.Dir(w.s.UnitPath("x")), 0o755)
 		_ = os.Chmod(filepath.Dir(w.s.Binary()), 0o755)

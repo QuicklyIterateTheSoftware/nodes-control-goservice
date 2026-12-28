@@ -11,6 +11,8 @@ ExecStartPre=+/usr/local/bin/nodes-agent limit
 # 20 s: a command that hangs here would be a failed start for systemd, with or without the -.
 ExecStartPre=-+/usr/local/bin/nodes-agent update --install
 ExecStart=/usr/local/bin/nodes-agent run
+# The usual default, for each of the three. A machine can have a lower one, and the 20 s have to fit into it.
+TimeoutStartSec=90
 Restart=always
 RestartSec=2
 # The program asks for a watchdog itself (WATCHDOG_USEC), and it may need five seconds to say where it hangs. No WatchdogSec here: a program of before

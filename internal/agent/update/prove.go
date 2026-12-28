@@ -12,7 +12,7 @@ import (
 const (
 	often    = 5 * time.Second  // between two looks at what is being proven
 	proof    = 3 * time.Minute  // how long it may take
-	through  = 90 * time.Second // how long both have to run without a new start: the watchdog of a process acts after 30 s
+	through  = 90 * time.Second // how long both have to run without a new start, and to say how they do after it
 	settling = time.Minute      // a contact counts from then on: a program can fail right after its first call
 	asleep   = 70 * time.Second // a longer gap between two looks is a machine that slept
 	// fresh is how old a status can be: both processes write theirs every 30 s.
@@ -66,6 +66,8 @@ func (u *updater) prove(ctx context.Context, want before, version, sum string) (
 			why = "systemd did not say how it runs"
 		case n.stopped():
 			return stopped, ""
+		case n.waits(): // the machine has just started, and the time begins with the process
+			begin, known = now, false
 		default:
 			if want.Runs && d.stopped() {
 				want.Runs, want.Docker = false, false
@@ -113,6 +115,7 @@ func gone(was, is process) (crashed, again bool) {
 
 // lacks is what does not work yet, "" for nothing.
 func (u *updater) lacks(want before, version string, n, d process, begin, now time.Time) string {
+	said := now
 	for _, p := range []struct {
 		name           string
 		asked, contact bool
@@ -126,6 +129,9 @@ func (u *updater) lacks(want before, version string, n, d process, begin, now ti
 			continue
 		}
 		st := read(p.dir)
+		if st.WrittenAt.Before(said) {
+			said = st.WrittenAt
+		}
 		switch {
 		case p.is.active != "active" || p.is.pid == 0:
 			return p.name + " did not run"
@@ -140,7 +146,7 @@ func (u *updater) lacks(want before, version string, n, d process, begin, now ti
 	if want.Nodes && !read(u.Service.RuntimeDir()).reaches() {
 		return "it reached no other node"
 	}
-	if now.Sub(begin) < through {
+	if said.Before(begin.Add(through)) { // so one that hangs shortly before it is seen, too
 		return "it did not run through"
 	}
 	return ""
