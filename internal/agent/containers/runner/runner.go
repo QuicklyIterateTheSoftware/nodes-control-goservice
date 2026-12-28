@@ -147,6 +147,14 @@ type item struct {
 	outlived run // a run that went on while the daemon started anew at outlivedAt
 	survived time.Time
 	refused  refusal
+	limit    limit  // the last one that was seen in force, of a number that is known
+	unsure   string // the ID of the container of which nobody knows whether Docker has carried the last change of its memory out
+}
+
+// limit is a memory limit in force.
+type limit struct {
+	container     string
+	bytes, change int64
 }
 
 // refusal is of a limit of the memory.

@@ -5,10 +5,13 @@ SELECT revision FROM workload FOR UPDATE;
 SELECT revision FROM workload FOR SHARE;
 
 -- name: GetWorkload :one
-SELECT revision FROM workload;
+SELECT revision, writes FROM workload;
 
 -- name: BumpWorkload :one
 UPDATE workload SET revision = revision + 1 RETURNING revision;
+
+-- name: NoteWrite :exec
+UPDATE workload SET writes = writes + 1;
 
 -- name: HoldAgent :execrows
 -- The node, if it is still joined with that signing key. It stays so until the end of the transaction.
@@ -75,13 +78,13 @@ SELECT * FROM container WHERE node_id = $1 ORDER BY id;
 
 -- name: InsertContainer :exec
 INSERT INTO container (id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for,
-  salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19);
+  salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, owner)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20);
 
 -- name: ReplaceContainer :exec
 UPDATE container SET consumer = $2, reference = $3, memory_mb = $4, requested_memory_mb = $5, generation = $6, wanted = 'running', spec = $7,
   secret_names = $8, sealed = $9, sealed_for = $10, salt = $11, request_mac = $12, requested_at = $13, requested_by = $14, changed_at = $15,
-  changed_revision = $16
+  changed_revision = $16, owner = $17, memory_change = memory_change + 1
 WHERE id = $1;
 
 -- name: StartContainer :exec
@@ -94,7 +97,7 @@ UPDATE container SET wanted = 'stopped', changed_at = $2, changed_revision = $3 
 UPDATE container SET wanted = 'ended', changed_at = $2, changed_revision = $3 WHERE id = $1;
 
 -- name: SetContainerMemory :exec
-UPDATE container SET memory_mb = $2 WHERE id = $1;
+UPDATE container SET memory_mb = $2, memory_change = memory_change + 1 WHERE id = $1;
 
 -- name: DeleteContainer :exec
 DELETE FROM container WHERE id = $1;
@@ -139,12 +142,13 @@ SELECT * FROM reported_container WHERE node_id = $1 ORDER BY id;
 
 -- name: PutReportedContainer :exec
 INSERT INTO reported_container (node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory,
-  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (node_id, id) DO UPDATE SET generation = excluded.generation, consumer = excluded.consumer, state = excluded.state,
   state_since = excluded.state_since, health = excluded.health, started_at = excluded.started_at, finished_at = excluded.finished_at,
   exit_code = excluded.exit_code, out_of_memory = excluded.out_of_memory, image_digest = excluded.image_digest,
-  memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash;
+  memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash,
+  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change;
 
 -- name: DeleteReportedContainers :exec
 DELETE FROM reported_container WHERE node_id = $1 AND id <> ALL(sqlc.arg(keep)::uuid[]);

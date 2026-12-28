@@ -45,12 +45,16 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 	if err := do(w); err != nil {
 		return err
 	}
+	if err := w.NoteWrite(ctx); err != nil {
+		return err
+	}
 	if err := dbtx.Commit(ctx); err != nil {
 		return err
 	}
 	if w.revision != 0 {
 		n.workload.tell()
 	}
+	n.tellLive()
 	return nil
 }
 

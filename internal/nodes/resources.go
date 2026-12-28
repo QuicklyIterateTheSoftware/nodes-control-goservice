@@ -87,6 +87,7 @@ func (n *Nodes) PutResources(ctx context.Context, agent Agent, r apigen.AgentRes
 	if stored == 0 {
 		return ErrAgentRefused // removed or joined again since the token was checked
 	}
+	n.tellLive() // the free memory
 	return nil
 }
 

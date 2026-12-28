@@ -156,7 +156,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 	network.EndKey = issuer.End
 	go stream.Run(ctx)
-	go network.Watch(ctx, time.Second)
+	network.StartLive(ctx)
+	go network.Watch(ctx, 250*time.Millisecond) // a limit is known within a second also while two tasks run (nodes-68)
 	go network.KeepTelling(ctx, time.Second)
 	if own == "" {
 		log.Info("this service does not know which agent was built with it, so it offers the newest release", "file", agentBuild)

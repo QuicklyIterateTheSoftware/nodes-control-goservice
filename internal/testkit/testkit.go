@@ -154,6 +154,9 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	network.StartLive(ctx)
+	t.Cleanup(cancel) // before the server ends, which waits for the open streams
 	return srv.URL
 }
 

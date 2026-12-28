@@ -149,7 +149,7 @@ func TestTheCallsAboutContainers(t *testing.T) {
 	}
 	// Every field is there, null where nothing is known.
 	want := `{"agentVersion":"dev","sealingKey":"k","revision":0,"docker":null,"containers":[{"id":"a","generation":0,"consumer":"","state":"running","health":"","startedAt":null,` +
-		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null}],"volumes":[],"volumeNames":[],"taskContainers":[],"swarm":null,"directories":false}`
+		`"finishedAt":null,"exitCode":null,"outOfMemory":false,"image":"","imageDigest":null,"memoryUsedBytes":null,"problem":null,"pull":null,"inspectHash":null,"limitMb":null,"limitChange":null}],"volumes":[],"volumeNames":[],"taskContainers":[],"swarm":null,"directories":false}`
 	if got.body != want || got.method != "PUT" {
 		t.Errorf("%+v", got)
 	}

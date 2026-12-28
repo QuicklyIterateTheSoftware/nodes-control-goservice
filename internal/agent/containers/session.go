@@ -137,14 +137,19 @@ func (s *session) called(err error, before string) string {
 	return now
 }
 
-// report says how things are: at the start, soon after each change, and now and then. While the service is away nothing is
+// report says how things are: at the start, at once after each change, and now and then. While the service is away nothing is
 // kept: the loop is asked anew before each try.
 func (s *session) report(ctx context.Context) {
 	p := s.p
 	var bad [sha256.Size]byte // the one that was refused as wrong
 	refused, said := false, ""
 	pause := time.Duration(0)
-	for ctx.Err() == nil {
+	limit := rate.NewLimiter(reportsPerSecond, reportsAtOnce)
+	for limit.Wait(ctx) == nil {
+		select { // what came until now is in this one
+		case <-p.poke:
+		default:
+		}
 		r, ok := p.loop.Report()
 		if ok {
 			r.AgentVersion, r.SealingKey, r.Directories = p.o.Version, p.key.name(), true
@@ -182,11 +187,6 @@ func (s *session) report(ctx context.Context) {
 		case <-ctx.Done():
 		case <-again.C:
 		case <-p.poke:
-			agent.Wait(ctx, together)
-			select { // what came meanwhile is in this one
-			case <-p.poke:
-			default:
-			}
 		}
 		again.Stop()
 	}

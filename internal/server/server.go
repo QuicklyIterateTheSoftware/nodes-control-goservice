@@ -103,6 +103,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpAcceptSuggestion:       readers,
 		apigen.OpDismissSuggestion:      readers,
 
+		apigen.OpStreamLive:            readers,
 		apigen.OpListContainers:        readers,
 		apigen.OpGetContainer:          readers,
 		apigen.OpGetContainerLogs:      readers,
@@ -199,6 +200,14 @@ func unreadable(err error) error {
 }
 
 func by(ctx context.Context) string { return auth.ClaimsFrom(ctx).Subject }
+
+// service is the caller when it is a service that calls for itself, else "".
+func service(ctx context.Context) string {
+	if claims := auth.ClaimsFrom(ctx); claims.PlainServiceClient() {
+		return claims.Subject
+	}
+	return ""
+}
 
 // who is the caller, and whether it may use an address that no agent reports.
 func who(ctx context.Context) nodes.Who {

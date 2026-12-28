@@ -121,7 +121,7 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 	if r.StopTimeoutSeconds != nil {
 		timeout = *r.StopTimeoutSeconds
 	}
-	out = apigen.WantedContainer{ID: c.ID, Generation: c.Generation, Wanted: wanted, Consumer: c.Consumer, MemoryMb: c.MemoryMb,
+	out = apigen.WantedContainer{ID: c.ID, Generation: c.Generation, Wanted: wanted, Consumer: c.Consumer, MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange,
 		SecretNames: c.SecretNames, Sealed: nil, SealedFor: c.SealedFor,
 		Spec: apigen.WantedSpec{Image: r.Image, Entrypoint: r.Entrypoint, Command: r.Command, WorkingDirectory: orNil(r.WorkingDirectory), User: orNil(r.User),
 			Groups: append([]string{}, r.Groups...), Environment: r.Environment, Network: orNil(r.Network), Devices: append([]apigen.ContainerDevice{}, r.Devices...),

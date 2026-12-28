@@ -268,7 +268,7 @@ func TestTheProcessFollowsTheNode(t *testing.T) {
 			t.Error("a report before Docker was looked at")
 		}
 		m.loop.set(control.StateRunning)
-		m.after(together)
+		m.after(0) // a report leaves at once
 		if st := m.status(); st.Running != 1 || st.Docker != "29.1" || st.Swarm != "worker" {
 			t.Errorf("%+v", st)
 		}
@@ -325,7 +325,7 @@ func TestTheServiceIsAway(t *testing.T) {
 		m.service.logs = []control.LogQuestion{{ID: "old", Container: container, Limit: 1}}
 		stop := m.start()
 		m.loop.set(control.StateRunning)
-		m.after(together)
+		m.after(0) // a report leaves at once
 		_ = stop()
 		if _, ok := m.service.answers["old"]; !ok {
 			t.Error("a question in the first list has no answer")
@@ -377,28 +377,44 @@ func TestTheReports(t *testing.T) {
 		m.join(laptop)
 		defer m.start()()
 		start := time.Now()
-		m.loop.set(control.StatePulling)
-		time.Sleep(together / 2)
-		m.loop.set(control.StateStarting)
-		m.loop.set(control.StateRunning)
-		m.after(together)
-		if r := m.service.reports; len(r) != 1 || r[0].Containers[0].State != control.StateRunning || m.service.reported[0].Sub(start) != together {
-			t.Fatalf("changes within a second: %+v after %v", r, m.service.reported)
+		for _, state := range []string{control.StatePulling, control.StateRunning} {
+			m.loop.set(state)
+			synctest.Wait()
+			if n := len(m.service.reports); n == 0 || m.service.reports[n-1].Containers[0].State != state || !m.service.reported[n-1].Equal(start) {
+				t.Fatalf("%s is not reported at once: %v", state, m.service.reported)
+			}
 		}
+		before := len(m.service.reports)
 		m.after(2 * repeated)
-		if n := len(m.service.reports); n != 3 {
-			t.Errorf("%d reports after a minute", n)
+		if n := len(m.service.reports) - before; n != 2 {
+			t.Errorf("%d reports in a minute without a change", n)
 		}
+		// However many changes there are, the reports stay below the limit of the service, and the last change is not late.
+		before = len(m.service.reports)
+		for range 1000 {
+			m.loop.set(control.StateStarting)
+			time.Sleep(10 * time.Millisecond)
+			synctest.Wait()
+		}
+		m.loop.set(control.StateRunning)
+		m.after(time.Second / reportsPerSecond)
+		if n := len(m.service.reports) - before; n < 10*reportsPerSecond || n > 10*reportsPerSecond+reportsAtOnce+1 {
+			t.Errorf("%d reports in ten seconds with a thousand changes", n)
+		}
+		if r := m.service.reports; r[len(r)-1].Containers[0].State != control.StateRunning {
+			t.Error("the last change is late")
+		}
+		m.after(5 * time.Second)
 		m.service.see(func() { m.service.inspect = []string{container} })
 		m.loop.set(control.StateRunning)
-		m.after(together)
+		m.after(0) // a report leaves at once
 		if d := m.service.documents; !slices.Equal(d, []string{"hash {}"}) {
 			t.Errorf("%q", d)
 		}
 		// One that is refused as wrong is not repeated, and the next one is.
 		m.service.see(func() { m.service.status, m.service.code = 400, control.InvalidRequest })
 		m.loop.set(control.StateExited)
-		m.after(together)
+		m.after(0) // a report leaves at once
 		n := 0
 		m.service.see(func() { m.service.status, n = 0, len(m.service.reports) })
 		m.after(2 * repeated)
@@ -406,7 +422,7 @@ func TestTheReports(t *testing.T) {
 			t.Error("a refused report is sent again")
 		}
 		m.loop.set(control.StateGone)
-		m.after(together)
+		m.after(0) // a report leaves at once
 		if len(m.service.reports) != n+1 {
 			t.Error("the report after a refused one is missing")
 		}
@@ -422,14 +438,14 @@ func TestTheServiceHasLostItsDatabase(t *testing.T) {
 		m.service.revision = 7
 		defer m.start()()
 		m.loop.set(control.StateRunning)
-		m.after(2 * together)
+		m.after(time.Second)
 		m.service.change(func() {})
-		m.after(2 * together)
+		m.after(time.Second)
 		if n := len(m.service.reports); n != 1 {
 			t.Fatalf("%d reports after a newer list", n)
 		}
 		m.service.change(func() { m.service.revision = 0 })
-		m.after(together)
+		m.after(0) // a report leaves at once
 		if n := len(m.service.reports); n != 2 {
 			t.Errorf("%d reports after an older list", n)
 		}
@@ -509,7 +525,7 @@ func TestWithoutALoop(t *testing.T) {
 		m.join(laptop)
 		m.service.logs = []control.LogQuestion{{ID: "one", Container: container, Limit: 1}}
 		defer m.start()()
-		m.after(together)
+		m.after(0) // a report leaves at once
 		if r := m.service.reports; len(r) == 0 || r[0].Docker != nil || r[0].Containers == nil || len(r[0].Containers) != 0 || m.service.answers["one"].Problem == nil {
 			t.Errorf("%+v %+v", r, m.service.answers)
 		}

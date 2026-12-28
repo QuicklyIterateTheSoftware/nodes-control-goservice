@@ -2,6 +2,7 @@ package enginetest
 
 import (
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -134,6 +135,15 @@ func (e *Engine) HoldRemoval(name string) (release func()) {
 			close(hold)
 		}
 	}
+}
+
+// HoldUpdate lets the next change of a container's limits last until release is called. As with the real one an inspect has the
+// new limits already, though the kernel does not have them yet.
+func (e *Engine) HoldUpdate(name string) (release func()) {
+	e.t.Helper()
+	hold := make(chan struct{})
+	e.with(name, func(c *container) { c.holdUpdate = hold })
+	return sync.OnceFunc(func() { close(hold) })
 }
 
 // SetWritten is how much it has written into its own layer.

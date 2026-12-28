@@ -280,6 +280,100 @@ func TestMemory(t *testing.T) {
 	w.until("the memory is measured", func() bool { m := w.report(one).MemoryUsedBytes; return m != nil && *m == 7<<20 })
 }
 
+// inForce is the limit that is reported, and the number that it belongs to, 0 for none.
+func (w *world) inForce(id string) (mb, change int64) {
+	r := w.report(id)
+	if r.LimitMb != nil {
+		mb = *r.LimitMb
+	}
+	if r.LimitChange != nil {
+		change = *r.LimitChange
+	}
+	return mb, change
+}
+
+func (w *world) memory(id string, mb, change int64) {
+	w.change(id, func(c *control.WantedContainer) { c.MemoryMb, c.MemoryChange = mb, change })
+}
+
+// A limit is reported with the number of the change that it belongs to, and never with that of a later one.
+func TestTheLimitInForce(t *testing.T) {
+	w := silence(t)
+	w.timeout = 100 * time.Millisecond
+	w.start()
+	is := func(what string, mb, change int64) {
+		t.Helper()
+		w.until(what, func() bool { m, c := w.inForce(one); return m == mb && c == change })
+	}
+	w.ask(wanted(one, 1)) // of a control service that has no numbers
+	is("the first limit", 64, 0)
+	w.memory(one, 64, 7)
+	is("the same limit has a number now", 64, 7)
+
+	// 6000, 128 and 6000 again: while the second change is under way, the first 6000 is not that of the third.
+	w.memory(one, 6000, 8)
+	is("6000", 6000, 8)
+	release := w.d.HoldUpdate(named(one))
+	w.memory(one, 128, 9)
+	w.until("the update arrives", func() bool { return w.container(one).Config.HostConfig.Memory == 128<<20 })
+	w.memory(one, 6000, 10)
+	if mb, change := w.inForce(one); change >= 9 {
+		t.Errorf("%d MiB of change %d, while Docker has not answered the change 9", mb, change)
+	}
+	release()
+	is("6000 again", 6000, 10)
+	// Two changes that the agent sees as one: the limit is the same, and the number is the later one.
+	w.memory(one, 6000, 12)
+	is("a later number", 6000, 12)
+
+	// A change whose answer is lost is not in force, though Docker shows it. It is made again.
+	release = w.d.HoldUpdate(named(one))
+	w.memory(one, 256, 13)
+	w.until("the limit is not known", func() bool { return w.report(one).LimitMb == nil })
+	if w.container(one).Config.HostConfig.Memory != 256<<20 {
+		t.Error("Docker does not show it")
+	}
+	w.rests()
+	if mb, change := w.inForce(one); mb != 0 || change != 0 {
+		t.Errorf("%d MiB of change %d", mb, change)
+	}
+	release()
+	updates := w.updates()
+	w.later(tryAgain)
+	is("256", 256, 13)
+	if w.updates() != updates+1 {
+		t.Errorf("%d updates more, not 1", w.updates()-updates)
+	}
+
+	// One that Docker refuses leaves the one before in force, with its number.
+	w.d.Fail("POST", "/containers/"+w.container(one).ID+"/update", 500, "the kernel says no")
+	w.memory(one, 16, 14)
+	w.until("the refusal is told", func() bool { return strings.Contains(problem(w.report(one)), "the kernel says no") })
+	is("the one before", 256, 13)
+	w.memory(one, 32, 15)
+	is("the next one", 32, 15)
+
+	// After a restart the agent knows what is wanted, and Docker what is in force.
+	w.stop()
+	w.start()
+	is("after a restart", 32, 15)
+	w.d.Exit(named(one), 0)
+	w.until("one that has ended has no limit", func() bool {
+		r := w.report(one)
+		return r.State == control.StateExited && r.LimitMb == nil && r.LimitChange == nil
+	})
+}
+
+// updates is how often a limit was changed.
+func (w *world) updates() (n int) {
+	for _, c := range w.d.Calls() {
+		if strings.HasPrefix(c, "POST /containers/") && strings.HasSuffix(c, "/update") {
+			n++
+		}
+	}
+	return n
+}
+
 func named(id string) string { return "nodes-" + id }
 
 func TestVolumeSizes(t *testing.T) {

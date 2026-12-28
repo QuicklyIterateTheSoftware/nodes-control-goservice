@@ -86,6 +86,7 @@ type container struct {
 	tty           bool
 	stopTakes     time.Duration
 	hold          chan struct{} // of the removal
+	holdUpdate    chan struct{} // of HoldUpdate
 	usage, cache  int64
 	written       int64 // in its own layer
 	log           []entry
@@ -692,6 +693,15 @@ func (e *Engine) updateContainer(c call, name string) error {
 	}
 	if body.RestartPolicy.Name != "" {
 		h.RestartPolicy = body.RestartPolicy
+	}
+	if hold := one.holdUpdate; hold != nil {
+		one.holdUpdate = nil
+		e.mu.Unlock()
+		select {
+		case <-hold:
+		case <-c.r.Context().Done():
+		}
+		e.mu.Lock()
 	}
 	e.tell(one, "update")
 	answer(c.w, 200, map[string]any{"Warnings": nil})

@@ -54,7 +54,7 @@ func (d Deps) PutContainer(ctx context.Context, call apigen.PutContainerCall) (a
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		c, created, err = d.Nodes.PutContainer(ctx, call.Container(), body, auth.ClaimsFrom(ctx).ServiceProject, by(ctx))
+		c, created, err = d.Nodes.PutContainer(ctx, call.Container(), body, auth.ClaimsFrom(ctx).ServiceProject, service(ctx), by(ctx))
 	}
 	if err != nil {
 		return refused(err, problems[apigen.PutContainerAnswer]{
