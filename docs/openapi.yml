@@ -3086,7 +3086,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -3126,7 +3126,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, report.agentVersion, joinTokenExpiresAt, id]
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -3619,7 +3619,7 @@ paths:
         command: nodes allotments switch
         summary: "Say whether the allotments of a node decide what services get there, or are only shown."
         notes:
-        - "Set the allotments first and read `qits nodes allotments list --node <node>`: once they are on, a service without one gets no new memory there."
+        - "Set the allotments first and read `qits nodes allotments list --node <node>`: once they are on, a service without one gets no new container there."
         - "Nothing that runs is stopped. off goes back at once, and keeps the percentages."
         - "A machine that is new while the allotments of any node are on has them on from the start, so it takes no work until somebody says whose."
         examples:
@@ -3722,13 +3722,13 @@ paths:
     delete:
       summary: Take the allotment of a service on a node back
       description: >-
-        Once the allotments of the node are on, the service gets no new memory there then. Nothing that runs is stopped. Without an allotment it changes nothing.
+        Once the allotments of the node are on, the service gets no new container there then. Nothing that runs is stopped. Without an allotment it changes nothing.
       operationId: deleteAllotment
       tags: [Allotments]
       x-qits-action:
         version: 1
         command: nodes allotments clear
-        summary: "Take the allotment of a service on a node back: it gets no new memory there, once the allotments of the node are on."
+        summary: "Take the allotment of a service on a node back: it gets no new container there, once the allotments of the node are on."
         examples:
         - qits nodes allotments clear --node buildbox --service dev-qits-release
         args:

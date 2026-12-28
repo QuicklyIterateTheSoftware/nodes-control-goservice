@@ -332,7 +332,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "nowhere",
-        "other": "platform"
+        "other": "platform",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -773,6 +774,79 @@
           },
           "status": 404,
           "file": "no-such-target-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "query": {
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/listAllotments.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteAllotment.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1815,7 +1889,8 @@
       "params": {
         "node": "laptop",
         "other": "platform",
-        "suggestion": "00000000-0000-4000-8000-0000000000ff"
+        "suggestion": "00000000-0000-4000-8000-0000000000ff",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -2375,6 +2450,64 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/listAllotments.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "body": {
+            "state": "on"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "body": {
+            "percent": 45
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2385,7 +2518,8 @@
         "authorization": "Bearer contract-no-role",
         "node": "laptop",
         "other": "platform",
-        "suggestion": "00000000-0000-4000-8000-0000000000ff"
+        "suggestion": "00000000-0000-4000-8000-0000000000ff",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3059,6 +3193,76 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3069,7 +3273,8 @@
         "authorization": "Bearer contract-qits-agent",
         "node": "laptop",
         "other": "platform",
-        "address": "192.168.7.7"
+        "address": "192.168.7.7",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3417,6 +3622,60 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3596,7 +3855,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "laptop",
-        "other": "platform"
+        "other": "platform",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3873,6 +4133,44 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "maybe"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 101
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putAllotment.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -5400,6 +5698,150 @@
             "strings": [],
             "listFilteredTo": null
           }
+        }
+      ]
+    },
+    {
+      "name": "a node with allotments, asked by an admin",
+      "slug": "a-node-with-allotments-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "service": "dev-qits-release"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "query": {
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/listAllotments.json",
+          "frozen": {
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "off"
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/putAllotmentsState.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.capabilities.dockerReportedAt",
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/putAllotmentsState.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/putAllotment.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/putAllotment.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/deleteAllotment.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },

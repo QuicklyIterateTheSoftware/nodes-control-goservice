@@ -251,6 +251,16 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			laptop()
 			return params(service)
 		},
+		"a node with allotments" + byAdmin: func() map[string]any {
+			d := laptop()
+			d.requestAs(t, serviceOfQits, nil)
+			d.runs(t)
+			for service, percent := range map[string]int{"dev-qits-release": 40, "qits-workspaces": 55} {
+				d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments/"+service, map[string]any{"percent": percent}, nil)
+			}
+			d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments", map[string]any{"state": "on"}, nil)
+			return params(admin, "node", "laptop", "service", "dev-qits-release")
+		},
 		"a running container" + byAdmin: func() map[string]any {
 			running()
 			return params(admin, "node", "laptop", "volume", "work")

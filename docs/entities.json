@@ -32,6 +32,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Allotment",
+      "table": "allotment",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "dto": "ServiceMemory",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AllowedPort",
       "table": "allowed_port",
       "marking": "domain",
@@ -420,6 +439,16 @@
       "table": "log_question",
       "marking": "technical",
       "reason": "a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MemoryTurn",
+      "table": "memory_turn",
+      "marking": "technical",
+      "reason": "the containers that a service below its allotment was refused for want of memory, for 3 minutes; listAllotments shows that the service waits",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

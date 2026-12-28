@@ -195,7 +195,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		return made[0].ID
 	}
 	// all names what every operation with roles needs. Whoever is refused by role is refused before it is read.
-	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion}
+	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion, "service", "dev-qits-release"}
 	// asks is what the runner of laptop says of its machine.
 	asks := func(installed string) map[string]any {
 		return params(runner, "node", testkit.ID(2), "platform", "linux-amd64", "installed", testkit.Build(installed))
@@ -256,7 +256,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"nodes, asked by somebody without a role": func() map[string]any { network(); return params(nobody, all...) },
 		"nodes, asked by an agent of the platform": func() map[string]any {
 			network()
-			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7")
+			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7", "service", "dev-qits-release")
 		},
 
 		// laptop sent its values 5 s ago, platform 2 minutes ago, and spare has not joined.
@@ -284,7 +284,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"no nodes, asked by an admin": func() map[string]any { return params(admin) },
 		"nodes, asked by an admin with wrong values": func() map[string]any {
 			network()
-			return params(admin, "node", "laptop", "other", "platform")
+			return params(admin, "node", "laptop", "other", "platform", "service", "dev-qits-release")
 		},
 		"as many gateways as there can be, asked by an admin": func() map[string]any {
 			network()
@@ -436,7 +436,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"no such target, asked by an admin": func() map[string]any {
 			network()
-			return params(admin, "node", "nowhere", "other", "platform")
+			return params(admin, "node", "nowhere", "other", "platform", "service", "dev-qits-release")
 		},
 		"nodes, asked by the agent of one": func() map[string]any {
 			network()
@@ -754,6 +754,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"container":          entitydocs.Domain("getContainer", "listContainers", "getAgentContainers"),
 			"container_volume":   entitydocs.Domain("getContainer", "listContainers", "listOrphans", "getAgentContainers"),
 			"shared_volume":      entitydocs.Domain("getAgentContainers"),
+			"allotment":          entitydocs.Domain("listAllotments"),
+			"memory_turn":        entitydocs.Technical("the containers that a service below its allotment was refused for want of memory, for 3 minutes; listAllotments shows that the service waits"),
 			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes", "listSubnets"),
 			"reported_container": entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":    entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
