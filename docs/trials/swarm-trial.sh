@@ -4,7 +4,7 @@
 #
 #   docs/trials/swarm-trial.sh <directory> [created|updated]
 #
-# Each half takes about five minutes: services as they were created, and services that had a second version. Without a second argument it is both. A half that
+# Each half takes a few minutes: services as they were created, and services that had a second version. Without a second argument it is both. A half that
 # takes longer than ten minutes is ended.
 #
 # The directory keeps the downloads for the next time, the same as those of vm-trial.sh. It needs Go, curl, dpkg-deb, 2 GB of memory and an amd64 machine with
