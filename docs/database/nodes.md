@@ -57,8 +57,10 @@ erDiagram
     text consumer "not null"
     bigint created_revision "not null"
     bigint generation "not null"
+    bigint memory_change "not null"
     integer memory_mb "not null"
     uuid node_id FK "not null"
+    text owner
     text reference
     bytea request_mac "not null"
     timestamptz requested_at "not null"
@@ -309,6 +311,8 @@ erDiagram
     text health "not null"
     text image_digest
     text inspect_hash
+    bigint limit_change
+    integer limit_mb
     bigint memory_used_bytes
     boolean out_of_memory "not null"
     text problem
@@ -512,6 +516,7 @@ erDiagram
   workload {
     boolean one PK "not null"
     bigint revision "not null"
+    bigint writes "not null"
   }
   agent_token }o--|| node : "node_id"
   agent_update }o--|| node : "node_id"

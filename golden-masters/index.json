@@ -7246,6 +7246,19 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "streamLive",
+          "method": "GET",
+          "path": "/nodes/api/live",
+          "status": 401,
+          "file": "containers-asked-without-a-sign-in/streamLive.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -7493,6 +7506,48 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "streamLive",
+          "method": "GET",
+          "path": "/nodes/api/live",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the live stream, while the service has no database",
+      "slug": "the-live-stream-while-the-service-has-no-database",
+      "params": {
+        "authorization": "Bearer contract-qits-admin"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "streamLive",
+          "method": "GET",
+          "path": "/nodes/api/live",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 503,
+          "file": "the-live-stream-while-the-service-has-no-database/streamLive.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -7516,7 +7571,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"6819f0613165171574d3cf261480172b\""
+            "ETag": "\"f669c10d3d66b308a02c3126fae7bec1\""
           },
           "file": "containers-asked-by-the-agent-of-their-node/getAgentContainers.json",
           "frozen": {
@@ -7570,7 +7625,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [
@@ -7671,7 +7728,7 @@
       "slug": "containers-asked-by-the-agent-of-their-node-that-has-the-list-already",
       "params": {
         "agentToken": "contract-agent-of-laptop",
-        "etag": "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+        "etag": "\"79221b27b71a7fa3688682ea215745a8\""
       },
       "dependsOn": [],
       "operations": [
@@ -7685,7 +7742,7 @@
           },
           "status": 304,
           "responseHeaders": {
-            "ETag": "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+            "ETag": "\"79221b27b71a7fa3688682ea215745a8\""
           },
           "file": null,
           "frozen": {
@@ -7759,7 +7816,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [
@@ -7915,7 +7974,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [
@@ -8075,7 +8136,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [
@@ -8229,7 +8292,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [
@@ -8386,7 +8451,9 @@
                 "memoryUsedBytes": 536870912,
                 "problem": null,
                 "pull": null,
-                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitMb": 2048,
+                "limitChange": 1
               }
             ],
             "volumes": [

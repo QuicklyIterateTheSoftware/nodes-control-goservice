@@ -65,7 +65,7 @@ type docker struct {
 	*platform
 	key                 string
 	revision            int64
-	generation          int64
+	generation, change  int64
 	volume              string // the id of the container's own one
 	containers, volumes []any
 	member              map[string]any // of the report: what laptop is in a swarm
@@ -103,7 +103,7 @@ func (d *docker) take(t *testing.T) {
 	d.Must(t, "", "GET", wantedPath, nil, &list, d.headers(t)...)
 	d.revision = list.Revision
 	for _, c := range list.Containers {
-		d.generation = c.Generation
+		d.generation, d.change = c.Generation, c.MemoryChange
 		for _, v := range c.Spec.Volumes {
 			d.volume = v.ID
 			d.volumes = []any{map[string]any{"id": v.ID, "name": v.Name, "dockerName": v.DockerName, "consumer": c.Consumer, "shared": false, "sizeBytes": 73400320}}
@@ -149,7 +149,8 @@ func (d *docker) made(t *testing.T, state, status string, exitCode int, more map
 
 func (d *docker) runs(t *testing.T) {
 	t.Helper()
-	d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20})
+	d.take(t)
+	d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20, "limitMb": 2048, "limitChange": d.change})
 }
 
 func (d *docker) stops(t *testing.T) {
@@ -312,6 +313,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 				"shared": false, "sizeBytes": 73400320}}
 			d.report(t)
 			return map[string]any{"authorization": admin, "node": "laptop", "orphan": otherID}
+		},
+		"the live stream, while the service has no database": func() map[string]any {
+			e.now.Store(e.broken)
+			return map[string]any{"authorization": admin}
 		},
 		"no such container" + byAdmin: func() map[string]any { laptop(); return params(admin, "node", "laptop", "volume", "work") },
 		"no such node for containers" + byAdmin: func() map[string]any {

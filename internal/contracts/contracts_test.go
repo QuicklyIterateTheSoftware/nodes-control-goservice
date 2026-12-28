@@ -511,6 +511,9 @@ func golden(env *platform, url string) contracts.GoldenOptions {
 // ofPeople is why a token without any role is not enough for the devices.
 const ofPeople = "a person is known by the kind of their credential, not by a role, and this caller is none"
 
+// noEnd is why the callers of the live stream are not tried with a recorded request.
+const noEnd = "a stream has no end, so only its 503 is recorded; internal/server/live_test.go opens it as each kind of caller"
+
 func TestRoles(t *testing.T) {
 	env, url := start(t)
 	contracts.CheckRoles(t, contracts.RolesOptions{
@@ -524,6 +527,11 @@ func TestRoles(t *testing.T) {
 			"getDevice any token":           ofPeople,
 			"removeDevice any token":        ofPeople,
 			"getDeviceConnection any token": ofPeople,
+			"streamLive qits:admin":         noEnd,
+			"streamLive qits:admin-agent":   noEnd,
+			"streamLive qits:agent":         noEnd,
+			"streamLive qits:desk":          noEnd,
+			"streamLive qits:desk-admin":    noEnd,
 		},
 	})
 }

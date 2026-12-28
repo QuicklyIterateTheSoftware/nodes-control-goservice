@@ -227,6 +227,7 @@ func TestWhoseContainersAreInTheStream(t *testing.T) {
 	own := listen(t, e, e.URL, releases).ready()
 	for caller, want := range map[string][]string{
 		releases: {cid(1)}, workspaces: {cid(2)}, "dev-qits-other": {}, testkit.Admin: {cid(1), cid(2), cid(3)}, "qits:agent": {cid(1), cid(2), cid(3)}, "qits:desk": {cid(1), cid(2), cid(3)},
+		"qits:admin-agent": {cid(1), cid(2), cid(3)}, "qits:desk-admin": {cid(1), cid(2), cid(3)},
 	} {
 		s := listen(t, e, e.URL, caller).ready()
 		if len(s.rows) != len(want)+1 || s.rows[testkit.ID(1)].FreeMemoryMb == nil {
