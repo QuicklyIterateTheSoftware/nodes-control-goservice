@@ -44,6 +44,9 @@ type result struct {
 	Kept               bool
 	Reason, Problem    *string
 	ImageDigest        *string
+	HealthySince       *time.Time
+	ImageLocal         *bool
+	ReturnsTo          *int64
 	At                 *time.Time
 	FailedTasks        []struct {
 		ID, State string

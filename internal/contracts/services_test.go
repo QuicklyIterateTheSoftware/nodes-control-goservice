@@ -1,13 +1,16 @@
 package contracts_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"testing"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -78,7 +81,8 @@ func newManager(t *testing.T, d *docker) *manager {
 		return map[string]any{"version": "29.1", "swarm": role, "kvm": false, "architecture": "amd64", "swarmNodeId": id}
 	}
 	m := &manager{docker: d, swarm: map[string]any{"id": swarmID, "managers": 1, "upstreamDns": []any{"192.0.2.53"}, "revision": 0, "unmanaged": []any{}, "services": []any{},
-		"nodes": []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
+		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here"},
+		"nodes":     []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
 	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "taskContainers": []any{}, "swarm": m.swarm}
 	d.report(t)
 	d.Must(t, "", "PUT", wantedPath, map[string]any{
@@ -127,8 +131,11 @@ func (m *manager) says(t *testing.T, state string, more map[string]any) {
 // result is what became of the generation that says is about.
 func (m *manager) result(outcome string, more map[string]any) map[string]any {
 	out := map[string]any{"outcome": outcome, "kept": false, "reason": nil, "problem": nil, "failedTasks": []any{}, "imageDigest": nil, "at": m.Clock.Now()}
-	if outcome == "pending" {
+	switch outcome {
+	case "pending":
 		out["at"] = nil
+	case "healthy":
+		out["healthySince"], out["imageLocal"] = m.Clock.Now(), false
 	}
 	maps.Copy(out, more)
 	return out
@@ -191,6 +198,41 @@ func (m *manager) runs(t *testing.T) {
 
 const serviceDigest = "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
 
+// compares has laptop answer questions about definitions until the state is left.
+func (m *manager) compares(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	m.leave = cancel
+	agent, err := m.Nodes.Authenticate(ctx, testkit.Sign(t, "laptop", m.Claims(testkit.ID(2))), func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer apigen.ReportedComparison
+	if err := json.Unmarshal([]byte(`{"found":true,"replacesTasks":true,"problem":null,"problems":["the secret example-tls-1-key is not there, and the request has no content for it"],
+		"changes":[{"field":"environment","name":"VERSION","change":"changed","replacesTasks":false},{"field":"image","name":null,"change":"changed","replacesTasks":true},
+		{"field":"health.timeoutSeconds","name":null,"change":"added","replacesTasks":true},{"field":"secrets","name":"OLD_TOKEN","change":"removed","replacesTasks":true}]}`), &answer); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		tag := ""
+		for {
+			list, err := m.Nodes.Wanted(ctx, agent, tag, nodes.MaxWait)
+			if err != nil {
+				return // the state was left
+			}
+			if list == nil {
+				continue
+			}
+			tag = list.Tag
+			for _, q := range list.List.Comparisons {
+				if m.Nodes.AnswerComparison(ctx, agent, q.ID, answer) != nil {
+					return
+				}
+			}
+		}
+	}()
+}
+
 // lost has Swarm run a service with a label of ours that nobody requested, as after a lost database.
 func (m *manager) lost(t *testing.T, id, name string) {
 	t.Helper()
@@ -239,6 +281,16 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		m.runs(t)
 		return m
 	}
+	// updated is a service whose second version is healthy.
+	updated := func() *manager {
+		m := second()
+		m.tasksRun(taskContainer(secondContainer, secondTask, "running", "healthy", nil))
+		m.made(t, 2, 2, "running", map[string]any{
+			"update": m.update("completed", "update completed"), "result": m.result("healthy", map[string]any{"imageDigest": serviceDigest}),
+			"tasks": []any{m.task(secondTask, secondImage, secondContainer, "running", nil)},
+		})
+		return m
+	}
 	const byAdmin = ", asked by an admin"
 	const byAgent = "services, asked by the agent of their manager"
 	of := func(token string) map[string]any { return map[string]any{"agentToken": token, "service": serviceID} }
@@ -265,13 +317,34 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 				"tasks": []any{m.task(secondTask, secondImage, secondContainer, "starting", nil), m.task(firstTask, firstImage, firstContainer, "running", nil)},
 			})
 		}),
-		"a service that was updated" + byAdmin: state(func() {
+		"a service that was updated" + byAdmin: state(func() { updated() }),
+		// All its tasks are of the new version. Swarm still watches them, for as long as the definition says.
+		"a service that is healthy and still watched" + byAdmin: state(func() {
 			m := second()
 			m.tasksRun(taskContainer(secondContainer, secondTask, "running", "healthy", nil))
-			m.made(t, 2, 2, "running", map[string]any{
-				"update": m.update("completed", "update completed"), "result": m.result("healthy", map[string]any{"imageDigest": serviceDigest}),
+			m.made(t, 2, 2, "updating", map[string]any{
+				"update": m.update("updating", "update in progress"), "result": m.result("pending", map[string]any{"healthySince": m.Clock.Now(), "imageLocal": false}),
 				"tasks": []any{m.task(secondTask, secondImage, secondContainer, "running", nil)},
 			})
+		}),
+		"a service whose version before was put back" + byAdmin: state(func() {
+			m := updated()
+			m.Must(t, testkit.Admin, "POST", servicesPath+"/"+serviceID+"/rollback", map[string]any{"deployment": "rollback-1"}, nil)
+			m.tasksRun(taskContainer(firstContainer, firstTask, "running", "healthy", nil))
+			m.made(t, 1, 3, "running", map[string]any{
+				"update": m.update("completed", "update completed"), "result": m.result("healthy", map[string]any{"imageDigest": serviceDigest, "imageLocal": true}),
+				"tasks": []any{m.task(firstTask, firstImage, firstContainer, "running", nil)},
+			})
+		}),
+		"a swarm whose manager answers what a definition would change" + byAdmin: state(func() { healthy().compares(t) }),
+		"a swarm whose manager does not answer what a definition would change" + byAdmin: state(func() {
+			healthy()
+			e.now.Store(e.hasty)
+		}),
+		"a swarm whose manager has an older agent" + byAdmin: state(func() {
+			m := swarm()
+			delete(m.swarm, "abilities")
+			m.report(t)
 		}),
 		"a service whose tasks were kept" + byAdmin: state(func() {
 			m := second()
@@ -354,6 +427,21 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 			m.lost(t, otherServiceID, "dev-lost")
 			m.Must(t, testkit.Admin, "DELETE", "/nodes/api/orphans/laptop/service/"+otherServiceID, nil, nil)
 			return of(agent)
+		},
+		"a question about a definition, asked by the agent of the manager": func() map[string]any {
+			m := swarm()
+			m.request(t, 1)
+			m.take(t)
+			// The question is the definition that the service has, with the box of its secrets: that is what a list has of both.
+			e.Exec(t, `INSERT INTO service_question (id, node_id, service, asked_at) SELECT $1, x.node_id, jsonb_build_object('id', s.id, 'generation', 1, 'operation', 'deploy',
+				'wanted', 'running', 'consumer', s.consumer, 'name', s.name, 'application', null, 'replicas', 1, 'settled', false, 'begun', false, 'recreate', false,
+				'dataNodes', jsonb_build_array($3::text), 'definition', s.spec, 'secretNames', to_jsonb(s.secret_names),
+				'sealed', replace(encode(x.sealed, 'base64'), E'\\n', ''), 'sealedFor', x.sealed_for), $4
+				FROM service s JOIN service_secret x ON x.service_id = s.id WHERE x.node_id = $2`, questionID, testkit.ID(2), laptopInIt, e.Clock.Now())
+			e.Exec(t, "DELETE FROM service")
+			out := of(agent)
+			out["question"] = questionID
+			return out
 		},
 		byAgent + " with wrong values":                  func() map[string]any { healthy(); return of(agent) },
 		byAgent + " whose clock is ten minutes slow":    func() map[string]any { healthy(); return of(agentWrongClock) },

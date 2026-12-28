@@ -23,7 +23,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
-| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15) and `/nodes/api/agent/services/...` (section 17) | the same |
+| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
 | consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
 | person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
@@ -241,7 +241,7 @@ starts with its stored list, before it asks anybody.
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
-| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 2 a second, 20 at once. So neither process of a node takes calls from the other |
+| `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` and `/nodes/api/agent/service-comparisons/...`, each node, counted in the same way | 2 a second, 20 at once. So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -1170,6 +1170,7 @@ the node from the first one's state, and goes through another node as that does 
 | `PUT /nodes/api/agent/containers/<id>/inspect` | 256 KiB |
 | `PUT /nodes/api/agent/services/<id>/inspect` | 512 KiB |
 | `PUT /nodes/api/agent/container-logs/<question>` | 1 MiB, 1000 lines |
+| `PUT /nodes/api/agent/service-comparisons/<question>` | 1 MiB, 10000 changes |
 
 ### 15.1 The wanted list
 
@@ -1316,6 +1317,8 @@ A consumer such as qits-deployments sends the complete definition of a service a
 | `GET /nodes/api/services/<id>` | shows it, with its tasks, the last result and `docker service inspect` |
 | `GET /nodes/api/services?swarm=&consumer=` | shows all, without inspect documents, tasks and logs |
 | `GET /nodes/api/services/<id>/results?deployment=` | the results of its last 20 generations, the newest first |
+| `POST /nodes/api/services/comparison` | says what a definition would change, and changes nothing: section 16.7 |
+| `POST /nodes/api/services/<id>/rollback` `{"deployment": "..."}` | puts the version before back: section 16.8 |
 | `POST /nodes/api/services/<id>/restart` `{"deployment": "..."}` | replaces its tasks, one after the other |
 | `PUT /nodes/api/services/<id>/replicas` `{"replicas": 2, "deployment": "..."}` | scales it, also to 0 |
 | `DELETE /nodes/api/services/<id>` | removes it |
@@ -1364,8 +1367,13 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   machine's servers are missing.
 - **`secretFiles`** are Docker secrets, below `/run/secrets/`. The agent makes one that is missing. One that is there under this name is used
   as it is, so new content needs a new name; `labels` are for one that it makes. The agent removes a secret that it made once no service uses it. It is then at least 5 minutes old; and in a swarm of several managers those of the very last service can stay until there is another service.
+  **`content` can be left out** for a secret that is there already. When it is not, the version fails with `not-found`, and `problem` names the secret.
 - **`volatile`** names variables and container labels that differ in every version and mean nothing to the program. When a new version differs only in
   them, and its image has the same content as the running one, **the tasks run on** and only the labels of the service change. The result is `healthy` with `kept: true`.
+- **What means the same to Docker replaces no task.** The numbers of `health` that a service leaves out are Docker's defaults, as are those of its other fields, and the agent
+  keeps the specification that the tasks run with when nothing but its wording differs. So a service that was taken over and is defined as it is keeps its tasks: `kept` is `true`.
+- **When the registry does not give the image,** as while it is away, and the node of the acting manager has an image of this name, the version is made with that one, and the result says
+  `imageLocal: true`. An image that the registry says it does not have is still `image-missing`.
 - **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.
 
 | Status | Code | Meaning |
@@ -1394,6 +1402,9 @@ no manager had heard of the service yet: it is unknown at once then.
 | `superseded` | the next request came before this one was begun |
 
 - **`reason`** is for programs: `image-missing`, `registry-refused`, `pull-failed`, `secrets-lost`, `not-found`, `refused` (by Docker), `unhealthy`, `timeout`, or null.
+- **`healthySince`** is since when all tasks run this version and are healthy, also while the outcome is `pending` because Swarm still watches them for `update.monitorSeconds`. A consumer that waits only
+  for the program to serve need not wait for `healthy`. It can become null again: a version that fails while it is watched is rolled back. It is null after `rolled-back` and `failed`.
+- **`returnsTo`** is the generation whose definition this one put back: section 16.8.
 - **`failedTasks`** has up to 3, the newest first: node, state, error, exit code, and `log`, the end of its output, up to 6 KiB.
 - **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
 - It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
@@ -1452,6 +1463,58 @@ somebody changes with Docker by hand stays until the next generation.
 - **A service with the label and without a request is an orphan** (section 14.7), of the kind `service`, at the acting manager. It is never removed by itself. After a lost database the consumer requests it
   again with its old id.
 
+### 16.7 What a definition would change
+
+`POST /nodes/api/services/comparison` takes the same body as `PUT /nodes/api/services/<id>`, needs the same roles, and answers within 20 s:
+
+```json
+{ "swarm": "<swarm id>", "name": "dev-example", "service": "<uuid>", "found": true, "replacesTasks": true, "problem": null,
+  "changes": [ { "field": "health.timeoutSeconds", "name": null, "change": "changed", "replacesTasks": true },
+    { "field": "environment", "name": "VERSION", "change": "changed", "replacesTasks": false } ],
+  "problems": ["the secret example-tls-2-key is not there, and the request has no content for it"] }
+```
+
+- **Nothing changes:** no generation, no pull, no network and no secret is made. The acting manager compares the definition with what Docker has under this name, also when nobody has taken that service
+  over yet: `service` is null then.
+- **It has the names of fields, never a value,** neither of the environment nor of a label or a secret. `field` is as in the request, and `name` says which entry of it. What no request can say begins with `docker.`
+  and is the path in Docker's specification: the service would lose it.
+- **`replacesTasks`** of the whole says whether the tasks that run now would be replaced. With `false` they run on, also when `changes` is not empty.
+- **`problems`** are what would let the definition fail now, and what could not be seen. An image that is not on the node of the acting manager is not pulled for this, so whether it has the same content is not known, and
+  it counts as another one.
+- `problem` says why there is no comparison. `found` and `replacesTasks` are null then: not known is not the same as no.
+
+| Status | Code | Meaning |
+|---|---|---|
+| `409` | `agent-too-old` | the agent of the acting manager cannot do it yet. It updates itself |
+| `503` | `node-away` | the acting manager has not called for 60 s, or there is none |
+| `504` | `no-answer` | it did not answer in time. Several questions to one manager are asked one after the other |
+
+### 16.8 Back to the version before
+
+`POST /nodes/api/services/<id>/rollback` requests the last definition again that was `healthy` before the present one. `versionBefore` of the service says which that is: its generation, `deployment` and image.
+
+- It is a new generation with the operation `deploy` and a result of its own, whose `returnsTo` is the generation that brought the definition. Its secrets are kept sealed for this, so nobody has to send them, and the
+  Docker secrets of the version before are not removed as long as it can be put back.
+- **`deployment`** can be left out. With it, the same call again changes nothing.
+- **There is one step back.** Once the version before is healthy again, `versionBefore` is null, and another call answers `409` with `no-version-before`. The version that was left does not come back by this call: request it.
+- A definition that failed is never the version before. One that differed only in its `deployment`, its `volatile` values and the name of an image with the same content is the same version.
+- While the present generation is pending, the answer is `409` with `update-running`, also while Swarm still watches tasks that are healthy.
+- **A service that was only taken over has none,** as nobody has told this service its definition. Neither has one after the first definition.
+- `replicas` are those that the version had last.
+
+### 16.9 Which agent can what
+
+The agents are updated one after the other. `abilities` in `GET /nodes/api/swarms` are those of the acting manager's agent:
+
+| Ability | Without it |
+|---|---|
+| `compare` | a comparison is refused with `agent-too-old` |
+| `image-here` | a version fails with `registry-refused` or `pull-failed` while the registry is away, and `imageLocal` is always null |
+| `healthy-since` | `healthySince` is always null, which does not say that the tasks are not healthy |
+| `existing-secret` | a secret file without content works when the secret is there. When it is not, the version fails too, with another `reason` |
+
+A rollback needs no ability. An older agent can have removed a Docker secret of the version before: it is made again from the content that is kept sealed.
+
 ## 17. Swarm services: what the agent calls
 
 The wanted list and the report of section 15 have these fields more. An agent from before does not send `volumeNames`, and gets no `services`.
@@ -1476,6 +1539,12 @@ The wanted list and the report of section 15 have these fields more. An agent fr
 - `sealed` has `{"secrets": {}, "registryLogin": null, "files": {"<secret>": "<content>"}}`, for this node's key. It is `null` when the request has none of
   them, and when it was not sealed for this node: `secretNames` or `secretFiles` of the definition are not empty then.
 - `removals` can have the kind `service`.
+- `existing: true` of a file in `secretFiles`: the request had no content, so the secret has to be there. Left out, there was one.
+- `keepSecrets` are Docker secrets that the definition does not name and that stay all the same, for a rollback. Left out: none.
+
+`comparisons` has the definitions that somebody waits to have compared, each `{"id": "...", "service": {...}}`, where `service` is like an entry of `services`, for the generation that is there. It is left out when there are none, and
+only comes to an agent with the ability `compare`, one at a time. The answer is `PUT /nodes/api/agent/service-comparisons/<id>`, up to 1 MiB, with `found`, `changes`, `replacesTasks`, `problems` and `problem` as in section 16.7.
+`404` with `unknown-question`: nobody waits any more.
 
 **What the agent does** is one thing after the other for each service, and it finishes what it has begun:
 
@@ -1507,6 +1576,8 @@ The wanted list and the report of section 15 have these fields more. An agent fr
 
 - `services` are all with the label, also orphans, and those of the wanted list that are not there, as `gone`. `generation` is the one that the report is about: the wanted one once the agent has taken it over.
 - `result` is there from the beginning of a generation, `pending` first, until the list has it as `settled`.
+- `abilities` of the swarm are the names of what this agent can do beyond the first version of these sections: section 16.9. Left out, the agent is one from before.
+- `healthySince` and `imageLocal` of a result are as in section 16.2, also while it is `pending`. They are left out as long as there is nothing to say.
 - `revision` is the applied one for services: `ended`, `released` and the removals of services are carried out. It works as that of section 15.2, on its own.
 - `failedTasks` of a result: `id`, `nodeId`, `state`, `error`, `exitCode` and `log`. A longer text than the limits is cut here, not refused.
 - Of a manager that does not act, everything but `services`, `unmanaged` and what follows from them counts.
