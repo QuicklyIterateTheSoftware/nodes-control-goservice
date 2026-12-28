@@ -66,15 +66,13 @@ func (r *Runner) blame(ctx context.Context, what string, err error, hide ...veil
 	for _, v := range hide {
 		text = v.text(text)
 	}
-	switch {
-	case errors.Is(err, errOtherDaemon):
+	if errors.Is(err, errOtherDaemon) {
 		return result{failing: true, pause: time.Second}
-	case silent(err):
-		r.ask(true) // whether Docker is there at all
-	default:
+	}
+	if !silent(err) {
 		r.log.Warn("a container has to wait", "why", what, "error", text)
 	}
-	return result{failing: true, pause: tryAgain, trouble: clip(what + ": " + text)}
+	return result{failing: true, pause: tryAgain, trouble: clip(what + ": " + text), silent: silent(err)}
 }
 
 // silent reports whether Docker did not answer.

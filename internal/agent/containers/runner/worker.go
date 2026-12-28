@@ -25,6 +25,8 @@ type result struct {
 	pause   time.Duration // 0 is until something happens
 	at      time.Time     // instead of a pause
 	trouble string        // for people
+	silent  bool          // Docker did not answer
+	daemon  time.Time     // the Docker daemon of the step, zero for a fault of the agent
 }
 
 // kick lets the worker of a container look, soon. forced is for what changes the goal: it does not wait for the end of a
@@ -108,9 +110,12 @@ func (r *Runner) rests(ctx context.Context, id string, it *item, res result) boo
 			return false
 		}
 	}
-	it.busy, it.failing = false, res.failing
+	it.busy, it.failing, it.daemon = false, res.failing, res.daemon
 	if it.again = res.at; res.pause > 0 {
 		it.again = r.host.Now().Add(res.pause)
+	}
+	if res.silent {
+		r.askNow(true) // whether Docker is there at all. Only now: the look ends the pause when another daemon runs
 	}
 	if it.shown == nil && it.trouble == "" {
 		delete(r.items, id)
@@ -134,7 +139,8 @@ func (r *Runner) lookedAtAll() {
 	r.host.Changed()
 }
 
-func (r *Runner) step(ctx context.Context, id string, it *item, s situation) result {
+func (r *Runner) step(ctx context.Context, id string, it *item, s situation) (res result) {
+	defer func() { res.daemon = s.daemon }()
 	if err := r.observe(ctx, id, it, &s); err != nil {
 		return r.blame(ctx, "it cannot be looked at", err)
 	}

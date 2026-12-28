@@ -50,6 +50,7 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 	}
 	slices.SortFunc(volumes, func(a, b engine.Volume) int { return strings.Compare(a.Name, b.Name) }) // Docker has them in any order
 	settles := r.settle(l, present)
+	daemon := r.o.DaemonStart()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -66,7 +67,7 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 	if settles && r.list == l && !r.settled {
 		r.settled, whole = true, true
 	}
-	r.kickAll(there, whole, back)
+	r.kickAll(there, whole, back, daemon)
 	r.lookedAtAll()
 	if !r.clearing {
 		leaving := slices.DeleteFunc(slices.Clone(volumes), func(v engine.Volume) bool {
@@ -89,8 +90,9 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 }
 
 // kickAll wakes the workers: in a whole look all, else those of what is new or has to end. forced is for a Docker that is
-// back: nobody waits for the end of a pause then. The lock is held.
-func (r *Runner) kickAll(there []engine.Container, whole, forced bool) {
+// back: nobody waits for the end of a pause then. That Docker was away may have been seen by a worker only, so a whole look
+// also ends each pause that began with another daemon than the one that runs now. The lock is held.
+func (r *Runner) kickAll(there []engine.Container, whole, forced bool, daemon time.Time) {
 	for i := range there {
 		c := &there[i]
 		id := c.Labels[labelID]
@@ -107,8 +109,8 @@ func (r *Runner) kickAll(there []engine.Container, whole, forced bool) {
 	if !whole {
 		return
 	}
-	for id := range r.items {
-		r.kick(id, forced)
+	for id, it := range r.items {
+		r.kick(id, forced || it.failing && !it.daemon.IsZero() && !it.daemon.Equal(daemon))
 	}
 	for id, w := range r.wanted {
 		if w.Wanted != control.WantedEnded {

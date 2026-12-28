@@ -124,6 +124,7 @@ type item struct {
 	busy, dirty, forced bool // it has a worker; which has to look again; because of the list
 	tried               bool // a worker looked at it
 	failing             bool
+	daemon              time.Time // of failing: the Docker daemon that it was tried with, zero after a fault of the agent
 	again               time.Time // when to look, zero for no time of its own
 	listed              *engine.Container
 
