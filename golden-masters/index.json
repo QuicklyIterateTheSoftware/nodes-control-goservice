@@ -1289,11 +1289,7 @@
             "ids": [
               "$[*].node.id"
             ],
-            "instants": [
-              "$[*].lastCallAt",
-              "$[*].reported.startedAt",
-              "$[*].switchedAt"
-            ],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -1311,11 +1307,7 @@
             "ids": [
               "$.node.id"
             ],
-            "instants": [
-              "$.lastCallAt",
-              "$.reported.startedAt",
-              "$.switchedAt"
-            ],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -3393,14 +3385,8 @@
           "status": 200,
           "file": "no-nodes-asked-by-an-admin/listMirrors.json",
           "frozen": {
-            "ids": [
-              "$[*].node.id"
-            ],
-            "instants": [
-              "$[*].lastCallAt",
-              "$[*].reported.startedAt",
-              "$[*].switchedAt"
-            ],
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -18926,8 +18912,7 @@
             ],
             "instants": [
               "$[*].lastCallAt",
-              "$[*].reported.startedAt",
-              "$[*].switchedAt"
+              "$[*].reported.startedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -18948,8 +18933,7 @@
             ],
             "instants": [
               "$.lastCallAt",
-              "$.reported.startedAt",
-              "$.switchedAt"
+              "$.reported.startedAt"
             ],
             "strings": [],
             "listFilteredTo": null

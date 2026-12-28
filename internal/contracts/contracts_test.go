@@ -599,9 +599,13 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}
 	}
 	client := func(state, operation, variant string, body []byte, call func(context.Context, *idp.Client, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
+		headers := map[string]string{"Authorization": "{authorization}"}
+		if body != nil {
+			headers["Content-Type"] = "application/json"
+		}
 		return contracts.GoldenRow{
 			Trigger: contracts.OnSchedule("every 10 seconds"), State: state, OperationID: operation, Variant: variant, Consumes: consumes, Client: "internal/idp.Client.call",
-			RequestHeaders: map[string]string{"Authorization": "{authorization}"}, Body: body,
+			RequestHeaders: headers, Body: body,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r := http.Request{Header: http.Header{"Authorization": {op.Params["authorization"]}}}
 				id, secret, _ := r.BasicAuth()
@@ -705,6 +709,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
 		"internal/agent/engine.Client.exchange": "asks the Docker of the same machine at its unix socket: Docker's own API, and no service of the platform. " +
 			"internal/agent/engine/enginetest holds the client to it",
+		"internal/agent/containers/mirror.ready": "asks the mirror of the same machine whether a part is ready, and reads only the status: a probe, and no operation",
 	}})
 }
 
