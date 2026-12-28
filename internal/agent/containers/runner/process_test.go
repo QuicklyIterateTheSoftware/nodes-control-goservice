@@ -48,6 +48,7 @@ func (s *controlService) RoundTrip(r *http.Request) (*http.Response, error) {
 		out, _ = json.Marshal(s.list)
 	case strings.HasSuffix(r.URL.Path, "/agent/containers"):
 		status, out = http.StatusOK, []byte(`{"inspect":["`+one+`"]}`)
+		s.last = control.ContainersReport{} // the test still reads the lists of the one before
 		_ = json.Unmarshal(body, &s.last)
 		if len(s.list.Containers) == 0 {
 			key, _ := base64.StdEncoding.DecodeString(s.last.SealingKey)
