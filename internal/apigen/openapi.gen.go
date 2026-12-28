@@ -5,6 +5,7 @@ package apigen
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
@@ -811,6 +812,12 @@ type Container struct {
 	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
 	// The last report of the node that these values are from.
 	ReportedAt *time.Time `json:"reportedAt"`
+	// The number of the last change of memoryMb. It rises with each, also when an earlier value
+	// comes back.
+	MemoryChange int64 `json:"memoryChange"`
+	// The limit that Docker holds the container to now. Null: it does not run, or that is not
+	// known, as with an agent from before nodes-68.
+	MemoryInForce *MemoryInForce `json:"memoryInForce"`
 	// Only in getContainer: Docker's inspect document of the present generation, an object, with
 	// *** for each secret value. Null until it came.
 	Inspect json.RawMessage `json:"inspect,omitempty"`
@@ -1690,6 +1697,41 @@ type JoinTokenRequest struct {
 	TTLMinutes *int32 `json:"ttlMinutes,omitempty"`
 }
 
+// LiveContainer: The row of a frame of the kind container: what a consumer waits for. Each
+// field is that of Container, and getContainer has the rest.
+type LiveContainer struct {
+	ID            string          `json:"id"`
+	Consumer      string          `json:"consumer"`
+	Reference     *string         `json:"reference"`
+	Node          NodeRef         `json:"node"`
+	Generation    int64           `json:"generation"`
+	Wanted        ContainerWanted `json:"wanted"`
+	State         ContainerState  `json:"state"`
+	LastState     *ContainerState `json:"lastState"`
+	StateSince    time.Time       `json:"stateSince"`
+	StartedAt     *time.Time      `json:"startedAt"`
+	FinishedAt    *time.Time      `json:"finishedAt"`
+	ExitCode      *int32          `json:"exitCode"`
+	OutOfMemory   bool            `json:"outOfMemory"`
+	Health        ContainerHealth `json:"health"`
+	Problem       *string         `json:"problem"`
+	ImageDigest   *string         `json:"imageDigest"`
+	MemoryMb      int32           `json:"memoryMb"`
+	MemoryChange  int64           `json:"memoryChange"`
+	MemoryInForce *MemoryInForce  `json:"memoryInForce"`
+}
+
+// LiveNode: The row of a frame of the kind node.
+type LiveNode struct {
+	ID string `json:"id"`
+	// The target's name in qits-system.
+	Target string `json:"target"`
+	// What a new container can have there now, in MiB: by it a service that was refused for
+	// no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no
+	// container now.
+	FreeMemoryMb *int64 `json:"freeMemoryMb"`
+}
+
 // LocalNetwork is the document's schema.
 type LocalNetwork struct {
 	Interface string `json:"interface"`
@@ -1705,6 +1747,15 @@ type LogQuestion struct {
 	// nextCursor of the page before. Null: from the first line that there is.
 	Cursor *string `json:"cursor"`
 	Limit  int32   `json:"limit"`
+}
+
+// MemoryInForce: A memory limit of a container that Docker has confirmed to its agent.
+type MemoryInForce struct {
+	// In MiB.
+	MemoryMb int32 `json:"memoryMb"`
+	// The memoryChange that it belongs to. The change of a call is in force once this is not
+	// lower than the memoryChange of its answer. Null: not known which.
+	Change *int64 `json:"change"`
 }
 
 // MemoryForContainers: free = usable - limits - others, and never below 0. A new container
@@ -2907,6 +2958,11 @@ type ReportedContainer struct {
 	Pull    *ContainerPull `json:"pull"`
 	// The SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
+	// The memory limit that is in force, in MiB. Null: it does not run, or that is not certain
+	// now. An agent from before nodes-68 leaves it out.
+	LimitMb *int32 `json:"limitMb"`
+	// The memoryChange of the wanted list that limitMb belongs to. Null: not known.
+	LimitChange *int64 `json:"limitChange"`
 }
 
 // ReportedContainerState: As in ContainerState.
@@ -4539,13 +4595,16 @@ type UnmanagedService struct {
 
 // WantedContainer is the document's schema.
 type WantedContainer struct {
-	ID          string          `json:"id"`
-	Generation  int64           `json:"generation"`
-	Wanted      ContainerWanted `json:"wanted"`
-	Consumer    string          `json:"consumer"`
-	MemoryMb    int32           `json:"memoryMb"`
-	Spec        WantedSpec      `json:"spec"`
-	SecretNames []string        `json:"secretNames"`
+	ID         string          `json:"id"`
+	Generation int64           `json:"generation"`
+	Wanted     ContainerWanted `json:"wanted"`
+	Consumer   string          `json:"consumer"`
+	MemoryMb   int32           `json:"memoryMb"`
+	// The number of the last change of memoryMb, which the report has as limitChange once it is
+	// in force.
+	MemoryChange int64      `json:"memoryChange"`
+	Spec         WantedSpec `json:"spec"`
+	SecretNames  []string   `json:"secretNames"`
 	// {"secrets": {name: value}, "registryLogin": {"username", "password"} or null} as JSON, in
 	// an anonymous NaCl box for sealedFor, base64. Null when the request has neither.
 	Sealed *string `json:"sealed"`
@@ -6644,6 +6703,9 @@ func DismissSuggestion409(body Problem) DismissSuggestionAnswer {
 	return DismissSuggestionAnswer{apicall.JSON(409, body)}
 }
 
+// OpStreamLive is the operation streamLive.
+var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /nodes/api/live"}
+
 // OpListContainers is the operation listContainers.
 var OpListContainers = apicall.Operation{ID: "listContainers", Pattern: "GET /nodes/api/containers"}
 
@@ -8557,6 +8619,11 @@ func RegisterSuggestions(mux apicall.Mux, h SuggestionsEndpoints, gate apicall.G
 
 // ContainersEndpoints are the operations of the tag Containers.
 type ContainersEndpoints interface {
+	// StreamLive answers GET /nodes/api/live.
+	// Every change of a container, and of the free memory of a node, as it happens (Server-Sent
+	// Events)
+	// It is raw: a stream of events
+	StreamLive(w http.ResponseWriter, r *http.Request)
 	// ListContainers answers GET /nodes/api/containers.
 	// The containers of all nodes
 	ListContainers(ctx context.Context, call ListContainersCall) (ListContainersAnswer, error)
@@ -8595,6 +8662,7 @@ type ContainersEndpoints interface {
 // RegisterContainers registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
 	mux.Handle(OpListContainers.Pattern, gate(OpListContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListContainers(ctx, ListContainersCall{c})
 		return a.isListContainersAnswer, err

@@ -38,6 +38,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
   on the machine uses. It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
+- **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit that may change a container or the free memory of a node wakes one read, and the open
+  streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in

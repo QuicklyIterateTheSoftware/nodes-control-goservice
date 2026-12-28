@@ -73,6 +73,8 @@ type Container struct {
 	ChangedAt         time.Time
 	CreatedRevision   int64
 	ChangedRevision   int64
+	MemoryChange      int64
+	Owner             *string
 }
 
 type ContainerInspect struct {
@@ -341,6 +343,8 @@ type ReportedContainer struct {
 	Pull            []byte
 	InspectHash     *string
 	FirstSeenAt     time.Time
+	LimitMb         *int32
+	LimitChange     *int64
 }
 
 type ReportedService struct {
@@ -537,4 +541,5 @@ type Untold struct {
 type Workload struct {
 	One      bool
 	Revision int64
+	Writes   int64
 }

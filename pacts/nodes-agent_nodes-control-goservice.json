@@ -230,6 +230,7 @@
                 "consumer": "qits-workspaces",
                 "generation": 1,
                 "id": "00000000-0000-4000-8000-000000000002",
+                "memoryChange": 1,
                 "memoryMb": 2048,
                 "sealed": "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yLbu1t82Zd3Mvkz/Wbj1WHi5hqyUoGoGtQ/a4IGrM2uVVlngnCXJjspj5z4WTm02Jj0JEl+w+k1qTkoR2SgGqUwk5GmCcVnQCoSZ3SRrcuqmg01jqrzNcxm0YOlgAMozdpLfyG63wLkbVHX/qqz3m7OZhzvI10H/Eqs8Tf+9CmS",
                 "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
@@ -328,7 +329,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"6819f0613165171574d3cf261480172b\""
+            "\"f669c10d3d66b308a02c3126fae7bec1\""
           ]
         },
         "matchingRules": {
@@ -365,6 +366,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.containers[*].memoryChange": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
                 }
               ]
             },
@@ -2766,7 +2775,7 @@
           "name": "containers, asked by the agent of their node that has the list already",
           "params": {
             "agentToken": "contract-agent-of-laptop",
-            "etag": "ab260821499b8fa61f1ebaf43f80c9ba"
+            "etag": "79221b27b71a7fa3688682ea215745a8"
           }
         }
       ],
@@ -2785,7 +2794,7 @@
         },
         "headers": {
           "If-None-Match": [
-            "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+            "\"79221b27b71a7fa3688682ea215745a8\""
           ],
           "Nodes-Agent-Token": [
             "contract-agent-of-laptop"
@@ -2817,7 +2826,7 @@
       "response": {
         "headers": {
           "ETag": [
-            "\"ab260821499b8fa61f1ebaf43f80c9ba\""
+            "\"79221b27b71a7fa3688682ea215745a8\""
           ]
         },
         "matchingRules": {
@@ -5188,6 +5197,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -5626,6 +5637,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6021,6 +6034,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6209,6 +6224,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6786,6 +6803,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,
@@ -6976,6 +6995,8 @@
                 "image": "registry.example.org/workspace:1",
                 "imageDigest": "registry.example.org/workspace@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
                 "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 2048,
                 "memoryUsedBytes": 536870912,
                 "outOfMemory": false,
                 "problem": null,

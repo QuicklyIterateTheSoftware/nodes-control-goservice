@@ -85,6 +85,8 @@ func cleanReport(r *apigen.AgentContainerReport) error {
 			return Invalid("the container %s has a negative number", c.ID)
 		case c.Pull != nil && (c.Pull.Layers < 0 || c.Pull.LayersDone < 0 || c.Pull.Bytes < 0 || c.Pull.BytesDone < 0):
 			return Invalid("the pull of the container %s has a negative number", c.ID)
+		case c.LimitMb != nil && *c.LimitMb < 1 || c.LimitChange != nil && (*c.LimitChange < 1 || c.LimitMb == nil):
+			return Invalid("the container %s has a memory limit that cannot be", c.ID)
 		case c.InspectHash != nil && !hashForm.MatchString(*c.InspectHash):
 			return Invalid("the inspectHash of the container %s is not 64 hexadecimal digits", c.ID)
 		}
@@ -271,7 +273,8 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		keep = append(keep, c.ID)
 		row := store.ReportedContainer{NodeID: node, ID: c.ID, Generation: c.Generation, Consumer: c.Consumer, State: c.State.String(), StateSince: n.now(),
 			Health: c.Health.String(), StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory,
-			ImageDigest: c.ImageDigest, MemoryUsedBytes: c.MemoryUsedBytes, Problem: c.Problem, InspectHash: c.InspectHash, FirstSeenAt: n.now()}
+			ImageDigest: c.ImageDigest, MemoryUsedBytes: c.MemoryUsedBytes, Problem: c.Problem, InspectHash: c.InspectHash, FirstSeenAt: n.now(),
+			LimitMb: c.LimitMb, LimitChange: c.LimitChange}
 		if c.Pull != nil {
 			if row.Pull, err = json.Marshal(c.Pull); err != nil {
 				return err
@@ -304,7 +307,8 @@ func sameContainer(a, b store.ReportedContainer, pull *apigen.ContainerPull) (bo
 	}
 	return a.Generation == b.Generation && a.State == b.State && a.Health == b.Health && a.OutOfMemory == b.OutOfMemory && same(a.Consumer, b.Consumer) &&
 		sameTime(a.StartedAt, b.StartedAt) && sameTime(a.FinishedAt, b.FinishedAt) && same(a.ExitCode, b.ExitCode) && same(a.ImageDigest, b.ImageDigest) &&
-		same(a.MemoryUsedBytes, b.MemoryUsedBytes) && same(a.Problem, b.Problem) && same(a.InspectHash, b.InspectHash) && same(was, pull), nil
+		same(a.MemoryUsedBytes, b.MemoryUsedBytes) && same(a.Problem, b.Problem) && same(a.InspectHash, b.InspectHash) && same(a.LimitMb, b.LimitMb) &&
+		same(a.LimitChange, b.LimitChange) && same(was, pull), nil
 }
 
 func same[T comparable](a, b *T) bool { return a == b || a != nil && b != nil && *a == *b }

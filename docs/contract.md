@@ -87,7 +87,7 @@ The answer to a join, and what each agent reads.
   "network": { "cidr": "100.97.0.0/24", "mtu": 1280 },
   "self": {
     "id": "0198c0de-0000-7000-8000-000000000002",
-    "name": "ws-proof",
+    "name": "node-c",
     "address": "100.97.0.3",
     "publicKey": "bm9kZS1rZXktb2Ytd3MtcHJvb2YtMDAwMDAwMDAwMDA=",
     "role": "node",
@@ -98,13 +98,13 @@ The answer to a join, and what each agent reads.
   "peers": [
     {
       "id": "0198c0de-0000-7000-8000-000000000001",
-      "name": "ubuntu-16gb-fsn1-1",
+      "name": "node-d",
       "address": "100.97.0.1",
       "publicKey": "bm9kZS1rZXktb2YtcWl0cy1sYXB0b3AtMDAwMDAwMDA=",
       "role": "gateway",
       "endpoints": [
         { "kind": "public", "address": "203.0.113.7", "port": 27812,
-          "host": "public.ubuntu-16gb-fsn1-1.nodes.example.org" }
+          "host": "public.node-d.nodes.example.org" }
       ],
       "revision": 40
     },
@@ -242,7 +242,7 @@ starts with its stored list, before it asks anybody.
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
-| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 2 a second, 20 at once. So neither process of a node takes calls from the other |
+| `/nodes/api/agent/containers...` and `/nodes/api/agent/container-logs/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -513,8 +513,8 @@ first, so a deployed service wins over a node of the same name.
 
 ```json
 { "project": "nodes", "names": [
-  { "name": "ubuntu-16gb-fsn1-1", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
-  { "name": "public.ubuntu-16gb-fsn1-1", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
+  { "name": "node-d", "exposure": "private", "target": { "addresses": ["100.97.0.4"] } },
+  { "name": "public.node-d", "exposure": "public", "target": { "addresses": ["203.0.113.7"] } } ] }
 ```
 
 - `<node>` when the node has joined and has a name. `public.<node>` when it has a name and a recorded
@@ -678,7 +678,7 @@ qits-events keeps the event for 30 days. All fields are always there:
 
 ```json
 { "suggestionId": "6f1c1f0e-6f0a-4a52-9f0e-1f2d3c4b5a69",
-  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "ws-proof",
+  "callerId": "0198c0de-0000-7000-8000-000000000002", "callerName": "node-c",
   "calleeId": "0198c0de-0000-7000-8000-000000000003", "calleeName": "nas",
   "address": "192.168.1.5", "port": 27812, "roundTripMicros": 850 }
 ```
@@ -944,6 +944,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 | `POST /nodes/api/containers/<id>/stop`, `/start` | stops it, starts it again |
 | `PUT /nodes/api/containers/<id>/memory` `{"memoryMb": 4096}` | changes its memory without a restart |
 | `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
+| `GET /nodes/api/live` | a stream that tells each change at once: section 14.10 |
 | `DELETE /nodes/api/containers/<id>/volumes/<name>` | removes one of its volumes |
 | `DELETE /nodes/api/containers/<id>` | gives it up |
 | `GET /nodes/api/orphans`, `DELETE /nodes/api/orphans/<node>/<kind>/<id>` | section 14.7 |
@@ -951,7 +952,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 Reading is for `qits:admin`, `qits:admin-agent`, `qits:desk-admin`, `qits:desk` and `qits:agent`. Everything else is for the
 first three only: who may request a container can mount the shared volumes of every node. Directories of a node are for services only,
 and each gets only those of its own project (section 14.7). Every consumer sees the containers of all others. `consumer` is a word in
-the request, not a check.
+the request, not a check. Only the stream of section 14.10 gives a service no containers but its own.
 
 ### 14.1 Requesting one
 
@@ -965,8 +966,8 @@ the request, not a check.
 
 - **The caller chooses the id,** a new random UUID, and stores it before the call. When the answer is lost, it makes the same call
   again. So there are never two containers for one wish.
-- **`201`: it has a node.** It does not run yet: the node pulls the image and starts it. Ask `GET` until `state` is `running`, or
-  `failed`, or `exited`. No event tells it.
+- **`201`: it has a node.** It does not run yet: the node pulls the image and starts it. Listen to
+  the stream of section 14.10, or ask `GET`, until `state` is `running`, or `failed`, or `exited`.
 - **The same request again** changes nothing and answers `200`, while the container runs or is on its way. Once it was
   stopped or has ended, the same request starts it again.
 - **Another request** for the same id is a new **generation**: a new container in the place of the old one, on the same node and
@@ -1019,6 +1020,7 @@ the request, not a check.
   whoever looks at the machine.
 - `reportedAt` says how old all this is. `startedAt`, `exitCode`, `problem` and the like are always those of the present
   generation, and `null` until the node has reported it.
+- **`memoryMb` is the wanted limit, and `memoryInForce` the one that is set on the machine**, with the number of the change that set it. Section 14.4 has the rule.
 - `inspect` is Docker's own document. It is there soon after `running`, and `null` before. Its form is Docker's, not this contract's.
   A very large one is shortened; the field `qits.nodes.cut` in it says so.
 
@@ -1059,6 +1061,11 @@ refused with `no-space`.
 - **Memory:** more than the node has free is refused with `no-space`, and nothing changes. When the machine cannot set a
   lower limit, because the container uses more, it runs on with the old one: `problem` says so, and the agent tries again every
   5 minutes.
+- **When a limit is in force:** each request that sets another limit gives the container the next `memoryChange`, and the answer has it. The limit
+  is in force when `memoryInForce` is there and its `change` is that number or a higher one. Compare the number, never `memoryMb` alone: of
+  6000, 128 and 6000 the first and the last look the same. The same limit again is no change and gets no new number.
+- `memoryInForce` is `null` when the limit is not known: the container does not run in this generation, or the node's agent is from before nodes-68 or cannot tell, as when Docker
+  has not answered. `change` in it is `null` when the agent does not know which change set the limit, for example when somebody changed it with Docker. Both mean "not in force yet".
 - **While the node is away,** a change that needs no more memory than the container has already is taken, and carried out later. One that
   needs more, and the start of one that takes none now, is refused with `node-unfit`. So is a new generation with directories, when the node's agent
   is from before them.
@@ -1169,6 +1176,33 @@ another volume.
   allows user namespaces, and no AppArmor profile. It needs a numeric `user` other than 0 and `dropCapabilities`, and does not
   go with `noNewPrivileges`. Its group is the number of the user. It never makes a container privileged. Leave it out where nothing is built.
 
+### 14.10 The live stream
+
+`GET /nodes/api/live` answers `text/event-stream` and stays open. First comes everything as it is now, then `ready`, then each change, normally within a few hundred
+milliseconds after it happened. For the readers of section 14.
+
+```
+data:{"kind":"container","id":"<id>","row":{"id":"<id>","state":"running","memoryMb":128,"memoryChange":2,"memoryInForce":{"memoryMb":6000,"change":1}, ...}}
+
+data:{"kind":"node","id":"<node>","row":{"id":"<node>","target":"laptop","freeMemoryMb":7872}}
+
+data:{"kind":"ready"}
+
+data:{"kind":"container","id":"<id>","gone":true}
+```
+
+- **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
+- **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
+  refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
+- **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
+  gets every node: only its name and one number.
+- `gone` means that the container is not known any more. One that ended while nobody listened is just missing in the next state.
+- Ignore a kind and a field that you do not know. `ping` comes when nothing else has for 25 s.
+- **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
+  During a deployment two tasks serve streams, and each tells what is written through the other.
+- The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
+  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4.
+
 ## 15. Containers: what the agent calls
 
 These are the calls of the second process, with the signed token, the refusals and the pauses of section 4. It has the key of
@@ -1193,7 +1227,7 @@ the node from the first one's state, and goes through another node as that does 
 | `version` | `1` |
 | `revision` | rises with each change of this node's list. It is another number than that of the peer list |
 | `network` | the node's own Docker network for containers. The agent makes it when it is missing |
-| `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `spec` (the request without its secrets) and the sealed secrets |
+| `containers` | each with `id`, `generation`, `wanted`, `memoryMb`, `memoryChange` (the number of the request that set this limit; left out by a control service from before nodes-68), `spec` (the request without its secrets) and the sealed secrets |
 | `removals` | orphans to remove: `kind` and `id` |
 | `logs` | pages of logs that somebody waits for |
 | `newSwarm` | `null`, or `{"id": "<uuid>", "subnet": "172.16.0.0/20", "networkSize": 24}`: the node is to become the only manager of a new swarm (section 18.5). Left out by a control service from before nodes-12, and ignored by an agent from before |
@@ -1237,7 +1271,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 
 ### 15.2 The report
 
-`PUT /nodes/api/agent/containers`, whole each time: at the start, within a second or so of each change and of a wanted list with a lower `revision` than the last, and every 30 s. The answer is `200` with
+`PUT /nodes/api/agent/containers`, whole each time: at the start, at once with each change (up to 10 at once, then 5 a second) after a wanted list with a lower `revision` than the last, and every 30 s. The answer is `200` with
 `{"inspect": ["<id>"]}`: the containers whose inspect document is missing or old here.
 
 | Field | Meaning |
@@ -1247,6 +1281,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
+| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
@@ -1347,7 +1382,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 ### 16.1 Requesting one
 
 ```json
-{ "consumer": "qits-deployments", "swarm": "ubuntu-16gb-fsn1-1", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
+{ "consumer": "qits-deployments", "swarm": "node-d", "name": "dev-example", "deployment": "7c1c...", "replicas": 1,
   "image": "registry.example.org/example:1", "memoryMb": 256, "init": true,
   "environment": { "LOG_LEVEL": "info", "VERSION": "abc" }, "secrets": { "TOKEN": "..." },
   "labels": { "app": "example" }, "containerLabels": { "deployment": "7c1c..." },

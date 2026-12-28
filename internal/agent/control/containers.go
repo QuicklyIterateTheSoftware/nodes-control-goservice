@@ -104,6 +104,9 @@ type ReportedContainer struct {
 	Pull            *Pull      `json:"pull"`
 	// InspectHash is the SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
+	// LimitMb is the memory limit that is in force, and LimitChange the WantedContainer.MemoryChange that it belongs to.
+	LimitMb     *int64 `json:"limitMb"`
+	LimitChange *int64 `json:"limitChange"`
 }
 
 // Pull is how far the pull of an image is.

@@ -65,12 +65,14 @@ type ContainerNetwork struct {
 
 // WantedContainer is a container that has its place on this node.
 type WantedContainer struct {
-	ID         string        `json:"id"`
-	Generation int64         `json:"generation"`
-	Wanted     string        `json:"wanted"`
-	Consumer   string        `json:"consumer"`
-	MemoryMb   int64         `json:"memoryMb"`
-	Spec       ContainerSpec `json:"spec"`
+	ID         string `json:"id"`
+	Generation int64  `json:"generation"`
+	Wanted     string `json:"wanted"`
+	Consumer   string `json:"consumer"`
+	MemoryMb   int64  `json:"memoryMb"`
+	// MemoryChange is the number of the last change of MemoryMb, 0 from a control service that has none.
+	MemoryChange int64         `json:"memoryChange"`
+	Spec         ContainerSpec `json:"spec"`
 	// SecretNames are the variables in Sealed, which is sealed with the public key SealedFor. Both are nil without secrets.
 	SecretNames []string `json:"secretNames"`
 	Sealed      *string  `json:"sealed"`

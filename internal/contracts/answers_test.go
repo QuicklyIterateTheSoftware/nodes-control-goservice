@@ -28,7 +28,10 @@ func TestEveryDocumentedAnswerIsRecorded(t *testing.T) {
 		Paths map[string]map[string]struct {
 			OperationID string `yaml:"operationId"`
 			Security    []any
-			Responses   map[string]struct{ Description string }
+			Responses   map[string]struct {
+				Description string
+				Content     map[string]any
+			}
 		}
 	}
 	if err := yaml.Unmarshal(docs.OpenAPI, &spec); err != nil {
@@ -38,6 +41,9 @@ func TestEveryDocumentedAnswerIsRecorded(t *testing.T) {
 	for _, operations := range spec.Paths {
 		for _, o := range operations {
 			for status, answer := range o.Responses {
+				if _, stream := answer.Content["text/event-stream"]; stream {
+					continue // it has no end; golib/containers/testdata has one of its beginning
+				}
 				name := o.OperationID + " " + status
 				codes := slices.DeleteFunc(code.FindAllString(answer.Description, -1), func(c string) bool { return strings.HasPrefix(c, "qits-") })
 				if status < "400" || len(codes) == 0 { // the refusals by role have no body

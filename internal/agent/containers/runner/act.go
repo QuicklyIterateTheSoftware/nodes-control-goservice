@@ -155,6 +155,15 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 		return result{more: true}
 	}
 	if err != nil && !r.itsFault(ctx, err, s.daemon) {
+		r.mu.Lock()
+		it.unsure, it.refused = d.ID, refusal{}
+		if it.shown != nil && it.shown.LimitMb != nil {
+			shown := *it.shown // the old one was given away
+			shown.LimitMb, shown.LimitChange = nil, nil
+			it.shown = &shown
+			r.host.Changed()
+		}
+		r.mu.Unlock()
 		return r.blame(ctx, "its memory cannot be changed", err, secretsIn(d))
 	}
 	why := "Docker kept the old limit"
@@ -166,6 +175,7 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	it.unsure = ""
 	// After a success it does not count, unless the limit is not what it should be.
 	it.refused = refusal{container: d.ID, bytes: want, until: s.now.Add(memoryAgain),
 		text: clip(fmt.Sprintf("it runs on with the memory that it had: %d MiB could not be set: %s", s.want.MemoryMb, why))}

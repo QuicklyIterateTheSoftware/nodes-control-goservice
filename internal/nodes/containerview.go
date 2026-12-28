@@ -116,7 +116,7 @@ func (n *Nodes) viewContainer(c store.Container, d containersRead) (none apigen.
 		Generation: c.Generation, Image: request.Image, Environment: request.Environment, SecretNames: c.SecretNames, Volumes: []apigen.ContainerVolume{},
 		RequestedAt: c.RequestedAt, RequestedBy: c.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since,
 		StartedAt: nil, FinishedAt: nil, ExitCode: nil, OutOfMemory: false, Health: apigen.ContainerHealthNone, Problem: nil, Pull: nil,
-		ImageDigest: nil, MemoryUsedBytes: nil, ReportedAt: nil, Inspect: nil,
+		ImageDigest: nil, MemoryUsedBytes: nil, ReportedAt: nil, MemoryChange: c.MemoryChange, MemoryInForce: nil, Inspect: nil,
 	}
 	if out.Environment == nil {
 		out.Environment = map[string]string{}
@@ -129,6 +129,12 @@ func (n *Nodes) viewContainer(c store.Container, d containersRead) (none apigen.
 		out.Problem, out.ImageDigest, out.MemoryUsedBytes, out.ReportedAt = r.Problem, r.ImageDigest, r.MemoryUsedBytes, d.agents[c.NodeID].ReportedAt
 		if out.Health, err = apigen.ParseContainerHealth(r.Health); err != nil {
 			return none, err
+		}
+		if r.LimitMb != nil {
+			out.MemoryInForce = &apigen.MemoryInForce{MemoryMb: *r.LimitMb, Change: r.LimitChange}
+			if r.LimitChange != nil && *r.LimitChange > c.MemoryChange {
+				out.MemoryInForce.Change = nil // of a database that was newer than this one
+			}
 		}
 		if r.Pull != nil {
 			if err := json.Unmarshal(r.Pull, &out.Pull); err != nil {

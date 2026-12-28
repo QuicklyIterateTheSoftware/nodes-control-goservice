@@ -81,8 +81,9 @@ func (n *Nodes) changeContainer(ctx context.Context, id string, do func(*work, s
 
 // PutContainer takes a request for the container id. A new one gets a node, a known one stays where it is. created says
 // which it was. Two calls at once go one after the other, so the second finds what the first has made. project is the caller's,
-// "" for none: every request with directories is checked against it, also one that is repeated.
-func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.ContainerRequest, project, by string) (out apigen.Container, created bool, err error) {
+// "" for none: every request with directories is checked against it, also one that is repeated. service is the caller when it
+// is one, else "": the container is that service's then.
+func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.ContainerRequest, project, service, by string) (out apigen.Container, created bool, err error) {
 	id, ok := containerID(rawID)
 	if !ok {
 		return out, false, Invalid("the id of a container is a UUID, which the caller chooses")
@@ -106,9 +107,9 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			created = true
-			err = n.create(ctx, w, id, r, named, by)
+			err = n.create(ctx, w, id, r, named, service, by)
 		case err == nil:
-			err = n.replace(ctx, w, c, r, named, by)
+			err = n.replace(ctx, w, c, r, named, service, by)
 		}
 		if err != nil {
 			return err
@@ -120,7 +121,7 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 }
 
 // create gives a new container its place.
-func (n *Nodes) create(ctx context.Context, w *work, id string, r apigen.ContainerRequest, named, by string) error {
+func (n *Nodes) create(ctx context.Context, w *work, id string, r apigen.ContainerRequest, named, service, by string) error {
 	was, err := w.before(ctx, id)
 	if err != nil {
 		return err
@@ -157,7 +158,7 @@ func (n *Nodes) create(ctx context.Context, w *work, id string, r apigen.Contain
 		ID: id, NodeID: room.ID, Consumer: r.Consumer, Reference: orNil(r.Reference), MemoryMb: r.MemoryMb, RequestedMemoryMb: r.MemoryMb,
 		Generation: was.generation + 1, Wanted: apigen.ContainerWantedRunning.String(), Spec: spec, SecretNames: secretNames(r.Secrets),
 		Sealed: closed.box, SealedFor: closed.key, Salt: salt, RequestMac: sum, RequestedAt: n.now(), RequestedBy: by, ChangedAt: n.now(),
-		CreatedRevision: revision, ChangedRevision: revision,
+		CreatedRevision: revision, ChangedRevision: revision, Owner: orNil(service),
 	}); err != nil {
 		return err
 	}
@@ -208,7 +209,7 @@ func (w *work) before(ctx context.Context, id string) (out before, err error) {
 }
 
 // replace is a request for a container that has its place.
-func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apigen.ContainerRequest, named, by string) error {
+func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apigen.ContainerRequest, named, service, by string) error {
 	if c.Wanted == apigen.ContainerWantedEnded.String() {
 		return ErrEnded
 	}
@@ -251,12 +252,16 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if err != nil {
 		return err
 	}
+	owner := c.Owner // which stays when a person requests it anew
+	if service != "" {
+		owner = &service
+	}
 	n.Log.InfoContext(ctx, "a container is requested anew", "container", c.ID, "node", c.NodeID, "consumer", r.Consumer, "memoryMb", r.MemoryMb,
 		"generation", c.Generation+1, "by", by)
 	if err := w.ReplaceContainer(ctx, store.ReplaceContainerParams{
 		ID: c.ID, Consumer: r.Consumer, Reference: orNil(r.Reference), MemoryMb: r.MemoryMb, RequestedMemoryMb: r.MemoryMb, Generation: c.Generation + 1,
 		Spec: spec, SecretNames: secretNames(r.Secrets), Sealed: closed.box, SealedFor: closed.key, Salt: salt, RequestMac: sum,
-		RequestedAt: n.now(), RequestedBy: by, ChangedAt: n.now(), ChangedRevision: revision,
+		RequestedAt: n.now(), RequestedBy: by, ChangedAt: n.now(), ChangedRevision: revision, Owner: owner,
 	}); err != nil {
 		return err
 	}
