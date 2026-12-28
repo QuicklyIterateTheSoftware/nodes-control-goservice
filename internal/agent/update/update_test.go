@@ -155,20 +155,21 @@ func TestAShortBreakFailsNothing(t *testing.T) {
 	}
 }
 
-// A machine that sleeps during the proof has all of the time again.
+// A machine that sleeps during the proof has all of the time again: after it wakes, its network takes a minute to come back.
 func TestAMachineThatSleeps(t *testing.T) {
 	w := newWorld(t)
 	w.offers = 3
-	up := w.now
+	up := time.Time{}
+	w.away = func(at time.Time) bool { return !up.IsZero() && !at.Before(up) && at.Before(up.Add(time.Minute)) }
 	w.events[80*time.Second+10*time.Minute] = func() {
 		w.now = w.now.Add(8 * time.Hour) // it called nobody meanwhile, and nothing was written
+		up = w.now
 		for _, p := range w.procs {
 			p.since = w.now
 		}
-		up = w.now
 	}
 	w.live(3)
-	if !w.rests(3) || w.now.Sub(up) < through || w.loads != 1 {
+	if !w.rests(3) || up.IsZero() || w.loads != 1 || strings.Contains(w.log.String(), "put back") {
 		t.Error(w.log.String())
 	}
 }
@@ -200,6 +201,24 @@ func TestAnotherProgramIsNeverPutBack(t *testing.T) {
 		if !w.rests(5) {
 			t.Fatalf("after %s: %s", at, w.log.String())
 		}
+	}
+}
+
+// Nor is one that somebody installs while the old one cannot be put back yet: that is how a person helps.
+func TestAnotherProgramWhilePuttingBack(t *testing.T) {
+	w := newWorld(t)
+	w.offers, w.kind[3] = 3, "silent"
+	restarts, helped := 0, false
+	w.refuses = func(line string) bool {
+		if line == "restart "+service.Unit {
+			restarts++
+		}
+		return restarts > 1 && !helped && strings.HasPrefix(line, "restart")
+	}
+	w.events[20*time.Minute] = func() { w.install(5); w.offers, helped = 0, true }
+	w.live(20)
+	if !helped || restarts < 3 || !w.rests(5) {
+		t.Errorf("%d restarts\n%s", restarts, w.log.String())
 	}
 }
 
