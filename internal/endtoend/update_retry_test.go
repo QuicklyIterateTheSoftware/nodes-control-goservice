@@ -412,14 +412,15 @@ func (r *trial) tries() (is string, inside bool) {
 //
 // after is the moment when the try of old is over, its program is the kept one, and the unit is not written yet (trylate stays there, until it is stopped).
 // With slow each stop of the helper takes 28 s, which is more than the start line has: see slowStopped.
+// With slow10 it takes 10 s, which is within the limit: all has to come as with a quick stop.
 // With calls each call of systemctl and systemd-run that the agent makes takes 1 s more.
 func anotherInTry(old string, how string) func(*trial) {
 	killed, after, slowStop := how == "killed", how == "after", how == "slow"
 	calls := how == "calls"
 	return func(r *trial) {
 		r.put(old)
-		if slowStop {
-			r.must("mkdir -p /etc/systemd/system/nodes-agent-update-install.service.d; printf '[Service]\\nExecStop=/bin/sleep 28\\n' > /etc/systemd/system/nodes-agent-update-install.service.d/slow.conf; systemctl daemon-reload")
+		if slowStop || how == "slow10" {
+			r.must("mkdir -p /etc/systemd/system/nodes-agent-update-install.service.d; printf '[Service]\\nExecStop=/bin/sleep " + map[bool]string{true: "28", false: "10"}[slowStop] + "\\n' > /etc/systemd/system/nodes-agent-update-install.service.d/slow.conf; systemctl daemon-reload")
 		}
 		if calls {
 			r.must(slowCalls)
@@ -556,6 +557,10 @@ systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-d
 		if stopped > 0 {
 			r.say("MEASURED: the stop of the old helper began %.2f s after the start of the other program, and took %.2f s", stopping-at, stopped-stopping)
 		}
+		if how == "slow10" {
+			r.proof(stopped-stopping >= 9.5, "the stop of the old helper took %.2f s, and the network was up after %d ms", stopped-stopping, took)
+			r.must("rm -r /etc/systemd/system/nodes-agent-update-install.service.d; systemctl daemon-reload")
+		}
 		if gone == 0 {
 			r.t.Error("THE OLD HELPER OR ITS TRY STILL RUNS")
 		}
@@ -608,11 +613,15 @@ func (r *trial) slowStopped(took int) {
 	if !came {
 		r.t.Error("STOP LONGER THAN THE LIMIT: the old helper took 28 s to end, and THE UPDATER OF THE NEW PROGRAM DOES NOT COME without a person in 5 minutes")
 		r.must("systemctl restart nodes-agent")
-		r.say("MEASURED: the next start of the network brought the updater: %v", comes(3*time.Minute))
-		return
+		if !comes(5 * time.Minute) {
+			r.t.Error("THE NEXT START OF THE NETWORK DOES NOT BRING THE UPDATER EITHER")
+			r.say("the journal:\n%s", r.must(journal))
+			return
+		}
 	}
-	if !r.t.Failed() {
-		r.settles(r.inside, 5*time.Minute)
+	r.settles(r.inside, 5*time.Minute)
+	if !came {
+		r.say("PROOF: the next start of the network brought the updater of %s", r.inside.Name)
 	}
 }
 

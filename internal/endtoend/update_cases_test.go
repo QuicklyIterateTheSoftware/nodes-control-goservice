@@ -52,6 +52,7 @@ var cases = map[string]func(*trial){
 	"crash-loop-killed-ok":     anotherInTry("tryslow", "killed"),
 	"crash-loop-after":         anotherInTry("trylate", "after"),
 	"crash-loop-slow-stop":     anotherInTry("tryfails", "slow"),
+	"crash-loop-slow-stop-10":  anotherInTry("tryfails", "slow10"),
 	"crash-loop-slow-calls":    anotherInTry("tryfails", "calls"),
 	"crash-loop-person":        personInstalls,
 	"crash-keeper-slow":        crashKeeperSlow("ends", 0.3),

@@ -11,6 +11,7 @@ crash-loop-killed-ok 30 8 beside
 crash-loop-after 30 8 beside
 crash-loop-slow-calls 30 9 beside
 crash-loop-slow-stop 30 9 beside
+crash-loop-slow-stop-10 30 7 beside
 crash-loop-person 30 7 beside
 crash-loop 25 4 beside
 good 35 10 beside
