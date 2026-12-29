@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -86,6 +87,32 @@ func TestTheCommandsOfTheUpdates(t *testing.T) {
 	}
 	if _, err := os.Stat(p.UpdateDir()); err == nil {
 		t.Error("the keeper is left")
+	}
+}
+
+// A node that has joined before there was a file of root for the address of the control service: the updater may not write it, so the start line does, before
+// the trial of the updater needs it.
+func TestTheStartLineWritesTheAddressForTheUpdater(t *testing.T) {
+	if strings.Contains(string(service.UpdateUnitFile()), "/etc/nodes-agent") {
+		t.Fatal("the updater may write it itself")
+	}
+	p := joined(t)
+	for _, path := range []string{p.ControlFile(), p.UnitPath(service.UpdateUnit), p.Keeper()} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tried := false
+	s := p.Service
+	s.Systemctl = func(args ...string) error {
+		if args[0] == "start" && args[1] == service.TrialUnit {
+			_, err := agent.LoadControl(p.ControlFile())
+			tried = err == nil
+		}
+		return nil
+	}
+	if err := installUpdater(t.Context(), s, time.Minute); err != nil || !tried || !p.UpdaterInstalled() {
+		t.Errorf("%v, the file is there at the trial: %v", err, tried)
 	}
 }
 

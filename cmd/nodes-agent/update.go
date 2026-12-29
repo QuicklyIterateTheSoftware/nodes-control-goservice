@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/update"
 )
@@ -42,6 +43,9 @@ func installUpdater(ctx context.Context, s service.Service, most time.Duration) 
 	}
 	ended := make(chan error, 1)
 	go func() {
+		// The updater reads the address of the control service from a file of root, which its unit may not write. On a node that has joined before there was one, only
+		// the second process would write it, and that starts later than this.
+		_, unwritten := agent.EnsureControl(s.StateDir(), s.ControlFile())
 		unlock, err := s.Lock(ctx, 0)
 		if errors.Is(err, service.ErrBusy) { // whoever has the lock starts the network just now, and sees to the third service itself
 			ended <- nil
@@ -51,7 +55,9 @@ func installUpdater(ctx context.Context, s service.Service, most time.Duration) 
 			defer unlock()
 			var program string
 			if program, err = os.Executable(); err == nil {
-				err = s.InstallUpdater(program)
+				if err = s.InstallUpdater(program); err != nil {
+					err = errors.Join(err, unwritten)
+				}
 			}
 		}
 		ended <- err
