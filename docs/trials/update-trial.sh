@@ -5,6 +5,7 @@
 #   docs/trials/update-build.sh <directory>             first, and after each change of the clone
 #   docs/trials/update-trial.sh <directory>             the cases of update-queue that have no result for this commit yet
 #   docs/trials/update-trial.sh <directory> <case> ...  these cases, also when they have one
+#   docs/trials/update-trial.sh <directory> uninstall-loop:10-13   only these rounds of it; the result has that name, so it does not count for the whole case
 #
 # Each case gets a new machine of 768 MiB, one after the other. The results are in <directory>/results.tsv and <directory>/cases/<case>.log. `touch
 # <directory>/stop` ends it after the case that runs now; started again, it goes on with the next one.
@@ -51,8 +52,9 @@ next() { # the first line of the queue without a result for this commit
 }
 
 bad=0
-one() { # <name>: a case, or <case>#2 for the same once more
-  local name=$1 case=${1%%#*} most log since pid code took now peak=0 result why=
+one() { # <name>: a case, <case>#2 for the same once more, or uninstall-loop:<rounds>
+  local name=$1 case=${1%%[#:]*} rounds= most log since pid code took now peak=0 result why=
+  case "$name" in *:*) rounds=${name#*:} rounds=${rounds%%#*} ;; esac
   most=$(limit "$name")
   log=$dir/cases/$name.log
   rest
@@ -64,7 +66,7 @@ one() { # <name>: a case, or <case>#2 for the same once more
   say "$name begins, at most $most minutes; load $(cut -d' ' -f1-3 /proc/loadavg)"
   since=$(date +%s)
   echo "case $name, commit $commit, begun $(date -u +%FT%TZ), load of the host $(cut -d' ' -f1-3 /proc/loadavg)" > "$log"
-  (cd "$repo/internal/endtoend" && XDG_CACHE_HOME=$dir/cache GOMEMLIMIT=100MiB NODES_UPDATE_TRIAL=$dir NODES_UPDATE_CASES=$case exec timeout -k 20 "${most}m" \
+  (cd "$repo/internal/endtoend" && XDG_CACHE_HOME=$dir/cache GOMEMLIMIT=100MiB NODES_UPDATE_TRIAL=$dir NODES_UPDATE_CASES=$case NODES_UPDATE_ROUNDS=$rounds exec timeout -k 20 "${most}m" \
     "$dir/programs/trial" -test.run '^TestTheUpdateTrial$' -test.v -test.timeout 0) >> "$log" 2>&1 < /dev/null 9>&- &
   pid=$!
   while kill -0 $pid 2>/dev/null; do
@@ -78,7 +80,8 @@ one() { # <name>: a case, or <case>#2 for the same once more
   took=$(($(date +%s) - since))
   if [ $code = 124 ] || [ $code = 137 ]; then result=BROKEN why="the time limit of $most minutes"
   elif grep -q "^ *--- PASS: TestTheUpdateTrial/$case " "$log"; then
-    if grep -q 'PROOF: ' "$log"; then result=PASSED; else result=BROKEN why="it passed without a proof"; fi
+    if grep -q 'REFUSED IN THE GAP' "$log"; then result=REFUSED why="refused in the gap: $(grep -o 'round [0-9]* .*REFUSED IN THE GAP' "$log" | cut -d' ' -f1,2 | tr '\n' ' ')- all else passed"
+    elif grep -q 'PROOF: ' "$log"; then result=PASSED; else result=BROKEN why="it passed without a proof"; fi
   elif grep -q 'BROKEN: ' "$log"; then result=BROKEN why=$(grep -m1 -o 'BROKEN: .*' "$log" | cut -c9-300)
   elif grep -q "^ *--- FAIL: TestTheUpdateTrial/$case " "$log"; then
     # The errors have no time in front of them, the notes do.
@@ -97,7 +100,8 @@ stopped() {
 
 if [ $# -gt 0 ]; then
   for name in "$@"; do
-    needs=$(lacks "${name%%#*}")
+    case "$name" in uninstall-loop:*) ;; *:*) echo "only uninstall-loop has rounds: $name"; exit 2 ;; esac
+    needs=$(lacks "${name%%[#:]*}")
     [ -z "$needs" ] || { echo "$name needs $needs in update-build.sh"; exit 2; }
   done
   for name in "$@"; do
@@ -107,7 +111,7 @@ if [ $# -gt 0 ]; then
 else
   while name=$(next) && [ -n "$name" ]; do
     ! stopped || break
-    needs=$(lacks "${name%%#*}")
+    needs=$(lacks "${name%%[#:]*}")
     if [ -n "$needs" ]; then
       say "$name is left out: it needs $needs in update-build.sh"
       left="$left $name"

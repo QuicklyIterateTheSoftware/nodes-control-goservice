@@ -2,6 +2,8 @@ package endtoend
 
 import (
 	"fmt"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -525,29 +527,24 @@ func crashKeeperSlow(bad string, part float64) func(*trial) {
 
 // uninstallLoop is an uninstall while the network ends at each start and there is no updater, so that each start brings a new helper: also between the moment
 // at which the uninstall ends the helper and that at which it ends the network. Nothing may be left. It is a race, so there are many rounds: some at another
-// moment of the loop each, and some in which a systemctl of the uninstall alone is slow, so that a start always falls into the gap.
+// moment of the loop each, and four (10 to 13) in which a systemctl of the uninstall alone waits until a start has come into the gap. NODES_UPDATE_ROUNDS
+// chooses among them, such as 10-13 or 2,10.
 func uninstallLoop(r *trial) {
 	const (
-		files = `usr/local/bin/nodes-agent etc/systemd/system/nodes-agent.service etc/systemd/system/nodes-agent-docker.service etc/nodes-agent var/lib/private/nodes-agent var/lib/nodes-agent-docker`
-		slow  = `mkdir -p /run/trial/slow; cat > /run/trial/slow/systemctl <<'S'
-#!/bin/bash
-/usr/bin/systemctl "$@"; e=$?
-[ "$*" != "%s" ] || sleep 9
-exit $e
-S
-chmod +x /run/trial/slow/systemctl
-`
+		files   = `usr/local/bin/nodes-agent etc/systemd/system/nodes-agent.service etc/systemd/system/nodes-agent-docker.service etc/nodes-agent var/lib/private/nodes-agent var/lib/nodes-agent-docker`
 		started = `journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" -u nodes-agent-update-install.service | grep -c 'Started ' || true`
 		left    = `pgrep -a nodes-agent; ls -A /etc/systemd/system/*/ 2>/dev/null | grep nodes-agent; systemctl list-units --all --no-legend --plain 'nodes-agent-update-install*'; true`
 	)
-	// Two gaps are made longer: "lock" is after the first end of the helper and before the uninstall has the lock, so a new helper can have it, and even bring the
-	// updater; "network" is with the lock, just before the network is ended: its starts find the lock taken.
-	gapLock := "reset-failed nodes-agent-update-install.service"
 	r.put("ends")
 	r.must("tar -C / -cf /root/node.tar " + files)
-	inGap := 0
+	chosen := r.rounds(13)
+	inside, forced, ran := 0, 0, 0
 	round := func(i int, fails bool, wait time.Duration, gap string) {
 		r.t.Helper()
+		if !chosen(i) {
+			return
+		}
+		ran++
 		what := fmt.Sprintf("round %d (the helper can do it: %v, after %s, gap %q)", i, !fails, wait, gap)
 		script := "tar -C / -xpf /root/node.tar; systemctl daemon-reload; systemctl enable -q nodes-agent nodes-agent-docker 2>&1\n"
 		if fails {
@@ -562,15 +559,9 @@ chmod +x /run/trial/slow/systemctl
 		}
 		time.Sleep(wait)
 		path := ""
-		switch gap {
-		case "":
-		case "lock":
-			r.must(fmt.Sprintf(slow, gapLock))
-			path = "PATH=/run/trial/slow:$PATH "
-		case "network": // before the network is ended, with the lock
-			r.must(strings.Replace(fmt.Sprintf(slow, "never"), "/usr/bin/systemctl", `[ "$*" != "disable --now nodes-agent.service" ] || sleep 9
-/usr/bin/systemctl`, 1))
-			path = "PATH=/run/trial/slow:$PATH "
+		if gap != "" {
+			r.must(gapSystemctl)
+			path = "GAP=" + gap + " PATH=/usr/local/lib/trial:$PATH "
 		}
 		before := r.must("journalctl --no-pager -b -n 0 --show-cursor | sed -n 's/^-- cursor: //p' > /run/trial/cursor; echo \"$(systemctl show -p NRestarts nodes-agent), helper $(" + helpers + "), updater $(systemctl is-active nodes-agent-update)\"")
 		since := time.Now()
@@ -578,10 +569,11 @@ chmod +x /run/trial/slow/systemctl
 		took := int(time.Since(since).Seconds())
 		n, _ := strconv.Atoi(r.must(started))
 		if n > 0 {
-			inGap++
+			inside++
 		}
 		turns, _ := strconv.Atoi(r.must(strings.ReplaceAll(strings.ReplaceAll(started, "nodes-agent-update-install.service", "nodes-agent.service"), "Started ", "Starting ")))
 		r.say("%s: before %s; the uninstall took %d s, and in it the network began %d times and %d helpers; %v", what, before, took, turns, n, err)
+		tried := gap == "" || r.triedInGap(what, gap)
 		if err != nil {
 			r.t.Errorf("%s: the uninstall has failed: %s %v", what, out, err)
 			r.must("test ! -e /usr/local/bin/nodes-agent || { sleep 60; nodes-agent uninstall 2>&1; }")
@@ -596,11 +588,14 @@ chmod +x /run/trial/slow/systemctl
 		if out := r.must("systemctl list-units --all --no-legend --plain 'nodes-agent*'; true"); out != "" {
 			r.say("%s: systemd still knows the names: %s", what, out)
 		}
-		if gap == "lock" && n == 0 || gap == "network" && turns == 0 { // with the lock taken, the start line begins no helper
-			r.broken("no proof: %s: nothing began in the gap", what)
-		}
 		if r.t.Failed() {
 			r.t.Fatalf("%s has failed; the journal:\n%s", what, r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep -E 'nodes-agent' | tail -n 60 | cut -c1-240`))
+		}
+		if !tried { // after the faults of the agent, which count more
+			r.broken("no proof: %s: no start was tried in the gap", what)
+		}
+		if gap != "" {
+			forced++
 		}
 	}
 	i := 0
@@ -618,7 +613,156 @@ chmod +x /run/trial/slow/systemctl
 			round(i, fails, 4*time.Second, gap)
 		}
 	}
-	r.proof(inGap > 0, "in %d of %d rounds a helper began while the uninstall ran, with the network in its loop", inGap, i)
+	r.proof(inside+forced > 0, "%d rounds ran, with the network in its loop: in %d a helper began while the uninstall ran, and in %d a start was forced into a gap", ran, inside, forced)
 	r.rejoin("/seed/base")
 	r.settles(r.programs["base"], 5*time.Minute)
+}
+
+// gapSystemctl stands before the systemctl of one uninstall (GAP and PATH) and holds it up once, until a start has come into the gap, at most 40 s:
+//   - lock: after the first end of the helper and before the uninstall asks for the lock, until a new helper has the lock;
+//   - network: with the lock, just before the network is ended, until the network has begun once from its first line to its last.
+//
+// It notes in the journal when the gap was open, so that one clock says it of the gap and of the starts, and who had the lock. It is not in /run, which is mounted noexec: there the uninstall passes over it without a word.
+const gapSystemctl = `rm -f /run/trial/gap; mkdir -p /usr/local/lib/trial; cat > /usr/local/lib/trial/systemctl <<'S'
+#!/bin/bash
+helper=nodes-agent-update-install.service
+now() { cut -d' ' -f1 /proc/uptime; }
+holder() { awk -v end=":$(stat -c %i /var/lib/nodes-agent-update/lock 2>/dev/null)" '$2 == "FLOCK" && substr($6, length($6) - length(end) + 1) == end {print $5}' /proc/locks; }
+tried() {
+  case $GAP in
+  lock)
+    pid=$(/usr/bin/systemctl show $helper -p MainPID --value)
+    [ "${pid:-0}" != 0 ] && [ "$(holder)" = "$pid" ] ;;
+  network)
+    eval "$(/usr/bin/systemctl show nodes-agent -p InactiveExitTimestampMonotonic -p ExecMainStartTimestampMonotonic)"
+    [ "$InactiveExitTimestampMonotonic" -gt "${opened/./}0000" ] && [ "$ExecMainStartTimestampMonotonic" -gt "$InactiveExitTimestampMonotonic" ] ;;
+  esac
+}
+gap() {
+  [ ! -e /run/trial/gap ] || return 0
+  opened=$(now); pid=
+  logger -t trial-gap opened
+  { echo "opened $opened"; echo "uninstall $PPID"; echo "before $(holder)"; } > /run/trial/gap
+  while ! tried && [ $SECONDS -lt 40 ]; do sleep 0.2; done
+  { echo "helper $pid"; echo "after $(holder)"; echo "line $(/usr/bin/systemctl show nodes-agent -p ExecStartPre --value | grep -e --install)"; echo "closed $(now)"; } >> /run/trial/gap
+  logger -t trial-gap closed
+}
+[ "$GAP $*" != "network disable --now nodes-agent.service" ] || gap
+/usr/bin/systemctl "$@"; e=$?
+[ "$GAP $*" != "lock reset-failed $helper" ] || gap
+exit $e
+S
+chmod +x /usr/local/lib/trial/systemctl
+`
+
+var journalLine = regexp.MustCompile(`^\[\s*([0-9.]+)\] \S+ (.*)$`)
+
+// triedInGap says what was tried in the gap of gapSystemctl, when, and what became of it. It is false when no start fell into the gap by the journal of systemd.
+// In the gap "network" that of the network does, and the helper that it would bring is refused: that is told as REFUSED IN THE GAP, and is no pass by itself.
+func (r *trial) triedInGap(what, gap string) bool {
+	r.t.Helper()
+	is := map[string]string{}
+	for line := range strings.Lines(r.must("cat /run/trial/gap 2>/dev/null || true")) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), " ")
+		is[k] = v
+	}
+	r.say("%s: the gap: %v", what, is)
+	opened, err1 := strconv.ParseFloat(is["opened"], 64)
+	closed, err2 := strconv.ParseFloat(is["closed"], 64)
+	if err1 != nil || err2 != nil {
+		r.say("%s: the gap did not open", what)
+		return false
+	}
+	journal := r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep -E 'nodes-agent|trial-gap'`)
+	marks := 0
+	for line := range strings.Lines(journal) { // the narrower of what the journal and the script say
+		if m := journalLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil && strings.HasPrefix(m[2], "trial-gap") {
+			at, _ := strconv.ParseFloat(m[1], 64)
+			if strings.HasSuffix(m[2], ": opened") {
+				opened = max(opened, at)
+				marks++
+			} else {
+				closed = min(closed, at)
+				marks++
+			}
+		}
+	}
+	if marks != 2 {
+		r.say("%s: the journal has %d marks of the gap, not 2", what, marks)
+		return false
+	}
+	begins, begun, helper, networkEnd, helperEnd := 0.0, 0.0, 0.0, 0.0, 0.0 // the first try in the gap, and the last end after it
+	late := 0                                                               // helpers that began after the try
+	var lines []string
+	for line := range strings.Lines(journal) {
+		m := journalLine.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		at, _ := strconv.ParseFloat(m[1], 64)
+		in := at > opened && at < closed
+		if at > opened-1 {
+			lines = append(lines, fmt.Sprintf("%+.2f s %.150s", at-opened, m[2]))
+		}
+		switch {
+		case strings.Contains(m[2], ": Starting nodes-agent.service") && in && begins == 0:
+			begins = at
+		case strings.Contains(m[2], ": Started nodes-agent.service") && in && begins > 0 && begun == 0:
+			begun = at
+		case strings.Contains(m[2], ": Started nodes-agent-update-install.service"):
+			if in && helper == 0 {
+				helper = at
+			}
+			if begins > 0 {
+				late++
+			}
+		case strings.Contains(m[2], ": Stopped nodes-agent.service"):
+			networkEnd = at
+		case strings.Contains(m[2], ": nodes-agent-update-install.service: Deactivated"), strings.Contains(m[2], ": nodes-agent-update-install.service: Failed with"):
+			helperEnd = at
+		}
+	}
+	r.say("%s: the gap was open for %.2f s; from its begin on:\n%s", what, closed-opened, strings.Join(lines, "\n"))
+	if gap == "lock" {
+		if helper == 0 || is["helper"] == "" || is["after"] != is["helper"] {
+			return false
+		}
+		r.say("PROOF: %s: a new helper began %.2f s after the gap opened and %.2f s before it closed, and had the lock (PID %s) when the uninstall (PID %s) came to ask for it; the last helper ended %.2f s after the gap",
+			what, helper-opened, closed-helper, is["helper"], is["uninstall"], helperEnd-closed)
+		return true
+	}
+	if begins == 0 || begun == 0 || is["before"] != is["uninstall"] || is["after"] != is["uninstall"] {
+		return false
+	}
+	if late > 0 {
+		r.t.Errorf("%s: %d HELPERS BEGAN though the uninstall had the lock", what, late)
+	}
+	r.say("PROOF: %s: REFUSED IN THE GAP (a helper; the start of the network itself fell into it): the network began %.2f s after the gap opened, its start line ended before %.2f s, and the uninstall (PID %s) had the lock all the time: %d helpers came of it; the network was stopped %.2f s after the gap; the start line: %s",
+		what, begins-opened, begun-opened, is["uninstall"], late, networkEnd-closed, is["line"])
+	return true
+}
+
+// rounds reads which rounds of a case are to run: all without NODES_UPDATE_ROUNDS.
+func (r *trial) rounds(last int) func(int) bool {
+	r.t.Helper()
+	text := os.Getenv("NODES_UPDATE_ROUNDS")
+	if text == "" {
+		return func(int) bool { return true }
+	}
+	chosen := map[int]bool{}
+	for part := range strings.SplitSeq(text, ",") {
+		from, to, more := strings.Cut(part, "-")
+		if !more {
+			to = from
+		}
+		a, err1 := strconv.Atoi(from)
+		b, err2 := strconv.Atoi(to)
+		if err1 != nil || err2 != nil || a < 1 || b > last || a > b {
+			r.broken("NODES_UPDATE_ROUNDS is %q, and there are the rounds 1 to %d", text, last)
+		}
+		for ; a <= b; a++ {
+			chosen[a] = true
+		}
+	}
+	return func(i int) bool { return chosen[i] }
 }

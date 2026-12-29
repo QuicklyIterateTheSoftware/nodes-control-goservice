@@ -35,6 +35,7 @@ For another image, delete `<directory>/prepared.qcow2` first. `DOWNLOADS`, `QEMU
 
 ```bash
 docs/trials/update-trial.sh <directory> crash-loop     # one case
+docs/trials/update-trial.sh <directory> uninstall-loop:10-13   # only these rounds of uninstall-loop, about 12 minutes
 setsid nohup docs/trials/update-trial.sh <directory> >> <directory>/run.log 2>&1 < /dev/null &   # the whole queue
 touch <directory>/stop                                 # ends it after the case that runs now
 ```
@@ -55,6 +56,7 @@ The `real-*` cases use the door of the control service itself; all others play i
 |---|---|---|
 | `PASSED` | the agent did the right thing, and there is a proof | nothing |
 | `RED` | the agent did not do what the case demands | read the log: it is a fault of the agent until the log shows otherwise |
+| `REFUSED` | nothing was left or ran, but the agent refused a start that the case forced into a gap (`uninstall-loop`, rounds 12 and 13): "refused in the gap" | no pass by itself: read the times in the log, and let whoever approves the release decide |
 | `BROKEN` | nothing is said of the agent: the machine did not start, the moment did not come, the time was over, or the proof is missing | run the case again; if it stays so, mend the case |
 
 ## Which cases for which change
