@@ -1,0 +1,27 @@
+opened 1201.44
+uninstall 8610
+before
+run rw,nosuid,nodev,noexec,relatime,size=73284k,mode=755,inode64
+helper 8732
+after 8732
+line { path=/usr/local/bin/nodes-agent ; argv[]=/usr/local/bin/nodes-agent update --install ; ignore_errors=yes ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+closed 1209.63
+
+[ 1200.570000] vm systemd[1]: Starting nodes-agent.service - Agent of the qits nodes network...
+[ 1200.590000] vm systemd[1]: Stopping nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e15254427376
+[ 1200.700000] vm systemd[1]: nodes-agent-update-install.service: Deactivated successfully.
+[ 1200.720000] vm systemd[1]: Stopped nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e152544273763
+[ 1201.540000] vm trial-gap[8660]: opened
+[ 1204.710000] vm systemd[1]: Started nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e152544273763
+[ 1205.990000] vm systemd[1]: Started nodes-agent.service - Agent of the qits nodes network.
+[ 1209.080000] vm systemd[1]: nodes-agent.service: Main process exited, code=exited, status=3/NOTIMPLEMENTED
+[ 1209.090000] vm systemd[1]: nodes-agent.service: Failed with result 'exit-code'.
+[ 1209.740000] vm trial-gap[8810]: closed
+[ 1211.270000] vm systemd[1]: Starting nodes-agent.service - Agent of the qits nodes network...
+[ 1216.110000] vm systemd[1]: nodes-agent-update-install.service: Deactivated successfully.
+[ 1219.700000] vm systemd[1]: Started nodes-agent.service - Agent of the qits nodes network.
+[ 1219.710000] vm systemd[1]: nodes-agent.service: Main process exited, code=exited, status=3/NOTIMPLEMENTED
+[ 1219.710000] vm systemd[1]: nodes-agent.service: Failed with result 'exit-code'.
+[ 1222.850000] vm systemd[1]: Starting nodes-agent.service - Agent of the qits nodes network...
+[ 1226.400000] vm systemd[1]: nodes-agent.service: Deactivated successfully.
+[ 1226.410000] vm systemd[1]: Stopped nodes-agent.service - Agent of the qits nodes network.
