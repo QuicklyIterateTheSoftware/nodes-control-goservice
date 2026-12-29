@@ -41,7 +41,7 @@ GIT_AUTHOR_DATE=$when GIT_COMMITTER_DATE=$when git -c user.name=trial -c user.em
   -m "code ${code:0:12} with the trial ${trial:0:12}" "$trial" || fail "the trial cannot be merged into $ref"
 
 # Nothing but the trial may differ from the fold. The second look does not depend on names: what the agent and its relay are built from.
-other=$(git diff --name-only "$code" HEAD | grep -vE '^(README\.md|docs/.*|internal/endtoend/update_[a-z]+_test\.go|internal/testkit/testkit\.go)$')
+other=$(git diff --name-only "$code" HEAD | grep -vE '^(README\.md|docs/.*|internal/endtoend/update_[a-z]+_test\.go|internal/endtoend/testdata/gap/[a-z0-9-]+\.txt|internal/testkit/testkit\.go)$')
 [ -z "$other" ] || fail "the trial changes more than itself: $other"
 built=$(go list -deps -f '{{with .Module}}{{if .Main}}{{$.Dir}}{{end}}{{end}}' ./cmd/nodes-agent ./cmd/nodes-relay) && [ -n "$built" ] || exit 2
 other=$(git diff --name-only "$code" HEAD -- go.mod go.sum $built)
