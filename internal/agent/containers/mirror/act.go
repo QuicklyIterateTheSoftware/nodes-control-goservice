@@ -365,7 +365,11 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	l.replacement = &control.MirrorReplacement{Image: want.image, Since: l.pending.since.UTC(), Waits: "it takes the place of the one before now"}
 	l.log.Info("the mirror of the node is replaced", "image", want.image)
-	if err := l.tell(ctx, o, want.image, holdReason, began.Add(holdMax), v.main != nil); err != nil {
+	most := holdMax
+	if l.notes.Emptied != nil { // the mirror is gone while it was filled, and the new one goes on with that
+		most = refillHold
+	}
+	if err := l.tell(ctx, o, want.image, holdReason, began.Add(most), v.main != nil); err != nil {
 		if v.main != nil && l.how(ctx, v.main, g).alive {
 			return err // nothing has changed yet
 		}
@@ -401,7 +405,7 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 	} else {
 		v.next.State = engine.StateRunning
 		l.marksStart(v.next)
-		serves, not := l.awaits(ctx, v.next, g, l.patience())
+		serves, not := l.awaits(ctx, o, v.next, g, l.patience())
 		if serves {
 			l.log.Info("the mirror of the node serves again", "after", l.host.Now().Sub(stopped).Round(time.Millisecond), "image", want.image)
 			l.replacement = nil
@@ -433,7 +437,7 @@ func (l *Loop) stops(ctx context.Context, c *engine.Container) error {
 }
 
 // awaits is whether a mirror serves with all parts within a time, and why not. One that gives out is not waited for.
-func (l *Loop) awaits(ctx context.Context, c *engine.Container, g gateways, within time.Duration) (serves bool, why string) {
+func (l *Loop) awaits(ctx context.Context, o objects, c *engine.Container, g gateways, within time.Duration) (serves bool, why string) {
 	for end := l.host.Now().Add(within); ; {
 		if l.serves(ctx, g).All() {
 			if err := l.hasServed(c.ID); err != nil {
@@ -446,6 +450,9 @@ func (l *Loop) awaits(ctx context.Context, c *engine.Container, g gateways, with
 		}
 		if l.notes.Emptied != nil {
 			l.fills()
+			if now := l.host.Now(); l.told.until.Sub(now) <= refillLeast || l.heldUntil.Sub(now) <= buildsLeast { // this may take up to an hour
+				_ = l.staysHeld(ctx, o, c.ImageID) // the next look says why it cannot
+			}
 		}
 		if !l.host.Now().Before(end) || !l.waits(ctx) {
 			return false, "it did not serve within " + within.String()
@@ -496,7 +503,7 @@ func (l *Loop) goesBack(ctx context.Context, o objects, v view, g gateways, why 
 	l.marksStart(v.before)
 	serves := false
 	if err == nil {
-		serves, _ = l.awaits(ctx, v.before, g, trialMax)
+		serves, _ = l.awaits(ctx, o, v.before, g, trialMax)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -659,7 +666,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	l.log.Info("a part of the mirror is emptied", "part", one.what, "volume", one.volume)
 	waits("it is done now")
-	if err := l.hold(ctx, o, c.ImageID, l.host.Now().Add(emptyMax+holdMax), true); err != nil {
+	if err := l.holdRefill(ctx, o, c.ImageID, true); err != nil {
 		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, true))
 	}
 	if over() {
@@ -690,8 +697,8 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	if failed == nil {
 		l.filling = filling{}
 		if one.volume == o.git {
-			if now := l.host.Now(); l.heldUntil.Sub(now) < emptyMax+trialMax {
-				if err := l.hold(ctx, o, c.ImageID, now.Add(emptyMax+holdMax), false); err != nil {
+			if l.heldUntil.Sub(l.host.Now()) < emptyMax+trialMax {
+				if err := l.holdRefill(ctx, o, c.ImageID, false); err != nil {
 					l.log.Warn("steps may begin before the mirror serves again", "error", err)
 				}
 			}
@@ -716,7 +723,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	l.marksStart(c)
 	serves := false
 	if err == nil {
-		if serves, _ = l.awaits(ctx, c, g, trialMax); serves {
+		if serves, _ = l.awaits(ctx, o, c, g, trialMax); serves {
 			l.log.Info("the mirror of the node serves again", "after", l.host.Now().Sub(stopped).Round(time.Millisecond), "emptied", one.what)
 		}
 	}

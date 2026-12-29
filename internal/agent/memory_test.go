@@ -339,9 +339,7 @@ func (c *crowd) settle(way string) {
 // A whole agent with the usual limit in a process of its own, among four nodes that send to each other as fast as they
 // can: neither traffic nor changes of the paths bring it near its limit, and nothing stays behind.
 func TestAnAgentStaysBelowItsLimit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("a measurement")
-	}
+	agenttest.Measures(t)
 	const limit = 128
 	c := newCrowd(t, limit)
 	rest := func() measured {

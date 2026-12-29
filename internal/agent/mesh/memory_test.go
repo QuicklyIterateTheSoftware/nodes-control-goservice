@@ -124,9 +124,7 @@ func initiation(public string) []byte {
 // flood it with handshakes, and its own machine sends to everybody. It stays below its limit, and two nodes still
 // reach each other through it.
 func TestAFloodStaysBelowTheLimit(t *testing.T) {
-	if testing.Short() {
-		t.Skip("a measurement")
-	}
+	agenttest.Measures(t)
 	// One after the other: each has eight agents and a flood, which takes all processors that there are.
 	for _, mib := range []int{64, 128} {
 		t.Run(strconv.Itoa(mib)+" MiB", func(t *testing.T) {
@@ -312,9 +310,7 @@ func TestDivide(t *testing.T) {
 }
 
 func TestThroughput(t *testing.T) {
-	if testing.Short() {
-		t.Skip("a measurement")
-	}
+	agenttest.Measures(t)
 	w := newWorld(t, 0)
 	w.onLoopback(1, "g1", true)
 	a, b := w.onLoopback(3, "a", false), w.onLoopback(4, "b", false)

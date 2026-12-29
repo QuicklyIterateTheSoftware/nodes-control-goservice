@@ -46,6 +46,14 @@ const (
 	drainMax = 10 * time.Minute
 	// holdMax is how long steps wait for a swap at most when nobody takes the wait back.
 	holdMax = 5 * time.Minute
+	// refillHold is how far ahead the wait of the steps ends from the stop for a reset until the mirror is full again, and refillLeast when it is moved on. Nobody moves it on while the
+	// machine is off or suspended, and after that the steps can be sooner than this process. So an hour of that has to fit in it, and the start of the machine. It is also how long the
+	// steps wait at most when the agent never comes back, so it is not longer (docs/contract.md, section 23.3).
+	refillHold  = 90 * time.Minute
+	refillLeast = 75 * time.Minute
+	// buildsHold and buildsLeast are the same for image builds: the runner believes no hold that ends later (HoldAhead there).
+	buildsHold  = 15 * time.Minute
+	buildsLeast = 12 * time.Minute
 
 	// trialMax is how long a new mirror may take to serve. Each failure in a row doubles it, up to trialPause, which is also how long one that failed is not tried again.
 	trialMax   = 90 * time.Second

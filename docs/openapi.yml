@@ -4871,7 +4871,7 @@ paths:
         - qits nodes mirrors list
         - qits nodes mirrors list -o json
         output:
-          columns: [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem]
+          columns: [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -4899,7 +4899,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
+          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:

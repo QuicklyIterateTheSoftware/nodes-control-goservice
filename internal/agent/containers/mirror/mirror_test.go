@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -48,6 +49,7 @@ type world struct {
 	mu      sync.Mutex
 	log     bytes.Buffer
 	ahead   time.Duration
+	slept   time.Duration   // how long the machine was suspended
 	asked   int             // how often the loop asked for the time
 	sick    map[string]bool // images that do not serve
 	told    []string        // each release-waits, in order
@@ -73,9 +75,22 @@ func (w *world) Now() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.asked++
-	return time.Now().Add(w.ahead)
+	return w.time()
 }
-func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
+
+// time is Now for who has the lock.
+func (w *world) time() time.Time { return suspended(time.Now().Add(w.ahead), w.slept) }
+
+// suspended is what time.Now says after a machine was suspended: the clock on the wall has gone on, and the monotonic one of the same time.Time has not (CLOCK_MONOTONIC of Linux). No
+// function of the package time makes such a value, so this writes the seconds, which are the bits from 30 on of the first word (time.Time, with hasMonotonic).
+func suspended(t time.Time, d time.Duration) time.Time {
+	*(*uint64)(unsafe.Pointer(&t)) += uint64(d/time.Second) << 30
+	return t
+}
+
+// suspends lets the machine sleep, for whole seconds. The loop and Docker do nothing meanwhile.
+func (w *world) suspends(d time.Duration) { w.mu.Lock(); w.slept += d; w.mu.Unlock() }
+func (w *world) later(d time.Duration)    { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 	return containers.Secrets{Values: map[string]string{"QITS_MIRROR_NODE_CLIENT_SECRET": "hush-hush"}, Login: &containers.Login{Username: "me", Password: "hush-hush"}}, nil
 }
@@ -1130,6 +1145,99 @@ func (w *world) held(from int) {
 	if r := w.report(); r.Resets.Git != 0 || r.ResetWaits == nil {
 		w.t.Fatalf("the reset has ended: %+v", r)
 	}
+}
+
+// waitLeft is for how long the steps still wait by what they were told last, when nobody tells them anything any more.
+func (w *world) waitLeft() time.Duration {
+	w.t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var waits struct {
+		Reason string
+		Until  time.Time
+	}
+	if len(w.told) == 0 || json.Unmarshal([]byte(w.told[len(w.told)-1]), &waits) != nil || waits.Reason == "" {
+		return 0
+	}
+	return waits.Until.Sub(w.time())
+}
+
+func TestSuspended(t *testing.T) {
+	was := time.Now()
+	now := suspended(was, 10*time.Minute)
+	if now.Sub(was) != 0 || now.Round(0).Sub(was.Round(0)) != 10*time.Minute {
+		t.Fatalf("time.Time is another one by now: %s, %s", now.Sub(was), now.Round(0).Sub(was.Round(0)))
+	}
+}
+
+// The step daemon goes by the clock on the wall, and may look before the agent does (nodes-110).
+func TestNoStepBeginsOnAHalfFilledMirrorAfterASuspend(t *testing.T) {
+	w, _, from := emptiedOf(t, 30)
+	for n := range 15 { // together longer than any wait, while the monotonic clock goes on for less than 4 minutes
+		w.suspends(10 * time.Minute)
+		if left := w.waitLeft(); left <= 0 {
+			t.Fatalf("suspend %d: steps can begin since %s", n+1, -left)
+		}
+		w.goesOn(15 * time.Second)
+		w.held(from)
+	}
+	w.lacking(0)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+}
+
+// Docker starts the containers for releases before the agent runs again (nodes-110).
+func TestNoStepBeginsOnAHalfFilledMirrorAfterTheMachineWasOff(t *testing.T) {
+	const off, boots = time.Hour, 5 * time.Minute
+	outlasts := func(w *world, when string) {
+		w.t.Helper()
+		if left := w.waitLeft(); left < off+boots || left > refillHold {
+			w.t.Errorf("%s: the steps wait for %s when nobody goes on", when, left)
+		}
+	}
+	comesBack := func(w *world, from int) {
+		w.t.Helper()
+		w.end()
+		w.later(off + boots)
+		if left := w.waitLeft(); left <= 0 {
+			w.t.Errorf("steps can begin since %s", -left)
+		}
+		w.start()
+		w.want(resetting(1))
+		w.goesOn(time.Minute)
+		w.held(from)
+		outlasts(w, "after the start")
+	}
+	t.Run("at any time while it fills", func(t *testing.T) {
+		w, _, from := emptiedOf(t, 79)
+		for lacks := 78; lacks > 28; lacks-- { // 50 minutes
+			w.goesOn(time.Minute)
+			outlasts(w, fmt.Sprintf("%d are missing", lacks))
+			w.lacking(lacks)
+		}
+		comesBack(w, from)
+	})
+	t.Run("when it was just stopped", func(t *testing.T) {
+		w := taken(t)
+		var left time.Duration
+		w.mu.Lock()
+		w.onStopTold = func() { w.lacking(79); left = w.waitLeft() }
+		w.mu.Unlock()
+		w.want(resetting(1))
+		w.eventually("the mirror fills", w.waitsFor("0 of 79 repositories held"))
+		if left < off+boots {
+			t.Errorf("the steps wait for %s when nobody goes on", left)
+		}
+	})
+	t.Run("while another mirror takes the place of one that is gone", func(t *testing.T) {
+		w, _, from := emptiedOf(t, 30)
+		w.must(w.c.Remove(t.Context(), base, engine.Removal{Force: true}))
+		w.answers("v1")
+		w.eventually("the swap", func() bool { return strings.Contains(w.last(), holdReason) })
+		outlasts(w, "in the swap")
+		w.eventually("another one", w.waitsFor("49 of 79 repositories held"))
+		comesBack(w, from)
+	})
 }
 
 // The mirror of a node takes minutes to have all repositories again, and a step that begins before finds none (nodes-105).

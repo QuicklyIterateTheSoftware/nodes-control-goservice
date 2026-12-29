@@ -2536,8 +2536,15 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
   with what the mirror has, and `problem` says why and what is missing until the mirror serves. The mirror tells only the number of repositories, so a single one that takes longer than 10 minutes counts as no progress.
   A step that needs one that is missing fails.
 - **What waits meanwhile:** steps of releases and image builds, from the stop of the mirror to the end of the reset. A step is refused with the reason in `release-waits`, uses up no attempt and is offered
-  again; it does not say how far the mirror is. The agent moves `until` on, 5 minutes ahead each time, so steps go on by themselves 15 minutes at most after an agent that is gone for good.
-  Another image, other settings or a switch to the runner wait for the end of the reset too.
+  again; it does not say how far the mirror is. Another image, other settings or a switch to the runner wait for the end of the reset too.
+- **For how long, when the agent is away** (nodes-110): from the stop of the mirror to the end of the reset, `until` in `release-waits` is 90 minutes ahead, and is moved on when 75 are left. The step daemon
+  compares it with the clock of the machine, and after a suspend or a start it can be sooner than the agent. So no step begins on a half filled mirror when the machine was suspended or off for up to an hour,
+  with 15 minutes to spare for its start. After a longer time steps can begin for the seconds
+  until the agent has written the file again, and fail. The price: when the agent never comes back, steps wait 90 minutes at most, also when the mirror is full before. To end that sooner, give the mirror back to the runner on the machine
+  (the end of section 23.5): the runner empties the file once it has its mirror. Every other wait still ends after 5 or 11 minutes.
+- **The hold for image builds** ends 15 minutes ahead at most, as the runner believes no later one, and is moved on when 12 are left. After a longer suspend one can begin before the agent has written it again.
+- **A runner that begins anew while the mirror is not full** makes no preparer until it is: a container that reads through the mirror is made once that serves (seen in the trial of nodes-105).
+  One that runs on makes it, and its steps wait by `release-waits`.
 - **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
 - **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
 - **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
