@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -271,11 +272,12 @@ func TestARepairAndARollbackAreNeverRefused(t *testing.T) {
 	allot(t, e, "alpha", theDeployer, 0)
 	tooMuch(t, e, theDeployer, "PUT", cid(3), of("three", 500, 1, map[string]any{"deployment": "d2"}), "0 %")
 
-	// One that was scaled to 0 takes nothing, so that its start is asked for.
+	// One that was scaled to 0 takes nothing, and comes back as it was, not larger.
 	alpha.says(t, tasked(cid(2), "two", 1, "running", nil, onMachine("t9", 1, "m1")))
 	asked(t, e, theDeployer, "PUT", cid(2)+"/replicas", 200, map[string]any{"replicas": 0})
 	alpha.says(t, tasked(cid(2), "two", 2, "stopped", "healthy"))
-	tooMuch(t, e, theDeployer, "PUT", cid(2)+"/replicas", map[string]any{"replicas": 1}, "1800 MiB")
+	tooMuch(t, e, theDeployer, "PUT", cid(2)+"/replicas", map[string]any{"replicas": 2}, "3600 MiB")
+	asked(t, e, theDeployer, "PUT", cid(2)+"/replicas", 200, map[string]any{"replicas": 1})
 }
 
 func TestServicesWithoutALimit(t *testing.T) {
@@ -386,12 +388,254 @@ func TestTheLiveStreamHasTheMemoryOfTheServices(t *testing.T) {
 			return len(rows) == 1 && rows[0].String() == "50% of alpha: 2000, "+want+", applies true, waits false"
 		}
 	}
-	asked(t, e, theDeployer, "PUT", cid(1), 201, of("one", 500, 1, nil))
-	s.until("the service counts", used("used 500, permanent 1500, job 4000"))
-	alpha.says(t, tasked(cid(1), "one", 1, "running", "healthy", onMachine("t1", 1, "m1")))
+	asked(t, e, theDeployer, "PUT", cid(1), 201, of("one", 100, 1, nil))
+	s.until("the service counts", used("used 100, permanent 1900, job 4000"))
+	// The services are read more rarely than the containers, so at once after a read these are first and still have the old count: the read of the services has to wake them.
+	for mb := 200; mb <= 500; mb += 100 {
+		at := time.Now()
+		asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", mb, 1, map[string]any{"deployment": fmt.Sprint(mb)}))
+		s.until("it counts more", used(fmt.Sprintf("used %d, permanent %d, job 4000", mb, 2000-mb)))
+		if d := time.Since(at); d > time.Second {
+			t.Errorf("it took %v", d)
+		}
+	}
+	alpha.says(t, tasked(cid(1), "one", 5, "running", "healthy", onMachine("t1", 1, "m1")))
 	alpha.limitInDocker(t, map[string]int{cid(1): 700})
 	s.until("somebody gave it more with Docker", used("used 700, permanent 1300, job 4000"))
 	if again := listen(t, e, e.URL, theDeployer).ready(); again.rows[testkit.ID(1)].Services[0].UsedMb != 700 {
 		t.Errorf("%+v", again.rows[testkit.ID(1)])
 	}
+}
+
+// down is a service that is healthy with this size, and then scaled to 0.
+func down(t *testing.T, e *testkit.Env, alpha *machine, mb, replicas int) {
+	t.Helper()
+	tasks := []any{}
+	for i := range replicas {
+		tasks = append(tasks, onMachine(fmt.Sprintf("t%d", i), i+1, "m1"))
+	}
+	asked(t, e, theDeployer, "PUT", cid(1), 201, of("one", mb, replicas, nil))
+	alpha.says(t, tasked(cid(1), "one", 1, "running", "healthy", tasks...))
+	asked(t, e, theDeployer, "PUT", cid(1)+"/replicas", 200, map[string]any{"replicas": 0})
+	alpha.says(t, tasked(cid(1), "one", 2, "stopped", "healthy"))
+	hasServices(t, e, "alpha", theDeployer, 0, 0, 0)
+}
+
+func TestAServiceComesBackFromZero(t *testing.T) {
+	for name, back := range map[string]func(*testing.T, *testkit.Env, *machine){
+		"scaled": func(t *testing.T, e *testkit.Env, _ *machine) {
+			tooMuch(t, e, theDeployer, "PUT", cid(1)+"/replicas", map[string]any{"replicas": 3}, "1500 MiB")
+			asked(t, e, theDeployer, "PUT", cid(1)+"/replicas", 200, map[string]any{"replicas": 2})
+		},
+		"defined": func(t *testing.T, e *testkit.Env, _ *machine) {
+			tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 501, 2, map[string]any{"deployment": "d2"}), "1002 MiB")
+			asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 500, 2, map[string]any{"deployment": "d2"}))
+		},
+		"scaled, with results from before what ran was kept": func(t *testing.T, e *testkit.Env, _ *machine) {
+			e.Exec(t, "UPDATE service_result SET ran_replicas = NULL, ran_memory_bytes = NULL")
+			asked(t, e, theDeployer, "PUT", cid(1)+"/replicas", 200, map[string]any{"replicas": 2})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, alpha := deployed(t, 50)
+			down(t, e, alpha, 500, 2)
+			asked(t, e, theDeployer, "PUT", cid(2), 201, of("two", 2000, 1, nil)) // others take the room
+			allot(t, e, "alpha", theDeployer, 0)
+			back(t, e, alpha)
+			hasServices(t, e, "alpha", theDeployer, 3000, 3000, 0)
+		})
+	}
+}
+
+// step requests a version and has it get healthy, as one task for each replica.
+func step(t *testing.T, e *testkit.Env, alpha *machine, generation int64, want, mb, replicas int) {
+	t.Helper()
+	asked(t, e, theDeployer, "PUT", cid(1), want, of("one", mb, replicas, map[string]any{"deployment": fmt.Sprint("d", generation)}))
+	tasks := []any{}
+	for i := range replicas {
+		tasks = append(tasks, onMachine(fmt.Sprintf("g%dt%d", generation, i), i+1, "m1"))
+	}
+	alpha.says(t, tasked(cid(1), "one", generation, "running", "healthy", tasks...))
+}
+
+func TestReplicasAndMemoryAreComparedTogether(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	step(t, e, alpha, 1, 201, 100, 4)
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d2"}))
+	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0) // not 4 x 1000, while it is pending
+	four := of("one", 1000, 4, map[string]any{"deployment": "d3"})
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
+	alpha.says(t, tasked(cid(1), "one", 2, "running", "healthy", onMachine("t", 1, "m1")))
+	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
+	step(t, e, alpha, 3, 200, 100, 4)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB") // both were healthy before
+
+	// It is rolled back, and what is known of Docker is still the document of the version that failed.
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d4"}))
+	alpha.says(t, tasked(cid(1), "one", 4, "updating", "pending", onMachine("t", 1, "m1")))
+	alpha.limitInDocker(t, map[string]int{cid(1): 1000})
+	alpha.says(t, tasked(cid(1), "one", 4, "running", "rolled-back", onMachine("a", 1, "m1"), onMachine("b", 2, "m1"), onMachine("c", 3, "m1"), onMachine("d", 4, "m1")))
+	hasServices(t, e, "alpha", theDeployer, 400, 400, 0)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
+}
+
+func TestNoLimitBeforeIsNoPassForAnySize(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	switched(t, e, "alpha", "off")
+	step(t, e, alpha, 1, 201, 0, 1)
+	switched(t, e, "alpha", "on")
+	step(t, e, alpha, 2, 200, 100, 1) // its first limit
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 9000, 1, map[string]any{"deployment": "d3"}), "9000 MiB")
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 0, 1, map[string]any{"deployment": "d3"})) // it ran so
+}
+
+// A rollback of qits-deployments requests an older version as a new one.
+func TestAServiceMayGoBackToWhatRanHealthy(t *testing.T) {
+	e, alpha := deployed(t, 100)
+	step(t, e, alpha, 1, 201, 1500, 2)
+	step(t, e, alpha, 2, 200, 300, 1)
+	step(t, e, alpha, 3, 200, 200, 1)
+	step(t, e, alpha, 4, 200, 100, 1)
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 3000, 1, map[string]any{"deployment": "bad"}))
+	alpha.says(t, tasked(cid(1), "one", 5, "running", "rolled-back", onMachine("t", 1, "m1")))
+	step(t, e, alpha, 6, 200, 100, 1)
+	allot(t, e, "alpha", theDeployer, 0)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 1500, 3, nil), "4500 MiB")
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 3000, 1, nil), "3000 MiB") // it never ran healthy
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1500, 2, map[string]any{"deployment": "d1 again"}))
+}
+
+func TestAnOrphanIsRequestedAgainAsItIs(t *testing.T) {
+	e, alpha := deployed(t, 0)
+	alpha.says(t, tasked(cid(1), "one", 4, "running", nil, onMachine("t1", 1, "m1"), onMachine("t2", 2, "m1")))
+	alpha.limitInDocker(t, map[string]int{cid(1): 700})
+	hasServices(t, e, "alpha", theDeployer, 0, 0, 0)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 701, 2, nil), "1402 MiB")
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 700, 3, nil), "2100 MiB")
+	asked(t, e, theDeployer, "PUT", cid(1), 201, of("one", 700, 2, nil))
+}
+
+func TestTheCountDuringAnUpdate(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	ready := onMachine("new", 1, "m1").(map[string]any)
+	ready["wanted"], ready["state"] = "ready", "ready"
+	step(t, e, alpha, 1, 201, 800, 1)
+
+	// Until there is a result the version before counts, as Swarm may put it back.
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 300, 1, map[string]any{"deployment": "d2"}))
+	hasServices(t, e, "alpha", theDeployer, 800, 800, 0)
+	alpha.says(t, tasked(cid(1), "one", 2, "updating", "pending", onMachine("old", 1, "m1"), ready)) // the new one first
+	hasServices(t, e, "alpha", theDeployer, 800, 800, 0)
+	alpha.says(t, tasked(cid(1), "one", 2, "updating", "pending", ready)) // the old one first: it is stopped
+	hasServices(t, e, "alpha", theDeployer, 800, 800, 0)
+	alpha.says(t, tasked(cid(1), "one", 2, "running", "healthy", onMachine("new", 1, "m1")))
+	hasServices(t, e, "alpha", theDeployer, 300, 300, 0)
+}
+
+func TestWhereTheTasksOfAServiceAreCounted(t *testing.T) {
+	e, alpha, beta := twoManagers(t)
+	alpha.swarm.nodes = []any{inSwarm("m1", "manager"), inSwarm("m2", "manager")}
+	alpha.report(t)
+	beta.report(t)
+	bind := map[string]any{"binds": []any{map[string]any{"source": "/etc", "path": "/x"}}}
+
+	// With files of the machine: where the request says, else on the acting manager.
+	asked(t, e, theDeployer, "PUT", cid(1), 201, of("one", 100, 1, bind))
+	hasServices(t, e, "alpha", theDeployer, 100, 100, 0)
+	hasServices(t, e, "beta", theDeployer, 0, 0, 0)
+	bind["node"] = "beta"
+	asked(t, e, theDeployer, "PUT", cid(2), 201, of("two", 40, 1, bind))
+	hasServices(t, e, "alpha", theDeployer, 100, 100, 0)
+	hasServices(t, e, "beta", theDeployer, 40, 40, 0)
+	alpha.says(t)
+	alpha.says(t, tasked(cid(1), "one", 1, "running", "healthy", onMachine("a", 1, "m1")), tasked(cid(2), "two", 1, "running", "healthy", onMachine("b", 1, "m2")))
+
+	// A task that waits to be placed changes nothing for those that have a machine: these are 3 on one and 1 missing, so 2 or 3 of each.
+	asked(t, e, theDeployer, "PUT", cid(3), 201, of("three", 10, 4, nil))
+	three := tasked(cid(3), "three", 1, "updating", "pending", onMachine("c", 1, "m1"), onMachine("d", 2, "m1"), onMachine("e", 3, "m1"), onMachine("f", 4, nil))
+	alpha.says(t, tasked(cid(1), "one", 1, "running", nil, onMachine("a", 1, "m1")), tasked(cid(2), "two", 1, "running", nil, onMachine("b", 1, "m2")), three)
+	hasServices(t, e, "alpha", theDeployer, 130, 130, 0)
+	hasServices(t, e, "beta", theDeployer, 60, 60, 0)
+}
+
+// Whoever removes something before the request asks first. The answer is what the request gets.
+func TestTheComparisonSaysWhetherThereIsRoom(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)
+	alpha.swarm.abilities = []any{"compare"}
+	step(t, e, alpha, 1, 201, 1500, 1)
+	nothing := func(serviceQuestion) map[string]any {
+		return map[string]any{"found": false, "changes": []any{}, "replacesTasks": false, "problems": []any{}, "problem": nil}
+	}
+	room := func(caller, query string, body map[string]any, want string) {
+		t.Helper()
+		before := count(t, e, "service_result")
+		c := alpha.asksAs(t, caller, query, body, nothing)
+		switch got := c.Room; {
+		case got == nil:
+			t.Fatal("no answer")
+		case want == "" && (!got.Free || got.Code != nil || got.Message != nil || got.Node != nil):
+			t.Errorf("%s: %+v %s", query, got, str(got.Message))
+		case want != "" && (got.Free || str(got.Code)+": "+str(got.Message) != want || str(got.Node) != testkit.ID(1)):
+			t.Errorf("%s: %+v %s, want %s", query, got, str(got.Message), want)
+		}
+		if count(t, e, "service_result") != before {
+			t.Error("something was changed")
+		}
+	}
+	refusal := func(id string, body map[string]any) string {
+		t.Helper()
+		return asked(t, e, theDeployer, "PUT", id, 409, body)
+	}
+	two := of("two", 600, 1, nil)
+	room(theDeployer, "", two, refusal(cid(2), two))
+	room(theDeployer, "?replaces=other", two, refusal(cid(2), two))
+	room(theDeployer, "?replaces=other,one", two, "")
+	room(theDeployer, "", of("two", 500, 1, nil), "")
+	unlimited := of("two", 0, 1, nil)
+	room(theDeployer, "?replaces=one", unlimited, refusal(cid(2), unlimited))
+	room(testkit.Admin, "", two, "") // it would count for nobody
+	room(theDeployer, "", of(testkit.CoreService, 9000, 1, nil), "")
+	more := of("one", 2001, 1, map[string]any{"deployment": "d2"})
+	room(theDeployer, "", more, refusal(cid(1), more))
+	room(testkit.Admin, "", more, refusal(cid(1), more)) // it is of its first service, whoever asks
+	allot(t, e, "alpha", theDeployer, 0)
+	room(theDeployer, "", of("one", 1500, 1, nil), "") // it has that
+	if c := alpha.asksAs(t, theDeployer, "?replaces=one", of("one", 1500, 1, nil), nothing); c.Room == nil || c.Room.Free {
+		t.Errorf("one with another id has nothing of the one before: %+v", c.Room)
+	}
+
+	// After it is removed, the request gets the answer that was given.
+	allot(t, e, "alpha", theDeployer, 50)
+	asked(t, e, theDeployer, "DELETE", cid(1), 202, nil)
+	alpha.says(t)
+	asked(t, e, theDeployer, "PUT", cid(2), 201, two)
+
+	// An orphan of this name is requested again with its id.
+	alpha.says(t, tasked(cid(3), "three", 4, "running", nil, onMachine("t3", 1, "m1")), tasked(cid(2), "two", 1, "running", "healthy", onMachine("t2", 1, "m1")))
+	alpha.limitInDocker(t, map[string]int{cid(3): 1900})
+	room(theDeployer, "", of("three", 1900, 1, nil), "")
+	three := of("three", 1901, 1, nil)
+	room(theDeployer, "", three, refusal(cid(3), three))
+}
+
+// While an update waits for a machine to start its new task, that is `ready`: it has its machine, and counts there.
+func TestATaskThatIsReadyCountsOnItsMachine(t *testing.T) {
+	e, alpha, _ := twoManagers(t)
+	alpha.swarm.nodes = []any{inSwarm("m1", "manager"), inSwarm("m2", "manager")}
+	alpha.report(t)
+	step(t, e, alpha, 1, 201, 100, 1)
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 100, 1, map[string]any{"deployment": "d2"}))
+	ready := onMachine("new", 1, "m2").(map[string]any)
+	ready["wanted"], ready["state"] = "ready", "ready"
+
+	alpha.says(t, tasked(cid(1), "one", 2, "updating", "pending", onMachine("old", 1, "m1"), ready)) // start-first
+	hasServices(t, e, "alpha", theDeployer, 100, 100, 0)
+	hasServices(t, e, "beta", theDeployer, 100, 100, 0)
+	old := onMachine("old", 1, "m1").(map[string]any)
+	old["wanted"], old["state"] = "shutdown", "shutdown"
+	alpha.says(t, tasked(cid(1), "one", 2, "updating", "pending", old, ready)) // stop-first
+	hasServices(t, e, "alpha", theDeployer, 0, 0, 0)
+	hasServices(t, e, "beta", theDeployer, 100, 100, 0)
 }

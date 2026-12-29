@@ -1473,6 +1473,7 @@ node ws-proof is the reason: 55 %, which is 22528 MiB, and its other containers 
 ```
 
 - **`servicesMb`** is the part of `usedMb` that is of its swarm services. **A new swarm service, or a larger one, can get `allottedMb - usedMb`**, not `newPermanentMb`: what is free on the node is not asked for it.
+  One that goes back to what it ran with before, for example from 0 replicas, gets that in any case, so `usedMb` can pass `allottedMb`.
   `servicesWithoutLimit` is how many of them there have no memory limit. They count as 0.
 
 - **`newPermanentMb` and `newJobMb`** are the largest container of each kind that it can get there now. After a refusal without `freeMemoryNeededMb`, ask again when that is enough on a node that counts (`node` and `nodes` of the refusal, section 14.10): for a new container or
@@ -1534,6 +1535,7 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 - **Swarm services are not touched** (sections 16 and 17), nor are the relays, the mirror, the cleanup and the updates of the agent (section 12) of the node. A machine that is switched off in the middle of
   an update of its agent holds up those of the others, in a maintenance as ever: `qits nodes update retry --skip`. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
   `active` afterwards. A service that can run on that machine only, for a volume or a constraint, is down for that time, or is scaled to 0 before with `PUT /nodes/api/services/<id>/replicas`.
+  It gives its memory back meanwhile, and still comes back to what it was, whatever the others have taken of the allotment (section 16.10).
 
 **The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that can take it once that has ended, the first to end first:
 
@@ -1916,6 +1918,7 @@ somebody changes with Docker by hand stays until the next generation.
 
 ```json
 { "swarm": "<swarm id>", "name": "dev-example", "service": "<uuid>", "found": true, "replacesTasks": true, "problem": null,
+  "room": { "free": true, "code": null, "message": null, "node": null },
   "changes": [ { "field": "health.timeoutSeconds", "name": null, "change": "changed", "replacesTasks": true },
     { "field": "environment", "name": "VERSION", "change": "changed", "replacesTasks": false } ],
   "problems": ["the secret example-tls-2-key is not there, and the request has no content for it"] }
@@ -1932,6 +1935,21 @@ somebody changes with Docker by hand stays until the next generation.
   The first definition of a service works, and so does one that replaces no tasks, but no update after it.
 - **`added docker.RollbackConfig.Monitor`, or `changed`, is harmless.** A service that comes from elsewhere shows it although its definition says the same: this service here always writes down how long Swarm
   watches a rollback, and Docker's own value is 5 s. No task is replaced for it.
+- **`room`** says whether the allotments would let the request in now (section 16.10). When not, `code`, `message` and `node` are those of the refusal, `no-space` or `no-memory-limit`:
+
+```json
+"room": { "free": true, "code": null, "message": null, "node": null }
+"room": { "free": false, "code": "no-space", "message": "no space available: 512 MiB were asked for on the node ubuntu, ...", "node": "<node id>" }
+```
+
+  - **A missing `room`, or null, means not known:** an older version of this service leaves it out. An error instead of a comparison says nothing about it either.
+  - **Ask before you remove something that the new service replaces,** and name that in the query: `POST /nodes/api/services/comparison?replaces=dev-example-old,qits_example`. These are names in Docker of services of the same
+    swarm, with commas between them and no spaces. Their memory is left out of the count. A name that nobody has, or whose service counts for nobody, such as one started by hand with Docker, changes nothing, so it can always be named.
+    An older version ignores the query.
+  - No id is needed. A service that has the `name` here, or an orphan with it, is taken to be the one that is requested, with what it may always have. **When it is to go and a new one with another id takes its name, put the name into
+    `replaces` as well:** the new one has nothing of the old one.
+  - It is for the service that asks, by its token, or for the one that the service is of already. For a person who asks about a new one it is always free, as for the request itself.
+  - Nothing is reserved. Between the answer and the request somebody else of the same allotment can take the room, and what is removed counts until its tasks are gone. `update-running`, `name-taken` and the like are not in it.
 - `problem` says why there is no comparison. `found` and `replacesTasks` are null then: not known is not the same as no.
 
 | Status | Code | Meaning |
@@ -1982,10 +2000,10 @@ So a service is not refused because little is free on the machine either, as bef
 | Accepted, and Swarm has not chosen a machine | from the answer on, where it can start: the machine of its data, as section 16.4 says, else **each** machine of the swarm that is `ready` and `active`, until Swarm has chosen one |
 | Several replicas | each one. Of those without a machine, each machine that can take them counts its even share, rounded up: 1 of 3 on each of three, 2 of 4 on each of two |
 | An update, also with the new copy first | the two copies of one task count once on a machine. On two machines each has one |
-| An update with another `memoryMb` | the larger one until the new version is `healthy`: Swarm may put the one before back |
+| An update with other replicas or another `memoryMb` | on each node what takes more there, the version before or the new one, until the new one is `healthy`: Swarm may put the one before back |
 | Rolled back or failed | what Docker has: the limit in its inspect document, and its number of tasks |
 | Missing in Swarm | one that ran before keeps its memory, as it is made again. A new one whose first version failed and that Swarm does not have takes none |
-| 0 replicas | nothing, once the tasks are gone |
+| 0 replicas | nothing, once the tasks are gone. It can come back at any time, see below |
 | Being removed or handed back | its tasks, until they are gone or it is handed back |
 | Taken over, not defined yet | its tasks, with the limit that Docker has. Until its inspect document is here it is one without a limit |
 | Global, which can only be taken over | one task on each machine that has one |
@@ -1996,13 +2014,20 @@ So a service is not refused because little is free on the machine either, as bef
 
 **What is refused.** Only a request for a definition and one for more replicas, and only on a node whose allotments are switched on. **While none is, nothing is refused for memory.** Nothing that runs is ever stopped or made smaller.
 
-- **Never refused:** a definition with at most as much `memoryMb` and as many replicas as count now, as the last accepted definition has (also when it failed), or as the version before had; a restart; less memory; fewer replicas; a rollback (section 16.8); a takeover; the
-  first limit of a service that had none. So a lower allotment, or none, holds up no release and no repair. A service that was scaled to 0 has no memory any more, and more than 0 is asked for anew.
+- **Never refused:** a restart, a rollback (section 16.8), a takeover, and a definition or a number of replicas that is no larger than one of these. Replicas and `memoryMb` are always compared together: who ran 4 x 100 MiB
+  and then 1 x 1000 MiB has not run 4 x 1000 MiB.
+  - what the service runs with now;
+  - its last accepted definition, also when that failed;
+  - **what it once ran healthy with.** So an older version can be put back with a `PUT`, and a service that was scaled to 0 comes back. This holds for the last 20 generations, which are those with a result
+    (section 16.2); each definition, restart and scale is one. The version before (section 16.8) counts longer than that. Generations that ended before this service knew this rule are not known, only the version before is.
+  So a lower allotment, or none, holds up no release and no repair. What comes back can take the service past its allotment: then `usedMb` is more than `allottedMb`.
+- **The first limit** of a service that has none now may be any. After it, what the service had without a limit only lets it go back to no limit.
+- **An orphan that is requested again** with its id may be as large as it is in Docker.
 - **Refused with `no-space`:** what is more than that, when one of the machines where the tasks can start has no room for its share. Swarm chooses among them, and this service cannot tell it where the memory is.
   `node` is that machine. There is no `freeMemoryNeededMb`: no free memory helps. The request works once the allotment is larger, or the services and containers of the same service take less.
 - **Refused with `no-memory-limit`:** a new service without `memoryMb`, a definition that takes the limit away, and more replicas of one without a limit.
 - `update-running`, `name-taken` and the other answers come first. A refused request changes nothing, so the version before runs on. The same request again is answered as ever, whatever is left.
-- A comparison (section 16.7) does not look at the memory.
+- **To know it before,** ask for a comparison: its `room` is the answer that the request would get (section 16.7).
 
 ```
 no space available: 512 MiB were asked for on the node ubuntu, for 1 of the tasks of dev-example, and the most that dev-qits-deployments-goservice can have there for it is 300 MiB.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
@@ -29,13 +30,19 @@ func (c CoreServices) has(owner, name string) bool {
 
 // serviceLoad is how much memory a swarm service takes on each node.
 type serviceLoad struct {
-	id, owner string
-	bytes     int64            // for one task, 0 without a limit
-	tasks     map[string]int64 // by node
-	// What a request for it may have without a question: so many tasks with so much memory each. No tasks: it takes none now.
-	mayBytes     int64
-	mayUnlimited bool
-	mayTasks     int32
+	id, swarm, name, owner string
+	tasks                  map[string]int64 // by node
+	bytes                  map[string]int64 // by node, all tasks there together. 0 without a limit
+}
+
+// size is a number of tasks with the memory limit of each, 0 for none. A request is always compared with both together.
+type size struct {
+	tasks int32
+	bytes int64
+}
+
+func (s size) holds(asked size) bool {
+	return asked.tasks <= s.tasks && (s.bytes == 0 && asked.bytes == 0 || asked.bytes > 0 && asked.bytes <= s.bytes)
 }
 
 // swarmPlaces is where Swarm may start the tasks of a service.
@@ -157,63 +164,134 @@ func readServiceLoads(ctx context.Context, q *store.Queries) ([]serviceLoad, err
 }
 
 func (p swarmPlaces) load(r store.ListServiceLoadsRow) (out serviceLoad, _ error) {
-	out = serviceLoad{id: r.ID, owner: deref(r.Owner), tasks: map[string]int64{}}
+	out = serviceLoad{id: r.ID, swarm: r.SwarmID, name: deref(r.Name), owner: deref(r.Owner), tasks: map[string]int64{}, bytes: map[string]int64{}}
 	byMachine, found, err := located(r.Tasks)
 	if err != nil {
 		return out, err
 	}
+	here, runsOn := map[string]int64{}, []string{}
 	for machine, tasks := range byMachine {
-		if node := p.nodeOf(r.SwarmID, machine); node != "" {
-			out.tasks[node] += tasks
+		node := p.nodeOf(r.SwarmID, machine)
+		if runsOn = append(runsOn, node); node != "" {
+			here[node] += tasks
 		}
 	}
-	there := r.State != nil && *r.State != apigen.ReportedServiceStateGone.String()
-	pending := r.Outcome != nil && *r.Outcome == apigen.ServiceOutcomePending.String()
-	defined, before, docker := int64(r.MemoryMb)*mib, int64(r.BeforeMemoryMb)*mib, int64(or(r.DockerMemoryBytes, 0))
-
-	// Which definition runs is only known once there is a result. Until then the larger one counts, and Swarm may put the one before back.
-	tasks := or(r.Replicas, 0)
-	switch {
-	case r.SpecHealthy:
-		out.bytes = max(defined, docker)
-		if pending {
-			tasks = max(tasks, or(r.DockerReplicas, 0))
+	// add counts what one version takes. Of two, that counts on a node which takes more there: until there is a result, Swarm may put the one before back.
+	add := func(v size, most int64) {
+		tasks := map[string]int64{}
+		for node, has := range here {
+			tasks[node] = min(has, most)
 		}
-	case pending:
-		out.bytes, tasks = max(defined, docker, before), max(tasks, or(r.DockerReplicas, 0))
-	case there && r.DockerMemoryBytes != nil: // the last definition failed or was rolled back
-		out.bytes, tasks = docker, or(r.DockerReplicas, 0)
-	default:
-		out.bytes = max(defined, before)
-	}
-
-	// One that never ran and that Swarm does not have takes nothing. One that is missing though it ran keeps its place: it is made again.
-	if ran := r.SpecHealthy || r.HasBefore || r.Taken; r.Wanted != apigen.ServiceWantedRunning.String() || !there && !pending && !ran {
-		return out, nil
-	}
-	out.mayTasks, out.mayBytes, out.mayUnlimited = tasks, out.bytes, out.bytes == 0
-	if r.HasBefore && tasks > 0 {
-		out.mayTasks, out.mayBytes = max(tasks, or(r.BeforeReplicas, 0)), max(out.bytes, before)
-		out.mayUnlimited = out.mayUnlimited || before == 0
-	}
-	if r.Defined && tasks > 0 { // the last definition was let in once: after it failed, the next try has no more to ask for
-		out.mayTasks, out.mayBytes = max(out.mayTasks, or(r.Replicas, 0)), max(out.mayBytes, defined)
-		out.mayUnlimited = out.mayUnlimited || defined == 0
-	}
-	if r.IsGlobal || int64(tasks) <= found {
-		return out, nil
-	}
-	runsOn := make([]string, 0, len(byMachine))
-	for machine := range byMachine {
-		runsOn = append(runsOn, p.nodeOf(r.SwarmID, machine))
-	}
-	nodes := p.candidates(r.SwarmID, r.HasData, runsOn, r.Node, p.data[r.ID])
-	for _, node := range nodes {
-		if node != "" {
-			out.tasks[node] = max(out.tasks[node], spread(tasks, len(nodes)))
+		if !r.IsGlobal && int64(v.tasks) > found && r.Wanted == apigen.ServiceWantedRunning.String() {
+			nodes := p.candidates(r.SwarmID, r.HasData, runsOn, r.Node, p.data[r.ID])
+			for _, node := range nodes {
+				if node != "" {
+					tasks[node] = max(tasks[node], spread(v.tasks, len(nodes)))
+				}
+			}
 		}
+		for node, n := range tasks {
+			if n > 0 {
+				out.tasks[node], out.bytes[node] = max(out.tasks[node], n), max(out.bytes[node], n*v.bytes)
+			}
+		}
+	}
+	runs, most := running(r), int64(math.MaxInt64)
+	if isPending(r) && !r.SpecHealthy && r.RanReplicas != nil {
+		most = int64(runs.tasks) // the others are of the new version already
+	}
+	add(runs, most)
+	if isPending(r) {
+		tasks := or(r.Replicas, 0)
+		add(size{tasks, limitOf(r)}, int64(tasks))
 	}
 	return out, nil
+}
+
+func isPending(r store.ListServiceLoadsRow) bool {
+	return r.Outcome != nil && *r.Outcome == apigen.ServiceOutcomePending.String()
+}
+
+func inSwarm(r store.ListServiceLoadsRow) bool {
+	return r.State != nil && *r.State != apigen.ReportedServiceStateGone.String()
+}
+
+// ran is false for one that nobody ever saw healthy.
+func ran(r store.ListServiceLoadsRow) bool { return r.SpecHealthy || r.HasBefore || r.Taken }
+
+// limitOf is the memory limit that a task gets when it is started now: a restart or a scale after a definition that failed starts what Docker has.
+func limitOf(r store.ListServiceLoadsRow) int64 {
+	defined := int64(r.MemoryMb) * mib
+	switch {
+	case r.SpecHealthy && r.DockerFresh:
+		return max(defined, or(r.DockerMemoryBytes, 0)) // somebody may have given it more with Docker
+	case r.SpecHealthy, isPending(r) && r.Defines:
+		return defined
+	}
+	return limitBefore(r)
+}
+
+// limitBefore is the one of the version that ran before a definition that is not healthy.
+func limitBefore(r store.ListServiceLoadsRow) int64 {
+	switch {
+	case !isPending(r) && inSwarm(r) && r.DockerFresh && r.DockerMemoryBytes != nil:
+		return *r.DockerMemoryBytes // it failed or was rolled back: Docker says what is there
+	case r.RanMemoryBytes != nil:
+		return *r.RanMemoryBytes
+	case r.HasBefore:
+		return int64(r.BeforeMemoryMb) * mib
+	case r.DockerMemoryBytes != nil:
+		return *r.DockerMemoryBytes
+	}
+	return int64(r.MemoryMb) * mib
+}
+
+// running is what is there of a service, without what is only requested. One that is missing though it ran keeps its place, as it is made again.
+func running(r store.ListServiceLoadsRow) size {
+	bytes := limitBefore(r)
+	if r.SpecHealthy {
+		bytes = limitOf(r)
+	}
+	switch {
+	case isPending(r) && !r.SpecHealthy && r.RanReplicas != nil:
+		return size{*r.RanReplicas, bytes} // Docker has the number of the new version
+	case !isPending(r) && (r.SpecHealthy || !inSwarm(r) && ran(r)):
+		return size{or(r.Replicas, 0), bytes}
+	case !inSwarm(r):
+		return size{0, bytes}
+	}
+	return size{or(r.DockerReplicas, 0), bytes}
+}
+
+// hasNoLimit reports whether a service has none now. Then its first one may be any. A definition that failed is not the present one: what ran before is.
+func hasNoLimit(r store.ListServiceLoadsRow) bool {
+	switch {
+	case r.SpecHealthy, isPending(r) && r.Defines:
+		return r.MemoryMb == 0
+	}
+	return limitBefore(r) == 0
+}
+
+// had are the sizes that a service may always have again: what it runs with, what was accepted last, also when that failed, and what it ran healthy with before.
+func (w *work) had(ctx context.Context, r store.ListServiceLoadsRow) (out []size, _ error) {
+	if r.Wanted != apigen.ServiceWantedRunning.String() || !inSwarm(r) && !isPending(r) && !ran(r) {
+		return nil, nil
+	}
+	defined := int64(r.MemoryMb) * mib
+	if r.Defined {
+		out = append(out, size{or(r.AskedReplicas, 0), defined})
+	}
+	if r.SpecHealthy {
+		out = append(out, size{or(r.Replicas, 0), defined})
+	}
+	if !isPending(r) {
+		out = append(out, running(r))
+	}
+	before, err := w.ListWhatRan(ctx, r.ID)
+	for _, v := range before {
+		out = append(out, size{v.Replicas, v.MemoryBytes})
+	}
+	return out, err
 }
 
 // ofServices is what the swarm services of a service take on a node, without one of them, and how many of them have no limit.
@@ -222,8 +300,8 @@ func (s allotments) ofServices(node, service, without string) (sum int64, unlimi
 		if l.owner != service || l.id == without || l.tasks[node] == 0 {
 			continue
 		}
-		sum += l.tasks[node] * l.bytes
-		if l.bytes == 0 {
+		sum += l.bytes[node]
+		if l.bytes[node] == 0 {
 			unlimited++
 		}
 	}
@@ -232,42 +310,36 @@ func (s allotments) ofServices(node, service, without string) (sum int64, unlimi
 
 // askedService is a request for a swarm service, as far as its memory goes.
 type askedService struct {
-	id, owner, swarm, name string
-	bytes                  int64 // for one task, 0 without a limit
-	asIs                   bool  // the limit is the one that it has
-	tasks                  int32
+	id, owner, swarm, name string // no id: one that is not there yet
+	size                   size
+	asIs                   bool // the limit is the one that it has
 	hasData                bool
 	node                   *string // its machine in the swarm
 	volumes                []string
+	replaces               []string // the names of services of the swarm that go before it comes
+}
+
+// askedOf is the request that a definition is.
+func askedOf(id, owner, swarm string, d apigen.ServiceDefinition) askedService {
+	return askedService{id: id, owner: owner, swarm: swarm, name: d.Name, size: size{d.Replicas, int64(or(d.MemoryMb, 0)) * mib}, asIs: false, hasData: len(d.Volumes)+len(d.Binds) > 0,
+		node: d.Node, volumes: volumesOf(d), replaces: nil}
 }
 
 // serviceRoom is why the allotments refuse a request for a swarm service, nil when they do not. It is only asked for more than the service has or had before, and never for a core service, so
 // that nothing that runs is held up.
 func (n *Nodes) serviceRoom(ctx context.Context, w *work, r askedService) (*Refusal, error) {
-	if r.owner == "" || r.tasks == 0 || n.Core.has(r.owner, r.name) {
+	if r.owner == "" || r.size.tasks == 0 || n.Core.has(r.owner, r.name) {
 		return nil, nil
 	}
 	rooms, err := w.ListRooms(ctx)
 	if err != nil || !slices.ContainsFunc(rooms, func(room store.ListRoomsRow) bool { return room.AllotmentsApply }) {
 		return nil, err
 	}
-	s, err := readAllotments(ctx, w.Queries, n.now())
+	s, err := readPercents(ctx, w.Queries, n.now())
 	if err != nil {
 		return nil, err
 	}
-	now := serviceLoad{}
-	if i := slices.IndexFunc(s.swarm, func(l serviceLoad) bool { return l.id == r.id }); i >= 0 {
-		now = s.swarm[i]
-	} else if left, err := w.leftOf(ctx, r.id); err != nil || left != nil && there(*left) {
-		return nil, err // an orphan that is requested again: it runs already
-	}
-	if r.tasks <= now.mayTasks && (r.asIs || now.mayUnlimited || r.bytes > 0 && r.bytes <= now.mayBytes) {
-		return nil, nil
-	}
-	if r.asIs {
-		r.bytes = now.bytes
-	}
-	all, err := w.ListLoads(ctx)
+	rows, err := w.ListServiceLoads(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -275,11 +347,41 @@ func (n *Nodes) serviceRoom(ctx context.Context, w *work, r askedService) (*Refu
 	if err != nil {
 		return nil, err
 	}
-	var runsOn []string
-	for node, tasks := range now.tasks {
-		if tasks > 0 {
-			runsOn = append(runsOn, node)
+	now, may, noLimit, known := serviceLoad{}, []size(nil), false, false
+	for _, row := range rows {
+		l, err := places.load(row)
+		if err != nil {
+			return nil, err
 		}
+		if l.id != r.id {
+			if l.swarm != r.swarm || !slices.Contains(r.replaces, l.name) {
+				s.swarm = append(s.swarm, l)
+			}
+			continue
+		}
+		if now, known = l, true; r.asIs {
+			r.size.bytes = limitOf(row)
+		}
+		if may, err = w.had(ctx, row); err != nil {
+			return nil, err
+		}
+		noLimit = hasNoLimit(row)
+	}
+	if !known && r.id != "" {
+		if may, noLimit, err = w.orphanHas(ctx, r.id); err != nil {
+			return nil, err
+		}
+	}
+	if slices.ContainsFunc(may, func(had size) bool { return had.holds(r.size) || noLimit && r.size.tasks <= had.tasks }) {
+		return nil, nil
+	}
+	all, err := w.ListLoads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var runsOn []string
+	for node := range now.tasks {
+		runsOn = append(runsOn, node)
 	}
 	data := places.data[r.id]
 	if len(r.volumes) > 0 {
@@ -293,8 +395,8 @@ func (n *Nodes) serviceRoom(ctx context.Context, w *work, r askedService) (*Refu
 			continue
 		}
 		if room := roomOf(rooms, node); room.AllotmentsApply {
-			tasks := max(min(now.tasks[node], int64(r.tasks)), spread(r.tasks, len(nodes)))
-			if no := s.refuse(room, all, r, tasks, now.tasks[node]*now.bytes); no != nil {
+			tasks := max(min(now.tasks[node], int64(r.size.tasks)), spread(r.size.tasks, len(nodes)))
+			if no := s.refuse(room, all, r, tasks, now.bytes[node]); no != nil {
 				return no, nil
 			}
 		}
@@ -302,9 +404,19 @@ func (n *Nodes) serviceRoom(ctx context.Context, w *work, r askedService) (*Refu
 	return nil, nil
 }
 
+// orphanHas is what a service that is unknown here has in Docker: it runs already, so it may be requested again as it is. While its limit is not known it counts as one without.
+func (w *work) orphanHas(ctx context.Context, id string) (may []size, noLimit bool, _ error) {
+	left, err := w.leftOf(ctx, id)
+	if err != nil || left == nil || !there(*left) {
+		return nil, false, err
+	}
+	bytes, err := w.GetReportedMemory(ctx, store.GetReportedMemoryParams{SwarmID: left.SwarmID, ID: id})
+	return []size{{left.Replicas, or(bytes, 0)}}, or(bytes, 0) == 0, err
+}
+
 // refuse says why so many tasks of a service cannot be on a node, nil when they can. has is what it takes there now.
 func (s allotments) refuse(room store.ListRoomsRow, all loads, r askedService, tasks, has int64) *Refusal {
-	bytes := r.bytes
+	bytes := r.size.bytes
 	if bytes == 0 {
 		return &Refusal{Code: codeNoLimit, Node: room.ID, Message: fmt.Sprintf("the service %s has no memory limit, and needs one on the node %s, where the allotments decide what %s gets: set memoryMb",
 			r.name, room.TargetName, r.owner)}
@@ -348,7 +460,7 @@ func memoryLimitOf(document []byte) *int64 {
 
 // scaleRoom is serviceRoom for another number of tasks of a service as it is.
 func (n *Nodes) scaleRoom(ctx context.Context, w *work, s store.Service, tasks int32) (*Refusal, error) {
-	asked := askedService{id: s.ID, owner: deref(s.Owner), swarm: s.SwarmID, name: deref(s.Name), bytes: 0, asIs: true, tasks: tasks, hasData: false, node: nil, volumes: s.VolumeNames}
+	asked := askedService{id: s.ID, owner: deref(s.Owner), swarm: s.SwarmID, name: deref(s.Name), size: size{tasks, 0}, asIs: true, hasData: false, node: nil, volumes: s.VolumeNames, replaces: nil}
 	d, err := definitionOf(s)
 	if err != nil {
 		return nil, err

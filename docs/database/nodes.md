@@ -510,6 +510,8 @@ erDiagram
     text operation "not null"
     text outcome "not null"
     text problem
+    bigint ran_memory_bytes
+    integer ran_replicas
     text reason
     timestamptz requested_at "not null"
     text requested_by "not null"

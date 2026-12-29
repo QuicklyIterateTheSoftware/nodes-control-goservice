@@ -4030,6 +4030,21 @@ type ServiceComparison struct {
 	Problems []string `json:"problems"`
 	// Why there is no comparison, for people.
 	Problem *string `json:"problem"`
+	// Whether the allotments would let the request in now. Nothing is reserved. It is there also
+	// with a problem. Left out or null: not known, as from an older version.
+	Room *ServiceRoom `json:"room"`
+}
+
+// ServiceRoom is the document's schema.
+type ServiceRoom struct {
+	// False: putService would refuse the definition for its memory, with this code and message.
+	Free bool `json:"free"`
+	// no-space, or no-memory-limit. Null when it is free.
+	Code *string `json:"code"`
+	// For people. Null when it is free.
+	Message *string `json:"message"`
+	// The id of the node without room. Null when it is free.
+	Node *string `json:"node"`
 }
 
 // ServiceDns: Either servers or a resolver.
@@ -8604,6 +8619,19 @@ var OpCompareService = apicall.Operation{ID: "compareService", Pattern: "POST /n
 
 // CompareServiceCall is a call of compareService.
 type CompareServiceCall struct{ isCompareServiceCall apicall.Call }
+
+// Replaces is the query parameter replaces. Only for room of the answer: the names in Docker
+// of the services in this swarm that you remove before you request this one, with commas
+// between them. Their memory is not counted. A name that nobody has, or that counts for
+// nobody, changes nothing.
+func (c CompareServiceCall) Replaces() string {
+	return c.isCompareServiceCall.Text("query", "replaces")
+}
+
+// HasReplaces reports whether the call has the parameter replaces, be it empty.
+func (c CompareServiceCall) HasReplaces() bool {
+	return c.isCompareServiceCall.Given("query", "replaces")
+}
 
 // Body is the call's body, of at most limit bytes.
 func (c CompareServiceCall) Body(limit int64) (ServiceRequest, error) {

@@ -260,6 +260,23 @@ func (q *Queries) ForgetReport(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const getReportedMemory = `-- name: GetReportedMemory :one
+SELECT i.memory_bytes FROM reported_service r LEFT JOIN service_inspect i ON i.swarm_id = r.swarm_id AND i.id = r.id WHERE r.swarm_id = $1 AND r.id = $2
+`
+
+type GetReportedMemoryParams struct {
+	SwarmID string
+	ID      string
+}
+
+// The memory limit of a service in Docker, null when it is not known.
+func (q *Queries) GetReportedMemory(ctx context.Context, arg GetReportedMemoryParams) (*int64, error) {
+	row := q.db.QueryRow(ctx, getReportedMemory, arg.SwarmID, arg.ID)
+	var memory_bytes *int64
+	err := row.Scan(&memory_bytes)
+	return memory_bytes, err
+}
+
 const getService = `-- name: GetService :one
 SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE id = $1
 `
@@ -327,7 +344,7 @@ func (q *Queries) GetServiceInspect(ctx context.Context, arg GetServiceInspectPa
 }
 
 const getServiceResult = `-- name: GetServiceResult :one
-SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to FROM service_result WHERE service_id = $1 AND generation = $2
+SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to, ran_replicas, ran_memory_bytes FROM service_result WHERE service_id = $1 AND generation = $2
 `
 
 type GetServiceResultParams struct {
@@ -355,6 +372,8 @@ func (q *Queries) GetServiceResult(ctx context.Context, arg GetServiceResultPara
 		&i.HealthySince,
 		&i.ImageLocal,
 		&i.ReturnsTo,
+		&i.RanReplicas,
+		&i.RanMemoryBytes,
 	)
 	return i, err
 }
@@ -569,6 +588,20 @@ func (q *Queries) KeepServiceVersionSecrets(ctx context.Context, id string) erro
 	return err
 }
 
+const keepWhatRan = `-- name: KeepWhatRan :exec
+UPDATE service_result res SET ran_replicas = s.replicas, ran_memory_bytes = coalesce(greatest(
+    CASE WHEN s.spec_healthy THEN (s.spec->>'memoryMb')::bigint * 1048576 END,
+    (SELECT i.memory_bytes FROM service_inspect i JOIN reported_service r ON r.swarm_id = i.swarm_id AND r.id = i.id
+     WHERE i.swarm_id = s.swarm_id AND i.id = s.id AND (NOT s.spec_healthy OR i.memory_of = r.inspect_hash))), 0)
+FROM service s WHERE s.id = $1 AND res.service_id = s.id AND res.generation = s.generation AND res.outcome = 'healthy'
+`
+
+// Before the next generation of a service: what the present one ran with, if it got healthy. A definition that never did is not what a restart or a scale after it runs.
+func (q *Queries) KeepWhatRan(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, keepWhatRan, id)
+	return err
+}
+
 const listDataNodes = `-- name: ListDataNodes :many
 SELECT DISTINCT s.id AS service_id, w.acting_node, n.id AS node FROM service s JOIN swarm w ON w.id = s.swarm_id
 JOIN swarm_node n ON n.swarm_id = s.swarm_id JOIN docker_agent d ON d.swarm_node_id = n.id
@@ -743,7 +776,7 @@ func (q *Queries) ListNodesWithVolumes(ctx context.Context, arg ListNodesWithVol
 }
 
 const listPresentResults = `-- name: ListPresentResults :many
-SELECT r.service_id, r.generation, r.operation, r.deployment, r.outcome, r.kept, r.reason, r.problem, r.failed_tasks, r.image_digest, r.requested_at, r.requested_by, r.at, r.healthy_since, r.image_local, r.returns_to FROM service_result r JOIN service s ON s.id = r.service_id AND s.generation = r.generation
+SELECT r.service_id, r.generation, r.operation, r.deployment, r.outcome, r.kept, r.reason, r.problem, r.failed_tasks, r.image_digest, r.requested_at, r.requested_by, r.at, r.healthy_since, r.image_local, r.returns_to, r.ran_replicas, r.ran_memory_bytes FROM service_result r JOIN service s ON s.id = r.service_id AND s.generation = r.generation
 WHERE $1::uuid IS NULL OR s.id = $1
 `
 
@@ -774,6 +807,8 @@ func (q *Queries) ListPresentResults(ctx context.Context, id *string) ([]Service
 			&i.HealthySince,
 			&i.ImageLocal,
 			&i.ReturnsTo,
+			&i.RanReplicas,
+			&i.RanMemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -870,14 +905,16 @@ func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([
 }
 
 const listServiceLoads = `-- name: ListServiceLoads :many
-SELECT s.id, s.swarm_id, s.owner, s.wanted, s.replicas, s.volume_names, s.spec_healthy, res.outcome,
-  (s.spec IS NOT NULL)::boolean AS defined, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb, coalesce(s.spec->>'node', '')::text AS node,
-  coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
+  (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
+  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
   (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
-  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, b.replicas AS before_replicas,
-  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes
+  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, ran.ran_replicas, ran.ran_memory_bytes,
+  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes,
+  coalesce(i.memory_of = r.inspect_hash, false)::boolean AS docker_fresh
 FROM service s
 LEFT JOIN service_result res ON res.service_id = s.id AND res.generation = s.generation
+LEFT JOIN service_result ran ON ran.service_id = s.id AND ran.generation = (SELECT max(x.generation) FROM service_result x WHERE x.service_id = s.id AND x.ran_replicas IS NOT NULL)
 LEFT JOIN service_version b ON b.service_id = s.id AND b.generation = (SELECT max(v.generation) FROM service_version v WHERE v.service_id = s.id)
 LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id
 LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
@@ -887,28 +924,34 @@ ORDER BY s.id
 type ListServiceLoadsRow struct {
 	ID                string
 	SwarmID           string
+	Name              *string
 	Owner             *string
 	Wanted            string
 	Replicas          *int32
+	AskedReplicas     *int32
 	VolumeNames       []string
 	SpecHealthy       bool
 	Outcome           *string
 	Defined           bool
+	Defines           bool
 	MemoryMb          int32
 	Node              string
 	HasData           bool
 	Taken             bool
 	HasBefore         bool
 	BeforeMemoryMb    int32
-	BeforeReplicas    *int32
+	RanReplicas       *int32
+	RanMemoryBytes    *int64
 	State             *string
 	DockerReplicas    *int32
 	Tasks             []byte
 	IsGlobal          bool
 	DockerMemoryBytes *int64
+	DockerFresh       bool
 }
 
-// What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back.
+// What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back, and ran the memory of the last generation before this one that got healthy.
+// docker_fresh: the memory is of the document that Docker has now.
 func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, error) {
 	rows, err := q.db.Query(ctx, listServiceLoads)
 	if err != nil {
@@ -921,25 +964,30 @@ func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, 
 		if err := rows.Scan(
 			&i.ID,
 			&i.SwarmID,
+			&i.Name,
 			&i.Owner,
 			&i.Wanted,
 			&i.Replicas,
+			&i.AskedReplicas,
 			&i.VolumeNames,
 			&i.SpecHealthy,
 			&i.Outcome,
 			&i.Defined,
+			&i.Defines,
 			&i.MemoryMb,
 			&i.Node,
 			&i.HasData,
 			&i.Taken,
 			&i.HasBefore,
 			&i.BeforeMemoryMb,
-			&i.BeforeReplicas,
+			&i.RanReplicas,
+			&i.RanMemoryBytes,
 			&i.State,
 			&i.DockerReplicas,
 			&i.Tasks,
 			&i.IsGlobal,
 			&i.DockerMemoryBytes,
+			&i.DockerFresh,
 		); err != nil {
 			return nil, err
 		}
@@ -952,7 +1000,7 @@ func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, 
 }
 
 const listServiceResults = `-- name: ListServiceResults :many
-SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to FROM service_result WHERE service_id = $1 ORDER BY generation DESC
+SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to, ran_replicas, ran_memory_bytes FROM service_result WHERE service_id = $1 ORDER BY generation DESC
 `
 
 func (q *Queries) ListServiceResults(ctx context.Context, serviceID string) ([]ServiceResult, error) {
@@ -981,6 +1029,8 @@ func (q *Queries) ListServiceResults(ctx context.Context, serviceID string) ([]S
 			&i.HealthySince,
 			&i.ImageLocal,
 			&i.ReturnsTo,
+			&i.RanReplicas,
+			&i.RanMemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1296,6 +1346,40 @@ func (q *Queries) ListUnmanagedServices(ctx context.Context, swarm *string) ([]U
 			&i.Image,
 			&i.Live,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWhatRan = `-- name: ListWhatRan :many
+SELECT replicas, memory_bytes FROM (
+  SELECT e.ran_replicas::integer AS replicas, e.ran_memory_bytes::bigint AS memory_bytes FROM service_result e WHERE e.service_id = $1 AND e.ran_replicas IS NOT NULL
+  UNION SELECT v.replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1
+  UNION SELECT v.asked_replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1) x
+ORDER BY 1, 2
+`
+
+type ListWhatRanRow struct {
+	Replicas    int32
+	MemoryBytes int64
+}
+
+// What a service ran healthy with before: by its results, and by the definitions that are kept, with the replicas that they came with and those that they had last.
+func (q *Queries) ListWhatRan(ctx context.Context, serviceID string) ([]ListWhatRanRow, error) {
+	rows, err := q.db.Query(ctx, listWhatRan, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWhatRanRow
+	for rows.Next() {
+		var i ListWhatRanRow
+		if err := rows.Scan(&i.Replicas, &i.MemoryBytes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

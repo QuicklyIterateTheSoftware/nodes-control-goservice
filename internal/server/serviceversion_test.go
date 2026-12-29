@@ -198,6 +198,10 @@ type comparison struct {
 		ReplacesTasks bool
 	}
 	Problems []string
+	Room     *struct {
+		Free                bool
+		Code, Message, Node *string
+	}
 }
 
 type serviceQuestion struct {
@@ -208,10 +212,15 @@ type serviceQuestion struct {
 // asks compares a definition while the machine answers.
 func (m *machine) asks(t *testing.T, body map[string]any, answer func(serviceQuestion) map[string]any) (out comparison) {
 	t.Helper()
+	return m.asksAs(t, testkit.Admin, "", body, answer)
+}
+
+func (m *machine) asksAs(t *testing.T, caller, query string, body map[string]any, answer func(serviceQuestion) map[string]any) (out comparison) {
+	t.Helper()
 	tag := m.tag(t)
 	done := make(chan []byte, 1)
 	go func() {
-		status, _, raw := m.Call(t, testkit.Admin, "POST", servicesPath+"/comparison", body)
+		status, _, raw := m.Call(t, caller, "POST", servicesPath+"/comparison"+query, body)
 		if status != 200 {
 			t.Errorf("%d %s", status, raw)
 		}

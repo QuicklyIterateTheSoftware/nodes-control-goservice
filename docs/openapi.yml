@@ -2323,6 +2323,19 @@ components:
           description: "For people: what would let the definition fail now, for example a secret that is not there, and what could not be seen."
           items: { type: string }
         problem: { type: [string, "null"], description: "Why there is no comparison, for people." }
+        room:
+          description: "Whether the allotments would let the request in now. Nothing is reserved. It is there also with a problem. Left out or null: not known, as from an older version."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceRoom"
+          - type: "null"
+    ServiceRoom:
+      type: object
+      required: [free, code, message, node]
+      properties:
+        free: { type: boolean, description: "False: putService would refuse the definition for its memory, with this code and message." }
+        code: { type: [string, "null"], description: "no-space, or no-memory-limit. Null when it is free." }
+        message: { type: [string, "null"], description: "For people. Null when it is free." }
+        node: { type: [string, "null"], description: "The id of the node without room. Null when it is free." }
     ServiceDns:
       type: object
       description: "Either servers or a resolver."
@@ -6409,6 +6422,11 @@ paths:
       x-qits-no-action: "For consumers such as qits-deployments, not people: it takes the whole definition of a service."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: replaces
+        in: query
+        description: "Only for room of the answer: the names in Docker of the services in this swarm that you remove before you request this one, with commas between them. Their memory is not counted. A name that nobody has, or that counts for nobody, changes nothing."
+        schema: { type: string }
       requestBody:
         required: true
         content:

@@ -86,6 +86,9 @@ func (n *Nodes) next(ctx context.Context, w *work, s *store.Service, operation a
 	if err != nil {
 		return err
 	}
+	if err := w.KeepWhatRan(ctx, s.ID); err != nil {
+		return err
+	}
 	s.Generation, s.Operation, s.Deployment, s.Begun = s.Generation+1, operation.String(), orNil(deployment), false
 	n.Log.InfoContext(ctx, "a service has a new generation", "service", s.ID, "swarm", s.SwarmID, "name", *s.Name, "generation", s.Generation,
 		"operation", s.Operation, "deployment", deployment, "by", by)
@@ -188,8 +191,7 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 	}
 	d := define(r, swarm.ID, node)
 	// It is looked at before anything changes, and said last: whoever waits for a result has to hear that.
-	no, err := n.serviceRoom(ctx, w, askedService{id: id, owner: or(s.Owner, service), swarm: swarm.ID, name: r.Name, bytes: int64(or(r.MemoryMb, 0)) * mib, asIs: false, tasks: *r.Replicas,
-		hasData: len(d.Volumes)+len(d.Binds) > 0, node: node, volumes: volumesOf(d)})
+	no, err := n.serviceRoom(ctx, w, askedOf(id, or(s.Owner, service), swarm.ID, d))
 	if err != nil {
 		return err
 	}

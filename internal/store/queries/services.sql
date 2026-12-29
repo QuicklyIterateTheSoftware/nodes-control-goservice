@@ -262,19 +262,42 @@ WHERE s.acting_node = $1 AND r.id = $2
 ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = excluded.document, memory_bytes = excluded.memory_bytes, memory_of = excluded.memory_of;
 
 -- name: ListServiceLoads :many
--- What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back.
-SELECT s.id, s.swarm_id, s.owner, s.wanted, s.replicas, s.volume_names, s.spec_healthy, res.outcome,
-  (s.spec IS NOT NULL)::boolean AS defined, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb, coalesce(s.spec->>'node', '')::text AS node,
-  coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+-- What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back, and ran the memory of the last generation before this one that got healthy.
+-- docker_fresh: the memory is of the document that Docker has now.
+SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
+  (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
+  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
   (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
-  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, b.replicas AS before_replicas,
-  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes
+  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, ran.ran_replicas, ran.ran_memory_bytes,
+  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes,
+  coalesce(i.memory_of = r.inspect_hash, false)::boolean AS docker_fresh
 FROM service s
 LEFT JOIN service_result res ON res.service_id = s.id AND res.generation = s.generation
+LEFT JOIN service_result ran ON ran.service_id = s.id AND ran.generation = (SELECT max(x.generation) FROM service_result x WHERE x.service_id = s.id AND x.ran_replicas IS NOT NULL)
 LEFT JOIN service_version b ON b.service_id = s.id AND b.generation = (SELECT max(v.generation) FROM service_version v WHERE v.service_id = s.id)
 LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id
 LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
 ORDER BY s.id;
+
+-- name: KeepWhatRan :exec
+-- Before the next generation of a service: what the present one ran with, if it got healthy. A definition that never did is not what a restart or a scale after it runs.
+UPDATE service_result res SET ran_replicas = s.replicas, ran_memory_bytes = coalesce(greatest(
+    CASE WHEN s.spec_healthy THEN (s.spec->>'memoryMb')::bigint * 1048576 END,
+    (SELECT i.memory_bytes FROM service_inspect i JOIN reported_service r ON r.swarm_id = i.swarm_id AND r.id = i.id
+     WHERE i.swarm_id = s.swarm_id AND i.id = s.id AND (NOT s.spec_healthy OR i.memory_of = r.inspect_hash))), 0)
+FROM service s WHERE s.id = $1 AND res.service_id = s.id AND res.generation = s.generation AND res.outcome = 'healthy';
+
+-- name: ListWhatRan :many
+-- What a service ran healthy with before: by its results, and by the definitions that are kept, with the replicas that they came with and those that they had last.
+SELECT replicas, memory_bytes FROM (
+  SELECT e.ran_replicas::integer AS replicas, e.ran_memory_bytes::bigint AS memory_bytes FROM service_result e WHERE e.service_id = $1 AND e.ran_replicas IS NOT NULL
+  UNION SELECT v.replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1
+  UNION SELECT v.asked_replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1) x
+ORDER BY 1, 2;
+
+-- name: GetReportedMemory :one
+-- The memory limit of a service in Docker, null when it is not known.
+SELECT i.memory_bytes FROM reported_service r LEFT JOIN service_inspect i ON i.swarm_id = r.swarm_id AND i.id = r.id WHERE r.swarm_id = $1 AND r.id = $2;
 
 -- name: GetServiceInspect :one
 SELECT document FROM service_inspect WHERE swarm_id = $1 AND id = $2;

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,7 +29,8 @@ var (
 )
 
 // CompareService asks the acting manager what a definition would change. The question is part of its wanted list, as one about logs is, and nothing else changes.
-func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (none apigen.ServiceComparison, _ error) {
+// service is the caller as in PutService, and replaces has the names of the services that the caller removes before it requests this one, with commas between them.
+func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, replaces, service string) (none apigen.ServiceComparison, _ error) {
 	if err := validService(r); err != nil {
 		return none, err
 	}
@@ -46,7 +48,7 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (no
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
-	out, node := apigen.ServiceComparison{Swarm: "", Name: r.Name, Service: nil, Found: nil, Changes: []apigen.ServiceChange{}, ReplacesTasks: nil, Problems: []string{}, Problem: nil}, ""
+	out, node := apigen.ServiceComparison{Swarm: "", Name: r.Name, Service: nil, Found: nil, Changes: []apigen.ServiceChange{}, ReplacesTasks: nil, Problems: []string{}, Problem: nil, Room: nil}, ""
 	err = n.work(ctx, func(w *work) error {
 		swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
 		if err != nil {
@@ -64,6 +66,9 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (no
 		}
 		if asked.ID != stranger {
 			out.Service = &asked.ID
+		}
+		if out.Room, err = n.roomFor(ctx, w, out.Service, askedOf("", service, swarm.ID, *asked.Definition), strings.Split(replaces, ",")); err != nil {
+			return err
 		}
 		raw, err := json.Marshal(asked)
 		if err != nil {
@@ -97,6 +102,48 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest) (no
 		out.Found, out.ReplacesTasks, out.Changes, out.Problems = &answer.Found, &answer.ReplacesTasks, answer.Changes, answer.Problems
 	}
 	return out, nil
+}
+
+// roomFor is what serviceRoom would say to a request for this definition once the services that it replaces are gone. known is the service here with its name.
+func (n *Nodes) roomFor(ctx context.Context, w *work, known *string, r askedService, replaces []string) (*apigen.ServiceRoom, error) {
+	r.replaces = replaces
+	if !slices.Contains(replaces, r.name) { // else it comes with an id of its own, and has nothing of the other one
+		id, owner, err := w.whoHas(ctx, known, r.swarm, r.name)
+		if err != nil {
+			return nil, err
+		}
+		r.id, r.owner = id, or(owner, r.owner)
+	}
+	no, err := n.serviceRoom(ctx, w, r)
+	switch {
+	case err != nil:
+		return nil, err
+	case no == nil:
+		return &apigen.ServiceRoom{Free: true, Code: nil, Message: nil, Node: nil}, nil
+	}
+	return &apigen.ServiceRoom{Free: false, Code: &no.Code, Message: &no.Message, Node: &no.Node}, nil
+}
+
+// whoHas is the service with a name in a swarm: one that is known here, or an orphan, else "".
+func (w *work) whoHas(ctx context.Context, known *string, swarm, name string) (id string, owner *string, _ error) {
+	if known != nil {
+		s, err := w.GetService(ctx, *known)
+		return s.ID, s.Owner, err
+	}
+	reported, err := w.ListReportedServices(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	i := slices.IndexFunc(reported, func(r store.ReportedService) bool { return r.SwarmID == swarm && r.Name == name && there(r) })
+	if i < 0 {
+		return "", nil, nil
+	}
+	if _, err := w.leftOf(ctx, reported[i].ID); errors.Is(err, ErrServiceEnded) {
+		return "", nil, nil // it is being removed
+	} else if err != nil {
+		return "", nil, err
+	}
+	return reported[i].ID, nil, nil
 }
 
 // whoCompares is the acting manager of a swarm, when its agent can be asked now.

@@ -166,7 +166,7 @@ func (d Deps) CompareService(ctx context.Context, call apigen.CompareServiceCall
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		c, err = d.Nodes.CompareService(ctx, body)
+		c, err = d.Nodes.CompareService(ctx, body, call.Replaces(), service(ctx))
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CompareServiceAnswer]{400: apigen.CompareService400, 404: apigen.CompareService404, 409: apigen.CompareService409,
