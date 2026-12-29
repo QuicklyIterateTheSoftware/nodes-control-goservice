@@ -642,15 +642,9 @@ func TestContainerNetworks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Start(t.Context(), stoppedID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Stop(t.Context(), stoppedID, time.Second); err != nil {
-		t.Fatal(err)
-	}
 
-	// Event-driven wakeup on worker node without manual ask(2, true).
-	w.until("both custom networks are reported on worker", func() bool {
+	// Event-driven wakeup on create without manual ask(2, true).
+	w.until("both custom networks are reported on worker after create", func() bool {
 		nets := w.whole().ContainerNetworks
 		return slices.Contains(nets, "manual-overlay") && slices.Contains(nets, "stopped-overlay")
 	})
@@ -660,8 +654,28 @@ func TestContainerNetworks(t *testing.T) {
 			t.Errorf("excluded network %q reported in %q", excluded, nets)
 		}
 	}
-	if !slices.Contains(nets, stoppedNetID) {
-		t.Errorf("expected stopped network ID %q in %q (netID=%q)", stoppedNetID, nets, netID)
+	if slices.Contains(nets, netID) || slices.Contains(nets, stoppedNetID) {
+		t.Errorf("expected no network IDs before start in %q (netID=%q stoppedNetID=%q)", nets, netID, stoppedNetID)
+	}
+
+	// Starting and stopping ran-and-stopped wakes the worker on start and populates its network ID.
+	if _, err := c.Start(t.Context(), stoppedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Stop(t.Context(), stoppedID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	w.until("stopped network ID is reported on worker after start", func() bool {
+		return slices.Contains(w.whole().ContainerNetworks, stoppedNetID)
+	})
+	nets = w.whole().ContainerNetworks
+	for _, excluded := range []string{"", "bridge", "host", "none", "default", "container:other"} {
+		if slices.Contains(nets, excluded) {
+			t.Errorf("excluded network %q reported in %q", excluded, nets)
+		}
+	}
+	if !slices.Contains(nets, "manual-overlay") || !slices.Contains(nets, "stopped-overlay") {
+		t.Errorf("expected custom network names in %q", nets)
 	}
 
 	// Destroying both containers wakes the worker and clears ContainerNetworks back to non-nil empty [].
