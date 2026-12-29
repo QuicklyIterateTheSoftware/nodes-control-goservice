@@ -2591,8 +2591,9 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on. The repositories were only put aside until then, and are deleted now, for 10 minutes at most:
    what is left then is no failure, and the next helper of the agent goes on with it.
 4. The mirror starts, and fills the part from the platform.
-5. **Once it serves, containers of release leases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes them anew within about 30 seconds, now with the
-   repositories; one that is made while no mirror serves does not get them.
+5. **Once it serves, containers for releases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes those of its leases anew within about 30 seconds, now
+   with the repositories; one that is made while no mirror serves does not get them. Those that qits-release has requested of this service (qits-5342) are `gone` then: it starts its preparer again, and requests
+   the container of a release request again under another id, both once the mirror serves.
 6. Steps begin again. What ran in those containers runs again.
 
 - **The mirror serves when all three parts are ready,** which for git is when it holds every repository (nodes-105): 88 seconds for 79 of them on qits-laptop. There is no fixed time for that. Until then
@@ -2612,8 +2613,11 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
   One that runs on makes it, and its steps wait by `release-waits`.
 - **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
 - **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
-- **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
-  does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
+- **A container of this service is one for releases** (nodes-114) only when all of this is so: its `consumer` is `qits-release`, its command is the step daemon (`docker top`), and its image is on the node. The
+  runner need not run for it. The image builder of qits-release has a step daemon too, but not as its command. `consumer` is what the request says, so nobody else may use that word for a container that is to stay.
+- **Whatever else mounts the part,** such as a workspace or any other container of this service, is waited for without a limit: it would go on with repositories that are gone. So is the container of a lease while the
+  runner does not run, and one for releases while its image is not on the node. When Docker does not say what runs in a container that may be one for releases, nothing is stopped or removed, and the next look
+  asks again. Releases go on meanwhile, and `resetWaits` has the names.
 - **Only a reset that could not empty the part** is tried again, with a stop of the mirror each time: after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
 - **A reset that waits or failed can be taken back** (section 23.1), also while no step begins for it. Once the mirror is stopped for it, it goes to its end. A switch to the runner takes back every one.
 

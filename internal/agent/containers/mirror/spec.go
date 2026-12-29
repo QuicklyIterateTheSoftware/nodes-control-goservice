@@ -31,6 +31,9 @@ const (
 	labelClaim = "qits.nodes.mirror.claim"
 	// labelNode is on what the agent makes for others, containers of the control service.
 	labelNode = "qits.nodes.id"
+	// labelConsumer is beside it, who has requested the container, and releases is qits-release there (internal/releasefiles in qits-release-service).
+	labelConsumer = "qits.nodes.consumer"
+	releases      = "qits-release"
 
 	labelRunnerMirror  = "qits.system.runner.mirror"
 	labelRunnerProcess = "qits.system.runner.process"
