@@ -12,6 +12,7 @@ package mirror
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -53,6 +54,10 @@ const (
 	endsMost = 3
 	// resetPause is how long a reset that failed is not tried again: each try stops the mirror. It doubles as well, up to trialPause.
 	resetPause = time.Minute
+	// stallMax is how long the mirror may bring no further repository after a reset, and fillMax how long all of it may take. 79 repositories took 88 s (qits-5511). The mirror itself
+	// gives up a clone that stands still after 5 minutes and tries again after 30 s, so a second try is within stallMax.
+	stallMax = 10 * time.Minute
+	fillMax  = time.Hour
 
 	stopTimeout  = 10 * time.Second
 	probeTimeout = 3 * time.Second
@@ -74,8 +79,8 @@ type Options struct {
 	Docker *engine.Client
 	// Tick is how often the loop looks at the clock, and Poll how often it asks while something takes a moment.
 	Tick, Poll time.Duration
-	// Ready asks the mirror whether a part of it is ready.
-	Ready func(ctx context.Context, url string) bool
+	// Ready asks the mirror whether a part of it is ready, and why not.
+	Ready func(ctx context.Context, url string) (ok bool, why string)
 	// Stale takes the place of staleAfter.
 	Stale time.Duration
 }
@@ -109,7 +114,12 @@ type Loop struct {
 	notes    *notes
 	told     told
 	held     bool // there may be a volume that holds builds
-	pulling  *pulling
+	// heldUntil is the end of a hold of this process.
+	heldUntil time.Time
+	// unready is why the mirror was not ready when it was last asked.
+	unready string
+	filling filling
+	pulling *pulling
 	// looksAt is the node of this look, at where its mirror listens, and watched when it was last asked.
 	looksAt string
 	at      gateways
@@ -300,21 +310,24 @@ func (l *Loop) watch(ctx context.Context) bool {
 	return l.serves(ctx, l.at) != r.Serves && ctx.Err() == nil
 }
 
-// ready asks the mirror whether a part is ready.
-func ready(ctx context.Context, url string) bool {
+// ready asks the mirror whether a part is ready. When it is not, it says why in a line, such as "not ready: initial sync: 40 of 79 repositories held".
+func ready(ctx context.Context, url string) (ok bool, why string) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return false
+		return false, err.Error()
 	}
 	res, err := probes.Do(req)
 	if err != nil {
-		return false
+		return false, "it does not answer"
 	}
 	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
-	return res.StatusCode/100 == 2
+	if res.StatusCode/100 == 2 {
+		return true, ""
+	}
+	said, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+	return false, cmp.Or(strings.TrimPrefix(strings.TrimSpace(string(said)), "not ready: "), res.Status)
 }
 
 var probes = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -364,10 +377,22 @@ func (l *Loop) asks(ctx context.Context, g gateways) (p control.MirrorParts) {
 	}()
 	at := "http://" + netip.AddrPortFrom(g.main, port).String()
 	var wg sync.WaitGroup
-	for part, into := range map[string]*bool{"git": &p.Git, "artifacts": &p.Packages, "images": &p.Images} {
-		wg.Go(func() { *into = l.o.Ready(ctx, at+"/ready/"+part) })
+	all := []struct {
+		path, name string
+		ready      *bool
+		why        string
+	}{{"git", "git", &p.Git, ""}, {"artifacts", "packages", &p.Packages, ""}, {"images", "images", &p.Images, ""}}
+	for i := range all {
+		wg.Go(func() { *all[i].ready, all[i].why = l.o.Ready(ctx, at+"/ready/"+all[i].path) })
 	}
 	wg.Wait()
+	var not []string
+	for _, one := range all {
+		if !*one.ready {
+			not = append(not, one.name+": "+one.why)
+		}
+	}
+	l.unready = strings.Join(not, "; ")
 	return p
 }
 
@@ -434,6 +459,13 @@ func (l *Loop) sees(ctx context.Context, node string, problem error) *control.Re
 	r.StartedAt = &started
 	r.Serves = l.asks(ctx, g)
 	r.State = l.state(r.Serves, r.StartedAt)
+	if l.notes != nil && l.notes.Short != "" { // a reset has ended without the mirror
+		if r.Serves.All() {
+			_ = l.write(func(n *notes) { n.Short = "" }) // else at the next look
+		} else {
+			problem = cmp.Or(problem, errors.New(l.notes.Short+": "+l.unready))
+		}
+	}
 	return r
 }
 

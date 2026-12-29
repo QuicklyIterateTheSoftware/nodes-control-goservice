@@ -12,9 +12,9 @@ import (
 )
 
 // mirrorReady is the mirror's answer: that of the container that has its name.
-func (n *node) mirrorReady(context.Context, string) bool {
+func (n *node) mirrorReady(context.Context, string) (bool, string) {
 	c, ok := n.d.Container(n.mirror())
-	return ok && c.State.Running
+	return ok && c.State.Running, "it does not run"
 }
 
 func (n *node) mirror() string { return "qits-system-runner-mirror-" + n.id()[:8] }

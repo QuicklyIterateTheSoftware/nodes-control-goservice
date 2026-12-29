@@ -59,15 +59,16 @@ mv -T mirror/.githost.part mirror/githost
 	prepareScript = lockScript + `[ ! -d mirror/githost ] || exit 0
 ` + makeScript
 	// emptyGitScript ends the repositories, each at once for whoever looks. What a workspace has linked stays with it. The directory itself stays too, as a container that runs keeps
-	// Docker's mount of it: on another one of that name, the mirror could not start beside that container (nodes-96). What cannot be deleted then, the next helper tries.
+	// Docker's mount of it: on another one of that name, the mirror could not start beside that container (nodes-96).
 	emptyGitScript = lockScript + `if [ ! -d mirror/githost ]; then
 ` + makeScript + `fi
 mkdir mirror/.githost.gone
 find mirror/githost -mindepth 1 -maxdepth 1 -exec mv {} mirror/.githost.gone/ ';'
 [ -z "$(ls -A mirror/githost)" ]
-rm -rf mirror/.githost.gone || :
 `
-	emptyScript = "set -eu\nfind " + toldTarget + " -mindepth 1 -maxdepth 1 -exec rm -rf {} +\n"
+	// deleteGitScript deletes what emptyGitScript has put aside, which every helper with the lock does first. The repositories are empty without it, so what it leaves is for the next one.
+	deleteGitScript = lockScript
+	emptyScript     = "set -eu\nfind " + toldTarget + " -mindepth 1 -maxdepth 1 -exec rm -rf {} +\n"
 
 	helperMax = 2 * time.Minute
 	tellMax   = 30 * time.Second
@@ -120,16 +121,33 @@ func (l *Loop) keepTold(ctx context.Context, o objects, image string, serves boo
 	return l.tell(ctx, o, image, reason, until, false)
 }
 
-// hold has no step and no image build begin until then: steps by the file, the runner's builds by a volume that it looks for.
-func (l *Loop) hold(ctx context.Context, o objects, image string, until time.Time) error {
-	if err := l.tell(ctx, o, image, holdReason, until, false); err != nil {
+// hold has no step and no image build begin until then: steps by the file, the runner's builds by a volume that it looks for. stops is that of tell.
+func (l *Loop) hold(ctx context.Context, o objects, image string, until time.Time, stops bool) error {
+	if err := l.tell(ctx, o, image, holdReason, until, stops); err != nil {
 		return err
 	}
+	return l.holdBuilds(ctx, o, until)
+}
+
+// holdBuilds has no image build of the runner begin until then. The runner does not believe one of more than 15 minutes (HoldAhead there).
+func (l *Loop) holdBuilds(ctx context.Context, o objects, until time.Time) error {
 	if err := l.docker.RemoveVolume(ctx, o.hold); err != nil && !engine.IsNotFound(err) {
 		return err
 	}
 	_, err := l.docker.CreateVolume(ctx, o.hold, map[string]string{labelUntil: until.UTC().Format(time.RFC3339)})
-	l.held = err == nil
+	l.held, l.heldUntil = true, time.Time{}
+	if err == nil {
+		l.heldUntil = until
+	}
+	return err
+}
+
+// staysHeld has steps and image builds wait on while the mirror fills after a reset. The runner knows a mirror that served before as one that still does, so its builds need the volume.
+func (l *Loop) staysHeld(ctx context.Context, o objects, image string) error {
+	err := l.keepTold(ctx, o, image, false)
+	if now := l.host.Now(); l.heldUntil.Sub(now) <= notServedFor/2 {
+		err = errors.Join(err, l.holdBuilds(ctx, o, now.Add(notServedFor)))
+	}
 	return err
 }
 
@@ -139,7 +157,7 @@ func (l *Loop) release(ctx context.Context, o objects) {
 		l.log.Warn("the hold of the mirror stays until its time is over", "error", err)
 		return
 	}
-	l.held = false
+	l.held, l.heldUntil = false, time.Time{}
 }
 
 // helper is a script that the image of the mirror runs as root, for what only root in a container can write: this process may not.
