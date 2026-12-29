@@ -1791,6 +1791,13 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   networks, limits and labels alike.
 - **`deployment`** is the caller's own word for this version. The result has it. Another `deployment` makes another request, so that is how a
   version is tried again on purpose.
+- **A deployment is decided once.** When the definition of this `deployment` has a result other than `pending`, another request with it changes nothing, whatever else it says: no new generation, the stored definition stays,
+  and the answer is `200` with the service as it is. So a caller that lost the result, or that builds its definition from what it finds and says it in other words the next time, never starts a version again that was rolled back.
+  - **The result** is `result` of the answer while that generation is the present one, and in any case the newest one with the operation `deploy` and no `returnsTo` in `results?deployment=`. Read it there before you ask again.
+  - `superseded` is a result too. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
+  - **One exception:** a deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+  - The memory of it is that of the results: the last 20 generations of the service, and nothing once the service is removed or handed back.
+  - While the result is `pending`, another definition with the same `deployment` is a new request, as with any other: it overtakes one that has not begun, and gets `update-running` after that.
 - Each request that changes something, each restart and each change of `replicas` is a new **generation** with one **result**.
 - **After a change of `replicas`** both the old and the new number count as the same request, as with the memory of a container.
 - **`deployment` of a restart or a change of `replicas`** can be left out. With it, the same call again changes nothing while it is the last one. Without
@@ -1981,7 +1988,7 @@ somebody changes with Docker by hand stays until the next generation.
 - It is a new generation with the operation `deploy` and a result of its own, whose `returnsTo` is the generation that brought the definition. Its secrets are kept sealed for this, so nobody has to send them, and the
   Docker secrets of the version before are not removed as long as it can be put back.
 - **`deployment`** can be left out. With it, the same call again changes nothing.
-- **There is one step back.** Once the version before is healthy again, `versionBefore` is null, and another call answers `409` with `no-version-before`. The version that was left does not come back by this call: request it.
+- **There is one step back.** Once the version before is healthy again, `versionBefore` is null, and another call answers `409` with `no-version-before`. The version that was left does not come back by this call: request it, with a new `deployment`.
 - A definition that failed is never the version before. One that differed only in its `deployment`, its `volatile` values and the name of an image with the same content is the same version.
 - While the present generation is pending, the answer is `409` with `update-running`, also while Swarm still watches tasks that are healthy.
 - **A service that was only taken over has none,** as nobody has told this service its definition. Neither has one after the first definition.

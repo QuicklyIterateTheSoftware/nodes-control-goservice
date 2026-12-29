@@ -337,7 +337,7 @@ func TestTheSameRequestChangesNothing(t *testing.T) {
 	if w := alpha.only(t); w.Recreate || !w.Settled {
 		t.Errorf("%+v", w)
 	}
-	body["secrets"] = map[string]any{"TOKEN": "other"}
+	body["secrets"], body["deployment"] = map[string]any{"TOKEN": "other"}, "d2b"
 	if s := putService(t, e, id, 200, body); s.Generation != 3 {
 		t.Errorf("another secret: %+v", s)
 	}
@@ -423,7 +423,7 @@ func TestRestartAndScale(t *testing.T) {
 			t.Errorf("%+v", s)
 		}
 	}
-	if s := putService(t, e, id, 200, definition("d1", map[string]any{"replicas": 2})); s.Generation != 4 || *s.Replicas != 2 {
+	if s := putService(t, e, id, 200, definition("d2", map[string]any{"replicas": 2})); s.Generation != 4 || *s.Replicas != 2 {
 		t.Errorf("%+v", s)
 	}
 	alpha.says(t, reportedService(id, "example", 4, "running", "rolled-back"))

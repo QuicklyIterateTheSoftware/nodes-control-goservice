@@ -165,6 +165,15 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 	if same && r.Swarm == s.AskedSwarm && r.Node == s.AskedNode {
 		return nil // also when a target has another name since
 	}
+	if !created {
+		if done, err := w.decided(ctx, id, r.Deployment); err != nil {
+			return err
+		} else if done != nil {
+			n.Log.InfoContext(ctx, "a definition is not taken, as its deployment has a result already", "service", id, "deployment", r.Deployment,
+				"generation", done.Generation, "outcome", done.Outcome, "by", by)
+			return nil
+		}
+	}
 	swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
 	if err != nil {
 		return err
@@ -206,6 +215,24 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 		return no
 	}
 	return n.define(ctx, w, s, r, d)
+}
+
+// decided is the result of a deployment whose definition was tried already, nil when it is to be tried: whoever lost the answer or the result asks again, and may say
+// it in other words then (nodes-127). One that was healthy can come back by its own name over a definition that failed, as nothing good may run.
+func (w *work) decided(ctx context.Context, id, deployment string) (*store.ServiceResult, error) {
+	results, err := w.ListServiceResults(ctx, id) // the newest first
+	if err != nil {
+		return nil, err
+	}
+	results = slices.DeleteFunc(results, func(r store.ServiceResult) bool { return r.Operation != apigen.ServiceOperationDeploy.String() })
+	i := slices.IndexFunc(results, func(r store.ServiceResult) bool { return r.ReturnsTo == nil && deref(r.Deployment) == deployment })
+	switch {
+	case i < 0 || results[i].Outcome == apigen.ServiceOutcomePending.String():
+		return nil, nil
+	case results[i].Outcome == apigen.ServiceOutcomeHealthy.String() && results[0].Outcome == apigen.ServiceOutcomeFailed.String():
+		return nil, nil
+	}
+	return &results[i], nil
 }
 
 // memberOf is the id in a swarm of a node that a request names.

@@ -186,12 +186,12 @@ func TestAnUpdateDoesNotCountTwice(t *testing.T) {
 	alpha.says(t, tasked(cid(1), "one", 3, "running", "healthy", onMachine("t3", 1, "m1")))
 	asked(t, e, theDeployer, "POST", cid(1)+"/restart", 200, nil)
 	alpha.says(t, tasked(cid(1), "one", 4, "running", "healthy", onMachine("t4", 1, "m1")))
-	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 1501, 1, nil), "no allotment")
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 1501, 1, map[string]any{"deployment": "d5"}), "no allotment")
 	allot(t, e, "alpha", theDeployer, 50)
 	tooMuch(t, e, testkit.Admin, "PUT", cid(1)+"/replicas", map[string]any{"replicas": 2}, "3000 MiB were asked for", "for 2 of the tasks of one")
-	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 2000, 1, nil))
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 2000, 1, map[string]any{"deployment": "d5"}))
 	hasServices(t, e, "alpha", theDeployer, 2000, 2000, 0)
-	text := asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 2000, 1, nil)) // the same again, whatever is left
+	text := asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 2000, 1, map[string]any{"deployment": "d5"})) // the same again, whatever is left
 	if text != ": " {
 		t.Error(text)
 	}
@@ -463,7 +463,7 @@ func TestReplicasAndMemoryAreComparedTogether(t *testing.T) {
 	step(t, e, alpha, 1, 201, 100, 4)
 	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d2"}))
 	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0) // not 4 x 1000, while it is pending
-	four := of("one", 1000, 4, map[string]any{"deployment": "d3"})
+	four := of("one", 1000, 4, map[string]any{"deployment": "four"})
 	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
 	alpha.says(t, tasked(cid(1), "one", 2, "running", "healthy", onMachine("t", 1, "m1")))
 	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0)
@@ -501,8 +501,8 @@ func TestAServiceMayGoBackToWhatRanHealthy(t *testing.T) {
 	alpha.says(t, tasked(cid(1), "one", 5, "running", "rolled-back", onMachine("t", 1, "m1")))
 	step(t, e, alpha, 6, 200, 100, 1)
 	allot(t, e, "alpha", theDeployer, 0)
-	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 1500, 3, nil), "4500 MiB")
-	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 3000, 1, nil), "3000 MiB") // it never ran healthy
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 1500, 3, map[string]any{"deployment": "d1 again"}), "4500 MiB")
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 3000, 1, map[string]any{"deployment": "bad again"}), "3000 MiB") // it never ran healthy
 	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1500, 2, map[string]any{"deployment": "d1 again"}))
 }
 
@@ -657,6 +657,7 @@ func TestARestartAfterAFailedUpdate(t *testing.T) {
 	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
 	step(t, e, alpha, 4, 200, 100, 1) // the restart is kept with this
 	allot(t, e, "alpha", theDeployer, 10)
+	four["deployment"] = "d5"
 	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
 	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d5"}))
 }
