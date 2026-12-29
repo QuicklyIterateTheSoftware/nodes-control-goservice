@@ -252,7 +252,7 @@ func (l *Loop) taskContainers(ctx context.Context) ([]control.TaskContainer, err
 	l.mu.Unlock()
 	out, ended := []control.TaskContainer{}, map[string]endedContainer{}
 	for _, c := range list {
-		if c.Labels[labelID] != "" || c.Labels[engine.LabelTaskID] == "" {
+		if c.Labels[labelID] != "" || c.Labels[engine.LabelTaskID] == "" || c.Labels["qits.nodes.terminal"] != "" {
 			continue
 		}
 		one, ok := before[c.ID]

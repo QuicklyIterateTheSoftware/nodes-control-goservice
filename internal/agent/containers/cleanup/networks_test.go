@@ -70,15 +70,30 @@ func (w *world) service(name string, networks ...string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if old, err := w.c.Service(w.t.Context(), name); err == nil {
-		_, err = w.c.UpdateService(w.t.Context(), old.ID, old.Version, doc, nil)
-		if err != nil {
-			w.t.Fatal(err)
-		}
+	if _, err := w.c.Service(w.t.Context(), name); err == nil {
+		w.updates(name, doc)
 		return
 	}
 	if _, _, err := w.c.CreateService(w.t.Context(), doc, nil); err != nil {
 		w.t.Fatal(err)
+	}
+}
+
+// updates gives a service another specification. Right after it was made, Swarm gives it its addresses, which is another version of it: whoever has read the one before is refused, and
+// reads again, as the agent does (nodes-107).
+func (w *world) updates(name string, doc engine.ServiceDocument) {
+	w.t.Helper()
+	for {
+		live, err := w.c.Service(w.t.Context(), name)
+		if err == nil {
+			_, err = w.c.UpdateService(w.t.Context(), live.ID, live.Version, doc, nil)
+		}
+		if err == nil {
+			return
+		}
+		if !engine.IsOutOfSequence(err) {
+			w.t.Fatal(err)
+		}
 	}
 }
 

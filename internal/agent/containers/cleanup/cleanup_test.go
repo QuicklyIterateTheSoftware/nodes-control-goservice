@@ -603,12 +603,9 @@ func TestTheServicesOfASwarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := w.c.Service(t.Context(), id)
-	if err == nil {
-		_, err = w.c.UpdateService(t.Context(), id, s.Version, spec(own+"web:1.0.4"), nil)
-	}
-	if s, now := w.c.Service(t.Context(), id); err != nil || now != nil || s.PreviousSpec.Image() != own+"web:1.0.1" {
-		t.Fatalf("%v %v %q", err, now, s.PreviousSpec.Image())
+	w.updates(id, spec(own+"web:1.0.4"))
+	if s, err := w.c.Service(t.Context(), id); err != nil || s.PreviousSpec.Image() != own+"web:1.0.1" {
+		t.Fatalf("%v %q", err, s.PreviousSpec.Image())
 	}
 	w.run(0)
 	w.watch(10 * limit)

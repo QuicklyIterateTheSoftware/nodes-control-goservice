@@ -145,6 +145,8 @@ type ListedImage struct {
 	// Size has the layers that other images have too, SharedSize is only those; -1 when Docker does not know it. The containerd store counts the compressed layers in Size and never in
 	// SharedSize: the difference is then more than a removal frees, when layers are shared.
 	Size, SharedSize int64
+	// Created is when the image was built, zero when Docker reports 0 or negative.
+	Created time.Time
 }
 
 // Names are all names of the image.
@@ -157,6 +159,7 @@ func (c *Client) Images(ctx context.Context) ([]ListedImage, error) {
 		RepoTags, RepoDigests []string
 		Size                  int64
 		SharedSize            *int64
+		Created               int64
 	}
 	if _, err := c.call(ctx, c.within(imagesTimeout), request{op: "list images", method: http.MethodGet, path: "/images/json", query: url.Values{"shared-size": {"1"}}}, maxList, &list); err != nil {
 		return nil, err
@@ -170,6 +173,9 @@ func (c *Client) Images(ctx context.Context) ([]ListedImage, error) {
 		one := ListedImage{ID: l.ID, RepoTags: slices.DeleteFunc(l.RepoTags, noName), RepoDigests: slices.DeleteFunc(l.RepoDigests, noName), Size: l.Size, SharedSize: -1}
 		if l.SharedSize != nil && *l.SharedSize >= 0 {
 			one.SharedSize = *l.SharedSize
+		}
+		if l.Created > 0 {
+			one.Created = time.Unix(l.Created, 0).UTC()
 		}
 		n, again := at[l.ID]
 		if !again {

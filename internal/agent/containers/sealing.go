@@ -110,6 +110,17 @@ func (k *sealing) openService(w *control.WantedService) (ServiceSecrets, error) 
 	return s, s.check(w.SecretNames)
 }
 
+// openLogin opens a box containing only a registryLogin (used for pulling ephemeral terminal images).
+func (k *sealing) openLogin(sealed, sealedFor *string) (*Login, error) {
+	var boxContent struct {
+		RegistryLogin *Login `json:"registryLogin"`
+	}
+	if err := k.read(sealed, sealedFor, &boxContent); err != nil || sealed == nil {
+		return nil, err
+	}
+	return boxContent.RegistryLogin, nil
+}
+
 // read opens a box into out. Without one it does nothing.
 func (k *sealing) read(sealed, sealedFor *string, out any) error {
 	if sealed == nil || sealedFor == nil {

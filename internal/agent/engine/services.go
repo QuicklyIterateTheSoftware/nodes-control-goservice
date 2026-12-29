@@ -197,6 +197,54 @@ func (d ServiceDocument) SecretIDs() (ids []string) {
 	return ids
 }
 
+// SecretNames are the names of the secrets that the containers mount as files.
+func (d ServiceDocument) SecretNames() (names []string) {
+	var secrets []struct{ SecretName string }
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Secrets"), &secrets)
+	for _, s := range secrets {
+		if s.SecretName != "" {
+			names = append(names, s.SecretName)
+		}
+	}
+	return names
+}
+
+// ConfigIDs are the IDs of the Swarm configs that the containers mount.
+func (d ServiceDocument) ConfigIDs() (ids []string) {
+	var configs []struct{ ConfigID string }
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Configs"), &configs)
+	for _, cfg := range configs {
+		if cfg.ConfigID != "" {
+			ids = append(ids, cfg.ConfigID)
+		}
+	}
+	return ids
+}
+
+// ConfigNames are the names of the Swarm configs that the containers mount.
+func (d ServiceDocument) ConfigNames() (names []string) {
+	var configs []struct{ ConfigName string }
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Configs"), &configs)
+	for _, cfg := range configs {
+		if cfg.ConfigName != "" {
+			names = append(names, cfg.ConfigName)
+		}
+	}
+	return names
+}
+
+// VolumeNames are the named Docker volumes that the containers mount.
+func (d ServiceDocument) VolumeNames() (names []string) {
+	var mounts []struct{ Type, Source string }
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Mounts"), &mounts)
+	for _, m := range mounts {
+		if (m.Type == "" || m.Type == "volume") && m.Source != "" {
+			names = append(names, m.Source)
+		}
+	}
+	return names
+}
+
 // NetworkIDs are those of the networks of the tasks.
 func (d ServiceDocument) NetworkIDs() (ids []string) {
 	for _, at := range [][]string{{"TaskTemplate", "Networks"}, {"Networks"}} { // the second is where Docker's old clients wrote them
@@ -966,6 +1014,33 @@ func (c *Client) RemoveSecret(ctx context.Context, id string) error {
 	}
 	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodDelete, path: "/secrets/" + id}, 0, nil)
 	return err
+}
+
+// Config is one of the swarm's. Only its metadata is read here, never its data.
+type Config struct {
+	ID, Name             string
+	Labels               map[string]string
+	CreatedAt, UpdatedAt time.Time
+}
+
+// Configs lists the swarm's configs without reading their data. Each label is "name" or "name=value".
+func (c *Client) Configs(ctx context.Context, labels ...string) ([]Config, error) {
+	var list []struct {
+		ID                   string
+		CreatedAt, UpdatedAt moment
+		Spec                 struct {
+			Name   string
+			Labels map[string]string
+		}
+	}
+	if _, err := c.call(ctx, c.within(callTimeout), request{op: "list configs", method: http.MethodGet, path: "/configs", query: labelQuery(labels)}, maxList, &list); err != nil {
+		return nil, err
+	}
+	out := make([]Config, 0, len(list))
+	for _, cfg := range list {
+		out = append(out, Config{ID: cfg.ID, Name: cfg.Spec.Name, Labels: cfg.Spec.Labels, CreatedAt: cfg.CreatedAt.Time, UpdatedAt: cfg.UpdatedAt.Time})
+	}
+	return out, nil
 }
 
 // TemplateDocument is a specification with nothing but a template, such as that of a task.

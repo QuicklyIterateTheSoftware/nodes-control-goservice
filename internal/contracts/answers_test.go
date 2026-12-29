@@ -44,6 +44,9 @@ func TestEveryDocumentedAnswerIsRecorded(t *testing.T) {
 				if _, stream := answer.Content["text/event-stream"]; stream {
 					continue // it has no end; golib/containers/testdata has one of its beginning
 				}
+				if o.OperationID == "openAgentTerminal" && status == "200" {
+					continue // bidirectional binary frame stream; tested in unit/e2e and refusal pacts
+				}
 				name := o.OperationID + " " + status
 				codes := slices.DeleteFunc(code.FindAllString(answer.Description, -1), func(c string) bool { return strings.HasPrefix(c, "qits-") })
 				if status < "400" || len(codes) == 0 { // the refusals by role have no body

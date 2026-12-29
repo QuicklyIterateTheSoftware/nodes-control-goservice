@@ -151,6 +151,11 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ReportedMirror"
           - type: "null"
+        managed:
+          description: "What this node's agent manages of the platform in Docker: images, volumes, configs and secrets. Null or left out until the agent has looked, and by one from before nodes-20."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedManaged"
+          - type: "null"
     AgentContainerReportAnswer:
       type: object
       required: [inspect, inspectServices]
@@ -2838,6 +2843,153 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ServiceLive"
           - type: "null"
+    ManagedConfig:
+      type: object
+      required: [id, name, createdAt, updatedAt, usedBy]
+      description: "A Docker Swarm config of this platform on a node."
+      properties:
+        id: { type: string, maxLength: 128 }
+        name: { type: string, maxLength: 255 }
+        createdAt: { type: [string, "null"], format: date-time }
+        updatedAt: { type: [string, "null"], format: date-time }
+        usedBy:
+          type: array
+          items: { type: string, maxLength: 255 }
+    ManagedImage:
+      type: object
+      required: [id, repository, tag, digest, sizeBytes, createdAt, containers]
+      description: "A Docker image of this platform on a node."
+      properties:
+        id: { type: string, maxLength: 128 }
+        repository: { type: string, maxLength: 512 }
+        tag: { type: string, maxLength: 255 }
+        digest: { type: [string, "null"], maxLength: 512 }
+        sizeBytes: { type: integer, format: int64, minimum: 0 }
+        createdAt: { type: [string, "null"], format: date-time }
+        containers: { type: integer, format: int32, minimum: 0, description: "How many platform containers on this node use this image." }
+    ManagedSecret:
+      type: object
+      required: [name]
+      description: "A secret of this platform on a node. Only its name, never a value or anything else."
+      properties:
+        name: { type: string, maxLength: 255 }
+    ManagedVolume:
+      type: object
+      required: [name, driver, mountpoint, sizeBytes, unused, kind, usedBy]
+      description: "A Docker volume of this platform on a node."
+      properties:
+        name: { type: string, maxLength: 255 }
+        driver: { type: string, maxLength: 128 }
+        mountpoint: { type: string, maxLength: 4096 }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        unused: { type: boolean }
+        kind: { $ref: "#/components/schemas/ManagedVolumeKind" }
+        usedBy:
+          type: array
+          items: { type: string, maxLength: 255 }
+    ManagedVolumeKind:
+      type: string
+      enum: [container, shared, service, mirror]
+    NodeConfigList:
+      type: object
+      required: [configs]
+      properties:
+        configs:
+          type: array
+          items: { $ref: "#/components/schemas/ManagedConfig" }
+    NodeImageList:
+      type: object
+      required: [images]
+      properties:
+        images:
+          type: array
+          items: { $ref: "#/components/schemas/ManagedImage" }
+    NodeSecretList:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items: { $ref: "#/components/schemas/ManagedSecret" }
+    NodeVolumeList:
+      type: object
+      required: [volumes]
+      properties:
+        volumes:
+          type: array
+          items: { $ref: "#/components/schemas/ManagedVolume" }
+    ReportedManaged:
+      type: object
+      required: [images, volumes, configs, secrets]
+      description: "The platform's images, volumes, configs and secrets on a node, as its agent last saw them. Nothing of somebody else is in it, and a secret has only its name."
+      properties:
+        images:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ManagedImage" }
+        volumes:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ManagedVolume" }
+        configs:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ManagedConfig" }
+        secrets:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ManagedSecret" }
+    Terminal:
+      type: object
+      required: [id, node, nodeId, kind, container, shell, createdAt, createdBy, attachedClients, socketPath]
+      description: "A live terminal session on a node."
+      properties:
+        id: { type: string, format: uuid }
+        node: { type: string, description: "The target name of the node." }
+        nodeId: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TerminalKind" }
+        container:
+          anyOf: [{ $ref: "#/components/schemas/TerminalContainer" }, { type: "null" }]
+        shell: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        attachedClients: { type: integer, format: int32, minimum: 0 }
+        socketPath: { type: string }
+    TerminalContainer:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    TerminalKind:
+      type: string
+      enum: [EXEC, GLANCES]
+    TerminalList:
+      type: object
+      required: [terminals]
+      properties:
+        terminals:
+          type: array
+          items: { $ref: "#/components/schemas/Terminal" }
+    TerminalRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: "#/components/schemas/TerminalKind" }
+        container: { type: string, description: "For EXEC: the managed container UUID or Docker container ID of a platform container on this node." }
+        shell: { type: string, description: "For EXEC: bash or sh. Defaults to sh." }
+    WantedTerminal:
+      type: object
+      required: [id, kind]
+      description: "A terminal that a person waits to open on this node. The agent connects to openAgentTerminal and runs it."
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TerminalKind" }
+        container: { type: [string, "null"], description: "For EXEC: the managed container UUID or Docker container ID." }
+        shell: { type: [string, "null"], description: "For EXEC: bash or sh." }
+        image: { type: [string, "null"], description: "For GLANCES: the image to run." }
+        sealed: { type: [string, "null"], description: "For GLANCES: registry login sealed with the node's public key, base64. Null when none is needed." }
+        sealedFor: { type: [string, "null"], description: "The public key that sealed was sealed with, base64." }
     WantedContainer:
       type: object
       required: [id, generation, wanted, consumer, memoryMb, memoryChange, spec, secretNames, sealed, sealedFor]
@@ -2899,6 +3051,10 @@ components:
         mirror:
           description: "Left out for a node that was never switched, and by a control service from before nodes-18: the agent changes nothing of the mirror then."
           $ref: "#/components/schemas/WantedMirror"
+        terminals:
+          type: array
+          description: "Terminals that a person opened and whose agent stream is waiting to connect. Only for an agent that has the ability terminal. Left out: none."
+          items: { $ref: "#/components/schemas/WantedTerminal" }
     WantedCleanup:
       type: object
       required: [remove, unusedForSeconds, imagePrefixes, registryPrefix, networks]
@@ -4723,7 +4879,7 @@ paths:
         - qits nodes mirrors list
         - qits nodes mirrors list -o json
         output:
-          columns: [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem]
+          columns: [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -4751,7 +4907,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
+          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -5145,6 +5301,301 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/images:
+    get:
+      summary: The platform images on a node
+      description: >-
+        The images of the platform on this node, as its agent last reported them. Images that belong to somebody else are not listed.
+      operationId: listNodeImages
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes images
+        summary: "List the platform images on a node."
+        examples:
+        - qits nodes images --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: images
+          columns: [repository, tag, sizeBytes, containers, id]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The platform images on the node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeImageList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/volumes:
+    get:
+      summary: The platform volumes on a node
+      description: >-
+        The volumes of the platform on this node, as its agent last reported them. Volumes that belong to somebody else are not listed.
+      operationId: listNodeVolumes
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes volumes
+        summary: "List the platform volumes on a node."
+        examples:
+        - qits nodes volumes --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: volumes
+          columns: [name, kind, driver, sizeBytes, unused]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The platform volumes on the node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeVolumeList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/configs:
+    get:
+      summary: The platform Swarm configs on a node
+      description: >-
+        The Swarm configs of the platform visible on this node, as its agent last reported them. Configs that belong to somebody else are not listed.
+      operationId: listNodeConfigs
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes configs
+        summary: "List the platform Swarm configs on a node."
+        examples:
+        - qits nodes configs --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: configs
+          columns: [name, id, createdAt, updatedAt]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The platform Swarm configs on the node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeConfigList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/secrets:
+    get:
+      summary: The platform secrets on a node
+      description: >-
+        The names of the secrets of the platform on this node. Only names are returned; no secret value is ever in any answer.
+      operationId: listNodeSecrets
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes secrets
+        summary: "List the names of the platform secrets on a node."
+        examples:
+        - qits nodes secrets --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: secrets
+          columns: [name]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The names of the platform secrets on the node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeSecretList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/terminals:
+    post:
+      summary: Open a terminal on a node
+      description: >-
+        Opens an interactive shell inside a platform container (EXEC) or a machine load view (GLANCES) on the node.
+        Only people with operator roles may open one; platform services are refused.
+      operationId: openTerminal
+      tags: [Terminals]
+      # No x-qits-action: terminals are for people in the browser, never MCP or agents.
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TerminalRequest" }
+      responses:
+        "200":
+          description: An existing live GLANCES terminal on this node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "201":
+          description: A new live terminal session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles or is a service }
+        "404":
+          description: "unknown-node: no such node; or unknown-container: no such platform container on this node"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "agent-too-old: the agent has no terminal ability; container-not-running: the container does not run; or terminal-limit-reached: too many open terminals"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the node cannot be reached now; or terminal-unavailable: the terminal could not be started"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/terminals:
+    get:
+      summary: List live terminals
+      description: Lists all open terminals, optionally filtered to one node.
+      operationId: listTerminals
+      tags: [Terminals]
+      # No x-qits-action: terminals are for people in the browser.
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: query
+        required: false
+        description: Filter by a node's target name or id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The live terminals, ordered by creation time
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TerminalList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/terminals/{terminal}:
+    get:
+      summary: Get a terminal or attach over WebSocket
+      description: >-
+        Returns the terminal view on a normal HTTP GET, or upgrades to a WebSocket carrying the interactive terminal stream.
+        Only people with operator roles may attach over WebSocket; platform services are refused.
+      operationId: getTerminal
+      tags: [Terminals]
+      # No x-qits-action: terminals are for people in the browser.
+      x-qits-raw: "the same route is the terminal's web socket"
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: terminal
+        in: path
+        required: true
+        description: The id of the terminal.
+        schema: { type: string }
+      responses:
+        "200":
+          description: The terminal view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles or is a service }
+        "404":
+          description: "unknown-terminal: no such live terminal"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Close a terminal
+      description: >-
+        Closes a live terminal session and asks the agent to stop it.
+        Only people with operator roles may close one; platform services are refused.
+      operationId: closeTerminal
+      tags: [Terminals]
+      # No x-qits-action: terminals are for people in the browser.
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: terminal
+        in: path
+        required: true
+        description: The id of the terminal.
+        schema: { type: string }
+      responses:
+        "204": { description: The terminal was closed }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles or is a service }
+        "404":
+          description: "unknown-terminal: no such live terminal"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7014,6 +7465,49 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-question: nobody waits for it any more"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/terminals/{terminal}:
+    post:
+      summary: Carry a terminal stream for this node
+      description: >-
+        Full-duplex binary frame stream opened by the node's docker agent to carry an interactive terminal
+        session listed in its wanted list. Runs over the agent's existing HTTP/2 connection so nothing new
+        listens on the node and relayed nodes need no extra TCP connection.
+      operationId: openAgentTerminal
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      x-qits-raw: "a full-duplex binary frame stream"
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: terminal
+        in: path
+        required: true
+        description: "The id of the terminal in the wanted list."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The bidirectional terminal frame stream
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-terminal: nobody waits for this terminal on this node"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
