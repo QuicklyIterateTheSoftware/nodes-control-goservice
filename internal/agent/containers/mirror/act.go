@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/steps"
 )
 
 // work brings the mirror a step nearer to what is wanted. Its error is for people, and the next look goes on from what is there then.
@@ -903,14 +904,14 @@ func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v
 			}
 		}
 		if again && requested && !slices.Contains(before, old{ID: d.ID, Name: d.Name}) {
-			rows, err := l.docker.Top(ctx, d.ID, columns)
+			forSteps, err := steps.ForSteps(ctx, l.docker, d.ID)
 			switch {
 			case engine.IsNoContainer(err):
 				continue
 			case err != nil: // also when it does not run right now: Docker may start it again
 				return m, fmt.Errorf("it is not known what runs in %s, which mounts it: %w", d.Name, err)
 			}
-			again = forSteps(rows)
+			again = forSteps
 		}
 		if again {
 			m.again = append(m.again, old{ID: d.ID, Name: d.Name})

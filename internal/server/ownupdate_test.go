@@ -27,6 +27,8 @@ func (m *machines) question(name string, proven bool) (out update) {
 	body := map[string]any{"platform": "linux-amd64", "installed": m.installed[name], "proven": proven, "failed": m.failed[name]}
 	if !proven {
 		body["failed"] = nil
+	} else if w := m.waiting[name]; w != nil {
+		body["waiting"] = w
 	}
 	m.Must(m.t, "", "POST", "/nodes/api/agent/update", body, &out, m.Agent(m.t, testkit.ID(idOf[name]), name)...)
 	return out
@@ -293,7 +295,7 @@ func TestAnUpdateCanTakeLongerThanAQuarterOfAnHour(t *testing.T) {
 	m := ownFleet(t)
 	m.Store.Release(next)
 	m.says(m.own("laptop"), "install", "")
-	for range 5 { // tries that were cut off
+	for range 16 { // waiting for release steps or tries that were cut off, up to atMost (3h)
 		m.Clock.Add(11 * time.Minute)
 		m.own("laptop")
 		if r := m.rollout(); r.StoppedBy != nil {
@@ -312,6 +314,65 @@ func TestAnUpdateCanTakeLongerThanAQuarterOfAnHour(t *testing.T) {
 	m.ask("nas")
 	if r := m.rollout(); r.StoppedBy == nil || !strings.Contains(r.StoppedBy.Reason, "its updater has not asked since") {
 		t.Errorf("%s", r.states())
+	}
+}
+
+func TestTheRolloutShowsWhenAnUpdaterWaitsForReleaseSteps(t *testing.T) {
+	m := ownFleet(t)
+	m.Store.Release(next)
+	m.says(m.own("laptop"), "install", "")
+	if r := m.rollout(); r.Nodes[0].Waiting != nil {
+		t.Fatalf("expected nil waiting before updater reports it: %+v", r.Nodes[0].Waiting)
+	}
+
+	since := m.Clock.Now().UTC().Truncate(time.Second)
+	m.waiting["laptop"] = map[string]any{"reason": "a step runs in rel-1", "since": since}
+	for range 14 { // 70 minutes > 1h, well within atMost (3h)
+		m.Clock.Add(5 * time.Minute)
+		m.says(m.own("laptop"), "install", "")
+		r := m.rollout()
+		if r.State != "running" || r.StoppedBy != nil {
+			t.Fatalf("expected running rollout while waiting, got %s %+v", r.State, r.StoppedBy)
+		}
+		w := r.Nodes[0].Waiting
+		if w == nil || w.Reason != "a step runs in rel-1" || !w.Since.Equal(since) {
+			t.Fatalf("unexpected waiting on installing node: %+v", w)
+		}
+		if !strings.Contains(r.Summary, "laptop waits since "+since.Format(time.RFC3339)+": a step runs in rel-1") {
+			t.Errorf("summary missing wait info: %q", r.Summary)
+		}
+	}
+
+	// Clearing waiting (idle) removes it immediately on the next ask.
+	delete(m.waiting, "laptop")
+	m.Clock.Add(5 * time.Minute)
+	m.says(m.own("laptop"), "install", "")
+	if r := m.rollout(); r.Nodes[0].Waiting != nil {
+		t.Fatalf("expected waiting cleared when updater reports idle: %+v", r.Nodes[0].Waiting)
+	}
+
+	// Reporting waiting again, then finishing installation clears it too.
+	m.waiting["laptop"] = map[string]any{"reason": "the image build of lease l9 runs", "since": since}
+	m.says(m.own("laptop"), "install", "")
+	if r := m.rollout(); r.Nodes[0].Waiting == nil || r.Nodes[0].Waiting.Reason != "the image build of lease l9 runs" {
+		t.Fatalf("expected waiting restored: %+v", r.Nodes[0].Waiting)
+	}
+	delete(m.waiting, "laptop")
+	m.installed["laptop"] = testkit.Build(next)
+	m.reports("laptop", next)
+	m.says(m.own("laptop"), "current", "")
+	if r := m.rollout(); r.Nodes[0].State != "current" || r.Nodes[0].Waiting != nil {
+		t.Fatalf("expected current with nil waiting: %+v", r.Nodes[0])
+	}
+
+	// Invalid waiting payloads are rejected with 400.
+	for _, bad := range []map[string]any{
+		{"reason": "two\nlines", "since": since},
+		{"reason": "", "since": since},
+	} {
+		m.Refused(t, 400, "invalid-request", "", "POST", "/nodes/api/agent/update", map[string]any{
+			"platform": "linux-amd64", "installed": testkit.Build(before), "proven": true, "failed": nil, "waiting": bad,
+		}, m.Agent(t, testkit.ID(idOf["nas"]), "nas")...)
 	}
 }
 
