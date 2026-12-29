@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
+	"time"
 	"unicode"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -34,6 +35,8 @@ type journal struct {
 	// Cuts is how often it was cut off, and Tries how often it failed and nobody knows whether the new program was the reason.
 	Cuts  int `json:"cuts,omitempty"`
 	Tries int `json:"tries,omitempty"`
+	// WaitSince is when the current offer began waiting for running release steps to end; nil when it has not waited.
+	WaitSince *time.Time `json:"waitSince,omitempty"`
 	// Reason is why the old files come back, "" when nothing was found to be wrong with the new ones.
 	Reason string `json:"reason,omitempty"`
 	// Failed is told to the control service until there is another offer.

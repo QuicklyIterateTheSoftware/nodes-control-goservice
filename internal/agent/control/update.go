@@ -33,6 +33,16 @@ type UpdateQuestion struct {
 	Proven bool `json:"proven"`
 	// Failed is the offer that could not be carried out, for as long as there is no other one; nil for none.
 	Failed *UpdateFailure `json:"failed"`
+	// Waiting is what the updater waits for before installing an offered build, and since when; nil when it does not wait.
+	Waiting *UpdateWaiting `json:"waiting,omitempty"`
+}
+
+// UpdateWaiting says what the updater waits for before installing an offered build, and since when.
+type UpdateWaiting struct {
+	// Reason is one line of at most 200 printable characters.
+	Reason string `json:"reason"`
+	// Since is when this wait began.
+	Since time.Time `json:"since"`
 }
 
 // UpdateFailure names an offer, and says why it is not installed.

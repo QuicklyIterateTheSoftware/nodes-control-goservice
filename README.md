@@ -390,6 +390,7 @@ to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDAT
 - **Its log:** `sudo journalctl -u nodes-agent-update`. It says only what is new.
 - **Its rights:** root, with `/usr/local/bin`, `/etc/systemd/system` and its own directory to write to, systemd's socket, and one capability, to read the files of the others.
 - **Not** in the container of `docker/agent.Dockerfile`, and not where SELinux lets systemd start nothing from `/var/lib`.
+- **Running release steps come first.** Before exchanging the binary, the updater waits for running release steps and image builds to finish (polling every 15 s, up to 2 hours, persisted in `state.json`) and reports the waiting reason and start time to `qits nodes update show`. Rollback, `--try`, and cut-off recovery never wait.
 - **Its tests** end it at each write, renaming and command and start it anew (`internal/agent/update/cut_test.go`), on a machine that is only pretended.
   `docs/trials/update-trial.sh` shows it on a real systemd and Docker, in a virtual machine: run it before a release that changes the updater, its start line or a unit of the agent. It takes hours.
 

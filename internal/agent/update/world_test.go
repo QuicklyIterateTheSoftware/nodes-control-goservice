@@ -43,10 +43,13 @@ type world struct {
 	loads     int
 	load      func(io.Writer) error
 
-	paused  bool              // the timer of the old VPN
-	full    bool              // the disk
-	refuses func(string) bool // systemctl
-	events  map[time.Duration]func()
+	paused   bool              // the timer of the old VPN
+	full     bool              // the disk
+	refuses  func(string) bool // systemctl
+	busy     func() string
+	busyWait time.Duration
+	busyPoll time.Duration
+	events   map[time.Duration]func()
 	begin   time.Time
 	pids    int
 
@@ -444,8 +447,13 @@ func (w *world) once() (cut bool) {
 			panic(p)
 		}
 	}()
+	var busyFn func(context.Context) string
+	if w.busy != nil {
+		busyFn = func(context.Context) string { return w.busy() }
+	}
 	err := Run(ctx, Options{Service: w.s, Version: version(keeper), Log: slog.New(slog.NewTextHandler(&w.log, nil)), Disk: w, Systemctl: w.systemctl, Program: w.program,
 		Door: func() (Door, func(), error) { return w, func() {}, nil }, Now: func() time.Time { return w.now },
+		Busy: busyFn, BusyWait: w.busyWait, BusyPoll: w.busyPoll,
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			if ctx.Err() != nil {
 				return false

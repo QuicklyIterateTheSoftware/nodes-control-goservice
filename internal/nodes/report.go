@@ -392,6 +392,9 @@ func (t *tx) forget(ctx context.Context, node string) error {
 	if err := t.DeleteUpdaterQuestion(ctx, node); err != nil {
 		return err
 	}
+	if err := t.ClearAgentUpdateWait(ctx, node); err != nil {
+		return err
+	}
 	if err := t.DeleteTestsWith(ctx, node); err != nil {
 		return err
 	}

@@ -295,6 +295,9 @@ type OwnAgentUpdateAsk struct {
 	Proven bool `json:"proven"`
 	// The offer that the updater could not carry out, as long as it has no other
 	Failed *AgentUpdateFailure `json:"failed"`
+	// What the updater waits for before installing the offered build, and since when; null or
+	// omitted when it does not wait.
+	Waiting *AgentUpdateWait `json:"waiting"`
 }
 
 // AgentUpdateFailure is the document's schema.
@@ -303,6 +306,14 @@ type AgentUpdateFailure struct {
 	OfferedAt time.Time `json:"offeredAt"`
 	// For people: one line of printable characters.
 	Reason string `json:"reason"`
+}
+
+// AgentUpdateWait is the document's schema.
+type AgentUpdateWait struct {
+	// What holds up the update, for people: one line of printable characters.
+	Reason string `json:"reason"`
+	// When this wait began.
+	Since time.Time `json:"since"`
 }
 
 // AgentRollout is the document's schema.
@@ -338,6 +349,9 @@ type AgentRolloutNode struct {
 	// When the agent's own updater last asked, also while the runner updates the node. It asks
 	// every 5 minutes, except during an update. null: never.
 	UpdaterAskedAt *time.Time `json:"updaterAskedAt"`
+	// What the updater of this node waits for before installing the offered build, and since
+	// when; null when it does not wait.
+	Waiting *AgentUpdateWait `json:"waiting"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a

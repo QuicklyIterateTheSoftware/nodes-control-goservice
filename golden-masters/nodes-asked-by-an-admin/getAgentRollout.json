@@ -14,7 +14,8 @@
       "installed": null,
       "askedAt": null,
       "updatedBy": null,
-      "updaterAskedAt": null
+      "updaterAskedAt": null,
+      "waiting": null
     },
     {
       "node": {
@@ -26,7 +27,8 @@
       "installed": null,
       "askedAt": null,
       "updatedBy": null,
-      "updaterAskedAt": null
+      "updaterAskedAt": null,
+      "waiting": null
     }
   ],
   "summary": "current: the agent of 2026.1224.93000, build b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"

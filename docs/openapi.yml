@@ -228,12 +228,21 @@ components:
         failed:
           description: The offer that the updater could not carry out, as long as it has no other
           anyOf: [{ $ref: "#/components/schemas/AgentUpdateFailure" }, { type: "null" }]
+        waiting:
+          description: What the updater waits for before installing the offered build, and since when; null or omitted when it does not wait.
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdateWait" }, { type: "null" }]
     AgentUpdateFailure:
       type: object
       required: [offeredAt, reason]
       properties:
         offeredAt: { type: string, format: date-time, description: The offer. }
         reason: { type: string, minLength: 1, maxLength: 200, description: "For people: one line of printable characters." }
+    AgentUpdateWait:
+      type: object
+      required: [reason, since]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 200, description: "What holds up the update, for people: one line of printable characters." }
+        since: { type: string, format: date-time, description: When this wait began. }
     AgentRollout:
       type: object
       required: [state, version, build, stoppedBy, nodes, summary]
@@ -251,7 +260,7 @@ components:
         summary: { type: string, description: "The state of the whole in words, for people: with the release and its build, and why it has stopped." }
     AgentRolloutNode:
       type: object
-      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt]
+      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt, waiting]
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
         state: { $ref: "#/components/schemas/AgentRolloutNodeState" }
@@ -262,6 +271,9 @@ components:
           description: "Who updates the agent of this node now. Only that one gets offers, and none while it does not ask. null: neither has begun to."
           anyOf: [{ $ref: "#/components/schemas/AgentUpdater" }, { type: "null" }]
         updaterAskedAt: { type: [string, "null"], format: date-time, description: "When the agent's own updater last asked, also while the runner updates the node. It asks every 5 minutes, except during an update. null: never." }
+        waiting:
+          description: "What the updater of this node waits for before installing the offered build, and since when; null when it does not wait."
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdateWait" }, { type: "null" }]
     AgentRolloutNodeState:
       type: string
       enum: [current, waiting, installing, skipped, unknown]

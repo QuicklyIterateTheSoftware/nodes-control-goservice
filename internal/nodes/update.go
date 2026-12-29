@@ -18,10 +18,12 @@ const (
 	// lately is how long a node counts as present after a question of its runner or its updater, or a call of its agent. Both ask
 	// every 5 minutes.
 	lately = 15 * time.Minute
-	// stalled is after how long an update that nobody explains counts as failed. An updater that asks between its tries has longer: atMost.
+	// stalled is after how long an update that nobody explains counts as failed. An updater that asks between its tries or while waiting for release steps has longer: atMost.
 	stalled = 15 * time.Minute
-	// atMost is longer than any update takes, from the offer until its last word, with all of its tries.
-	atMost = time.Hour
+	// handover is how long only the other updater has to ask without a pause before it takes over a node from a silent one.
+	handover = time.Hour
+	// atMost is longer than any update takes, from the offer until its last word, including up to 2 hours waiting for running release steps and all of its tries.
+	atMost = 3 * time.Hour
 	// refusedFor is the longest pause of an updater after it was refused, as by a service without this door, and a question on top.
 	refusedFor = 35 * time.Minute
 	// personalAgain is after how long a computer of a person gets a build again that has failed there.
@@ -47,6 +49,8 @@ type UpdateAsk struct {
 	Installed    string
 	PlatformHost bool // only the runner knows
 	Failed       *apigen.AgentUpdateFailure
+	// Waiting is what the agent's own updater waits for before installing an offered build, and since when.
+	Waiting *apigen.AgentUpdateWait
 	// Proven is false for a question of the agent's own updater, or of a new program, in the middle of an update.
 	Proven bool
 
@@ -242,7 +246,7 @@ func (r *rollout) fault(m store.Node) string {
 		return "its " + who + " has not asked since " + row.AskedAt.UTC().Format(time.RFC3339)
 	case row.Installed == r.newest.Build:
 		return silent
-	case own && since < atMost: // it asks between its tries
+	case own && row.Updater == byAgent && since < atMost: // it asks between its tries or while waiting for release steps
 		return ""
 	case own:
 		return "its updater has not installed the new agent"
@@ -284,8 +288,11 @@ func (n *Nodes) OwnAgentUpdate(ctx context.Context, agent Agent, ask UpdateAsk, 
 		return apigen.AgentUpdate{}, err
 	}
 	err := n.write(ctx, func(t *tx) error {
-		_, err := who(t)
-		return err
+		self, err := who(t)
+		if err != nil {
+			return err
+		}
+		return t.ClearAgentUpdateWait(ctx, self.ID)
 	})
 	return toWait("the control service has not found the agent that was built with it"), err
 }
@@ -293,6 +300,14 @@ func (n *Nodes) OwnAgentUpdate(ctx context.Context, agent Agent, ask UpdateAsk, 
 func (a UpdateAsk) valid() error {
 	if a.Failed != nil && !printable(a.Failed.Reason, maxProblem) {
 		return Invalid("a reason is one line of at most %d characters", maxProblem)
+	}
+	if a.Waiting != nil {
+		if !printable(a.Waiting.Reason, maxProblem) {
+			return Invalid("a wait reason is one line of at most %d characters", maxProblem)
+		}
+		if a.Waiting.Since.IsZero() {
+			return Invalid("a wait has no start time")
+		}
 	}
 	return nil
 }
@@ -324,11 +339,17 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 		if err != nil {
 			return err
 		}
+		setWait := func() error {
+			if ask.own && ask.Proven && ask.Waiting != nil && out.State == apigen.AgentUpdateStateInstall {
+				return t.SetAgentUpdateWait(ctx, store.SetAgentUpdateWaitParams{NodeID: self.ID, Reason: ask.Waiting.Reason, Since: ask.Waiting.Since.UTC()})
+			}
+			return t.ClearAgentUpdateWait(ctx, self.ID)
+		}
 		if other != "" {
 			if out = toWait("%s", other); !ask.own && ask.Installed == newest.Build {
 				out = isCurrent(true) // the runner has nothing to wait for
 			}
-			return nil
+			return setWait()
 		}
 		r, err := n.readRollout(ctx, t.Queries, newest, now)
 		if err != nil {
@@ -336,16 +357,16 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 		}
 		if ask.Installed == newest.Build {
 			out = isCurrent(!r.under(self))
-			return nil
+			return setWait()
 		}
 		wait := func(why string, args ...any) error {
 			out = toWait(why, args...)
-			return nil
+			return setWait()
 		}
 		if !ask.own && r.later(self) && watched(row, self) {
 			// The service was put back in the middle of this update: the runner goes on to watch, and puts an agent back that does not report (nodes-78).
 			out = isCurrent(false)
-			return nil
+			return setWait()
 		}
 		if r.later(self) {
 			return wait("this node has the agent of a later release than %s, the one of this service, and keeps it", newest.Version)
@@ -396,7 +417,7 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 		out = apigen.AgentUpdate{State: apigen.AgentUpdateStateInstall, Version: &newest.Version, Build: &newest.Build,
 			Sha256:    nil, // the server has the programs
 			OfferedAt: row.OfferedAt, ExpectReport: !row.Silent, Confirmed: false, Reason: nil}
-		return nil
+		return setWait()
 	})
 	if err == nil && failed != "" {
 		if _, said := n.stalls.LoadOrStore(stopped.ID+" "+newest.Build, true); !said {
@@ -473,7 +494,7 @@ func (n *Nodes) hear(row store.AgentUpdate, known bool, m store.Node, ask Update
 		if ask.own && installedBy(row, byRunner) && now.Sub(row.AskedAt) < lately {
 			free = false // the runner may not know yet that the new agent has reported. It hands over with its next question
 		}
-		if !free && now.Sub(*row.AloneSince) < atMost {
+		if !free && now.Sub(*row.AloneSince) < handover {
 			return row, other, true
 		}
 		if !stays() {
@@ -553,9 +574,17 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 	for _, row := range questions {
 		asked[row.NodeID] = &row.AskedAt
 	}
+	waits, err := q.ListAgentUpdateWaits(ctx)
+	if err != nil {
+		return out, err
+	}
+	waiting := map[string]*apigen.AgentUpdateWait{}
+	for _, row := range waits {
+		waiting[row.NodeID] = &apigen.AgentUpdateWait{Reason: row.Reason, Since: row.Since}
+	}
 	for _, m := range r.nodes {
 		v := apigen.AgentRolloutNode{Node: apigen.NodeRef{ID: m.ID, Target: m.TargetName}, State: apigen.AgentRolloutNodeStateUnknown,
-			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil, UpdatedBy: nil, UpdaterAskedAt: asked[m.ID]}
+			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil, UpdatedBy: nil, UpdaterAskedAt: asked[m.ID], Waiting: nil}
 		row, ok := r.rows[m.ID]
 		if ok {
 			by := apigen.AgentUpdaterRunner
@@ -574,6 +603,7 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 				v.State = apigen.AgentRolloutNodeStateSkipped
 			case r.under(m):
 				v.State, *all = apigen.AgentRolloutNodeStateInstalling, apigen.AgentRolloutStateRunning
+				v.Waiting = waiting[m.ID]
 			case ok && (row.Installed == is.Build || r.later(m) && !watched(row, m)):
 				v.State = apigen.AgentRolloutNodeStateCurrent
 			case r.asks(m):
@@ -594,6 +624,12 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 	out.Summary = fmt.Sprintf("%s: the agent of %s, build %s", out.State, is.Version, is.Build)
 	if s := out.StoppedBy; s != nil {
 		out.Summary += fmt.Sprintf("\n%s was told to install it at %s: %s", s.Node.Target, s.Since.UTC().Format(time.RFC3339), s.Reason)
+	} else {
+		for _, node := range out.Nodes {
+			if node.Waiting != nil {
+				out.Summary += fmt.Sprintf("\n%s waits since %s: %s", node.Node.Target, node.Waiting.Since.UTC().Format(time.RFC3339), node.Waiting.Reason)
+			}
+		}
 	}
 	return out, nil
 }
@@ -620,6 +656,9 @@ func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, skip boo
 			offer(&row, r.now)
 		}
 		if err := t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row)); err != nil {
+			return err
+		}
+		if err := t.ClearAgentUpdateWait(ctx, m.ID); err != nil {
 			return err
 		}
 		name = m.TargetName
