@@ -74,14 +74,24 @@ func (l *Loop) keeps(ctx context.Context, o objects, v view) error {
 	if !mine(v.main) {
 		return nil
 	}
-	g, err := l.gateways(ctx, o)
+	g, err := l.networks(ctx, o, v.main)
 	if err != nil {
-		return err
+		return errors.Join(err, l.unreached(ctx, o, v.main, err))
 	}
+	l.g = g
 	if err := l.starts(ctx, v.main); err != nil {
 		return err
 	}
-	return errors.Join(errors.New("the control service does not say how the mirror is to be: it runs as it is"), l.keepTold(ctx, o, v.main.ImageID, l.how(ctx, v.main, g).serves))
+	serves := l.how(ctx, v.main, g).serves
+	return errors.Join(errors.New("the control service does not say how the mirror is to be: it runs as it is"), l.keepRouted(ctx, o, v.main, serves), l.keepTold(ctx, o, v.main, serves))
+}
+
+// unreached leads workspaces past a mirror whose address is not that of its network, or gone with it: nobody reaches it.
+func (l *Loop) unreached(ctx context.Context, o objects, c *engine.Container, why error) error {
+	if why == nil || !errors.Is(why, errAddress) {
+		return nil
+	}
+	return l.keepRouted(ctx, o, c, false)
 }
 
 // starts has a container run.
@@ -107,13 +117,14 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 	if err == nil && len(w.SecretNames) > 0 && w.Sealed == nil {
 		err = errors.New("the control service has no secrets of the mirror for this node yet")
 	}
-	g, no := l.gateways(ctx, o)
+	g, no := l.networks(ctx, o, v.main)
 	if err = errors.Join(err, no); err != nil {
 		if mine(v.main) { // it goes on as it is
-			err = errors.Join(err, l.starts(ctx, v.main))
+			err = errors.Join(err, l.starts(ctx, v.main), l.unreached(ctx, o, v.main, no))
 		}
 		return err
 	}
+	l.g = g
 	want := l.made(w, o, secrets.Values, g)
 	now := l.host.Now()
 	if f := l.notes.Failed; f != nil && (f.Stamp != want.stamp || !now.Before(f.Until)) {
@@ -140,7 +151,7 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 			}
 			if now.Sub(l.tried(v.main, now)) < l.patience() {
 				l.nextLook = now.Add(lookSoon)
-				return l.keepTold(ctx, o, v.main.ImageID, false)
+				return errors.Join(l.keepRouted(ctx, o, v.main, false), l.keepTold(ctx, o, v.main, false))
 			}
 			return l.goesBack(ctx, o, v, g, "it did not serve within "+l.patience().String())
 		}
@@ -163,9 +174,11 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 				}
 				l.nextLook = now.Add(lookSoon)
 			}
-			if err := l.settles(ctx, o, v.main.ImageID, is.serves); err != nil {
+			if err := l.settles(ctx, o, v.main, is.serves); err != nil {
 				return err
 			}
+		} else if err := l.leadsBack(ctx, o, v.main, g); err != nil {
+			return err
 		}
 		return fmt.Errorf("the image %s does not serve and is not tried before %s: %s", f.Image, f.Until.UTC().Format(time.RFC3339), f.Why)
 	}
@@ -181,7 +194,7 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 				return err
 			}
 		}
-		if err := l.settles(ctx, o, v.main.ImageID, is.serves); err != nil {
+		if err := l.settles(ctx, o, v.main, is.serves); err != nil {
 			return err
 		}
 		return l.resets(ctx, w, o, v, g)
@@ -189,12 +202,13 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 	return l.replaces(ctx, w, node, o, v, want, secrets.Login, g, is)
 }
 
-// settles ends a hold that nothing needs any more, and tells the steps how the mirror is. A reset needs it to its end.
-func (l *Loop) settles(ctx context.Context, o objects, image string, serves bool) error {
+// settles ends a hold that nothing needs any more, and tells the workspaces and the steps how the mirror is. A reset needs it to its end.
+func (l *Loop) settles(ctx context.Context, o objects, c *engine.Container, serves bool) error {
+	routed := l.keepRouted(ctx, o, c, serves) // before the hold ends, which keeps the runner from it
 	if l.held && l.notes.Emptied == nil {
 		l.release(ctx, o)
 	}
-	return l.keepTold(ctx, o, image, serves)
+	return errors.Join(routed, l.keepTold(ctx, o, c, serves))
 }
 
 // tried is since when a mirror is tried.
@@ -227,7 +241,7 @@ func (l *Loop) replaces(ctx context.Context, w *control.WantedMirror, node strin
 	if err != nil || !there {
 		l.replacement = &control.MirrorReplacement{Image: want.image, Since: l.pending.since.UTC(), Waits: "its image is pulled"}
 		if mine(v.main) {
-			err = errors.Join(err, l.keepTold(ctx, o, v.main.ImageID, is.serves))
+			err = errors.Join(err, l.keepRouted(ctx, o, v.main, is.serves), l.keepTold(ctx, o, v.main, is.serves))
 		}
 		return err
 	}
@@ -299,7 +313,7 @@ const resetFor = "reset "
 func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is how, why change) (bool, error) {
 	since, err := l.waitsSince(why.what)
 	if err != nil {
-		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, is.serves))
+		return false, errors.Join(err, l.settles(ctx, o, c, is.serves))
 	}
 	now := l.host.Now()
 	until := since.Add(why.patience)
@@ -307,7 +321,7 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 	tells := func(waits string) { why.tells(waits, since.UTC(), until.UTC()) }
 	stays := func(waits string) error {
 		tells(waits)
-		return l.settles(ctx, o, c.ImageID, is.serves)
+		return l.settles(ctx, o, c, is.serves)
 	}
 	if !drains {
 		if waits := l.busy(ctx); waits != "" {
@@ -319,7 +333,7 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 		most = drainMax + time.Minute
 	}
 	if err := l.hold(ctx, o, c.ImageID, now.Add(most), false); err != nil {
-		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, is.serves))
+		return false, errors.Join(err, l.settles(ctx, o, c, is.serves))
 	}
 	waits := l.busy(ctx) // again: one may have begun before it was told
 	if waits == "" {
@@ -337,7 +351,7 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 			l.marks(func(*control.ReportedMirror) {})
 		}
 		if why.over() {
-			return false, l.givesUp(ctx, o, c.ImageID, is.serves)
+			return false, l.givesUp(ctx, o, c, is.serves)
 		}
 		if !l.waits(ctx) {
 			return false, ctx.Err()
@@ -350,11 +364,11 @@ func (l *Loop) mayStop(ctx context.Context, o objects, c *engine.Container, is h
 }
 
 // givesUp is when something else is wanted before the mirror was stopped for a change: it stays, steps begin again, and the next look comes at once.
-func (l *Loop) givesUp(ctx context.Context, o objects, image string, serves bool) error {
+func (l *Loop) givesUp(ctx context.Context, o objects, c *engine.Container, serves bool) error {
 	l.log.Info("something else is wanted of the mirror by now: it is not stopped, and steps begin again")
 	l.replacement, l.resetWaits = nil, ""
 	l.nextLook = time.Time{}
-	return errors.Join(l.waitEnds(), l.settles(ctx, o, image, serves))
+	return errors.Join(l.waitEnds(), l.settles(ctx, o, c, serves))
 }
 
 // swaps puts the next mirror in the place of the one that is there. The steps are told before that no new one begins, and when it was stopped. Once that is so, the swap goes to its
@@ -366,19 +380,28 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	l.replacement = &control.MirrorReplacement{Image: want.image, Since: l.pending.since.UTC(), Waits: "it takes the place of the one before now"}
 	l.log.Info("the mirror of the node is replaced", "image", want.image)
+	if v.main != nil {
+		is := l.how(ctx, v.main, g)
+		if err := l.leadsPast(ctx, o, v.main, is.alive); err != nil {
+			return errors.Join(err, l.write(func(n *notes) { n.Trial = nil }), l.settles(ctx, o, v.main, is.serves)) // nothing has changed yet
+		}
+		began = l.host.Now()
+	}
 	most := holdMax
 	if l.notes.Emptied != nil { // the mirror is gone while it was filled, and the new one goes on with that
 		most = refillHold
 	}
 	if err := l.tell(ctx, o, want.image, holdReason, began.Add(most), v.main != nil); err != nil {
-		if v.main != nil && l.how(ctx, v.main, g).alive {
-			return err // nothing has changed yet
+		if v.main != nil {
+			if is := l.how(ctx, v.main, g); is.alive {
+				return errors.Join(err, l.keepRouted(ctx, o, v.main, is.serves)) // nothing has changed yet
+			}
 		}
 		l.log.Warn("the mirror does not serve, and is replaced all the same", "error", err)
 	}
 	if v.main != nil && l.overtaken(w) {
 		if is := l.how(ctx, v.main, g); is.alive {
-			return errors.Join(l.write(func(n *notes) { n.Trial = nil }), l.givesUp(ctx, o, v.main.ImageID, is.serves))
+			return errors.Join(l.write(func(n *notes) { n.Trial = nil }), l.givesUp(ctx, o, v.main, is.serves))
 		}
 	}
 	stopped := l.host.Now()
@@ -415,7 +438,7 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 			} else {
 				err = l.write(func(n *notes) { n.Trial, n.Lost = nil, 0 })
 			}
-			return errors.Join(err, l.settles(ctx, o, v.next.ImageID, true))
+			return errors.Join(err, l.settles(ctx, o, v.next, true))
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -424,7 +447,7 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	l.replacement = nil
 	if now.before == nil {
-		return errors.Join(errors.New("the new mirror: "+why), l.settles(ctx, o, v.next.ImageID, false))
+		return errors.Join(errors.New("the new mirror: "+why), l.settles(ctx, o, v.next, false))
 	}
 	return l.goesBack(ctx, o, now, g, why)
 }
@@ -452,7 +475,7 @@ func (l *Loop) awaits(ctx context.Context, o objects, c *engine.Container, g gat
 		if l.notes.Emptied != nil {
 			l.fills()
 			if now := l.host.Now(); l.told.until.Sub(now) <= refillLeast || l.heldUntil.Sub(now) <= buildsLeast { // this may take up to an hour
-				_ = l.staysHeld(ctx, o, c.ImageID) // the next look says why it cannot
+				_ = l.staysHeld(ctx, o, c) // the next look says why it cannot
 			}
 		}
 		if !l.host.Now().Before(end) || !l.waits(ctx) {
@@ -487,6 +510,9 @@ func (l *Loop) goesBack(ctx context.Context, o objects, v view, g gateways, why 
 	if err := l.write(func(n *notes) { n.Trial, n.Failed, n.Lost = nil, f, n.Lost+1 }); err != nil {
 		return err
 	}
+	if err := l.keepRouted(ctx, o, v.main, false); err != nil {
+		l.log.Warn("the mirror goes back all the same", "error", err)
+	}
 	if err := l.tell(ctx, o, v.before.ImageID, holdReason, now.Add(holdMax), true); err != nil {
 		l.log.Warn("the mirror goes back all the same", "error", err)
 	}
@@ -509,17 +535,18 @@ func (l *Loop) goesBack(ctx context.Context, o objects, v view, g gateways, why 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	err = errors.Join(err, l.keepRouted(ctx, o, v.before, serves)) // while the claim is still there
 	if gone := l.docker.Remove(ctx, v.main.ID, engine.Removal{Force: true}); gone != nil && !engine.IsNoContainer(gone) {
 		err = errors.Join(err, gone)
 	}
 	if ofTheRunner(v.before) {
 		// Its files are the runner's from now on, which writes what it finds. Until its next look they say what is so.
 		l.release(ctx, o)
-		err = errors.Join(err, l.keepTold(ctx, o, v.before.ImageID, serves))
-		l.told.known = false
+		err = errors.Join(err, l.keepTold(ctx, o, v.before, serves))
+		l.told.known, l.routed = false, nil
 		return errors.Join(err, errors.New("the new mirror does not serve, and that of the runner runs again: "+why))
 	}
-	return errors.Join(err, l.settles(ctx, o, v.before.ImageID, serves), errors.New("the new mirror does not serve, and the one before runs again: "+why))
+	return errors.Join(err, l.settles(ctx, o, v.before, serves), errors.New("the new mirror does not serve, and the one before runs again: "+why))
 }
 
 // givesBack leaves the mirror to the runner of qits-system, which starts its own once no container of this agent is there. The data stays.
@@ -543,13 +570,22 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 	}
 	l.stopPull()
 	if !mine(v.main) {
+		if l.notes.Past { // this process or the one before ended right before it stopped the mirror of the runner
+			g, err := l.gateways(ctx, o)
+			if err == nil {
+				err = l.leadsBack(ctx, o, v.main, g)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if err := remove(own(v.next), own(v.before)); err != nil {
 			return err
 		}
 		if l.held {
 			l.release(ctx, o)
 		}
-		l.told = told{}
+		l.told, l.routed = told{}, nil
 		if l.notes.Trial != nil || l.notes.Failed != nil || l.notes.Lost > 0 || l.notes.Wait != nil || l.notes.ResetFailed != nil {
 			return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost, n.Wait, n.ResetFailed = nil, nil, 0, nil, nil })
 		}
@@ -559,10 +595,11 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		// Nobody would start one.
 		return errors.Join(errors.New("the runner of qits-system does not run here, so the mirror cannot go back to it: the agent keeps it"), l.manages(ctx, w, node, o, v))
 	}
-	g, err := l.gateways(ctx, o)
+	g, err := l.networks(ctx, o, v.main)
 	if err != nil {
 		return err
 	}
+	l.g = g
 	is := l.how(ctx, v.main, g)
 	if is.alive {
 		free, err := l.mayStop(ctx, o, v.main, is, change{over: func() bool { return l.overtaken(w) }, what: "the switch to the runner", patience: changeWait, tells: func(waits string, since, until time.Time) {
@@ -573,11 +610,14 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		}
 	}
 	l.log.Info("the mirror of the node goes back to the runner of qits-system")
+	if err := l.leadsPast(ctx, o, v.main, is.alive); err != nil {
+		return errors.Join(err, l.settles(ctx, o, v.main, is.serves))
+	}
 	if err := l.tell(ctx, o, v.main.ImageID, notServedText, l.host.Now().Add(notServedFor), true); err != nil {
 		return err
 	}
 	if is.alive && l.overtaken(w) {
-		return l.givesUp(ctx, o, v.main.ImageID, is.serves)
+		return l.givesUp(ctx, o, v.main, is.serves)
 	}
 	if err := l.stops(ctx, v.main); err != nil {
 		return err
@@ -586,8 +626,23 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		return err
 	}
 	l.release(ctx, o)
-	l.replacement, l.told = nil, told{}
-	return l.write(func(n *notes) { n.Trial, n.Failed, n.Lost, n.Wait, n.ResetFailed = nil, nil, 0, nil, nil })
+	l.replacement, l.told, l.routed = nil, told{}, nil
+	return l.write(func(n *notes) {
+		n.Trial, n.Failed, n.Lost, n.Wait, n.ResetFailed, n.Past = nil, nil, 0, nil, nil, false
+	})
+}
+
+// leadsBack has workspaces read through a mirror of the runner again, when this agent has led them past it and has not stopped it after all, or has it running again.
+func (l *Loop) leadsBack(ctx context.Context, o objects, c *engine.Container, g gateways) error {
+	if !l.notes.Past {
+		return nil
+	}
+	if !ofTheRunner(c) || !l.how(ctx, c, g).serves { // the runner writes them once it has one that serves
+		return nil
+	}
+	l.routed = nil
+	defer func() { l.routed = nil }()
+	return l.keepRouted(ctx, o, c, true)
 }
 
 // resets empties the parts for which that was asked since the last time. The mirror fills them again from the platform.
@@ -663,16 +718,19 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 			return false, err
 		}
 		if no, err := blocked(); err != nil || no { // that may have taken long
-			return false, errors.Join(err, l.waitEnds(), l.settles(ctx, o, c.ImageID, is.serves))
+			return false, errors.Join(err, l.waitEnds(), l.settles(ctx, o, c, is.serves))
 		}
 	}
 	l.log.Info("a part of the mirror is emptied", "part", one.what, "volume", one.volume)
 	waits("it is done now")
+	if err := l.leadsPast(ctx, o, c, is.alive); err != nil {
+		return false, errors.Join(err, l.settles(ctx, o, c, is.serves))
+	}
 	if err := l.holdRefill(ctx, o, c.ImageID, true); err != nil {
-		return false, errors.Join(err, l.settles(ctx, o, c.ImageID, true))
+		return false, errors.Join(err, l.settles(ctx, o, c, true))
 	}
 	if over() {
-		return false, l.givesUp(ctx, o, c.ImageID, is.serves)
+		return false, l.givesUp(ctx, o, c, is.serves)
 	}
 	stopped := l.host.Now()
 	if err := l.stops(ctx, c); err != nil {
@@ -734,13 +792,13 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	if failed != nil {
 		waits("it failed: " + failed.Error())
-		return false, errors.Join(failed, err, l.settles(ctx, o, c.ImageID, serves))
+		return false, errors.Join(failed, err, l.settles(ctx, o, c, serves))
 	}
 	if done, no := l.renewed(ctx, o, c, serves); no != nil || !done {
 		return false, errors.Join(err, no)
 	}
 	l.resetWaits = ""
-	return err == nil, errors.Join(err, l.settles(ctx, o, c.ImageID, serves))
+	return err == nil, errors.Join(err, l.settles(ctx, o, c, serves))
 }
 
 // renews is the rest of a reset whose part is empty, when the mirror did not serve at once or this process ended. The mirror is not stopped for it.
@@ -750,7 +808,7 @@ func (l *Loop) renews(ctx context.Context, o objects, v view) (done bool, err er
 	}
 	var no error
 	if mine(v.main) {
-		no = l.starts(ctx, v.main)
+		no = errors.Join(l.starts(ctx, v.main), l.keepRouted(ctx, o, v.main, false))
 	}
 	g, err := l.gateways(ctx, o)
 	no = errors.Join(no, err)
@@ -810,7 +868,7 @@ func (l *Loop) renewed(ctx context.Context, o objects, c *engine.Container, serv
 	e, f, now := l.notes.Emptied, &l.filling, l.host.Now()
 	pends := func(err error) (bool, error) {
 		l.nextLook = now.Add(lookSoon)
-		return false, errors.Join(err, l.staysHeld(ctx, o, c.ImageID))
+		return false, errors.Join(err, l.staysHeld(ctx, o, c))
 	}
 	if f.ended.IsZero() {
 		short := l.fills()

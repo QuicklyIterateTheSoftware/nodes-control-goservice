@@ -35,6 +35,10 @@ type notes struct {
 	Emptied *emptied `json:"emptied"`
 	// Short is why a reset has ended although the mirror did not serve, until it does.
 	Short string `json:"short,omitempty"`
+	// Networks are those of the mirror by their names, as they were when the mirror listened on them.
+	Networks map[string]noted `json:"networks,omitempty"`
+	// Past is whether this agent has led workspaces past the mirror last (routes.go).
+	Past bool `json:"past,omitempty"`
 	// Wait is the one for an idle moment.
 	Wait *wait `json:"wait"`
 }
@@ -94,7 +98,7 @@ func (l *Loop) load(node string) error {
 	if err != nil || json.Unmarshal(raw, n) != nil || n.Version != notesVersion || n.Node != node {
 		n = &notes{Version: notesVersion, Node: node}
 	}
-	l.notes, l.filling = n, filling{}
+	l.notes, l.filling, l.routed = n, filling{}, nil
 	return nil
 }
 

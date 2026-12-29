@@ -81,8 +81,8 @@ type NetworkSpec struct {
 	Attachable bool `json:",omitempty"`
 	// Encrypted lets an overlay encrypt what goes between the nodes.
 	Encrypted bool `json:"-"`
-	// Subnet is like "10.231.0.0/20"; "" lets Docker choose one.
-	Subnet string `json:"-"`
+	// Subnet is like "10.231.0.0/20"; "" lets Docker choose one. Gateway is the address of this machine in it; "" lets Docker choose that.
+	Subnet, Gateway string `json:"-"`
 }
 
 // RemoveSwarmNetwork removes a network of the swarm, by its whole ID: a local one has another form, and is refused here. Nothing is forced: Docker refuses it while a service or a container that runs
@@ -103,7 +103,10 @@ type networkBody struct {
 
 type ipam struct{ Config []ipamConfig }
 
-type ipamConfig struct{ Subnet string }
+type ipamConfig struct {
+	Subnet  string
+	Gateway string `json:",omitempty"`
+}
 
 func (s NetworkSpec) body() networkBody {
 	if s.Driver == "" {
@@ -119,7 +122,7 @@ func (s NetworkSpec) body() networkBody {
 	}
 	b := networkBody{NetworkSpec: s}
 	if s.Subnet != "" {
-		b.IPAM = &ipam{Config: []ipamConfig{{Subnet: s.Subnet}}}
+		b.IPAM = &ipam{Config: []ipamConfig{{Subnet: s.Subnet, Gateway: s.Gateway}}}
 	}
 	return b
 }
