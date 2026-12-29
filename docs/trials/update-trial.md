@@ -35,7 +35,7 @@ For another image, delete `<directory>/prepared.qcow2` first. `DOWNLOADS`, `QEMU
 
 ```bash
 docs/trials/update-trial.sh <directory> crash-loop     # one case
-docs/trials/update-trial.sh <directory> uninstall-loop:10-13   # only these rounds of uninstall-loop, about 12 minutes
+docs/trials/update-trial.sh <directory> uninstall-loop:10-13   # only these rounds of uninstall-loop, about 9 minutes
 setsid nohup docs/trials/update-trial.sh <directory> >> <directory>/run.log 2>&1 < /dev/null &   # the whole queue
 touch <directory>/stop                                 # ends it after the case that runs now
 ```
