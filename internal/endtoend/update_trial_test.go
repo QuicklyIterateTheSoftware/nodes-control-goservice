@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -74,6 +75,8 @@ type program struct {
 
 type trial struct {
 	t     *testing.T
+	fail  func(string, ...any) // test hook; nil uses r.t.Fatalf
+	poll  time.Duration        // test hook; 0 uses 2 * time.Second
 	dir   string
 	e     *testkit.Env
 	began time.Time
@@ -411,10 +414,19 @@ func (r *trial) sh(script string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+type noAnswerError struct{ err error }
+
+func (e noAnswerError) Error() string { return e.err.Error() }
+func (e noAnswerError) Unwrap() error { return e.err }
+
+func isNoAnswer(err error) bool {
+	return err != nil && !strings.HasPrefix(err.Error(), "it failed")
+}
+
 func (r *trial) must(script string) string {
 	r.t.Helper()
 	out, err := r.sh(script)
-	if err != nil && !strings.HasPrefix(err.Error(), "it failed") {
+	if isNoAnswer(err) {
 		r.broken("the machine does not answer to %q: %v", script, err)
 	}
 	if err != nil {
@@ -423,10 +435,19 @@ func (r *trial) must(script string) string {
 	return out
 }
 
+func (r *trial) fatal(format string, args ...any) {
+	r.t.Helper()
+	if r.fail != nil {
+		r.fail(format, args...)
+		return
+	}
+	r.t.Fatalf(format, args...)
+}
+
 // broken ends a case for a reason that is not the agent's: the machine, or this script. Nothing is said of the agent then.
 func (r *trial) broken(format string, args ...any) {
 	r.t.Helper()
-	r.t.Fatalf("BROKEN: "+format, args...)
+	r.fatal("BROKEN: "+format, args...)
 }
 
 // proof writes down that the case did what its name says; without such a line a pass does not count (docs/trials/update-trial.sh).
@@ -475,6 +496,9 @@ type look struct {
 
 func (r *trial) look() (l look, err error) {
 	out, err := r.sh("/seed/guest look")
+	if isNoAnswer(err) {
+		return l, noAnswerError{err}
+	}
 	if err == nil {
 		err = json.Unmarshal([]byte(out), &l)
 	}
@@ -482,10 +506,12 @@ func (r *trial) look() (l look, err error) {
 }
 
 // lacks says what is not as it has to be when p is installed, works, and nothing is going on. Both processes had contact after since.
-func (r *trial) lacks(p *program, since time.Time) string {
+// silent is true when the machine did not answer the look request.
+func (r *trial) lacks(p *program, since time.Time) (string, bool) {
 	l, err := r.look()
 	if err != nil {
-		return err.Error()
+		var silent noAnswerError
+		return err.Error(), errors.As(err, &silent)
 	}
 	reached := 0
 	for _, w := range l.Network.Paths {
@@ -510,17 +536,21 @@ func (r *trial) lacks(p *program, since time.Time) string {
 	is(l.Network.Version == p.Version && l.Network.Service == "ok" && l.Network.LastContact.After(since), "network: %s %s %s", l.Network.Version, l.Network.Service, l.Network.LastContact)
 	is(l.Docker.Version == p.Version && l.Docker.Service == "ok" && l.Docker.LastContact.After(since), "docker: %s %s %s", l.Docker.Version, l.Docker.Service, l.Docker.LastContact)
 	is(reached > 0, "no other node is reached")
-	return strings.Join(out, "; ")
+	return strings.Join(out, "; "), false
 }
 
 // settles waits until p works and nothing is going on.
 func (r *trial) settles(p *program, most time.Duration) {
 	r.t.Helper()
-	since, why := time.Now(), ""
+	since, why, silent := time.Now(), "", false
 	var only time.Time // since when nothing is wrong but files that are left
 	late := false
+	poll := r.poll
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
 	for {
-		if why = r.lacks(p, since); why == "" {
+		if why, silent = r.lacks(p, since); why == "" {
 			break
 		}
 		if !strings.HasPrefix(why, "left: ") || strings.Contains(why, "; ") {
@@ -532,7 +562,7 @@ func (r *trial) settles(p *program, most time.Duration) {
 			r.cutOff, only = false, time.Time{}
 			r.ask()
 		}
-		if r.inside != nil && r.inside.Name == "before" && !late && time.Since(since) > time.Minute && !strings.Contains(why, "installed is") && !strings.Contains(why, "network: ") && !strings.Contains(why, "docker: ") && !strings.Contains(why, "no other node") {
+		if !silent && r.inside != nil && r.inside.Name == "before" && !late && time.Since(since) > time.Minute && !strings.Contains(why, "installed is") && !strings.Contains(why, "network: ") && !strings.Contains(why, "docker: ") && !strings.Contains(why, "no other node") {
 			// The start line gives each systemctl 6.7 s, and this machine is slow (nodes-99). The agent has to work, and one more start has to bring the updater.
 			if said := r.must(`journalctl --no-pager -b -o short-monotonic -u nodes-agent | awk '/Starting nodes-agent.service/ { all = "" } { all = all $0 "\n" } END { printf "%s", all }' | grep -E 'nodes-agent: .*systemctl .*signal: killed' || true`); said != "" {
 				r.say("KNOWN FAULT nodes-99: %s works, both processes have contact, but %s; the start line said: %s", p.Name, why, said)
@@ -542,9 +572,14 @@ func (r *trial) settles(p *program, most time.Duration) {
 			}
 		}
 		if time.Since(since) > most {
-			r.t.Fatalf("%s does not work within %s: %s", p.Name, most, why)
+			if silent {
+				r.broken("%s does not work within %s: %s", p.Name, most, why)
+			} else {
+				r.fatal("%s does not work within %s: %s", p.Name, most, why)
+			}
+			return
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(poll)
 	}
 	r.inside, r.cutOff = p, false
 	if !only.IsZero() {
