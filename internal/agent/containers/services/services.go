@@ -100,6 +100,9 @@ type Loop struct {
 	looks     containers.Looks
 	sweep     bool // secrets may have become unused
 	sweeping  bool
+
+	networks map[string]string // the names by the IDs, which never change
+	tooLarge map[string]uint64 // the version of each service whose live facts are too large, by the ID: that is in the log
 }
 
 // item is a service by the ID of its label, whether it is there or not.
@@ -151,7 +154,7 @@ func newLoop(h Host, o Options) *Loop {
 	}
 	o.Tick, o.Poll = cmp.Or(o.Tick, time.Second), cmp.Or(o.Poll, pollEvery)
 	return &Loop{o: o, host: h, log: h.Log(), docker: o.Docker, wake: make(chan struct{}, 1), listen: make(chan struct{}, 1), slots: make(chan struct{}, pullsAtOnce),
-		reads: make(chan struct{}, readsAtOnce), items: map[string]*item{}, sweep: true, ended: map[string]endedContainer{}}
+		reads: make(chan struct{}, readsAtOnce), items: map[string]*item{}, sweep: true, ended: map[string]endedContainer{}, networks: map[string]string{}, tooLarge: map[string]uint64{}}
 }
 
 // Run is of containers.Services.

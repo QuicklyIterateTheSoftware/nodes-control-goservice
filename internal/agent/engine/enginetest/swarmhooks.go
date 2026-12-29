@@ -25,6 +25,7 @@ func (e *Engine) SetNode(n SwarmNode) {
 			*field = value
 		}
 	}
+	n.changed = e.now()
 	if old := e.cluster.node(n.ID); old != nil {
 		*old = n
 	} else {

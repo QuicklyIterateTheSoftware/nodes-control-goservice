@@ -155,6 +155,7 @@ type item struct {
 	refused  refusal
 	limit    limit // the last one that was seen in force, of a number that is known
 	held     held
+	sending  int64 // the limit, in bytes, that Docker is told now, 0 for none
 }
 
 // held is what is known of the memory limit that the kernel has for a container. Docker's inspect does not tell it: that has a new
@@ -367,6 +368,10 @@ func (r *Runner) Take(l *control.WantedList) {
 		}
 		if it := r.items[id]; it != nil && it.stopLook != nil {
 			it.stopLook()
+		}
+		// With this list the service goes by what the reports say, and no more by the raise that this one takes back.
+		if it := r.items[id]; it != nil && it.sending > it.held.most {
+			r.unknownLimit(it)
 		}
 		if r.settled {
 			r.kick(id, true)

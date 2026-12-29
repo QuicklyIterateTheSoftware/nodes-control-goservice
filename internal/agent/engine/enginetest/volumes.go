@@ -21,6 +21,7 @@ type volume struct {
 	paths        map[string]bool
 	anonymous    bool
 	options      map[string]string
+	mounted      int // which of the directories at its path it was last mounted on (Engine.replaced)
 }
 
 func (v *volume) document() map[string]any {
@@ -331,6 +332,32 @@ func (e *Engine) inspectNetwork(c call, name string) error {
 		return refuse(404, "network %s not found", name)
 	}
 	answer(c.w, 200, n)
+	return nil
+}
+
+// removeNetwork refuses one that a service or a container that runs has. A stopped container does not keep it.
+func (e *Engine) removeNetwork(c call, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.findNetwork(name)
+	if n == nil || n.Scope == "swarm" && e.managed() != nil {
+		return refuse(404, "network %s not found", name)
+	}
+	for _, s := range e.cluster.sorted() {
+		for _, t := range s.spec.TaskTemplate.Networks {
+			if t.Target == n.ID {
+				return refuse(400, "rpc error: code = FailedPrecondition desc = network %s is in use by service %s", n.ID, s.id)
+			}
+		}
+	}
+	for _, one := range e.sorted() {
+		if e.attached(one)[n.Name] != nil && one.state.Running {
+			return refuse(403, "error while removing network: network %s has active endpoints (name:%q id:%q)", n.Name, one.name, one.id[:12])
+		}
+	}
+	delete(e.networks, n.ID)
+	e.emit("network", "remove", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
+	c.w.WriteHeader(204)
 	return nil
 }
 

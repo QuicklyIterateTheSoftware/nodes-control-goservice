@@ -69,7 +69,7 @@ func cleanSwarm(r *apigen.AgentContainerReport) error {
 	for i := range s.Nodes {
 		m := &s.Nodes[i]
 		m.ID, m.Hostname, m.Role = shortened(m.ID, maxSwarmWord), shortened(m.Hostname, 255), shortened(m.Role, 32)
-		m.State, m.Availability = shortened(m.State, 32), shortened(m.Availability, 32)
+		m.State, m.Availability, m.ChangedAt = shortened(m.State, 32), shortened(m.Availability, 32), moment(m.ChangedAt)
 		if m.ID == "" || seen[m.ID] {
 			return Invalid("a node of the swarm has no id, or is listed twice")
 		}
@@ -86,6 +86,7 @@ func cleanSwarm(r *apigen.AgentContainerReport) error {
 	for i := range s.Unmanaged {
 		u := &s.Unmanaged[i]
 		u.Name, u.Application, u.Image = shortened(u.Name, 255), shortened(u.Application, 255), shortened(u.Image, 512)
+		u.Live = cleanLive(u.Live)
 		if u.Name == "" || seen[u.Name] {
 			return Invalid("a service in unmanaged has no name, or is listed twice")
 		}
@@ -117,7 +118,7 @@ func cleanService(v *apigen.ReportedService) error {
 	case len(v.Tasks) > maxTasks:
 		return Invalid("the service %s has more than %d tasks", v.ID, maxTasks)
 	}
-	v.Name, v.Image = shortened(v.Name, 255), shortened(v.Image, 512)
+	v.Name, v.Image, v.Live = shortened(v.Name, 255), shortened(v.Image, 512), cleanLive(v.Live)
 	v.Consumer, v.Problem = oneLine(v.Consumer, 128), oneLine(v.Problem, maxContainerProblem)
 	if u := v.Update; u != nil {
 		u.State, u.StartedAt, u.Message = shortened(u.State, maxSwarmWord), moment(u.StartedAt), oneLine(u.Message, maxContainerProblem)
@@ -253,7 +254,7 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 	for _, m := range facts.Nodes {
 		keep = append(keep, m.ID)
 		if err := w.PutSwarmNode(ctx, store.PutSwarmNodeParams{SwarmID: facts.ID, ID: m.ID, Hostname: m.Hostname, Role: m.Role, State: m.State,
-			Availability: m.Availability}); err != nil {
+			Availability: m.Availability, ChangedAt: m.ChangedAt}); err != nil {
 			return nil, err
 		}
 	}
@@ -289,6 +290,9 @@ func takeTaskContainers(ctx context.Context, w *work, node string, reported []ap
 
 // takeServices takes over what the acting manager says of the services.
 func (n *Nodes) takeServices(ctx context.Context, w *work, node string, facts apigen.ReportedSwarm) error {
+	if err := n.setLive(ctx, w.Queries, node, facts); err != nil {
+		return err
+	}
 	if err := takeUnmanaged(ctx, w, facts.ID, facts.Unmanaged); err != nil {
 		return err
 	}
@@ -357,10 +361,14 @@ func (n *Nodes) takeServices(ctx context.Context, w *work, node string, facts ap
 	return err
 }
 
-func takeUnmanaged(ctx context.Context, w *work, swarm string, reported []apigen.UnmanagedService) error {
+func takeUnmanaged(ctx context.Context, w *work, swarm string, reported []apigen.ReportedUnmanagedService) error {
 	rows := []store.UnmanagedService{}
 	for _, u := range reported {
-		rows = append(rows, store.UnmanagedService{SwarmID: swarm, Name: u.Name, Application: u.Application, Image: u.Image})
+		live, err := liveRow(u.Live)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, store.UnmanagedService{SwarmID: swarm, Name: u.Name, Application: u.Application, Image: u.Image, Live: live})
 	}
 	before, err := w.ListUnmanagedServices(ctx, &swarm)
 	if err != nil {
@@ -369,7 +377,9 @@ func takeUnmanaged(ctx context.Context, w *work, swarm string, reported []apigen
 	byName := func(a, b store.UnmanagedService) int { return strings.Compare(a.Name, b.Name) }
 	slices.SortFunc(rows, byName)
 	slices.SortFunc(before, byName)
-	if slices.Equal(before, rows) {
+	if slices.EqualFunc(before, rows, func(a, b store.UnmanagedService) bool {
+		return a.Name == b.Name && a.Application == b.Application && a.Image == b.Image && bytes.Equal(a.Live, b.Live)
+	}) {
 		return nil
 	}
 	if err := w.DeleteUnmanagedServices(ctx, swarm); err != nil {
@@ -396,7 +406,7 @@ func (n *Nodes) takeService(ctx context.Context, w *work, swarm string, was *sto
 	}
 	row := store.PutReportedServiceParams{SwarmID: swarm, ID: v.ID, Name: v.Name, Consumer: v.Consumer, Generation: v.Generation, State: v.State.String(),
 		StateSince: n.now(), Problem: v.Problem, Image: v.Image, Replicas: v.Replicas, Running: v.Running, UpdateStatus: nil, Tasks: nil,
-		InspectHash: v.InspectHash, FirstSeenAt: n.now(), ContentHash: sum[:]}
+		InspectHash: v.InspectHash, FirstSeenAt: n.now(), ContentHash: sum[:], Live: nil}
 	if was != nil {
 		row.FirstSeenAt = was.FirstSeenAt
 		if was.State == row.State && was.Generation == row.Generation {
@@ -409,6 +419,9 @@ func (n *Nodes) takeService(ctx context.Context, w *work, swarm string, was *sto
 		}
 	}
 	if row.Tasks, err = json.Marshal(v.Tasks); err != nil {
+		return err
+	}
+	if row.Live, err = liveRow(v.Live); err != nil {
 		return err
 	}
 	return w.PutReportedService(ctx, row)

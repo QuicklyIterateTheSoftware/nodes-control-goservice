@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -246,12 +247,26 @@ func (d ServiceDocument) VolumeNames() (names []string) {
 
 // NetworkIDs are those of the networks of the tasks.
 func (d ServiceDocument) NetworkIDs() (ids []string) {
-	var networks []struct{ Target string }
-	_ = json.Unmarshal(d.at("TaskTemplate", "Networks"), &networks)
-	for _, n := range networks {
-		ids = append(ids, n.Target)
+	for _, at := range [][]string{{"TaskTemplate", "Networks"}, {"Networks"}} { // the second is where Docker's old clients wrote them
+		var networks []struct{ Target string }
+		_ = json.Unmarshal(d.at(at...), &networks)
+		for _, n := range networks {
+			if n.Target != "" && !slices.Contains(ids, n.Target) {
+				ids = append(ids, n.Target)
+			}
+		}
 	}
 	return ids
+}
+
+// Ports are those that it asks for. Published is 0 when Swarm or Docker is to choose.
+func (d ServiceDocument) Ports() (ports []Port) {
+	var body []portBody
+	_ = json.Unmarshal(d.at("EndpointSpec", "Ports"), &body)
+	for _, p := range body {
+		ports = append(ports, Port{Target: p.TargetPort, Published: p.PublishedPort, Protocol: cmp.Or(p.Protocol, "tcp"), Mode: cmp.Or(p.PublishMode, "ingress")})
+	}
+	return ports
 }
 
 // Environment is that of the containers, with whatever is secret in it.
@@ -778,6 +793,8 @@ const (
 	TaskFailed   = "failed"
 	// TaskRejected: its container was never made, as when the image is missing.
 	TaskRejected = "rejected"
+	// TaskComplete: it ended by itself with exit code 0.
+	TaskComplete = "complete"
 )
 
 // Task is one container of a service, from its planning to after its end. Swarm never starts one again, but makes another one in the same slot, and keeps the last 5 of a slot.
@@ -810,7 +827,7 @@ func (t Task) GoString() string { return t.String() }
 
 // Ended says that it does not run and never will again.
 func (t Task) Ended() bool {
-	return slices.Contains([]string{"complete", TaskShutdown, TaskFailed, TaskRejected, "orphaned", "remove"}, t.State)
+	return slices.Contains([]string{TaskComplete, TaskShutdown, TaskFailed, TaskRejected, "orphaned", "remove"}, t.State)
 }
 
 type taskBody struct {
@@ -893,6 +910,8 @@ type SwarmNode struct {
 	ID, Hostname string
 	// Role is manager or worker, State ready, down, disconnected or unknown, and Availability active, pause or drain.
 	Role, State, Availability string
+	// UpdatedAt is when anything of it changed, as when it was away and is there again. Zero when Docker does not say.
+	UpdatedAt time.Time
 }
 
 // SwarmNodes lists them.
@@ -902,13 +921,14 @@ func (c *Client) SwarmNodes(ctx context.Context) ([]SwarmNode, error) {
 		Spec        struct{ Role, Availability string }
 		Description struct{ Hostname string }
 		Status      struct{ State string }
+		UpdatedAt   moment
 	}
 	if _, err := c.call(ctx, c.within(callTimeout), request{op: "list nodes of the swarm", method: http.MethodGet, path: "/nodes"}, maxList, &list); err != nil {
 		return nil, err
 	}
 	out := make([]SwarmNode, 0, len(list))
 	for _, n := range list {
-		out = append(out, SwarmNode{ID: n.ID, Hostname: n.Description.Hostname, Role: n.Spec.Role, State: n.Status.State, Availability: n.Spec.Availability})
+		out = append(out, SwarmNode{ID: n.ID, Hostname: n.Description.Hostname, Role: n.Spec.Role, State: n.Status.State, Availability: n.Spec.Availability, UpdatedAt: n.UpdatedAt.Time})
 	}
 	return out, nil
 }

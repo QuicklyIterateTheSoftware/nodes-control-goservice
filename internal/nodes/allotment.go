@@ -127,9 +127,9 @@ func (s allotments) left(room store.ListRoomsRow, all loads, who asker) (int64, 
 
 // share leaves of the fit nodes those that may give somebody so much memory, in their order. short is the refusal when none
 // has it free, else nil. Whoever is refused below its allotment, for want of memory alone, has its turn there from then on,
-// and whoever gets memory had it. node is the only one that can take it, "" for any.
+// and whoever gets memory had it. by are the nodes that can take it at all.
 func (w *work) share(ctx context.Context, rooms []store.ListRoomsRow, all loads, who asker, free func(store.ListRoomsRow) int64,
-	memoryMb int32, node string, short error, now time.Time) ([]store.ListRoomsRow, error) {
+	memoryMb int32, by takers, short error, now time.Time) ([]store.ListRoomsRow, error) {
 	applies := func(room store.ListRoomsRow) bool { return room.AllotmentsApply }
 	turns := slices.ContainsFunc(rooms, func(room store.ListRoomsRow) bool { return room.MemoryTurns })
 	switch {
@@ -173,7 +173,7 @@ func (w *work) share(ctx context.Context, rooms []store.ListRoomsRow, all loads,
 	}
 	if why != "" {
 		// No free memory helps, so there is no number of it to wait for. The rows of the service say when to ask again.
-		return nil, &Refusal{Code: codeNoSpace, Message: spaceMessage(memoryMb, most, " for "+who.service+". "+why), Node: node}
+		return nil, &Refusal{Code: codeNoSpace, Message: spaceMessage(memoryMb, most, " for "+who.service+". "+why), Node: by.node, Nodes: by.nodes}
 	}
 	return nil, short
 }

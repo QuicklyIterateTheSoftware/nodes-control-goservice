@@ -63,6 +63,11 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 	if list.Services, err = wantedServices(ctx, q, out.swarm, node); err != nil {
 		return out, err
 	}
+	if out.swarm != "" {
+		if list.Cleanup.Networks, err = neededNetworks(ctx, q, out.swarm); err != nil {
+			return out, err
+		}
+	}
 	for _, v := range volumes {
 		if v.Remove {
 			list.Removals = append(list.Removals, apigen.WantedRemoval{Kind: apigen.OrphanKindVolume, ID: v.ID})

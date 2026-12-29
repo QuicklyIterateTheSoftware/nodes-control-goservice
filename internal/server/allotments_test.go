@@ -524,3 +524,17 @@ func TestARefusalOfTwoNodes(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+// The same when the allotment is the reason: only the rows of the nodes that can take it count.
+func TestARefusalByAnAllotmentNamesTheNodesThatCount(t *testing.T) {
+	e, alpha := alphaOf(t, 50, 10)
+	e.Sync(t, "alpha", "beta")
+	alpha.docker.(map[string]any)["kvm"] = true
+	alpha.report(t)
+	withDocker(t, e, 2, "beta", 9000)
+	switched(t, e, "beta", "off")
+	p := refusedMemory(t, e, workspaces, "PUT", containersPath+"/"+cid(1), request(3000, map[string]any{"devices": []string{"/dev/kvm"}}))
+	if p.FreeMemoryNeededMb != nil || p.Node == nil || *p.Node != testkit.ID(1) || p.Nodes != nil || !strings.Contains(p.Message, "Its allotment") {
+		t.Errorf("%+v", p)
+	}
+}

@@ -281,3 +281,56 @@ func TestFilesInATmpfs(t *testing.T) {
 	w.dockerHas(512)
 	w.runsOn()
 }
+
+// Docker has left two changes unanswered, and the kernel happens to have the limit of the last one: the first one can still come
+// (nodes-94). Only an answer tells that nothing is under way.
+func TestTwoAnswersAreLost(t *testing.T) {
+	w := silence(t)
+	w.timeout = 100 * time.Millisecond
+	w.start()
+	c := wanted(one, 1)
+	c.MemoryMb, c.MemoryChange = 6000, 1
+	w.ask(c)
+	w.limitIs(6000, 1)
+	w.d.SetMemory(named(one), 90*testMiB, 0)
+	release := w.d.HoldUpdate(named(one))
+	defer release()
+	w.limitTo(one, 128, 2)
+	w.until("the answer is lost", func() bool { return w.report(one).LimitMb == nil })
+	w.limitTo(one, 6000, 3)
+	w.until("Docker shows the first limit", func() bool { return w.container(one).Config.HostConfig.Memory == 6000*testMiB })
+	w.rests()
+	w.limitTo(one, 100, 4)
+	w.waits("90 MiB")
+	w.limitTo(one, 6000, 5)
+	for end := time.Now().Add(400 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if mb, change := w.inForce(one); mb != 0 || change != 0 {
+			t.Fatalf("%d MiB of change %d are said to be in force, and 128 can still come", mb, change)
+		}
+	}
+	release()
+	w.later(tryAgain)
+	w.limitIs(6000, 5)
+	w.runsOn()
+}
+
+// While a raise is under way, a list that takes it back does not make the limit of before certain: the service would count that one
+// alone, and the raise still comes (nodes-94).
+func TestARaiseThatIsTakenBackUnderWay(t *testing.T) {
+	w := large(t, 1000, 0)
+	release := w.d.HoldUpdate(named(one))
+	defer release()
+	w.limitTo(one, 7000, 2)
+	w.until("the update arrives", func() bool { return w.container(one).Config.HostConfig.Memory == 7000*testMiB })
+	w.limitIs(6000, 1)
+	w.limitTo(one, 500, 3)
+	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if mb, change := w.inForce(one); mb != 0 || change != 0 {
+			t.Fatalf("%d MiB of change %d are said to be in force, and 7000 are under way", mb, change)
+		}
+	}
+	release()
+	w.waits("1000 MiB")
+	w.limitIs(7000, 0) // which the newest list does not name
+	w.runsOn()
+}

@@ -336,7 +336,7 @@ func TestWhichNodesFit(t *testing.T) {
 	refusedContainer(t, e, "node-unfit", cid(2), request(100, map[string]any{"node": "alpha", "image": "other"})) // it never moves
 
 	kvm := map[string]any{"devices": []string{"/dev/kvm"}}
-	refusedContainer(t, e, "no-space", cid(4), request(100, kvm))
+	refusedContainer(t, e, "no-space", cid(4), request(100, kvm)) // gamma may have it: its Docker does not answer
 	refusedContainer(t, e, "node-unfit", cid(4), request(100, map[string]any{"devices": []string{"/dev/kvm"}, "node": "alpha"}))
 	beta.docker = map[string]any{"version": "29.1", "swarm": "worker", "kvm": true, "architecture": "amd64"}
 	beta.report(t)

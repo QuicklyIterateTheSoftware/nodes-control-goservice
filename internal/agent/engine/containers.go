@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ type Container struct {
 	// State is as State.Status, Status a sentence like "Up 3 minutes (healthy)".
 	State, Status string
 	Created       time.Time
+	// Networks are the names and the IDs of those that it has, also when it does not run. One that was never started has only names.
+	Networks []string
 }
 
 // Containers lists all, also those that do not run. Each label is "name" or "name=value"; a container has to have all of them.
@@ -38,6 +41,11 @@ func (c *Client) Containers(ctx context.Context, labels ...string) ([]Container,
 		Labels         map[string]string
 		State, Status  string
 		Created        int64
+		HostConfig     struct{ NetworkMode string }
+
+		NetworkSettings struct {
+			Networks map[string]struct{ NetworkID string }
+		}
 	}
 	if _, err := c.call(ctx, c.within(callTimeout), request{op: "list containers", method: http.MethodGet, path: "/containers/json", query: query}, maxList, &list); err != nil {
 		return nil, err
@@ -47,7 +55,13 @@ func (c *Client) Containers(ctx context.Context, labels ...string) ([]Container,
 		for i := range l.Names {
 			l.Names[i] = strings.TrimPrefix(l.Names[i], "/")
 		}
-		out = append(out, Container{ID: l.ID, Names: l.Names, Image: l.Image, ImageID: l.ImageID, Labels: l.Labels,
+		networks := []string{l.HostConfig.NetworkMode}
+		for name, n := range l.NetworkSettings.Networks {
+			networks = append(networks, name, n.NetworkID)
+		}
+		slices.Sort(networks)
+		networks = slices.DeleteFunc(slices.Compact(networks), func(n string) bool { return n == "" })
+		out = append(out, Container{ID: l.ID, Networks: networks, Names: l.Names, Image: l.Image, ImageID: l.ImageID, Labels: l.Labels,
 			State: l.State, Status: l.Status, Created: time.Unix(l.Created, 0).UTC()})
 	}
 	return out, nil

@@ -823,6 +823,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listAllotments",
           "method": "GET",
           "path": "/nodes/api/allotments",
@@ -1658,6 +1674,22 @@
           },
           "status": 409,
           "file": "nodes-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "nodes-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2602,6 +2634,19 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -3450,6 +3495,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -4026,6 +4087,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putAllotmentsState",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/allotments",
@@ -4535,6 +4612,22 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/everything",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -9479,7 +9572,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"f669c10d3d66b308a02c3126fae7bec1\""
+            "ETag": "\"dfaaed1d634dabccc6a9ade7d5b45463\""
           },
           "file": "containers-asked-by-the-agent-of-their-node/getAgentContainers.json",
           "frozen": {
@@ -9654,7 +9747,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"28f17d0ef6f8c2736f75eda369b76a52\""
+            "ETag": "\"1a008ea8ce308e19b417b3a368aff4d5\""
           },
           "file": "a-builder-of-images-asked-by-the-agent-of-its-node/getAgentContainers.json",
           "frozen": {
@@ -9740,7 +9833,7 @@
       "slug": "containers-asked-by-the-agent-of-their-node-that-has-the-list-already",
       "params": {
         "agentToken": "contract-agent-of-laptop",
-        "etag": "\"79221b27b71a7fa3688682ea215745a8\""
+        "etag": "\"6d78fd7072e860f48d11281ef34a5d77\""
       },
       "dependsOn": [],
       "operations": [
@@ -9754,7 +9847,7 @@
           },
           "status": 304,
           "responseHeaders": {
-            "ETag": "\"79221b27b71a7fa3688682ea215745a8\""
+            "ETag": "\"6d78fd7072e860f48d11281ef34a5d77\""
           },
           "file": null,
           "frozen": {
@@ -11160,7 +11253,10 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].liveAt",
+              "$[*].nodes[*].changedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -11181,7 +11277,9 @@
             "ids": [
               "$[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].changedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -11216,6 +11314,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -11248,6 +11347,7 @@
               "$[*].result.requestedBy"
             ],
             "instants": [
+              "$[*].live.updatedAt",
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
@@ -11419,6 +11519,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -11447,6 +11548,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -11476,6 +11578,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -11501,6 +11604,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -11529,6 +11633,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -11576,7 +11681,10 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].liveAt",
+              "$[*].nodes[*].changedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -11903,6 +12011,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.requestedAt",
@@ -11930,6 +12039,7 @@
               "$[*].result.requestedBy"
             ],
             "instants": [
+              "$[*].live.updatedAt",
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.requestedAt",
@@ -12188,6 +12298,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.healthySince",
@@ -12252,6 +12363,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -12428,6 +12540,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -12460,6 +12573,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -12499,6 +12613,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -12567,6 +12682,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -12595,6 +12711,7 @@
               "$[*].result.requestedBy"
             ],
             "instants": [
+              "$[*].live.updatedAt",
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
@@ -12768,6 +12885,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -12810,6 +12928,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -13044,7 +13163,10 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].liveAt",
+              "$[*].nodes[*].changedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -13592,6 +13714,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -13623,6 +13746,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince"
@@ -13661,6 +13785,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -13827,6 +13952,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -13964,6 +14090,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -14008,6 +14135,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -14076,7 +14204,11 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].liveAt",
+              "$[*].nodes[*].changedAt",
+              "$[*].unmanaged[*].live.updatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -14177,6 +14309,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -14205,6 +14338,7 @@
               "$[*].result.requestedBy"
             ],
             "instants": [
+              "$[*].live.updatedAt",
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
@@ -14376,6 +14510,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -14406,6 +14541,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -14437,6 +14573,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -14466,6 +14603,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -14491,6 +14629,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -14989,6 +15128,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -15017,6 +15157,7 @@
               "$[*].result.requestedBy"
             ],
             "instants": [
+              "$[*].live.updatedAt",
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
@@ -15042,7 +15183,10 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
-            "instants": [],
+            "instants": [
+              "$[*].liveAt",
+              "$[*].nodes[*].changedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -15185,6 +15329,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.requestedAt",
               "$.result.requestedAt",
               "$.stateSince",
@@ -15210,6 +15355,7 @@
               "$.result.requestedBy"
             ],
             "instants": [
+              "$.live.updatedAt",
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
@@ -18245,7 +18391,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"8f9e1398f2bb6185e5729d37ce21613c\""
+            "ETag": "\"d12691186b7581d48a585bbac2a7ee3f\""
           },
           "file": "services-asked-by-the-agent-of-their-manager/getAgentContainers.json",
           "frozen": {
@@ -18302,14 +18448,16 @@
                   "hostname": "laptop.example.org",
                   "role": "manager",
                   "state": "ready",
-                  "availability": "active"
+                  "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z"
                 },
                 {
                   "id": "p1a7f0r2m9m3c7r5b8n4d6f0g",
                   "hostname": "platform.example.org",
                   "role": "worker",
                   "state": "ready",
-                  "availability": "active"
+                  "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z"
                 }
               ],
               "upstreamDns": [
@@ -18320,7 +18468,32 @@
                 {
                   "name": "dev-other",
                   "application": "dev:other",
-                  "image": "registry.example.org/other:1"
+                  "image": "registry.example.org/other:1",
+                  "live": {
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:other"
+                    },
+                    "image": "registry.example.org/other:1",
+                    "replicas": 1,
+                    "ports": [
+                      {
+                        "published": 18080,
+                        "target": 8080,
+                        "protocol": "tcp",
+                        "mode": "host"
+                      }
+                    ],
+                    "networks": [
+                      {
+                        "name": "example-net",
+                        "address": "10.231.0.7"
+                      }
+                    ],
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  }
                 }
               ],
               "services": [
@@ -18374,6 +18547,31 @@
                     "at": "2026-01-05T08:00:00Z",
                     "healthySince": "2026-01-05T08:00:00Z",
                     "imageLocal": false
+                  },
+                  "live": {
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:example"
+                    },
+                    "image": "registry.example.org/example:1",
+                    "replicas": 1,
+                    "ports": [
+                      {
+                        "published": 18080,
+                        "target": 8080,
+                        "protocol": "tcp",
+                        "mode": "host"
+                      }
+                    ],
+                    "networks": [
+                      {
+                        "name": "example-net",
+                        "address": "10.231.0.7"
+                      }
+                    ],
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "updatedAt": "2026-01-05T08:00:00Z"
                   }
                 }
               ],
@@ -18381,7 +18579,8 @@
                 "compare",
                 "existing-secret",
                 "healthy-since",
-                "image-here"
+                "image-here",
+                "live"
               ]
             },
             "memory": null
@@ -18466,7 +18665,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"05d7593a596a830938e8014cceb8c8c3\""
+            "ETag": "\"10ba006cca058d7f15bbcc6422063fa2\""
           },
           "file": "a-question-about-a-definition-asked-by-the-agent-of-the-manager/getAgentContainers.json",
           "frozen": {
@@ -18572,14 +18771,16 @@
                   "hostname": "laptop.example.org",
                   "role": "manager",
                   "state": "ready",
-                  "availability": "active"
+                  "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z"
                 },
                 {
                   "id": "p1a7f0r2m9m3c7r5b8n4d6f0g",
                   "hostname": "platform.example.org",
                   "role": "worker",
                   "state": "ready",
-                  "availability": "active"
+                  "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z"
                 }
               ],
               "upstreamDns": [
@@ -18590,7 +18791,32 @@
                 {
                   "name": "dev-other",
                   "application": "dev:other",
-                  "image": "registry.example.org/other:1"
+                  "image": "registry.example.org/other:1",
+                  "live": {
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:other"
+                    },
+                    "image": "registry.example.org/other:1",
+                    "replicas": 1,
+                    "ports": [
+                      {
+                        "published": 18080,
+                        "target": 8080,
+                        "protocol": "tcp",
+                        "mode": "host"
+                      }
+                    ],
+                    "networks": [
+                      {
+                        "name": "example-net",
+                        "address": "10.231.0.7"
+                      }
+                    ],
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  }
                 }
               ],
               "services": [
@@ -18644,6 +18870,31 @@
                     "at": "2026-01-05T08:00:00Z",
                     "healthySince": "2026-01-05T08:00:00Z",
                     "imageLocal": false
+                  },
+                  "live": {
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:example"
+                    },
+                    "image": "registry.example.org/example:1",
+                    "replicas": 1,
+                    "ports": [
+                      {
+                        "published": 18080,
+                        "target": 8080,
+                        "protocol": "tcp",
+                        "mode": "host"
+                      }
+                    ],
+                    "networks": [
+                      {
+                        "name": "example-net",
+                        "address": "10.231.0.7"
+                      }
+                    ],
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "updatedAt": "2026-01-05T08:00:00Z"
                   }
                 }
               ],
@@ -18651,7 +18902,8 @@
                 "compare",
                 "existing-secret",
                 "healthy-since",
-                "image-here"
+                "image-here",
+                "live"
               ]
             },
             "memory": null
@@ -19751,7 +20003,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"15e025a3df8955905577c25c4d10bc59\""
+            "ETag": "\"c3d37d5706a18befa99977d458b8ba4a\""
           },
           "file": "a-switch-to-a-swarm-asked-by-the-agent-of-the-node/getAgentContainers.json",
           "frozen": {
@@ -20751,7 +21003,7 @@
             "listFilteredTo": null
           },
           "responseHeaders": {
-            "ETag": "\"7bb3a9145fe9d8a054ef56c37540c8d6\""
+            "ETag": "\"5113d69ce413aa278a66b5b621c7ff65\""
           }
         },
         {
@@ -20883,7 +21135,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"141a1c4ece305f661194606c9d79a9de\""
+            "ETag": "\"3e5998a45a6ee2e5d3bfafdd69f1d741\""
           },
           "file": "a-node-with-unused-images-asked-by-its-agent/getAgentContainers.json",
           "frozen": {
@@ -23110,6 +23362,28 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -23147,7 +23421,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"296fd17f1dd38cf66e1147ace1771d42\""
+            "ETag": "\"c9a0f0c06f1de17a5f94d8418845704b\""
           },
           "file": "a-node-whose-mirror-its-agent-has-asked-by-its-agent/getAgentContainers.json",
           "frozen": {

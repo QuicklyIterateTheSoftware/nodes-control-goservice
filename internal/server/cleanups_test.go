@@ -156,7 +156,8 @@ func TestWhatIsUnusedOnTheNodes(t *testing.T) {
 func written(t *testing.T, e *testkit.Env) (out string) {
 	t.Helper()
 	if err := e.Pool.QueryRow(t.Context(), `SELECT concat((SELECT string_agg(xmin::text, ' ') FROM node_cleanup), ' | ',
-		(SELECT string_agg(id::text || ' ' || xmin::text, ' ' ORDER BY id) FROM cleanup_removal))`).Scan(&out); err != nil {
+		(SELECT string_agg(id::text || ' ' || xmin::text, ' ' ORDER BY id) FROM cleanup_removal), ' | ',
+		(SELECT string_agg(id::text || ' ' || xmin::text, ' ' ORDER BY id) FROM cleanup_network_removal))`).Scan(&out); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -266,7 +267,7 @@ func TestAReportOfAWrongCleanup(t *testing.T) {
 		"a volume":         removal("kind", "volume"),
 		"negative bytes":   removal("freedBytes", -1),
 		"no time":          removal("at", "yesterday"),
-		"another kind":     thing("kind", "network"),
+		"another kind":     thing("kind", "volume"),
 		"another state":    thing("state", "old"),
 		"no id":            thing("id", " "),
 		"a negative size":  thing("sizeBytes", -1),

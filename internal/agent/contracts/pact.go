@@ -541,8 +541,9 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{
 			State: manager, OperationID: "getAgentContainers", ReadsHeaders: []string{"ETag"},
-			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs"},
-			Exact:    []string{"version"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs",
+				"cleanup.remove", "cleanup.unusedForSeconds", "cleanup.imagePrefixes[]", "cleanup.registryPrefix", "cleanup.networks[]"},
+			Exact: []string{"version"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				raw, etag, err := client(base, op).Containers(ctx, "", 0)
 				if err != nil {
@@ -554,6 +555,9 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				}
 				if etag == "" || len(l.Services) != 1 || len(l.Removals) != 1 || l.Removals[0].Kind != control.RemoveService {
 					return fmt.Errorf("read as %+v", l)
+				}
+				if l.Cleanup == nil || !slices.Contains(l.Cleanup.Networks, "example-net") {
+					return fmt.Errorf("the cleanup is read as %+v", l.Cleanup)
 				}
 				w := l.Services[0]
 				if w.Definition == nil || w.Definition.Health == nil || len(w.Definition.SecretFiles) != 1 || w.Sealed == nil || w.SealedFor == nil || len(w.SecretNames) != 1 ||

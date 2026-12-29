@@ -37,6 +37,9 @@ type note struct {
 	Digest  string `json:"digest,omitempty"`
 	// Deployed is the digest of the last image that was sent.
 	Deployed string `json:"deployed,omitempty"`
+	// Image is the one that Docker was given with this generation, and ImageBefore the one that it should have had before: another one is by somebody else. "" is not known.
+	Image       string `json:"image,omitempty"`
+	ImageBefore string `json:"imageBefore,omitempty"`
 	// Local: the registry did not give the image, and the one that is here was taken. Nil until there is one.
 	Local *bool `json:"local,omitempty"`
 

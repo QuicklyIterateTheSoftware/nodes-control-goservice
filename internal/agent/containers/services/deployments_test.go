@@ -183,6 +183,14 @@ func said(c control.ServiceComparison) string {
 	return strings.Join(all, ", ")
 }
 
+// onlyThePort says whether nothing is wrong with a definition but a port of the machine with start-first, which is told of each that has both and of no other.
+func onlyThePort(d control.ServiceDefinition, problems []string) bool {
+	if d.Update.Order == engine.StartFirst && slices.ContainsFunc(d.Ports, func(p control.ServicePort) bool { return p.Mode == "host" }) {
+		return len(problems) == 1 && strings.Contains(problems[0], "start-first do not go together")
+	}
+	return len(problems) == 0
+}
+
 func ids(tasks []enginetest.Task) (out []string) {
 	for _, t := range tasks {
 		out = append(out, t.ID+" "+t.State+" "+t.Container)
@@ -227,7 +235,7 @@ func TestAServiceOfQitsDeploymentsKeepsItsTasks(t *testing.T) {
 			const unchanged = "changed docker.RollbackConfig.Monitor"
 			compared := func(when, want string) {
 				t.Helper()
-				if c := w.compares(ask); !c.Found || c.ReplacesTasks || len(c.Problems) > 0 || !strings.HasSuffix(said(c), want) && said(c) != want {
+				if c := w.compares(ask); !c.Found || c.ReplacesTasks || !onlyThePort(d, c.Problems) || !strings.HasSuffix(said(c), want) && said(c) != want {
 					t.Errorf("%s: %q, replaces %v, problems %q", when, said(c), c.ReplacesTasks, c.Problems)
 				}
 			}

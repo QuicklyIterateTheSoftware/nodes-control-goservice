@@ -35,7 +35,7 @@ func (d Deps) PutService(ctx context.Context, call apigen.PutServiceCall) (apige
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		s, created, err = d.Nodes.PutService(ctx, call.Service(), body, by(ctx))
+		s, created, err = d.Nodes.PutService(ctx, call.Service(), body, by(ctx), service(ctx))
 	}
 	if err != nil {
 		return refused(err, problems[apigen.PutServiceAnswer]{400: apigen.PutService400, 404: apigen.PutService404, 409: apigen.PutService409})
@@ -75,7 +75,7 @@ func (d Deps) TakeOverService(ctx context.Context, call apigen.TakeOverServiceCa
 	if err != nil {
 		err = unreadable(err)
 	} else {
-		s, created, err = d.Nodes.TakeOverService(ctx, call.Service(), body, by(ctx))
+		s, created, err = d.Nodes.TakeOverService(ctx, call.Service(), body, by(ctx), service(ctx))
 	}
 	if err != nil {
 		return refused(err, problems[apigen.TakeOverServiceAnswer]{400: apigen.TakeOverService400, 404: apigen.TakeOverService404, 409: apigen.TakeOverService409})

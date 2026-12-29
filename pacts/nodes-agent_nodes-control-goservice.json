@@ -84,7 +84,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"15e025a3df8955905577c25c4d10bc59\""
+            "\"c3d37d5706a18befa99977d458b8ba4a\""
           ]
         },
         "matchingRules": {
@@ -329,7 +329,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"f669c10d3d66b308a02c3126fae7bec1\""
+            "\"dfaaed1d634dabccc6a9ade7d5b45463\""
           ]
         },
         "matchingRules": {
@@ -943,6 +943,17 @@
       "response": {
         "body": {
           "content": {
+            "cleanup": {
+              "imagePrefixes": [
+                "registry.qits.example.org/qits/"
+              ],
+              "networks": [
+                "example-net"
+              ],
+              "registryPrefix": "registry.qits.example.org/",
+              "remove": false,
+              "unusedForSeconds": 86400
+            },
             "containers": [],
             "logs": [],
             "network": {
@@ -1104,11 +1115,71 @@
             "application/json"
           ],
           "ETag": [
-            "\"8f9e1398f2bb6185e5729d37ce21613c\""
+            "\"d12691186b7581d48a585bbac2a7ee3f\""
           ]
         },
         "matchingRules": {
           "body": {
+            "$.cleanup.imagePrefixes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.cleanup.imagePrefixes[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.networks": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.cleanup.networks[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.registryPrefix": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.remove": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.unusedForSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
             "$.network.id": {
               "combine": "AND",
               "matchers": [
@@ -2065,7 +2136,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"141a1c4ece305f661194606c9d79a9de\""
+            "\"3e5998a45a6ee2e5d3bfafdd69f1d741\""
           ]
         },
         "matchingRules": {
@@ -2371,7 +2442,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"296fd17f1dd38cf66e1147ace1771d42\""
+            "\"c9a0f0c06f1de17a5f94d8418845704b\""
           ]
         },
         "matchingRules": {
@@ -3386,7 +3457,7 @@
           "name": "containers, asked by the agent of their node that has the list already",
           "params": {
             "agentToken": "contract-agent-of-laptop",
-            "etag": "79221b27b71a7fa3688682ea215745a8"
+            "etag": "6d78fd7072e860f48d11281ef34a5d77"
           }
         }
       ],
@@ -3405,7 +3476,7 @@
         },
         "headers": {
           "If-None-Match": [
-            "\"79221b27b71a7fa3688682ea215745a8\""
+            "\"6d78fd7072e860f48d11281ef34a5d77\""
           ],
           "Nodes-Agent-Token": [
             "contract-agent-of-laptop"
@@ -3437,7 +3508,7 @@
       "response": {
         "headers": {
           "ETag": [
-            "\"79221b27b71a7fa3688682ea215745a8\""
+            "\"6d78fd7072e860f48d11281ef34a5d77\""
           ]
         },
         "matchingRules": {
@@ -3676,7 +3747,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"05d7593a596a830938e8014cceb8c8c3\""
+            "\"10ba006cca058d7f15bbcc6422063fa2\""
           ]
         },
         "matchingRules": {
@@ -4522,7 +4593,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"7bb3a9145fe9d8a054ef56c37540c8d6\""
+            "\"5113d69ce413aa278a66b5b621c7ff65\""
           ]
         },
         "matchingRules": {
@@ -4752,7 +4823,7 @@
             "application/json"
           ],
           "ETag": [
-            "\"28f17d0ef6f8c2736f75eda369b76a52\""
+            "\"1a008ea8ce308e19b417b3a368aff4d5\""
           ]
         },
         "matchingRules": {
@@ -7921,13 +7992,15 @@
                 "compare",
                 "existing-secret",
                 "healthy-since",
-                "image-here"
+                "image-here",
+                "live"
               ],
               "id": "qv1t2x0k9m3c7r5b8n4d6f0gh",
               "managers": 1,
               "nodes": [
                 {
                   "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z",
                   "hostname": "laptop.example.org",
                   "id": "l4p7t0p1k9m3c7r5b8n4d6f0g",
                   "role": "manager",
@@ -7935,6 +8008,7 @@
                 },
                 {
                   "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z",
                   "hostname": "platform.example.org",
                   "id": "p1a7f0r2m9m3c7r5b8n4d6f0g",
                   "role": "worker",
@@ -7949,6 +8023,31 @@
                   "id": "00000000-0000-4000-8000-000000000001",
                   "image": "registry.example.org/example:1",
                   "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "live": {
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "image": "registry.example.org/example:1",
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:example"
+                    },
+                    "networks": [
+                      {
+                        "address": "10.231.0.7",
+                        "name": "example-net"
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "mode": "host",
+                        "protocol": "tcp",
+                        "published": 18080,
+                        "target": 8080
+                      }
+                    ],
+                    "replicas": 1,
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  },
                   "name": "dev-example",
                   "problem": null,
                   "replicas": 1,
@@ -8000,6 +8099,31 @@
                 {
                   "application": "dev:other",
                   "image": "registry.example.org/other:1",
+                  "live": {
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "image": "registry.example.org/other:1",
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:other"
+                    },
+                    "networks": [
+                      {
+                        "address": "10.231.0.7",
+                        "name": "example-net"
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "mode": "host",
+                        "protocol": "tcp",
+                        "published": 18080,
+                        "target": 8080
+                      }
+                    ],
+                    "replicas": 1,
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  },
                   "name": "dev-other"
                 }
               ],
@@ -8942,13 +9066,15 @@
                 "compare",
                 "existing-secret",
                 "healthy-since",
-                "image-here"
+                "image-here",
+                "live"
               ],
               "id": "no id",
               "managers": 1,
               "nodes": [
                 {
                   "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z",
                   "hostname": "laptop.example.org",
                   "id": "l4p7t0p1k9m3c7r5b8n4d6f0g",
                   "role": "manager",
@@ -8956,6 +9082,7 @@
                 },
                 {
                   "availability": "active",
+                  "changedAt": "2026-01-05T07:00:00Z",
                   "hostname": "platform.example.org",
                   "id": "p1a7f0r2m9m3c7r5b8n4d6f0g",
                   "role": "worker",
@@ -8970,6 +9097,31 @@
                   "id": "00000000-0000-4000-8000-000000000001",
                   "image": "registry.example.org/example:1",
                   "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "live": {
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "image": "registry.example.org/example:1",
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:example"
+                    },
+                    "networks": [
+                      {
+                        "address": "10.231.0.7",
+                        "name": "example-net"
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "mode": "host",
+                        "protocol": "tcp",
+                        "published": 18080,
+                        "target": 8080
+                      }
+                    ],
+                    "replicas": 1,
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  },
                   "name": "dev-example",
                   "problem": null,
                   "replicas": 1,
@@ -9021,6 +9173,31 @@
                 {
                   "application": "dev:other",
                   "image": "registry.example.org/other:1",
+                  "live": {
+                    "dns": [
+                      "10.231.0.5"
+                    ],
+                    "image": "registry.example.org/other:1",
+                    "labels": {
+                      "qits.platform.deployments.application": "dev:other"
+                    },
+                    "networks": [
+                      {
+                        "address": "10.231.0.7",
+                        "name": "example-net"
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "mode": "host",
+                        "protocol": "tcp",
+                        "published": 18080,
+                        "target": 8080
+                      }
+                    ],
+                    "replicas": 1,
+                    "updatedAt": "2026-01-05T08:00:00Z"
+                  },
                   "name": "dev-other"
                 }
               ],

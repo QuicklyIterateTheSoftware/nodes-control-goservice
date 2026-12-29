@@ -202,7 +202,7 @@ func (l *Loop) askSwarm(ctx context.Context, f *facts) ([]engine.Service, error)
 	}
 	f.nodes = make([]control.ReportedSwarmNode, 0, len(nodes))
 	for _, n := range nodes {
-		f.nodes = append(f.nodes, control.ReportedSwarmNode{ID: n.ID, Hostname: n.Hostname, Role: n.Role, State: n.State, Availability: n.Availability})
+		f.nodes = append(f.nodes, control.ReportedSwarmNode{ID: n.ID, Hostname: n.Hostname, Role: n.Role, State: n.State, Availability: n.Availability, ChangedAt: when(n.UpdatedAt)})
 	}
 	slices.SortFunc(f.nodes, func(a, b control.ReportedSwarmNode) int { return strings.Compare(a.ID, b.ID) })
 	f.servers = l.o.Servers()
@@ -210,7 +210,7 @@ func (l *Loop) askSwarm(ctx context.Context, f *facts) ([]engine.Service, error)
 	f.unmanaged = []control.UnmanagedService{}
 	for _, s := range all {
 		if application := s.Labels[labelApplication]; application != "" && s.Labels[labelID] == "" {
-			f.unmanaged = append(f.unmanaged, control.UnmanagedService{Name: s.Name, Application: application, Image: s.Image})
+			f.unmanaged = append(f.unmanaged, control.UnmanagedService{Name: s.Name, Application: application, Image: s.Image, Live: l.live(ctx, &s)})
 		}
 	}
 	slices.SortFunc(f.unmanaged, func(a, b control.UnmanagedService) int { return strings.Compare(a.Name, b.Name) })
@@ -328,9 +328,14 @@ func (l *Loop) heard(e engine.Event) {
 	} else if e.Action != "update" {
 		l.askNow(2, false)
 	}
+	known := false
 	for id, it := range l.items {
 		if it.docker == docker && l.facts.swarm != "" {
+			known = true
 			l.kick(id, false)
 		}
+	}
+	if !known && e.Type == "service" { // one of somebody else, of which only a look tells
+		l.askNow(2, false)
 	}
 }

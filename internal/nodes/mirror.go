@@ -146,7 +146,12 @@ func (n *Nodes) takeMirror(ctx context.Context, w *work, node string, r *apigen.
 	return w.PutUntold(ctx, store.PutUntoldParams{NodeID: node, Change: string(changeReport), Hurry: false})
 }
 
-func (n *Nodes) mirrorView(node store.Node, m store.NodeMirror, lastCall *time.Time) (none apigen.NodeMirror, _ error) {
+// saysNow is whether what an agent last reported of its Docker is of the last minute. The call for the list is no word about it: an agent that returns makes it before its first report.
+func saysNow(a store.DockerAgent, now time.Time) bool {
+	return fresh(a.LastCallAt, now) && fresh(a.ReportedAt, now)
+}
+
+func (n *Nodes) mirrorView(node store.Node, m store.NodeMirror, agent store.DockerAgent) (none apigen.NodeMirror, _ error) {
 	manager, err := apigen.ParseMirrorManager(m.Manager)
 	if err != nil {
 		return none, err
@@ -156,7 +161,7 @@ func (n *Nodes) mirrorView(node store.Node, m store.NodeMirror, lastCall *time.T
 		return none, err
 	}
 	return apigen.NodeMirror{Node: apigen.NodeRef{ID: node.ID, Target: node.TargetName}, Manager: manager, Image: n.mirrorImage(m), Version: m.Version, SwitchedAt: m.SwitchedAt,
-		Resets: mirrorResets(m), Serves: reported != nil && reported.State == apigen.MirrorStateServes && fresh(lastCall, n.now()), LastCallAt: lastCall, Reported: reported}, nil
+		Resets: mirrorResets(m), Serves: reported != nil && reported.State == apigen.MirrorStateServes && saysNow(agent, n.now()), LastCallAt: agent.LastCallAt, Reported: reported}, nil
 }
 
 // Mirrors are those of every node, in the order of List.
@@ -175,9 +180,9 @@ func (n *Nodes) Mirrors(ctx context.Context) ([]apigen.NodeMirror, error) {
 		if err != nil {
 			return err
 		}
-		calls, mirrors := map[string]*time.Time{}, map[string]store.NodeMirror{}
+		byNode, mirrors := map[string]store.DockerAgent{}, map[string]store.NodeMirror{}
 		for _, a := range agents {
-			calls[a.NodeID] = a.LastCallAt
+			byNode[a.NodeID] = a
 		}
 		for _, m := range rows {
 			mirrors[m.NodeID] = m
@@ -187,7 +192,7 @@ func (n *Nodes) Mirrors(ctx context.Context) ([]apigen.NodeMirror, error) {
 			if !ok {
 				m = store.NodeMirror{NodeID: node.ID, Manager: apigen.MirrorManagerRunner.String()}
 			}
-			v, err := n.mirrorView(node, m, calls[node.ID])
+			v, err := n.mirrorView(node, m, byNode[node.ID])
 			if err != nil {
 				return err
 			}
@@ -207,7 +212,7 @@ func (n *Nodes) mirrorOf(ctx context.Context, q *store.Queries, node store.Node)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	return n.mirrorView(node, m, agent.LastCallAt)
+	return n.mirrorView(node, m, agent)
 }
 
 // Mirror is the one of a node.
@@ -262,33 +267,98 @@ func (n *Nodes) SwitchMirror(ctx context.Context, target string, s apigen.Mirror
 			return err
 		}
 		n.Log.InfoContext(ctx, "the mirror of a node is switched", "node", node.ID, "target", node.TargetName, "manager", s.Manager, "version", deref(version), "by", by)
-		return w.SwitchNodeMirror(ctx, store.SwitchNodeMirrorParams{NodeID: node.ID, Manager: s.Manager.String(), Version: version, Now: n.now()})
+		if err := w.SwitchNodeMirror(ctx, store.SwitchNodeMirrorParams{NodeID: node.ID, Manager: s.Manager.String(), Version: version, Now: n.now()}); err != nil {
+			return err
+		}
+		if s.Manager != apigen.MirrorManagerRunner {
+			return nil
+		}
+		done, err := mirrorDone(m) // a reset that waits does not wait for the next switch to the agent
+		if err != nil {
+			return err
+		}
+		return setResets(ctx, w, m, done)
 	})
 }
 
-// ResetMirror has the agent of a node empty a part of its mirror.
-func (n *Nodes) ResetMirror(ctx context.Context, target string, part apigen.MirrorPart, by string) (apigen.NodeMirror, error) {
-	to := store.ResetNodeMirrorParams{}
+// mirrorDone are the resets of a node of which none is open: those that its agent has done, or all when it says nothing.
+func mirrorDone(m store.NodeMirror) (apigen.MirrorResets, error) {
+	r, err := reportedMirror(m)
+	if err != nil || r == nil {
+		return mirrorResets(m), err
+	}
+	return r.Resets, nil
+}
+
+func setResets(ctx context.Context, w *work, m store.NodeMirror, to apigen.MirrorResets) error {
+	return w.SetMirrorResets(ctx, store.SetMirrorResetsParams{NodeID: m.NodeID, Git: to.Git, Packages: to.Packages, Images: to.Images})
+}
+
+// partOf is the count of a part, nil when there is no such part.
+func partOf(r *apigen.MirrorResets, part apigen.MirrorPart) *int64 {
 	switch part {
 	case apigen.MirrorPartGit:
-		to.Git = 1
+		return &r.Git
 	case apigen.MirrorPartPackages:
-		to.Packages = 1
+		return &r.Packages
 	case apigen.MirrorPartImages:
-		to.Images = 1
-	default:
-		return apigen.NodeMirror{}, Invalid("part is missing: git, packages or images")
+		return &r.Images
+	}
+	return nil
+}
+
+var errNoPart = Invalid("part is missing: git, packages or images")
+
+// ResetMirror has the agent of a node empty a part of its mirror.
+func (n *Nodes) ResetMirror(ctx context.Context, target string, part apigen.MirrorPart, by string) (apigen.NodeMirror, error) {
+	var none apigen.MirrorResets
+	if partOf(&none, part) == nil {
+		return apigen.NodeMirror{}, errNoPart
 	}
 	return n.changeMirror(ctx, target, func(w *work, node store.Node, m store.NodeMirror) error {
 		if m.Manager != apigen.MirrorManagerAgent.String() {
 			return ErrNotManaged
 		}
+		done, err := mirrorDone(m)
+		if err != nil {
+			return err
+		}
 		if _, err := w.change(ctx, node.ID); err != nil {
 			return err
 		}
 		n.Log.InfoContext(ctx, "a part of the mirror of a node is to be emptied", "node", node.ID, "target", node.TargetName, "part", part, "by", by)
-		to.NodeID = node.ID
-		return w.ResetNodeMirror(ctx, to)
+		to := mirrorResets(m)
+		count := partOf(&to, part)
+		*count = max(*count, *partOf(&done, part)) + 1 // the agent may have done one that was taken back at that moment
+		return setResets(ctx, w, m, to)
+	})
+}
+
+// TakeBackMirrorReset has the agent of a node not empty a part that it has not emptied yet. Without such a reset it changes nothing.
+func (n *Nodes) TakeBackMirrorReset(ctx context.Context, target string, part apigen.MirrorPart, by string) (apigen.NodeMirror, error) {
+	var none apigen.MirrorResets
+	if partOf(&none, part) == nil {
+		return apigen.NodeMirror{}, errNoPart
+	}
+	return n.changeMirror(ctx, target, func(w *work, node store.Node, m store.NodeMirror) error {
+		if m.Report == nil {
+			return ErrNoMirror // nobody knows which ones are done
+		}
+		done, err := mirrorDone(m)
+		if err != nil {
+			return err
+		}
+		to := mirrorResets(m)
+		count, is := partOf(&to, part), *partOf(&done, part)
+		if *count <= is {
+			return nil
+		}
+		if _, err := w.change(ctx, node.ID); err != nil {
+			return err
+		}
+		n.Log.InfoContext(ctx, "the reset of a part of the mirror of a node is taken back", "node", node.ID, "target", node.TargetName, "part", part, "by", by)
+		*count = is
+		return setResets(ctx, w, m, to)
 	})
 }
 
@@ -351,7 +421,7 @@ func (n *Nodes) TendMirrorClients(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if !done || !fresh(agents[c.NodeID].LastCallAt, n.now()) {
+			if !done || !saysNow(agents[c.NodeID], n.now()) {
 				continue
 			}
 		}

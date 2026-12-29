@@ -85,6 +85,17 @@ type NetworkSpec struct {
 	Subnet string `json:"-"`
 }
 
+// RemoveSwarmNetwork removes a network of the swarm, by its whole ID: a local one has another form, and is refused here. Nothing is forced: Docker refuses it while a service or a container that runs
+// has it. It does not say a word of a container that is stopped, which cannot start any more then.
+func (c *Client) RemoveSwarmNetwork(ctx context.Context, id string) error {
+	const op = "remove network"
+	if err := checkSwarmID(op, id); err != nil {
+		return err
+	}
+	_, err := c.call(ctx, c.within(callTimeout), request{op: op, method: http.MethodDelete, path: "/networks/" + id}, 0, nil)
+	return err
+}
+
 type networkBody struct {
 	NetworkSpec
 	IPAM *ipam `json:",omitempty"`

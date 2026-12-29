@@ -729,13 +729,15 @@ type AllowedPorts struct {
 	Ports []AllowedPort `json:"ports"`
 }
 
-// CleanupKind is the document's schema.
+// CleanupKind: network: one of a swarm that an agent made. Only the acting manager reports
+// those.
 type CleanupKind struct{ isCleanupKind string }
 
 // The values of CleanupKind. There are no others: the zero CleanupKind is no value, and is not written.
 var (
 	CleanupKindImage     = CleanupKind{"image"}
 	CleanupKindContainer = CleanupKind{"container"}
+	CleanupKindNetwork   = CleanupKind{"network"}
 )
 
 // ParseCleanupKind is the CleanupKind that s names, or an *apicall.EnumError.
@@ -745,6 +747,8 @@ func ParseCleanupKind(s string) (CleanupKind, error) {
 		return CleanupKindImage, nil
 	case "container":
 		return CleanupKindContainer, nil
+	case "network":
+		return CleanupKindNetwork, nil
 	}
 	return CleanupKind{}, &apicall.EnumError{Enum: "CleanupKind", Value: s}
 }
@@ -797,23 +801,24 @@ type CleanupRemoval struct {
 	// for all tries.
 	ID   string      `json:"id"`
 	Kind CleanupKind `json:"kind"`
-	// The first name of the image, or its Docker id when it had none. The name of the container.
+	// The first name of the image, or its Docker id when it had none. The name of the container
+	// or of the network.
 	Name string `json:"name"`
 	// When it was removed, or when the last try failed, by the clock of the machine.
 	At time.Time `json:"at"`
-	// How much space that freed. Null: not known, and of a failure.
+	// How much space that freed. Null: not known, of a network, and of a failure.
 	FreedBytes *int64 `json:"freedBytes"`
 	// Why it could not be removed. The agent tries again with each look. Null: it is removed.
 	Problem *string `json:"problem"`
 }
 
-// CleanupState: in-use: a container or a service has it. previous: it stays for a way back,
-// however long nothing uses it: of a repository of which a service uses an image here, the
-// newest unused one and the newest unused version below the running one, or the one that a
-// service had before. newest: the newest image of its repository, by the version in its tag,
-// or without one by when it came to the machine; it stays seven times as long. There can be
-// several. waiting: unused, and not for long enough yet. due: unused for long enough. Only
-// what is due is removed.
+// CleanupState: in-use: a container or a service has it, or, a network, something in the
+// control service names it. previous: it stays for a way back, however long nothing uses it:
+// of a repository of which a service uses an image here, the newest unused one and the newest
+// unused version below the running one, or the one that a service had before. newest: the
+// newest image of its repository, by the version in its tag, or without one by when it came
+// to the machine; it stays seven times as long. There can be several. waiting: unused, and
+// not for long enough yet. due: unused for long enough. Only what is due is removed.
 type CleanupState struct{ isCleanupState string }
 
 // The values of CleanupState. There are no others: the zero CleanupState is no value, and is not written.
@@ -862,18 +867,19 @@ func (e *CleanupState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// CleanupThing: An image of this platform, or a stopped container with a label of this
-// network that is in no list.
+// CleanupThing: An image of this platform, a stopped container with a label of this network
+// that is in no list, or a network that an agent made for a service.
 type CleanupThing struct {
 	Kind CleanupKind `json:"kind"`
 	// Docker's.
 	ID string `json:"id"`
-	// The first name of the image, or its Docker id when it has none. The name of the container.
+	// The first name of the image, or its Docker id when it has none. The name of the container
+	// or of the network.
 	Name string `json:"name"`
-	// Of an image with the layers that it shares with others. Null: not known.
+	// Of an image with the layers that it shares with others. Null: not known, and of a network.
 	SizeBytes *int64 `json:"sizeBytes"`
 	// What a removal would free: without the shared layers. Of a container the same as sizeBytes.
-	// Null: not known.
+	// Null: not known, and of a network.
 	OwnBytes *int64       `json:"ownBytes"`
 	State    CleanupState `json:"state"`
 	// How long the agent has watched it unused. Time that it did not watch does not count. 0 for
@@ -1881,6 +1887,28 @@ type LiveContainer struct {
 	MemoryWaits *MemoryWaits `json:"memoryWaits"`
 }
 
+// LiveService: The row of a frame of the kind service: how a swarm service and its deployment
+// go. Each field is that of Service, and getService has the rest.
+type LiveService struct {
+	ID          string        `json:"id"`
+	Consumer    string        `json:"consumer"`
+	Swarm       string        `json:"swarm"`
+	Name        *string       `json:"name"`
+	Application *string       `json:"application"`
+	Generation  int64         `json:"generation"`
+	Wanted      ServiceWanted `json:"wanted"`
+	State       ServiceState  `json:"state"`
+	LastState   *ServiceState `json:"lastState"`
+	StateSince  time.Time     `json:"stateSince"`
+	Problem     *string       `json:"problem"`
+	Image       *string       `json:"image"`
+	Replicas    *int32        `json:"replicas"`
+	Running     *int32        `json:"running"`
+	// What became of this generation, with the time since when it is healthy and the failed
+	// tasks. The log of a failed task is always null here: getService has it.
+	Result *ServiceResult `json:"result"`
+}
+
 // LiveNode: The row of a frame of the kind node.
 type LiveNode struct {
 	ID string `json:"id"`
@@ -2526,9 +2554,10 @@ type NodeMirror struct {
 	Version *string `json:"version"`
 	// The last switch. Null: never.
 	SwitchedAt *time.Time `json:"switchedAt"`
-	// How often each part was to be emptied by the agent. reported.resets is what is done.
+	// How often each part was to be emptied by the agent. reported.resets is what is done: a
+	// reset waits or goes on while that is less.
 	Resets MirrorResets `json:"resets"`
-	// All parts are ready, and the agent said so within the last minute.
+	// All parts are ready, and the agent said so in a report of the last minute.
 	Serves bool `json:"serves"`
 	// When the agent for Docker of the node last called.
 	LastCallAt *time.Time `json:"lastCallAt"`
@@ -2587,8 +2616,8 @@ type NodeCleanupDetails struct {
 	Failed int32 `json:"failed"`
 	// When something was last removed. Null: nothing in the last 30 days.
 	LastRemovedAt *time.Time `json:"lastRemovedAt"`
-	// What the last report has, in its order: by state, name and id. At most 1000, those that
-	// take most space.
+	// What the last report has, in its order: by state, name and id, and the networks after the
+	// rest. At most 1000, those that take most space.
 	Found []CleanupThing `json:"found"`
 	// Those of the last 30 days, the newest first.
 	Removals []CleanupRemoval `json:"removals"`
@@ -3058,13 +3087,19 @@ type Problem struct {
 	Code string `json:"code"`
 	// The same for people.
 	Message string `json:"message"`
-	// With no-space, the id of the only node that can take it. Left out when any node can.
+	// With no-space, the id of the node to wait for: the only one that can take it, or the first
+	// of nodes. Left out when any node can.
 	Node string `json:"node,omitempty"`
-	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any
-	// node when there is no node here, before the same call can succeed. Of a container that has
-	// memory already it is only what is more than that. Left out when the allotment of the
-	// service is the reason, or the turn of another one: then its row in listAllotments says when
-	// to ask again.
+	// With no-space, the ids of the nodes that can take it, when that are several and not all:
+	// the others lack /dev/kvm, or their agent does not know something that the request has. Only
+	// the memory of these counts, and any of them will do. Left out when node is the only one,
+	// and when any node can.
+	Nodes []string `json:"nodes,omitempty"`
+	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any of
+	// nodes, or any node at all when there is neither here, before the same call can succeed. Of
+	// a container that has memory already it is only what is more than that. Left out when the
+	// allotment of the service is the reason, or the turn of another one: then its row in
+	// listAllotments for these nodes says when to ask again.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
@@ -3388,10 +3423,13 @@ type ReportedService struct {
 	Update  *ServiceUpdateStatus `json:"update"`
 	// The SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
-	// Those that are wanted, and the last ones that failed.
+	// Those that are wanted, and the last ones that failed or ended with exit code 0.
 	Tasks []ReportedTask `json:"tasks"`
 	// From the beginning of a generation, pending first, until the wanted list has it as settled.
 	Result *ReportedServiceResult `json:"result"`
+	// What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before
+	// nodes-74.
+	Live *ServiceLive `json:"live"`
 }
 
 // ReportedServiceResult is the document's schema.
@@ -3523,7 +3561,7 @@ type ReportedSwarm struct {
 	// services are carried out.
 	Revision int64 `json:"revision"`
 	// Services with the label qits.platform.deployments.application and without qits.nodes.id.
-	Unmanaged []UnmanagedService `json:"unmanaged"`
+	Unmanaged []ReportedUnmanagedService `json:"unmanaged"`
 	// All with the label qits.nodes.id, orphans too, and those of the wanted list that are not
 	// there, as gone. Each id once. An entry whose id is no UUID is ignored.
 	Services []ReportedService `json:"services"`
@@ -3540,6 +3578,8 @@ type ReportedSwarmNode struct {
 	State string `json:"state"`
 	// active, pause or drain.
 	Availability string `json:"availability"`
+	// When Docker last changed anything of it. Left out by an agent from before nodes-74.
+	ChangedAt *time.Time `json:"changedAt"`
 }
 
 // ReportedTask is the document's schema.
@@ -3579,6 +3619,18 @@ type ReportedProxy struct {
 	Problem *string `json:"problem"`
 }
 
+// ReportedUnmanagedService: A service that somebody else started and nobody has taken over.
+type ReportedUnmanagedService struct {
+	// Its name in Docker.
+	Name string `json:"name"`
+	// The value of its label qits.platform.deployments.application.
+	Application string `json:"application"`
+	Image       string `json:"image"`
+	// What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before
+	// nodes-74.
+	Live *ServiceLive `json:"live"`
+}
+
 // ReportedUse is the document's schema.
 type ReportedUse struct {
 	Subnet  string        `json:"subnet"`
@@ -3600,7 +3652,7 @@ type ReportedVolume struct {
 
 // Service: A swarm service that a consumer requested or took over. What the acting manager
 // reports counts only for the present generation: until then running, problem and update are
-// null.
+// null. Only live is there whatever its generation.
 type Service struct {
 	// The UUID that the consumer chose.
 	ID string `json:"id"`
@@ -3646,11 +3698,16 @@ type Service struct {
 	VersionBefore *ServiceVersion `json:"versionBefore"`
 	// The last report of the acting manager.
 	ReportedAt *time.Time `json:"reportedAt"`
-	// Those that are wanted, and the last ones that failed. Null in listServices.
+	// Those that are wanted, and the last ones that failed or ended with exit code 0, at most 5
+	// of these. Null in listServices.
 	Tasks []ServiceTask `json:"tasks"`
 	// Only in getService: docker service inspect, an object, with *** for each secret value. Null
 	// until it came.
 	Inspect json.RawMessage `json:"inspect,omitempty"`
+	// What Swarm has now, whichever generation that is. Null: not known, as the agent is from
+	// before nodes-74, or has it not or as too much. While the swarm is away it is what it was
+	// last: see liveAt of Swarm.
+	Live *ServiceLive `json:"live"`
 }
 
 // ServiceBind: A file or directory of the machine that the service runs on. It keeps the
@@ -3929,6 +3986,40 @@ func (e ServiceOperation) MarshalText() ([]byte, error) {
 func (e *ServiceOperation) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseServiceOperation(string(text))
 	return err
+}
+
+// ServiceLive: A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its
+// environment, its command, its mounts and its other labels.
+type ServiceLive struct {
+	// Those that begin with qits.platform.deployments. - all of them.
+	Labels map[string]string `json:"labels"`
+	Image  string            `json:"image"`
+	// How many tasks are wanted. Null: it is a global service, which has one on each machine.
+	Replicas *int32               `json:"replicas"`
+	Ports    []ServiceLivePort    `json:"ports"`
+	Networks []ServiceLiveNetwork `json:"networks"`
+	// The DNS servers of its tasks, by address. None: Docker's own.
+	Dns []string `json:"dns"`
+	// When Docker last changed the service, by its own clock.
+	UpdatedAt *time.Time `json:"updatedAt"`
+}
+
+// ServiceLiveNetwork is the document's schema.
+type ServiceLiveNetwork struct {
+	// Null: it could not be read. The service has a network more than it seems, then.
+	Name *string `json:"name"`
+	// The virtual address of the service in it. Null: it has none, or not yet.
+	Address *string `json:"address"`
+}
+
+// ServiceLivePort is the document's schema.
+type ServiceLivePort struct {
+	// The port of the machine. Null: it was left to Docker, which does not say it.
+	Published *int32 `json:"published"`
+	// The port in the container.
+	Target   int32              `json:"target"`
+	Protocol ServiceProtocol    `json:"protocol"`
+	Mode     ServicePublishMode `json:"mode"`
 }
 
 // ServiceOutcome: pending: not begun, or not decided yet. healthy: all tasks run this
@@ -4877,6 +4968,11 @@ type Swarm struct {
 	ActingManager *NodeRef `json:"actingManager"`
 	// No manager has called for 60 s.
 	Away bool `json:"away"`
+	// When the acting manager last reported what Swarm has, by the clock of the service: that is
+	// how old live is, of all services of the swarm. It stands still while the agent calls and
+	// Swarm does not answer it, which away does not say. Null: never, or its agent is from before
+	// nodes-74.
+	LiveAt *time.Time `json:"liveAt"`
 	// How many managers it has.
 	Managers int32 `json:"managers"`
 	// By host name.
@@ -4886,9 +4982,9 @@ type Swarm struct {
 	// What the agent of the acting manager can do with services beyond its first version, by
 	// name: compare (compareService), existing-secret (a secret file without content),
 	// healthy-since and image-here (the fields of the result; and a version is made from an image
-	// that the node has when the registry does not give it). Agents are updated one after the
-	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
-	// nothing.
+	// that the node has when the registry does not give it), live (live of a service, and
+	// changedAt of a node). Agents are updated one after the other, so an entry can be missing
+	// for a while. Then healthySince and imageLocal say nothing.
 	Abilities []string `json:"abilities"`
 	// What can be taken over, by name.
 	Unmanaged []UnmanagedService `json:"unmanaged"`
@@ -4905,6 +5001,9 @@ type SwarmNode struct {
 	State string `json:"state"`
 	// active, pause or drain.
 	Availability string `json:"availability"`
+	// When Docker last changed anything of it, by its own clock, as after a restart of the
+	// machine. Null: not known.
+	ChangedAt *time.Time `json:"changedAt"`
 	// The node of this network that it is. Null: it has none, or its agent has not reported.
 	Node *NodeRef `json:"node"`
 }
@@ -5054,6 +5153,10 @@ type UnmanagedService struct {
 	// The value of its label qits.platform.deployments.application. takeOverService takes it.
 	Application string `json:"application"`
 	Image       string `json:"image"`
+	// What Swarm has now, whichever generation that is. Null: not known, as the agent is from
+	// before nodes-74, or has it not or as too much. While the swarm is away it is what it was
+	// last: see liveAt of Swarm.
+	Live *ServiceLive `json:"live"`
 }
 
 // ManagedConfig: A Docker Swarm config of this platform on a node.
@@ -5327,6 +5430,12 @@ type WantedCleanup struct {
 	ImagePrefixes []string `json:"imagePrefixes"`
 	// How the names of all images begin that came through the registry of this platform.
 	RegistryPrefix string `json:"registryPrefix"`
+	// Only for the acting manager of a swarm, [] for none: the names of the networks that
+	// something here needs, in a definition, a request of a container on any node of the swarm or
+	// a share, so the agent never removes them. Null, or left out by a control service from
+	// before nodes-74: the agent does not look for networks, and reports none, not even one that
+	// it removed before.
+	Networks []string `json:"networks"`
 }
 
 // WantedDirectory is the document's schema.
@@ -7124,6 +7233,61 @@ func ResetNodeMirror409(body Problem) ResetNodeMirrorAnswer {
 	return ResetNodeMirrorAnswer{apicall.JSON(409, body)}
 }
 
+// OpDeleteMirrorReset is the operation deleteMirrorReset.
+var OpDeleteMirrorReset = apicall.Operation{ID: "deleteMirrorReset", Pattern: "DELETE /nodes/api/nodes/{node}/mirror/resets/{part}"}
+
+// DeleteMirrorResetCall is a call of deleteMirrorReset.
+type DeleteMirrorResetCall struct{ isDeleteMirrorResetCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteMirrorResetCall) Node() string { return c.isDeleteMirrorResetCall.Text("path", "node") }
+
+// Part is the path parameter part. The part that is not to be emptied: git, packages or
+// images.
+func (c DeleteMirrorResetCall) Part() (MirrorPart, error) {
+	return apicall.Required(c.isDeleteMirrorResetCall, "path", "part", ParseMirrorPart)
+}
+
+// DeleteMirrorResetAnswer is an answer of deleteMirrorReset. Only the functions below make one.
+type DeleteMirrorResetAnswer struct{ isDeleteMirrorResetAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteMirrorResetAnswer) With(name, value string) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{a.isDeleteMirrorResetAnswer.With(name, value)}
+}
+
+// DeleteMirrorReset200 answers 200. The node with its mirror, without an open reset of the
+// part
+func DeleteMirrorReset200(body NodeMirror) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteMirrorReset400 answers 400. invalid-request: there is no such part
+func DeleteMirrorReset400(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(400, body)}
+}
+
+// DeleteMirrorReset401 answers 401. Not signed in
+func DeleteMirrorReset401() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(401)}
+}
+
+// DeleteMirrorReset403 answers 403. The caller has none of the roles
+func DeleteMirrorReset403() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(403)}
+}
+
+// DeleteMirrorReset404 answers 404. unknown-node: no such target
+func DeleteMirrorReset404(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteMirrorReset409 answers 409. no-mirror: the agent of the node says nothing of its
+// mirror, so nobody knows which resets are done
+func DeleteMirrorReset409(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
 var OpPutSwarmSubnet = apicall.Operation{ID: "putSwarmSubnet", Pattern: "PUT /nodes/api/nodes/{node}/swarm-subnet"}
 
@@ -7982,7 +8146,8 @@ func PutContainer404(body Problem) PutContainerAnswer {
 // requests on each node with the memory are together larger than its agent reads, so waiting
 // for memory does not help; node-unfit: the named node, or the one that it is on, is away or
 // has no Docker or no /dev/kvm, or the request has directories and the agent there is from
-// before them; ended: a container with this id was given up, take another id
+// before them, or no node at all can take such a request; ended: a container with this id was
+// given up, take another id
 func PutContainer409(body Problem) PutContainerAnswer {
 	return PutContainerAnswer{apicall.JSON(409, body)}
 }
@@ -9721,6 +9886,9 @@ type NodesEndpoints interface {
 	// ResetNodeMirror answers POST /nodes/api/nodes/{node}/mirror/resets.
 	// Empty a part of the mirror of a node
 	ResetNodeMirror(ctx context.Context, call ResetNodeMirrorCall) (ResetNodeMirrorAnswer, error)
+	// DeleteMirrorReset answers DELETE /nodes/api/nodes/{node}/mirror/resets/{part}.
+	// Take back a reset of the mirror of a node
+	DeleteMirrorReset(ctx context.Context, call DeleteMirrorResetCall) (DeleteMirrorResetAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -9869,6 +10037,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpResetNodeMirror.Pattern, gate(OpResetNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ResetNodeMirror(ctx, ResetNodeMirrorCall{c})
 		return a.isResetNodeMirrorAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteMirrorReset.Pattern, gate(OpDeleteMirrorReset, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteMirrorReset(ctx, DeleteMirrorResetCall{c})
+		return a.isDeleteMirrorResetAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})
@@ -10090,8 +10262,8 @@ func RegisterSuggestions(mux apicall.Mux, h SuggestionsEndpoints, gate apicall.G
 // ContainersEndpoints are the operations of the tag Containers.
 type ContainersEndpoints interface {
 	// StreamLive answers GET /nodes/api/live.
-	// Every change of a container, and of the free memory of a node, as it happens (Server-Sent
-	// Events)
+	// Every change of a container, of a swarm service, and of the free memory of a node, as it
+	// happens (Server-Sent Events)
 	// It is raw: a stream of events
 	StreamLive(w http.ResponseWriter, r *http.Request)
 	// ListContainers answers GET /nodes/api/containers.

@@ -187,33 +187,33 @@ func (q *Queries) PutMirrorReport(ctx context.Context, arg PutMirrorReportParams
 	return err
 }
 
-const resetNodeMirror = `-- name: ResetNodeMirror :exec
-UPDATE node_mirror SET reset_git = reset_git + $2, reset_packages = reset_packages + $3, reset_images = reset_images + $4 WHERE node_id = $1
-`
-
-type ResetNodeMirrorParams struct {
-	NodeID   string
-	Git      int64
-	Packages int64
-	Images   int64
-}
-
-func (q *Queries) ResetNodeMirror(ctx context.Context, arg ResetNodeMirrorParams) error {
-	_, err := q.db.Exec(ctx, resetNodeMirror,
-		arg.NodeID,
-		arg.Git,
-		arg.Packages,
-		arg.Images,
-	)
-	return err
-}
-
 const retireMirrorClient = `-- name: RetireMirrorClient :exec
 UPDATE mirror_client SET current = false WHERE node_id = $1 AND current
 `
 
 func (q *Queries) RetireMirrorClient(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, retireMirrorClient, nodeID)
+	return err
+}
+
+const setMirrorResets = `-- name: SetMirrorResets :exec
+UPDATE node_mirror SET reset_git = $2, reset_packages = $3, reset_images = $4 WHERE node_id = $1
+`
+
+type SetMirrorResetsParams struct {
+	NodeID   string
+	Git      int64
+	Packages int64
+	Images   int64
+}
+
+func (q *Queries) SetMirrorResets(ctx context.Context, arg SetMirrorResetsParams) error {
+	_, err := q.db.Exec(ctx, setMirrorResets,
+		arg.NodeID,
+		arg.Git,
+		arg.Packages,
+		arg.Images,
+	)
 	return err
 }
 

@@ -17,6 +17,9 @@ type WantedCleanup struct {
 	ImagePrefixes []string `json:"imagePrefixes"`
 	// RegistryPrefix is how all names begin that came through the platform's registry, "" when that is not known.
 	RegistryPrefix string `json:"registryPrefix"`
+	// Networks are the names of the networks that something needs of which this Docker may know nothing. nil: this node does not act for its swarm, or the control service is from before this
+	// field and knows no networks in a report.
+	Networks []string `json:"networks"`
 }
 
 // maxUnused is a hundred years, in seconds: more is a mistake.
@@ -43,7 +46,7 @@ func parseCleanup(raw json.RawMessage) *WantedCleanup {
 type ReportedCleanup struct {
 	// LookedAt is the last complete look, nil before the first.
 	LookedAt *time.Time `json:"lookedAt"`
-	// Found are the platform's images and the stopped containers that nobody knows, by state, name and id.
+	// Found are the platform's images, the stopped containers that nobody knows, and the networks that an agent made for services, by state, name and id.
 	Found []FoundThing `json:"found"`
 	// Others are nil before the first look.
 	Others *OtherImages `json:"others"`
@@ -55,6 +58,7 @@ type ReportedCleanup struct {
 const (
 	CleanupImage     = "image"
 	CleanupContainer = "container"
+	CleanupNetwork   = "network"
 )
 
 // The states of a FoundThing.
@@ -66,7 +70,7 @@ const (
 	CleanupDue      = "due"
 )
 
-// FoundThing is an image or a container that the agent looks after.
+// FoundThing is an image, a container or a network that the agent looks after.
 type FoundThing struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"` // Docker's

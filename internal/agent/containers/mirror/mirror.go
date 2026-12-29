@@ -49,6 +49,8 @@ const (
 	// trialMax is how long a new mirror may take to serve. Each failure in a row doubles it, up to trialPause, which is also how long one that failed is not tried again.
 	trialMax   = 90 * time.Second
 	trialPause = time.Hour
+	// endsMost is how often one may end by itself before it is given up. Docker has started it that often after less than a second beside its own runs.
+	endsMost = 3
 	// resetPause is how long a reset that failed is not tried again: each try stops the mirror. It doubles as well, up to trialPause.
 	resetPause = time.Minute
 

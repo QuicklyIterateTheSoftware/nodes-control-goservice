@@ -90,3 +90,47 @@ func TestTheLargerLimitCountsUntilItIsGone(t *testing.T) {
 	alpha.report(t)
 	free("its end", 8000)
 }
+
+// A raise that is taken back before the node has read it counts until its agent has the newest list and says which limit is in force:
+// it cannot come any more then (nodes-94).
+func TestARaiseThatWasTakenBack(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	put(t, e, cid(1), request(1000, nil))
+	alpha.take(t)
+	says := func(revision int64, more map[string]any, want int64) {
+		t.Helper()
+		alpha.revision, alpha.containers = revision, []any{reported(cid(1), 1, "running", more)}
+		alpha.report(t)
+		if m := memoryOf(t, e, "alpha"); m.FreeBytes != want {
+			t.Errorf("revision %d, %v: %d MiB are free, want %d", revision, more, m.FreeBytes, want)
+		}
+	}
+	set := func(mb int) {
+		t.Helper()
+		e.Must(t, testkit.Admin, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": mb}, nil)
+	}
+	before := alpha.revision
+	says(before, limited(1000, 1), 7000)
+	set(7000)
+	set(500)
+	put(t, e, cid(2), request(16, nil)) // another change of the list, which the agent need not have
+	alpha.take(t)
+	now := alpha.revision
+	says(before, limited(1000, 1), 984)
+	says(now-2, limited(1000, 1), 984) // it has read the raise, and not that it was taken back
+	says(now-1, nil, 984)              // it does not know, as when Docker has not answered
+	waits := limited(1000, 1)
+	waits["problem"] = "its memory limit goes down to 500 MiB once that kills nothing"
+	says(now-1, waits, 6984)
+	var c struct {
+		MemoryInForce *inForce
+		MemoryWaits   *struct{ CountedMb int }
+	}
+	e.Must(t, "qits:agent", "GET", containersPath+"/"+cid(1), nil, &c)
+	if c.MemoryInForce == nil || c.MemoryInForce.MemoryMb != 1000 || c.MemoryWaits == nil || c.MemoryWaits.CountedMb != 1000 {
+		t.Errorf("%+v, %+v", c.MemoryInForce, c.MemoryWaits)
+	}
+	says(now, limited(500, 3), 7484)
+}

@@ -407,14 +407,15 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 				return err
 			}
 		}
-		if _, err := w.change(ctx, c.NodeID); err != nil {
+		revision, err := w.change(ctx, c.NodeID)
+		if err != nil {
 			return err
 		}
 		n.Log.InfoContext(ctx, "the memory of a container is changed", "container", c.ID, "node", c.NodeID, "memoryMb", memoryMb, "before", c.MemoryMb, "by", by)
 		if err := w.holdLimit(ctx, c, memoryMb); err != nil {
 			return err
 		}
-		return w.SetContainerMemory(ctx, store.SetContainerMemoryParams{ID: c.ID, MemoryMb: memoryMb})
+		return w.SetContainerMemory(ctx, store.SetContainerMemoryParams{ID: c.ID, MemoryMb: memoryMb, Revision: revision})
 	})
 }
 

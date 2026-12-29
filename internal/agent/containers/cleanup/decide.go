@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
@@ -23,6 +24,35 @@ type view struct {
 	containers []engine.Container
 	// services are the images of all services of the swarm as they are, before those that they had until their last update. Only a manager knows them.
 	services, before []string
+	// swarm is the ID of the swarm that this node is a manager of, else "". Only then the networks are there: those of the swarm that an agent made in it. attached are the names and IDs of all
+	// that a service has, or had until its last update.
+	swarm    string
+	networks []engine.Network
+	attached map[string]bool
+}
+
+// made are the networks of the swarm that an agent made for a service, which the label alone does not say: somebody can have copied it.
+func made(all []engine.Network, swarm string) []engine.Network {
+	return slices.DeleteFunc(slices.Clone(all), func(n engine.Network) bool {
+		return n.Scope != "swarm" || n.Labels[labelID] != containers.MadeID(swarm, containers.MadeNetwork, n.Name)
+	})
+}
+
+// needed are the names and IDs of the networks that something has or will have: a service, a container of anybody, also one that does not run, or something that the control service knows.
+func needed(v view, l *control.WantedList) map[string]bool {
+	out := maps.Clone(v.attached)
+	if out == nil {
+		out = map[string]bool{}
+	}
+	for _, c := range v.containers {
+		for _, n := range c.Networks {
+			out[n] = true
+		}
+	}
+	for _, name := range l.Cleanup.Networks {
+		out[name] = true
+	}
+	return out
 }
 
 // counters are what the notes have of each thing. Nothing here changes one that is there.
@@ -45,8 +75,8 @@ func key(kind, id string) string { return kind + " " + id }
 
 func (t thing) key() string { return key(t.Kind, t.ID) }
 
-// after is what the counters are with a view, so many seconds after the last one. A thing that was in use then, or was not there, begins at 0. Whether a container is unknown can only be said
-// while the list is confirmed: else its counter stands still.
+// after is what the counters are with a view, so many seconds after the last one. A thing that was in use then, or was not there, begins at 0. Whether a container is unknown, or a network
+// is needed, can only be said while the list is confirmed: else its counter stands still.
 func (c counters) after(v view, l *control.WantedList, passed int64, confirmed bool) counters {
 	next := counters{Ours: marked(v.images, l.Cleanup.ImagePrefixes, c.Ours), Unused: map[string]int64{}, Seen: numbered(v.images, c.Seen)}
 	count := func(k string, by int64) {
@@ -65,6 +95,18 @@ func (c counters) after(v view, l *control.WantedList, passed int64, confirmed b
 	for _, one := range v.containers {
 		k := key(control.CleanupContainer, one.ID)
 		if !unknown(one, l) {
+			continue
+		}
+		if confirmed {
+			count(k, passed)
+		} else if _, known := c.Unused[k]; known {
+			count(k, 0)
+		}
+	}
+	has := needed(v, l)
+	for _, n := range v.networks {
+		k := key(control.CleanupNetwork, n.ID)
+		if has[n.ID] || has[n.Name] {
 			continue
 		}
 		if confirmed {
@@ -282,6 +324,16 @@ func judge(v view, l *control.WantedList, c counters) []thing {
 			t.Name = one.Names[0]
 		}
 		if t.UnusedForSeconds = c.Unused[t.key()]; t.UnusedForSeconds >= limit {
+			t.State = control.CleanupDue
+		}
+		out = append(out, t)
+	}
+	attached := needed(v, l)
+	for _, n := range v.networks {
+		t := thing{FoundThing: control.FoundThing{Kind: control.CleanupNetwork, ID: n.ID, Name: n.Name, State: control.CleanupWaiting}}
+		if attached[n.ID] || attached[n.Name] {
+			t.State = control.CleanupInUse
+		} else if t.UnusedForSeconds = c.Unused[t.key()]; t.UnusedForSeconds >= limit {
 			t.State = control.CleanupDue
 		}
 		out = append(out, t)

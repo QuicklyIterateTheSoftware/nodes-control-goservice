@@ -261,7 +261,7 @@ func (q *Queries) ForgetReport(ctx context.Context, nodeID string) error {
 }
 
 const getService = `-- name: GetService :one
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision FROM service WHERE id = $1
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE id = $1
 `
 
 func (q *Queries) GetService(ctx context.Context, id string) (Service, error) {
@@ -294,6 +294,7 @@ func (q *Queries) GetService(ctx context.Context, id string) (Service, error) {
 		&i.RequestedBy,
 		&i.ChangedAt,
 		&i.ChangedRevision,
+		&i.Owner,
 	)
 	return i, err
 }
@@ -359,7 +360,7 @@ func (q *Queries) GetServiceResult(ctx context.Context, arg GetServiceResultPara
 }
 
 const getSwarm = `-- name: GetSwarm :one
-SELECT id, acting_node, managers, subnets, network_size FROM swarm WHERE id = $1
+SELECT id, acting_node, managers, subnets, network_size, live_at FROM swarm WHERE id = $1
 `
 
 func (q *Queries) GetSwarm(ctx context.Context, id string) (Swarm, error) {
@@ -371,12 +372,13 @@ func (q *Queries) GetSwarm(ctx context.Context, id string) (Swarm, error) {
 		&i.Managers,
 		&i.Subnets,
 		&i.NetworkSize,
+		&i.LiveAt,
 	)
 	return i, err
 }
 
 const getSwarmOf = `-- name: GetSwarmOf :one
-SELECT s.id, s.acting_node, s.managers, s.subnets, s.network_size FROM swarm s JOIN swarm_node n ON n.swarm_id = s.id JOIN docker_agent d ON d.swarm_node_id = n.id
+SELECT s.id, s.acting_node, s.managers, s.subnets, s.network_size, s.live_at FROM swarm s JOIN swarm_node n ON n.swarm_id = s.id JOIN docker_agent d ON d.swarm_node_id = n.id
 WHERE d.node_id = $1 ORDER BY s.id LIMIT 1
 `
 
@@ -390,6 +392,7 @@ func (q *Queries) GetSwarmOf(ctx context.Context, nodeID string) (Swarm, error) 
 		&i.Managers,
 		&i.Subnets,
 		&i.NetworkSize,
+		&i.LiveAt,
 	)
 	return i, err
 }
@@ -509,7 +512,7 @@ func (q *Queries) InsertTaskContainer(ctx context.Context, arg InsertTaskContain
 }
 
 const insertUnmanagedService = `-- name: InsertUnmanagedService :exec
-INSERT INTO unmanaged_service (swarm_id, name, application, image) VALUES ($1, $2, $3, $4)
+INSERT INTO unmanaged_service (swarm_id, name, application, image, live) VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertUnmanagedServiceParams struct {
@@ -517,6 +520,7 @@ type InsertUnmanagedServiceParams struct {
 	Name        string
 	Application string
 	Image       string
+	Live        []byte
 }
 
 func (q *Queries) InsertUnmanagedService(ctx context.Context, arg InsertUnmanagedServiceParams) error {
@@ -525,6 +529,7 @@ func (q *Queries) InsertUnmanagedService(ctx context.Context, arg InsertUnmanage
 		arg.Name,
 		arg.Application,
 		arg.Image,
+		arg.Live,
 	)
 	return err
 }
@@ -669,7 +674,7 @@ func (q *Queries) ListMissingServiceInspects(ctx context.Context, actingNode *st
 }
 
 const listNodesWithVolume = `-- name: ListNodesWithVolume :many
-SELECT n.swarm_id, n.id, n.hostname, n.role, n.state, n.availability FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id
+SELECT n.swarm_id, n.id, n.hostname, n.role, n.state, n.availability, n.changed_at FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id
 WHERE n.swarm_id = $1 AND $2::text = ANY(d.volume_names) ORDER BY n.hostname, n.id
 `
 
@@ -694,6 +699,7 @@ func (q *Queries) ListNodesWithVolume(ctx context.Context, arg ListNodesWithVolu
 			&i.Role,
 			&i.State,
 			&i.Availability,
+			&i.ChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -780,7 +786,7 @@ func (q *Queries) ListPresentResults(ctx context.Context, id *string) ([]Service
 }
 
 const listReportedServices = `-- name: ListReportedServices :many
-SELECT swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks, inspect_hash, first_seen_at, content_hash FROM reported_service WHERE $1::uuid IS NULL OR id = $1 ORDER BY swarm_id, id
+SELECT swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks, inspect_hash, first_seen_at, content_hash, live FROM reported_service WHERE $1::uuid IS NULL OR id = $1 ORDER BY swarm_id, id
 `
 
 func (q *Queries) ListReportedServices(ctx context.Context, id *string) ([]ReportedService, error) {
@@ -809,6 +815,7 @@ func (q *Queries) ListReportedServices(ctx context.Context, id *string) ([]Repor
 			&i.InspectHash,
 			&i.FirstSeenAt,
 			&i.ContentHash,
+			&i.Live,
 		); err != nil {
 			return nil, err
 		}
@@ -821,7 +828,7 @@ func (q *Queries) ListReportedServices(ctx context.Context, id *string) ([]Repor
 }
 
 const listReportedServicesOf = `-- name: ListReportedServicesOf :many
-SELECT swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks, inspect_hash, first_seen_at, content_hash FROM reported_service WHERE swarm_id = $1 ORDER BY id
+SELECT swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks, inspect_hash, first_seen_at, content_hash, live FROM reported_service WHERE swarm_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([]ReportedService, error) {
@@ -850,6 +857,7 @@ func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([
 			&i.InspectHash,
 			&i.FirstSeenAt,
 			&i.ContentHash,
+			&i.Live,
 		); err != nil {
 			return nil, err
 		}
@@ -971,7 +979,7 @@ func (q *Queries) ListServiceVersions(ctx context.Context, service *string) ([]S
 }
 
 const listServices = `-- name: ListServices :many
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision FROM service WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
 `
 
 func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, error) {
@@ -1010,6 +1018,7 @@ func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, erro
 			&i.RequestedBy,
 			&i.ChangedAt,
 			&i.ChangedRevision,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -1022,7 +1031,7 @@ func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, erro
 }
 
 const listServicesOf = `-- name: ListServicesOf :many
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision FROM service WHERE swarm_id = $1 ORDER BY id
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE swarm_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service, error) {
@@ -1061,6 +1070,7 @@ func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service
 			&i.RequestedBy,
 			&i.ChangedAt,
 			&i.ChangedRevision,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -1073,7 +1083,7 @@ func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service
 }
 
 const listSwarmNodes = `-- name: ListSwarmNodes :many
-SELECT n.swarm_id, n.id, n.hostname, n.role, n.state, n.availability, d.node_id, node.target_name FROM swarm_node n
+SELECT n.swarm_id, n.id, n.hostname, n.role, n.state, n.availability, n.changed_at, d.node_id, node.target_name FROM swarm_node n
 LEFT JOIN docker_agent d ON d.swarm_node_id = n.id LEFT JOIN node ON node.id = d.node_id
 WHERE $1::text IS NULL OR n.swarm_id = $1 ORDER BY n.swarm_id, n.hostname, n.id, d.node_id
 `
@@ -1085,6 +1095,7 @@ type ListSwarmNodesRow struct {
 	Role         string
 	State        string
 	Availability string
+	ChangedAt    *time.Time
 	NodeID       *string
 	TargetName   *string
 }
@@ -1106,6 +1117,7 @@ func (q *Queries) ListSwarmNodes(ctx context.Context, swarm *string) ([]ListSwar
 			&i.Role,
 			&i.State,
 			&i.Availability,
+			&i.ChangedAt,
 			&i.NodeID,
 			&i.TargetName,
 		); err != nil {
@@ -1120,7 +1132,7 @@ func (q *Queries) ListSwarmNodes(ctx context.Context, swarm *string) ([]ListSwar
 }
 
 const listSwarms = `-- name: ListSwarms :many
-SELECT id, acting_node, managers, subnets, network_size FROM swarm ORDER BY id
+SELECT id, acting_node, managers, subnets, network_size, live_at FROM swarm ORDER BY id
 `
 
 func (q *Queries) ListSwarms(ctx context.Context) ([]Swarm, error) {
@@ -1138,6 +1150,7 @@ func (q *Queries) ListSwarms(ctx context.Context) ([]Swarm, error) {
 			&i.Managers,
 			&i.Subnets,
 			&i.NetworkSize,
+			&i.LiveAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1182,7 +1195,7 @@ func (q *Queries) ListTaskContainers(ctx context.Context, node *string) ([]TaskC
 }
 
 const listUnmanagedServices = `-- name: ListUnmanagedServices :many
-SELECT swarm_id, name, application, image FROM unmanaged_service WHERE $1::text IS NULL OR swarm_id = $1 ORDER BY swarm_id, name
+SELECT swarm_id, name, application, image, live FROM unmanaged_service WHERE $1::text IS NULL OR swarm_id = $1 ORDER BY swarm_id, name
 `
 
 func (q *Queries) ListUnmanagedServices(ctx context.Context, swarm *string) ([]UnmanagedService, error) {
@@ -1199,6 +1212,7 @@ func (q *Queries) ListUnmanagedServices(ctx context.Context, swarm *string) ([]U
 			&i.Name,
 			&i.Application,
 			&i.Image,
+			&i.Live,
 		); err != nil {
 			return nil, err
 		}
@@ -1287,11 +1301,12 @@ func (q *Queries) NextServiceQuestion(ctx context.Context, nodeID string) ([]Nex
 
 const putReportedService = `-- name: PutReportedService :exec
 INSERT INTO reported_service (swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks,
-  inspect_hash, first_seen_at, content_hash)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+  inspect_hash, first_seen_at, content_hash, live)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 ON CONFLICT (swarm_id, id) DO UPDATE SET name = excluded.name, consumer = excluded.consumer, generation = excluded.generation, state = excluded.state,
   state_since = excluded.state_since, problem = excluded.problem, image = excluded.image, replicas = excluded.replicas, running = excluded.running,
-  update_status = excluded.update_status, tasks = excluded.tasks, inspect_hash = excluded.inspect_hash, content_hash = excluded.content_hash
+  update_status = excluded.update_status, tasks = excluded.tasks, inspect_hash = excluded.inspect_hash, content_hash = excluded.content_hash,
+  live = excluded.live
 `
 
 type PutReportedServiceParams struct {
@@ -1311,6 +1326,7 @@ type PutReportedServiceParams struct {
 	InspectHash  *string
 	FirstSeenAt  time.Time
 	ContentHash  []byte
+	Live         []byte
 }
 
 func (q *Queries) PutReportedService(ctx context.Context, arg PutReportedServiceParams) error {
@@ -1331,6 +1347,7 @@ func (q *Queries) PutReportedService(ctx context.Context, arg PutReportedService
 		arg.InspectHash,
 		arg.FirstSeenAt,
 		arg.ContentHash,
+		arg.Live,
 	)
 	return err
 }
@@ -1398,10 +1415,11 @@ func (q *Queries) PutSwarm(ctx context.Context, arg PutSwarmParams) error {
 }
 
 const putSwarmNode = `-- name: PutSwarmNode :exec
-INSERT INTO swarm_node (swarm_id, id, hostname, role, state, availability) VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (swarm_id, id) DO UPDATE SET hostname = excluded.hostname, role = excluded.role, state = excluded.state, availability = excluded.availability
-WHERE (swarm_node.hostname, swarm_node.role, swarm_node.state, swarm_node.availability)
-  IS DISTINCT FROM (excluded.hostname, excluded.role, excluded.state, excluded.availability)
+INSERT INTO swarm_node (swarm_id, id, hostname, role, state, availability, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (swarm_id, id) DO UPDATE SET hostname = excluded.hostname, role = excluded.role, state = excluded.state, availability = excluded.availability,
+  changed_at = excluded.changed_at
+WHERE (swarm_node.hostname, swarm_node.role, swarm_node.state, swarm_node.availability, swarm_node.changed_at)
+  IS DISTINCT FROM (excluded.hostname, excluded.role, excluded.state, excluded.availability, excluded.changed_at)
 `
 
 type PutSwarmNodeParams struct {
@@ -1411,6 +1429,7 @@ type PutSwarmNodeParams struct {
 	Role         string
 	State        string
 	Availability string
+	ChangedAt    *time.Time
 }
 
 func (q *Queries) PutSwarmNode(ctx context.Context, arg PutSwarmNodeParams) error {
@@ -1421,6 +1440,7 @@ func (q *Queries) PutSwarmNode(ctx context.Context, arg PutSwarmNodeParams) erro
 		arg.Role,
 		arg.State,
 		arg.Availability,
+		arg.ChangedAt,
 	)
 	return err
 }
@@ -1517,6 +1537,21 @@ func (q *Queries) SetServiceHealthy(ctx context.Context, id string) error {
 	return err
 }
 
+const setServiceOwner = `-- name: SetServiceOwner :exec
+UPDATE service SET owner = $2::text WHERE id = $1 AND owner IS NULL
+`
+
+type SetServiceOwnerParams struct {
+	ID    string
+	Owner string
+}
+
+// It stays that of the first one.
+func (q *Queries) SetServiceOwner(ctx context.Context, arg SetServiceOwnerParams) error {
+	_, err := q.db.Exec(ctx, setServiceOwner, arg.ID, arg.Owner)
+	return err
+}
+
 const setServiceProgress = `-- name: SetServiceProgress :execrows
 UPDATE service_result SET healthy_since = $3, image_local = $4
 WHERE service_id = $1 AND generation = $2 AND outcome = 'pending' AND (healthy_since, image_local) IS DISTINCT FROM ($3, $4)
@@ -1594,6 +1629,22 @@ UPDATE service SET served = true WHERE swarm_id = $1 AND NOT served
 
 func (q *Queries) SetServicesServed(ctx context.Context, swarmID string) error {
 	_, err := q.db.Exec(ctx, setServicesServed, swarmID)
+	return err
+}
+
+const setSwarmLive = `-- name: SetSwarmLive :exec
+UPDATE swarm SET live_at = $2 WHERE id = $1 AND acting_node = $3::uuid
+`
+
+type SetSwarmLiveParams struct {
+	ID     string
+	LiveAt *time.Time
+	Node   string
+}
+
+// How old the live facts are, as long as the node acts for the swarm.
+func (q *Queries) SetSwarmLive(ctx context.Context, arg SetSwarmLiveParams) error {
+	_, err := q.db.Exec(ctx, setSwarmLive, arg.ID, arg.LiveAt, arg.Node)
 	return err
 }
 
