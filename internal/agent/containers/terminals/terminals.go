@@ -346,15 +346,23 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 		}
 	}()
 
+	defer context.AfterFunc(ctx, func() {
+		closePTY()
+		cancel()
+	})()
+
 	// PTY -> Control loop.
 	var sendErr error
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := pty.Read(buf)
-		if n > 0 {
+		if n > 0 && sendErr == nil {
 			if werr := send(FrameData, buf[:n]); werr != nil {
 				sendErr = werr
-				break
+				go func() {
+					closePTY()
+					cancel()
+				}()
 			}
 		}
 		if err != nil {
@@ -364,7 +372,6 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 	close(ptyDone)
 
 	if sendErr != nil {
-		closePTY()
 		cancel()
 	}
 

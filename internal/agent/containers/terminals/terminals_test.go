@@ -572,3 +572,146 @@ func TestBlockedPTYWriteDoesNotPreventClose(t *testing.T) {
 		}
 	})
 }
+
+func TestExecCloseCompletesNudgeWhenSendFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	d := enginetest.New(t)
+	d.Load("example:1", enginetest.Image{})
+	cli := engine.New(d.Socket)
+
+	cid, _, err := cli.Create(ctx, engine.Spec{
+		Name: "managed-app", Image: "example:1", Labels: map[string]string{"qits.nodes.id": "m1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.Start(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var chunks [][]byte
+	var sawEOF bool
+	d.OnExec(func(_ string, _, _ []string, rw io.ReadWriter) int {
+		buf := make([]byte, 32)
+		for {
+			n, err := rw.Read(buf)
+			if n > 0 {
+				cp := append([]byte(nil), buf[:n]...)
+				mu.Lock()
+				chunks = append(chunks, cp)
+				mu.Unlock()
+				// Echo Ctrl-C back onto the PTY just like a real Linux TTY does.
+				// Because the control stream is already gone, Serve's send(FrameData, ...)
+				// fails on this echo; Serve must keep draining pty.Read instead of closing
+				// ptyDone prematurely so nudgeExecClose still delivers Ctrl-D.
+				if cp[0] == 0x03 {
+					_, _ = rw.Write([]byte("^C\r\n"))
+				}
+			}
+			if err != nil {
+				mu.Lock()
+				sawEOF = true
+				mu.Unlock()
+				return 0
+			}
+		}
+	})
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		w.WriteHeader(http.StatusOK)
+		_ = rc.Flush()
+		f, err := ReadFrame(r.Body)
+		if err != nil || f.Kind != FrameReady {
+			return
+		}
+		// Drop the HTTP/2 stream immediately without sending FrameClose so the
+		// outbound control link is broken before the Ctrl-C echo arrives.
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+	runner := NewRunner(cli, slog.New(slog.DiscardHandler))
+	runner.execCloseWait = 40 * time.Millisecond
+
+	sh := "sh"
+	runner.Serve(ctx, c, nil, control.WantedTerminal{
+		ID: "00000000-0000-4000-8000-000000000030", Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawEOF {
+		t.Fatal("expected PTY socket to close with EOF after Ctrl-C and Ctrl-D")
+	}
+	if len(chunks) != 2 || len(chunks[0]) != 1 || chunks[0][0] != 0x03 || len(chunks[1]) != 1 || chunks[1][0] != 0x04 {
+		t.Fatalf("expected separate writes [0x03] then [0x04], got %x", chunks)
+	}
+}
+
+func TestServeReturnsPromptlyOnCtxCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pty := newBlockingPTY(t)
+	readyCh := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		w.WriteHeader(http.StatusOK)
+		_ = rc.Flush()
+		f, err := ReadFrame(r.Body)
+		if err != nil || f.Kind != FrameReady {
+			return
+		}
+		close(readyCh)
+		// Keep the HTTP/2 stream open until the agent cancels its context.
+		<-r.Context().Done()
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+	runner := NewRunner(nil, slog.New(slog.DiscardHandler))
+	runner.execCloseWait = 20 * time.Millisecond
+	runner.startHook = func(context.Context, func(*string, *string) (*containers.Login, error), control.WantedTerminal) (ptyStream, func(), error) {
+		return pty, func() {}, nil
+	}
+
+	done := make(chan struct{})
+	sh := "sh"
+	cid := "ctr-cancel-1"
+	go func() {
+		defer close(done)
+		runner.Serve(ctx, c, nil, control.WantedTerminal{
+			ID: "00000000-0000-4000-8000-000000000031", Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+		})
+	}()
+
+	select {
+	case <-readyCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for FrameReady")
+	}
+
+	start := time.Now()
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve did not return within 2s after ctx cancel")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Serve took %v after ctx cancel; expected < 2s", elapsed)
+	}
+	if !pty.isClosed() {
+		t.Fatal("expected pty.Close() to be called on ctx cancel")
+	}
+}
