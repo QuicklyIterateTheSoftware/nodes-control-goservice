@@ -3,6 +3,8 @@ package mirror
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -58,6 +60,8 @@ type world struct {
 	// onStopTold happens once, when the steps are told of a stop.
 	onStopTold func()
 	stale      time.Duration
+	// The mirror lacks so many of its 79 repositories.
+	lacks int
 }
 
 func (w *world) Write(p []byte) (int, error) { w.mu.Lock(); defer w.mu.Unlock(); return w.log.Write(p) }
@@ -191,11 +195,17 @@ func (w *world) onHost(script string) int {
 }
 
 // ready is the mirror's answer: that of the container that has its name.
-func (w *world) ready(_ context.Context, url string) bool {
+func (w *world) ready(_ context.Context, url string) (bool, string) {
 	c, ok := w.d.Container(base)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return ok && c.State.Running && !w.sick[c.Config.Image] && strings.HasPrefix(url, "http://172.30.0.1:47380/ready/")
+	if !ok || !c.State.Running || w.sick[c.Config.Image] || !strings.HasPrefix(url, "http://172.30.0.1:47380/ready/") {
+		return false, "it does not answer"
+	}
+	if w.lacks > 0 && strings.HasSuffix(url, "/git") {
+		return false, fmt.Sprintf("initial sync: %d of 79 repositories held", 79-w.lacks)
+	}
+	return true, ""
 }
 
 func (w *world) start() {
@@ -640,13 +650,18 @@ func TestReady(t *testing.T) {
 		if r.URL.Path != "/ready/git" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+		if r.URL.Path == "/ready/images" {
+			_, _ = w.Write([]byte("not ready: initial sync: 40 of 79 repositories held\n"))
+		}
 	}))
 	defer s.Close()
-	got := map[string]bool{}
-	for _, part := range []string{"git", "images"} {
-		got[part] = ready(t.Context(), s.URL+"/ready/"+part)
+	got := map[string]string{}
+	for _, url := range []string{s.URL + "/ready/git", s.URL + "/ready/images", s.URL + "/ready/artifacts", "http://127.0.0.1:1/"} {
+		ok, why := ready(t.Context(), url)
+		got[strings.TrimPrefix(url, s.URL)] = fmt.Sprint(ok, " ", why)
 	}
-	if !maps.Equal(got, map[string]bool{"git": true, "images": false}) || ready(t.Context(), "http://127.0.0.1:1/") {
+	if !maps.Equal(got, map[string]string{"/ready/git": "true ", "/ready/images": "false initial sync: 40 of 79 repositories held", "/ready/artifacts": "false 503 Service Unavailable",
+		"http://127.0.0.1:1/": "false it does not answer"}) {
 		t.Error(got)
 	}
 }
@@ -987,7 +1002,7 @@ func TestAResetEmptiesTheRepositoriesOnce(t *testing.T) {
 	if _, there := w.d.Container(id); !there {
 		t.Error("the preparer was removed, although the mirror does not serve")
 	}
-	w.later(trialMax) // from now on the runner has seen that the mirror does not serve
+	w.later(stallMax) // from now on it is not waited for any longer
 	w.eventually("the end of the reset", func() bool { return w.report().Resets.Git == 1 })
 	if _, there := w.d.Container(id); there {
 		t.Error("the preparer goes on with repositories that are gone")
@@ -1071,5 +1086,148 @@ func TestAnImageThatEndsAtOnceIsGivenUpSoon(t *testing.T) {
 	w.onlyOne()
 	if r := w.report(); id(w) != good || !strings.Contains(r.Failed.Why, "it ended 3 times") {
 		t.Errorf("%+v", r.Failed)
+	}
+}
+
+func (w *world) lacking(n int) { w.mu.Lock(); w.lacks = n; w.mu.Unlock() }
+
+// emptiedOf is a node whose mirror was just emptied and lacks so many repositories. The words that steps get from here on are those after from.
+func emptiedOf(t *testing.T, lacks int) (w *world, preparer string, from int) {
+	t.Helper()
+	w = taken(t)
+	preparer = w.preparer()
+	w.mu.Lock()
+	w.onStopTold = func() { w.lacking(lacks) }
+	w.mu.Unlock()
+	w.want(resetting(1))
+	w.eventually("the mirror fills", w.waitsFor(fmt.Sprintf("%d of 79 repositories held", 79-lacks)))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w, preparer, len(w.told)
+}
+
+// held fails when a step or an image build could begin now, or could have since from.
+func (w *world) held(from int) {
+	w.t.Helper()
+	w.mu.Lock()
+	told := slices.Clone(w.told[from-1:])
+	w.mu.Unlock()
+	if slices.Contains(told, "") {
+		w.t.Fatalf("the steps were told to go on: %q", told)
+	}
+	ahead := func(until string) bool {
+		at, err := time.Parse(time.RFC3339, until)
+		return err == nil && at.After(w.Now())
+	}
+	w.eventually("the steps wait", func() bool {
+		var waits struct{ Reason, Until string }
+		return json.Unmarshal([]byte(w.last()), &waits) == nil && waits.Reason != "" && ahead(waits.Until)
+	})
+	w.eventually("the image builds wait", func() bool {
+		v, err := w.c.Volume(w.t.Context(), "qits-system-runner-mirror-hold-a1b2c3d4")
+		return err == nil && ahead(v.Labels[labelUntil])
+	})
+	if r := w.report(); r.Resets.Git != 0 || r.ResetWaits == nil {
+		w.t.Fatalf("the reset has ended: %+v", r)
+	}
+}
+
+// The mirror of a node takes minutes to have all repositories again, and a step that begins before finds none (nodes-105).
+func TestNoStepBeginsBeforeTheMirrorIsFilled(t *testing.T) {
+	w, preparer, from := emptiedOf(t, 79)
+	stops := w.stops()
+	for lacks := 70; lacks > 0; lacks -= 10 {
+		w.goesOn(time.Minute)
+		w.held(from)
+		w.lacking(lacks)
+		w.eventually("how far it is", w.waitsFor(fmt.Sprintf("%d of 79 repositories held", 79-lacks)))
+		if lacks == 40 { // an agent that is killed goes on
+			w.restart()
+			w.want(resetting(1))
+		}
+	}
+	w.goesOn(stallMax - 2*time.Minute) // a large one
+	w.held(from)
+	if _, there := w.d.Container(preparer); !there {
+		t.Error("the preparer was removed before the mirror served: the next one would be without the repositories")
+	}
+	w.lacking(0)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+	w.eventually("the image builds go on", func() bool { return !slices.Contains(w.d.VolumeNames(), "qits-system-runner-mirror-hold-a1b2c3d4") })
+	if _, there := w.d.Container(preparer); there {
+		t.Error("the preparer is the one from before")
+	}
+	if r := w.report(); r.Problem != nil || r.ResetWaits != nil || w.stops() != stops || w.emptied(emptyGitScript) != 1 {
+		t.Errorf("%d more stops, emptied %d times, %+v", w.stops()-stops, w.emptied(emptyGitScript), r)
+	}
+}
+
+func TestAMirrorThatIsNotFilledHoldsNoNodeForEver(t *testing.T) {
+	ends := func(w *world, most time.Duration, why string) {
+		w.t.Helper()
+		w.within(most, "the end of the reset", func() bool { return w.report().Resets.Git == 1 })
+		w.within(time.Minute, "the steps go on", func() bool { return w.last() == "" })
+		w.eventually("the reason", func() bool {
+			p := w.report().Problem
+			return p != nil && strings.Contains(*p, why) && strings.Contains(*p, "of 79 repositories held")
+		})
+		w.restart()
+		w.want(resetting(1))
+		w.goesOn(time.Hour)
+		if p := w.report().Problem; p == nil || !strings.Contains(*p, why) || w.last() != "" || w.emptied(emptyGitScript) != 1 {
+			w.t.Errorf("an hour later: %v, %q", p, w.last())
+		}
+		w.lacking(0)
+		w.eventually("no problem any more", func() bool { return w.report().Problem == nil && w.runsAs(control.MirrorAgent, two)() })
+	}
+	t.Run("one never comes", func(t *testing.T) {
+		w, _, from := emptiedOf(t, 1)
+		w.goesOn(stallMax - 2*time.Minute)
+		w.held(from)
+		ends(w, 4*time.Minute, "it made no progress for 10m0s")
+	})
+	t.Run("they come too slowly", func(t *testing.T) {
+		w, _, from := emptiedOf(t, 79)
+		for lacks := 78; w.report().Resets.Git == 0; lacks-- {
+			if lacks > 70 {
+				w.held(from)
+			}
+			if lacks < 60 {
+				t.Fatal("it is waited for without an end")
+			}
+			w.lacking(lacks)
+			w.goesOn(4 * time.Minute)
+		}
+		ends(w, time.Minute, "it did not serve within 1h0m0s")
+	})
+}
+
+// Somebody removes the mirror while it fills: another one is made at once, and the reset goes on with that.
+func TestAMirrorThatIsGoneWhileItFills(t *testing.T) {
+	w, _, from := emptiedOf(t, 30)
+	old := id(w)
+	w.must(w.c.Remove(t.Context(), base, engine.Removal{Force: true}))
+	w.answers("v1")
+	w.within(stallMax/2, "another one", func() bool { c, ok := w.d.Container(base); return ok && c.ID != old && c.State.Running })
+	w.goesOn(3 * time.Minute)
+	w.held(from)
+	w.lacking(0)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+}
+
+// The repositories are put aside at once, and only then deleted: that they are not all deleted in time is no reason to stop the mirror again.
+func TestADeletionThatDoesNotEndIsNoFailedReset(t *testing.T) {
+	w := taken(t)
+	w.mu.Lock()
+	w.fails = deleteGitScript
+	w.mu.Unlock()
+	stops := w.stops()
+	w.want(resetting(1))
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	w.goesOn(10 * time.Minute)
+	if n := w.stops() - stops; n != 1 || w.emptied(emptyGitScript) != 1 || w.emptied(deleteGitScript) != 1 {
+		t.Errorf("%d stops, emptied %d times, deleted %d times", n, w.emptied(emptyGitScript), w.emptied(deleteGitScript))
 	}
 }
