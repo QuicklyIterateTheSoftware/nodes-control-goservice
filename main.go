@@ -173,6 +173,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
+	go network.KeepMaintenance(ctx, time.Second)
 	go network.KeepMirrorClients(ctx, 10*time.Second)
 
 	var probes health.Registry

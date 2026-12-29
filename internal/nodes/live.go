@@ -1,6 +1,7 @@
 package nodes
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -221,20 +222,24 @@ func (n *Nodes) containerFrames(ctx context.Context, rev int64) (out []live.Fram
 		if err != nil {
 			return err
 		}
-		for _, id := range slices.Sorted(maps.Keys(d.rooms)) {
-			room := d.rooms[id]
+		rooms := slices.SortedFunc(maps.Values(d.rooms), func(a, b store.ListRoomsRow) int { return cmp.Compare(a.ID, b.ID) })
+		if err := maintain(ctx, q, rooms, now); err != nil {
+			return err
+		}
+		for _, room := range rooms {
 			out = append(out, live.Frame{Kind: liveNode, ID: room.ID, Rev: rev,
 				Row: apigen.LiveNode{ID: room.ID, Target: room.TargetName, FreeMemoryMb: freeMemory(room, all, now),
-					AllotmentsApply: room.AllotmentsApply, Services: shared.services(room, all, now)}})
+					AllotmentsApply: room.AllotmentsApply, Services: shared.services(room, all, now), Maintenance: maintenanceOf(room)}})
 		}
 		return nil
 	})
 	return out, err
 }
 
-// freeMemory is what place would find free on a node for a new container, in MiB, or nil when the node takes none.
+// freeMemory is what place would find free on a node for a new container, in MiB, or nil when the node takes none. The room is one that
+// maintain has seen.
 func freeMemory(room store.ListRoomsRow, all loads, now time.Time) *int64 {
-	if unfit(room, needs{}, now) != "" {
+	if inMaintenance(room) || unfit(room, needs{}, now) != "" {
 		return nil
 	}
 	free := max(all.free(room, ""), 0) / mib
@@ -245,5 +250,6 @@ func liveView(c apigen.Container) apigen.LiveContainer {
 	return apigen.LiveContainer{ID: c.ID, Consumer: c.Consumer, Reference: c.Reference, Node: c.Node, Generation: c.Generation, Wanted: c.Wanted,
 		State: c.State, LastState: c.LastState, StateSince: c.StateSince, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ExitCode: c.ExitCode,
 		OutOfMemory: c.OutOfMemory, Health: c.Health, Problem: c.Problem, ImageDigest: c.ImageDigest,
-		MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange, MemoryInForce: c.MemoryInForce, MemoryWaits: c.MemoryWaits}
+		MemoryMb: c.MemoryMb, MemoryChange: c.MemoryChange, MemoryInForce: c.MemoryInForce, MemoryWaits: c.MemoryWaits,
+		StoppedByMaintenance: c.StoppedByMaintenance}
 }

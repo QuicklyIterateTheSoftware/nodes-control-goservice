@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,14 +21,20 @@ type containersRead struct {
 	sizes      map[string]*int64                  // by volume
 	rooms      map[string]store.ListRoomsRow
 	agents     map[string]store.DockerAgent
+	maintained []store.ListMaintenanceStopsRow
 }
 
 // readContainersOf reads one container, or all with nil.
 func readContainersOf(ctx context.Context, q *store.Queries, id *string) (out containersRead, err error) {
 	out = containersRead{nil, map[string]store.ReportedContainer{}, map[string][]store.ContainerVolume{}, map[string]*int64{},
-		map[string]store.ListRoomsRow{}, map[string]store.DockerAgent{}}
+		map[string]store.ListRoomsRow{}, map[string]store.DockerAgent{}, nil}
 	if out.containers, err = q.ListContainers(ctx, id); err != nil {
 		return out, err
+	}
+	if slices.ContainsFunc(out.containers, func(c store.Container) bool { return c.Wanted == apigen.ContainerWantedStopped.String() }) {
+		if out.maintained, err = q.ListMaintenanceStops(ctx); err != nil {
+			return out, err
+		}
 	}
 	home := map[string]string{}
 	for _, c := range out.containers {
@@ -117,6 +124,10 @@ func (n *Nodes) viewContainer(c store.Container, d containersRead) (none apigen.
 		RequestedAt: c.RequestedAt, RequestedBy: c.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since,
 		StartedAt: nil, FinishedAt: nil, ExitCode: nil, OutOfMemory: false, Health: apigen.ContainerHealthNone, Problem: nil, Pull: nil,
 		ImageDigest: nil, MemoryUsedBytes: nil, ReportedAt: nil, MemoryChange: c.MemoryChange, MemoryInForce: nil, MemoryWaits: nil, Inspect: nil,
+	}
+	if slices.ContainsFunc(d.maintained, func(m store.ListMaintenanceStopsRow) bool { return m.ID == c.ID }) {
+		yes := true
+		out.StoppedByMaintenance = &yes
 	}
 	if out.Environment == nil {
 		out.Environment = map[string]string{}

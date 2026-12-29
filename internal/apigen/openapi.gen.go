@@ -838,8 +838,12 @@ type Container struct {
 	// What it is for the consumer, for people.
 	Reference *string `json:"reference"`
 	// True: it was requested as a job. Left out for a permanent one.
-	Job  *bool   `json:"job,omitempty"`
-	Node NodeRef `json:"node"`
+	Job *bool `json:"job,omitempty"`
+	// True: a maintenance of its node has stopped it, and it starts again by itself when that
+	// ends. Its memory stays reserved. A stop or a request of anybody else ends that. Left out
+	// otherwise.
+	StoppedByMaintenance *bool   `json:"stoppedByMaintenance,omitempty"`
+	Node                 NodeRef `json:"node"`
 	// The most memory it may use, in MiB. There is no other limit.
 	MemoryMb int32 `json:"memoryMb"`
 	// Rises with each request that makes a new container in the place of the old one, and with
@@ -1797,25 +1801,26 @@ type JoinTokenRequest struct {
 // LiveContainer: The row of a frame of the kind container: what a consumer waits for. Each
 // field is that of Container, and getContainer has the rest.
 type LiveContainer struct {
-	ID            string          `json:"id"`
-	Consumer      string          `json:"consumer"`
-	Reference     *string         `json:"reference"`
-	Node          NodeRef         `json:"node"`
-	Generation    int64           `json:"generation"`
-	Wanted        ContainerWanted `json:"wanted"`
-	State         ContainerState  `json:"state"`
-	LastState     *ContainerState `json:"lastState"`
-	StateSince    time.Time       `json:"stateSince"`
-	StartedAt     *time.Time      `json:"startedAt"`
-	FinishedAt    *time.Time      `json:"finishedAt"`
-	ExitCode      *int32          `json:"exitCode"`
-	OutOfMemory   bool            `json:"outOfMemory"`
-	Health        ContainerHealth `json:"health"`
-	Problem       *string         `json:"problem"`
-	ImageDigest   *string         `json:"imageDigest"`
-	MemoryMb      int32           `json:"memoryMb"`
-	MemoryChange  int64           `json:"memoryChange"`
-	MemoryInForce *MemoryInForce  `json:"memoryInForce"`
+	ID                   string          `json:"id"`
+	Consumer             string          `json:"consumer"`
+	Reference            *string         `json:"reference"`
+	Node                 NodeRef         `json:"node"`
+	Generation           int64           `json:"generation"`
+	StoppedByMaintenance *bool           `json:"stoppedByMaintenance,omitempty"`
+	Wanted               ContainerWanted `json:"wanted"`
+	State                ContainerState  `json:"state"`
+	LastState            *ContainerState `json:"lastState"`
+	StateSince           time.Time       `json:"stateSince"`
+	StartedAt            *time.Time      `json:"startedAt"`
+	FinishedAt           *time.Time      `json:"finishedAt"`
+	ExitCode             *int32          `json:"exitCode"`
+	OutOfMemory          bool            `json:"outOfMemory"`
+	Health               ContainerHealth `json:"health"`
+	Problem              *string         `json:"problem"`
+	ImageDigest          *string         `json:"imageDigest"`
+	MemoryMb             int32           `json:"memoryMb"`
+	MemoryChange         int64           `json:"memoryChange"`
+	MemoryInForce        *MemoryInForce  `json:"memoryInForce"`
 	// Why the limit is still a larger one than memoryMb: it goes down only once that kills
 	// nothing in the container. Null: nothing waits.
 	MemoryWaits *MemoryWaits `json:"memoryWaits"`
@@ -1852,8 +1857,11 @@ type LiveNode struct {
 	// no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the
 	// refusal. A refusal without that number is because of allotments: then the row of the
 	// service in services says it. Nothing is kept for anybody. Null: the node takes no container
-	// now.
+	// now, as while maintenance is there.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
+	// What holds now. Left out when no maintenance window of the node holds: the row that comes
+	// without it says that the node takes work again.
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 	// The allotments of the node decide what a service gets there. A service without a row in
 	// services then gets nothing.
 	AllotmentsApply bool `json:"allotmentsApply"`
@@ -1974,6 +1982,137 @@ type LogQuestion struct {
 	// nextCursor of the page before. Null: from the first line that there is.
 	Cursor *string `json:"cursor"`
 	Limit  int32   `json:"limit"`
+}
+
+// MaintainedContainer is the document's schema.
+type MaintainedContainer struct {
+	ID string `json:"id"`
+	// Who requested it.
+	Consumer string `json:"consumer"`
+	// What it is for the consumer, for people.
+	Reference *string `json:"reference"`
+	MemoryMb  int32   `json:"memoryMb"`
+}
+
+// Maintenance: The maintenance that holds. Windows that overlap or follow one another without
+// a gap are one maintenance.
+type Maintenance struct {
+	// The earliest start of the windows that hold now.
+	Since time.Time `json:"since"`
+	// When the last one of them ends. Null: when somebody ends it.
+	Until *time.Time `json:"until"`
+	// That of the window by hand, or else of the first recurring one that holds.
+	Reason *string `json:"reason"`
+	// stop when any window that holds says so.
+	Containers MaintenanceContainers `json:"containers"`
+}
+
+// MaintenanceContainers: What becomes of the containers that run when a window starts. keep:
+// they run on. stop: they are stopped, and start again when the maintenance ends.
+type MaintenanceContainers struct{ isMaintenanceContainers string }
+
+// The values of MaintenanceContainers. There are no others: the zero MaintenanceContainers is no value, and is not written.
+var (
+	MaintenanceContainersKeep = MaintenanceContainers{"keep"}
+	MaintenanceContainersStop = MaintenanceContainers{"stop"}
+)
+
+// ParseMaintenanceContainers is the MaintenanceContainers that s names, or an *apicall.EnumError.
+func ParseMaintenanceContainers(s string) (MaintenanceContainers, error) {
+	switch s {
+	case "keep":
+		return MaintenanceContainersKeep, nil
+	case "stop":
+		return MaintenanceContainersStop, nil
+	}
+	return MaintenanceContainers{}, &apicall.EnumError{Enum: "MaintenanceContainers", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero MaintenanceContainers.
+func (e MaintenanceContainers) String() string { return e.isMaintenanceContainers }
+
+// IsZero reports whether e is no value.
+func (e MaintenanceContainers) IsZero() bool { return e == MaintenanceContainers{} }
+
+// MarshalText refuses the zero MaintenanceContainers.
+func (e MaintenanceContainers) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "MaintenanceContainers"}
+	}
+	return []byte(e.isMaintenanceContainers), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *MaintenanceContainers) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseMaintenanceContainers(string(text))
+	return err
+}
+
+// MaintenanceSchedule: A recurring window.
+type MaintenanceSchedule struct {
+	ID string `json:"id"`
+	// The days on which it starts, in the order of the week.
+	Days []Weekday `json:"days"`
+	// HH:MM in local time, with :SS when that is not 0.
+	Start string `json:"start"`
+	// Likewise. At or before start it is on the next day; equal is a whole day.
+	End string `json:"end"`
+	// The time zone, by its name in the IANA database.
+	Zone       string                `json:"zone"`
+	Reason     *string               `json:"reason"`
+	Containers MaintenanceContainers `json:"containers"`
+	CreatedBy  string                `json:"createdBy"`
+	CreatedAt  time.Time             `json:"createdAt"`
+	// It holds now.
+	Holds bool `json:"holds"`
+	// When it starts next, after now.
+	NextStartsAt time.Time `json:"nextStartsAt"`
+}
+
+// MaintenanceScheduleRequest is the document's schema.
+type MaintenanceScheduleRequest struct {
+	// The days on which it starts, in any case, also by their first three letters. Left out or
+	// empty: every day.
+	Days json.RawMessage `json:"days,omitempty"`
+	// When it starts, HH:MM in the local time of the zone.
+	Start string `json:"start"`
+	// When it ends, likewise. At or before start it ends on the next day, so 22:00 to 06:00 goes
+	// over midnight; equal is a whole day.
+	End string `json:"end"`
+	// The time zone by its name in the IANA database, such as Europe/Berlin.
+	Zone string `json:"zone"`
+	// Why, for people.
+	Reason string `json:"reason,omitempty"`
+	// What becomes of the containers that run when it starts. Left out, it is keep.
+	Containers MaintenanceContainers `json:"containers,omitzero"`
+}
+
+// MaintenanceWindow: The one window by hand of a node, while it holds or is still to start.
+type MaintenanceWindow struct {
+	StartsAt time.Time `json:"startsAt"`
+	// Null: until somebody ends it.
+	Until      *time.Time            `json:"until"`
+	Reason     *string               `json:"reason"`
+	Containers MaintenanceContainers `json:"containers"`
+	SetBy      string                `json:"setBy"`
+	SetAt      time.Time             `json:"setAt"`
+	// It holds now. False: it is still to start.
+	Holds bool `json:"holds"`
+}
+
+// MaintenanceWindowRequest is the document's schema.
+type MaintenanceWindowRequest struct {
+	// When it starts: a time such as 2026-12-31T22:00:00Z, or a duration from now such as 30m,
+	// 2h, 1d or PT2H. Left out: now, or, when the window that it replaces holds already, when
+	// that one started.
+	StartsAt string `json:"startsAt,omitempty"`
+	// When it ends by itself: a time after its start and after now, or a duration, which counts
+	// from its start, or from now when it has started already. Left out: when somebody ends it.
+	Until string `json:"until,omitempty"`
+	// Why, for people. Whoever is refused because of the window reads it.
+	Reason string `json:"reason,omitempty"`
+	// What becomes of the containers that run when it starts. Left out, it is keep.
+	Containers MaintenanceContainers `json:"containers,omitzero"`
 }
 
 // MemoryInForce: A memory limit of a container that Docker has confirmed to its agent.
@@ -2169,6 +2308,8 @@ type Node struct {
 	// The allotments of the services decide what they get there. False: they are only shown.
 	// listAllotments has them.
 	AllotmentsApply bool `json:"allotmentsApply"`
+	// The maintenance that holds now. Null: none does. getNodeMaintenance has the windows.
+	Maintenance *Maintenance `json:"maintenance"`
 	// The proxy for the programs of this machine is switched on (docs/contract.md, section 22).
 	Proxy bool `json:"proxy"`
 	// Null until its agent has reported.
@@ -2567,6 +2708,37 @@ type NodePath struct {
 	Problem *string `json:"problem"`
 	// The outside address the peer has, as this node sees it. Gateways report it.
 	SeenAt *string `json:"seenAt"`
+}
+
+// NodeInMaintenance is the document's schema.
+type NodeInMaintenance struct {
+	Node NodeRef `json:"node"`
+	// When it ends by itself. It can be ended sooner, or be made longer. Null: when somebody ends
+	// it.
+	Until *time.Time `json:"until"`
+	// Why, for people.
+	Reason *string `json:"reason"`
+}
+
+// NodeMaintenance: The maintenance windows of a node, and what they do now.
+type NodeMaintenance struct {
+	Node NodeRef `json:"node"`
+	// A window holds now: the node gets nothing new.
+	Holds bool `json:"holds"`
+	// What holds now. Null: nothing does.
+	Maintenance *Maintenance `json:"maintenance"`
+	// When the next window starts, after now. Null: none is to come.
+	NextStartsAt *time.Time `json:"nextStartsAt"`
+	// The window by hand. Null: there is none.
+	Window *MaintenanceWindow `json:"window"`
+	// The recurring windows, the oldest first.
+	Schedules []MaintenanceSchedule `json:"schedules"`
+	// The containers that run there now or are on their way. **A window with stop would stop
+	// these**, so look before you set one: the desk and the workspaces are containers of nodes,
+	// too.
+	Running []MaintainedContainer `json:"running"`
+	// The containers that the maintenance has stopped. They start again when it ends.
+	Stopped []MaintainedContainer `json:"stopped"`
 }
 
 // NodeRef is the document's schema.
@@ -3034,6 +3206,10 @@ type Problem struct {
 	// allotment of the service is the reason, or the turn of another one: then its row in
 	// listAllotments for these nodes says when to ask again.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
+	// With no-space, the nodes that could have taken it but for their maintenance, the one whose
+	// maintenance ends first first. Ask again when it ends: freeMemoryMb of the node in GET
+	// /nodes/api/live is null until then. Left out when no maintenance is a reason.
+	Maintenance []NodeInMaintenance `json:"maintenance,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
 	// With subnet-conflict, every one. The message has the first few.
@@ -5323,6 +5499,61 @@ type WantedSpec struct {
 	ProcessSandbox *bool `json:"processSandbox,omitempty"`
 }
 
+// Weekday is the document's schema.
+type Weekday struct{ isWeekday string }
+
+// The values of Weekday. There are no others: the zero Weekday is no value, and is not written.
+var (
+	WeekdayMonday    = Weekday{"monday"}
+	WeekdayTuesday   = Weekday{"tuesday"}
+	WeekdayWednesday = Weekday{"wednesday"}
+	WeekdayThursday  = Weekday{"thursday"}
+	WeekdayFriday    = Weekday{"friday"}
+	WeekdaySaturday  = Weekday{"saturday"}
+	WeekdaySunday    = Weekday{"sunday"}
+)
+
+// ParseWeekday is the Weekday that s names, or an *apicall.EnumError.
+func ParseWeekday(s string) (Weekday, error) {
+	switch s {
+	case "monday":
+		return WeekdayMonday, nil
+	case "tuesday":
+		return WeekdayTuesday, nil
+	case "wednesday":
+		return WeekdayWednesday, nil
+	case "thursday":
+		return WeekdayThursday, nil
+	case "friday":
+		return WeekdayFriday, nil
+	case "saturday":
+		return WeekdaySaturday, nil
+	case "sunday":
+		return WeekdaySunday, nil
+	}
+	return Weekday{}, &apicall.EnumError{Enum: "Weekday", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero Weekday.
+func (e Weekday) String() string { return e.isWeekday }
+
+// IsZero reports whether e is no value.
+func (e Weekday) IsZero() bool { return e == Weekday{} }
+
+// MarshalText refuses the zero Weekday.
+func (e Weekday) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "Weekday"}
+	}
+	return []byte(e.isWeekday), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *Weekday) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseWeekday(string(text))
+	return err
+}
+
 // OpJoin is the operation join.
 var OpJoin = apicall.Operation{ID: "join", Pattern: "POST /join"}
 
@@ -6120,6 +6351,270 @@ func DeleteAllotment403() DeleteAllotmentAnswer { return DeleteAllotmentAnswer{a
 // DeleteAllotment404 answers 404. unknown-node: no target of that name or id is known
 func DeleteAllotment404(body Problem) DeleteAllotmentAnswer {
 	return DeleteAllotmentAnswer{apicall.JSON(404, body)}
+}
+
+// OpGetNodeMaintenance is the operation getNodeMaintenance.
+var OpGetNodeMaintenance = apicall.Operation{ID: "getNodeMaintenance", Pattern: "GET /nodes/api/nodes/{node}/maintenance"}
+
+// GetNodeMaintenanceCall is a call of getNodeMaintenance.
+type GetNodeMaintenanceCall struct{ isGetNodeMaintenanceCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c GetNodeMaintenanceCall) Node() string { return c.isGetNodeMaintenanceCall.Text("path", "node") }
+
+// GetNodeMaintenanceAnswer is an answer of getNodeMaintenance. Only the functions below make one.
+type GetNodeMaintenanceAnswer struct{ isGetNodeMaintenanceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetNodeMaintenanceAnswer) With(name, value string) GetNodeMaintenanceAnswer {
+	return GetNodeMaintenanceAnswer{a.isGetNodeMaintenanceAnswer.With(name, value)}
+}
+
+// GetNodeMaintenance200 answers 200. The windows
+func GetNodeMaintenance200(body NodeMaintenance) GetNodeMaintenanceAnswer {
+	return GetNodeMaintenanceAnswer{apicall.JSON(200, body)}
+}
+
+// GetNodeMaintenance401 answers 401. Not signed in
+func GetNodeMaintenance401() GetNodeMaintenanceAnswer {
+	return GetNodeMaintenanceAnswer{apicall.Empty(401)}
+}
+
+// GetNodeMaintenance403 answers 403. The caller has none of the roles
+func GetNodeMaintenance403() GetNodeMaintenanceAnswer {
+	return GetNodeMaintenanceAnswer{apicall.Empty(403)}
+}
+
+// GetNodeMaintenance404 answers 404. unknown-node: no target of that name or id is known
+func GetNodeMaintenance404(body Problem) GetNodeMaintenanceAnswer {
+	return GetNodeMaintenanceAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutNodeMaintenance is the operation putNodeMaintenance.
+var OpPutNodeMaintenance = apicall.Operation{ID: "putNodeMaintenance", Pattern: "PUT /nodes/api/nodes/{node}/maintenance"}
+
+// PutNodeMaintenanceCall is a call of putNodeMaintenance.
+type PutNodeMaintenanceCall struct{ isPutNodeMaintenanceCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutNodeMaintenanceCall) Node() string { return c.isPutNodeMaintenanceCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutNodeMaintenanceCall) Body(limit int64) (MaintenanceWindowRequest, error) {
+	return apicall.Body[MaintenanceWindowRequest](c.isPutNodeMaintenanceCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutNodeMaintenanceCall) ContentType() string { return c.isPutNodeMaintenanceCall.ContentType() }
+
+// PutNodeMaintenanceAnswer is an answer of putNodeMaintenance. Only the functions below make one.
+type PutNodeMaintenanceAnswer struct{ isPutNodeMaintenanceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutNodeMaintenanceAnswer) With(name, value string) PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{a.isPutNodeMaintenanceAnswer.With(name, value)}
+}
+
+// PutNodeMaintenance200 answers 200. The windows as they are now. When it holds already, its
+// containers are told to stop, and are in stopped
+func PutNodeMaintenance200(body NodeMaintenance) PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.JSON(200, body)}
+}
+
+// PutNodeMaintenance400 answers 400. invalid-request: the message says what is wrong
+func PutNodeMaintenance400(body Problem) PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.JSON(400, body)}
+}
+
+// PutNodeMaintenance401 answers 401. Not signed in
+func PutNodeMaintenance401() PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.Empty(401)}
+}
+
+// PutNodeMaintenance403 answers 403. The caller has none of the roles
+func PutNodeMaintenance403() PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.Empty(403)}
+}
+
+// PutNodeMaintenance404 answers 404. unknown-node: no target of that name or id is known
+func PutNodeMaintenance404(body Problem) PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.JSON(404, body)}
+}
+
+// OpEndNodeMaintenance is the operation endNodeMaintenance.
+var OpEndNodeMaintenance = apicall.Operation{ID: "endNodeMaintenance", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance"}
+
+// EndNodeMaintenanceCall is a call of endNodeMaintenance.
+type EndNodeMaintenanceCall struct{ isEndNodeMaintenanceCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c EndNodeMaintenanceCall) Node() string { return c.isEndNodeMaintenanceCall.Text("path", "node") }
+
+// EndNodeMaintenanceAnswer is an answer of endNodeMaintenance. Only the functions below make one.
+type EndNodeMaintenanceAnswer struct{ isEndNodeMaintenanceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a EndNodeMaintenanceAnswer) With(name, value string) EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{a.isEndNodeMaintenanceAnswer.With(name, value)}
+}
+
+// EndNodeMaintenance200 answers 200. The windows as they are now
+func EndNodeMaintenance200(body NodeMaintenance) EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{apicall.JSON(200, body)}
+}
+
+// EndNodeMaintenance401 answers 401. Not signed in
+func EndNodeMaintenance401() EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{apicall.Empty(401)}
+}
+
+// EndNodeMaintenance403 answers 403. The caller has none of the roles
+func EndNodeMaintenance403() EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{apicall.Empty(403)}
+}
+
+// EndNodeMaintenance404 answers 404. unknown-node: no target of that name or id is known
+func EndNodeMaintenance404(body Problem) EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{apicall.JSON(404, body)}
+}
+
+// OpListMaintenanceSchedules is the operation listMaintenanceSchedules.
+var OpListMaintenanceSchedules = apicall.Operation{ID: "listMaintenanceSchedules", Pattern: "GET /nodes/api/nodes/{node}/maintenance/schedules"}
+
+// ListMaintenanceSchedulesCall is a call of listMaintenanceSchedules.
+type ListMaintenanceSchedulesCall struct{ isListMaintenanceSchedulesCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListMaintenanceSchedulesCall) Node() string {
+	return c.isListMaintenanceSchedulesCall.Text("path", "node")
+}
+
+// ListMaintenanceSchedulesAnswer is an answer of listMaintenanceSchedules. Only the functions below make one.
+type ListMaintenanceSchedulesAnswer struct{ isListMaintenanceSchedulesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListMaintenanceSchedulesAnswer) With(name, value string) ListMaintenanceSchedulesAnswer {
+	return ListMaintenanceSchedulesAnswer{a.isListMaintenanceSchedulesAnswer.With(name, value)}
+}
+
+// ListMaintenanceSchedules200 answers 200. The recurring windows, the oldest first
+func ListMaintenanceSchedules200(body []MaintenanceSchedule) ListMaintenanceSchedulesAnswer {
+	return ListMaintenanceSchedulesAnswer{apicall.JSON(200, body)}
+}
+
+// ListMaintenanceSchedules401 answers 401. Not signed in
+func ListMaintenanceSchedules401() ListMaintenanceSchedulesAnswer {
+	return ListMaintenanceSchedulesAnswer{apicall.Empty(401)}
+}
+
+// ListMaintenanceSchedules403 answers 403. The caller has none of the roles
+func ListMaintenanceSchedules403() ListMaintenanceSchedulesAnswer {
+	return ListMaintenanceSchedulesAnswer{apicall.Empty(403)}
+}
+
+// ListMaintenanceSchedules404 answers 404. unknown-node: no target of that name or id is
+// known
+func ListMaintenanceSchedules404(body Problem) ListMaintenanceSchedulesAnswer {
+	return ListMaintenanceSchedulesAnswer{apicall.JSON(404, body)}
+}
+
+// OpAddMaintenanceSchedule is the operation addMaintenanceSchedule.
+var OpAddMaintenanceSchedule = apicall.Operation{ID: "addMaintenanceSchedule", Pattern: "POST /nodes/api/nodes/{node}/maintenance/schedules"}
+
+// AddMaintenanceScheduleCall is a call of addMaintenanceSchedule.
+type AddMaintenanceScheduleCall struct{ isAddMaintenanceScheduleCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c AddMaintenanceScheduleCall) Node() string {
+	return c.isAddMaintenanceScheduleCall.Text("path", "node")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c AddMaintenanceScheduleCall) Body(limit int64) (MaintenanceScheduleRequest, error) {
+	return apicall.Body[MaintenanceScheduleRequest](c.isAddMaintenanceScheduleCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c AddMaintenanceScheduleCall) ContentType() string {
+	return c.isAddMaintenanceScheduleCall.ContentType()
+}
+
+// AddMaintenanceScheduleAnswer is an answer of addMaintenanceSchedule. Only the functions below make one.
+type AddMaintenanceScheduleAnswer struct{ isAddMaintenanceScheduleAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a AddMaintenanceScheduleAnswer) With(name, value string) AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{a.isAddMaintenanceScheduleAnswer.With(name, value)}
+}
+
+// AddMaintenanceSchedule201 answers 201. The new window
+func AddMaintenanceSchedule201(body MaintenanceSchedule) AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.JSON(201, body)}
+}
+
+// AddMaintenanceSchedule400 answers 400. invalid-request: the message says what is wrong
+func AddMaintenanceSchedule400(body Problem) AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.JSON(400, body)}
+}
+
+// AddMaintenanceSchedule401 answers 401. Not signed in
+func AddMaintenanceSchedule401() AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.Empty(401)}
+}
+
+// AddMaintenanceSchedule403 answers 403. The caller has none of the roles
+func AddMaintenanceSchedule403() AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.Empty(403)}
+}
+
+// AddMaintenanceSchedule404 answers 404. unknown-node: no target of that name or id is known
+func AddMaintenanceSchedule404(body Problem) AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.JSON(404, body)}
+}
+
+// OpRemoveMaintenanceSchedule is the operation removeMaintenanceSchedule.
+var OpRemoveMaintenanceSchedule = apicall.Operation{ID: "removeMaintenanceSchedule", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}"}
+
+// RemoveMaintenanceScheduleCall is a call of removeMaintenanceSchedule.
+type RemoveMaintenanceScheduleCall struct{ isRemoveMaintenanceScheduleCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c RemoveMaintenanceScheduleCall) Node() string {
+	return c.isRemoveMaintenanceScheduleCall.Text("path", "node")
+}
+
+// Schedule is the path parameter schedule. The id of the recurring window.
+func (c RemoveMaintenanceScheduleCall) Schedule() string {
+	return c.isRemoveMaintenanceScheduleCall.Text("path", "schedule")
+}
+
+// RemoveMaintenanceScheduleAnswer is an answer of removeMaintenanceSchedule. Only the functions below make one.
+type RemoveMaintenanceScheduleAnswer struct{ isRemoveMaintenanceScheduleAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RemoveMaintenanceScheduleAnswer) With(name, value string) RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{a.isRemoveMaintenanceScheduleAnswer.With(name, value)}
+}
+
+// RemoveMaintenanceSchedule204 answers 204. It is gone
+func RemoveMaintenanceSchedule204() RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{apicall.Empty(204)}
+}
+
+// RemoveMaintenanceSchedule401 answers 401. Not signed in
+func RemoveMaintenanceSchedule401() RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{apicall.Empty(401)}
+}
+
+// RemoveMaintenanceSchedule403 answers 403. The caller has none of the roles
+func RemoveMaintenanceSchedule403() RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{apicall.Empty(403)}
+}
+
+// RemoveMaintenanceSchedule404 answers 404. unknown-node: no target of that name or id is
+// known; unknown-schedule: the node has no such recurring window
+func RemoveMaintenanceSchedule404(body Problem) RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{apicall.JSON(404, body)}
 }
 
 // OpPutProxy is the operation putProxy.
@@ -7543,12 +8038,13 @@ func PutContainer404(body Problem) PutContainerAnswer {
 }
 
 // PutContainer409 answers 409. no-space: no node has so much free memory, and the message
-// says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the
-// requests on each node with the memory are together larger than its agent reads, so waiting
-// for memory does not help; node-unfit: the named node, or the one that it is on, is away or
-// has no Docker or no /dev/kvm, or the request has directories and the agent there is from
-// before them, or no node at all can take such a request; ended: a container with this id was
-// given up, take another id
+// says how much there is, and freeMemoryNeededMb how much there has to be; when a maintenance
+// is the reason, maintenance says of which node and until when; too-large: the requests on
+// each node with the memory are together larger than its agent reads, so waiting for memory
+// does not help; node-unfit: the named node, or the one that it is on, is away or has no
+// Docker or no /dev/kvm, or the request has directories and the agent there is from before
+// them, or no node at all can take such a request; ended: a container with this id was given
+// up, take another id
 func PutContainer409(body Problem) PutContainerAnswer {
 	return PutContainerAnswer{apicall.JSON(409, body)}
 }
@@ -7629,10 +8125,11 @@ func StartContainer404(body Problem) StartContainerAnswer {
 }
 
 // StartContainer409 answers 409. no-space: its node has not so much free memory, and
-// freeMemoryNeededMb says how much there has to be; node-unfit: its node is away, or has no
-// Docker, or the request has directories and the agent there is from before them;
-// secrets-lost: the node has another key than the one that the secrets were sealed with, so
-// request it again with putContainer; ended: it was given up
+// freeMemoryNeededMb says how much there has to be, or a maintenance of its node does not let
+// it start, and maintenance says until when; node-unfit: its node is away, or has no Docker,
+// or the request has directories and the agent there is from before them; secrets-lost: the
+// node has another key than the one that the secrets were sealed with, so request it again
+// with putContainer; ended: it was given up
 func StartContainer409(body Problem) StartContainerAnswer {
 	return StartContainerAnswer{apicall.JSON(409, body)}
 }
@@ -9424,6 +9921,57 @@ func RegisterAllotments(mux apicall.Mux, h AllotmentsEndpoints, gate apicall.Gat
 	mux.Handle(OpDeleteAllotment.Pattern, gate(OpDeleteAllotment, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DeleteAllotment(ctx, DeleteAllotmentCall{c})
 		return a.isDeleteAllotmentAnswer, err
+	}, options...)))
+}
+
+// MaintenanceEndpoints are the operations of the tag Maintenance.
+type MaintenanceEndpoints interface {
+	// GetNodeMaintenance answers GET /nodes/api/nodes/{node}/maintenance.
+	// The maintenance windows of a node, whether one holds, and which containers it is about
+	GetNodeMaintenance(ctx context.Context, call GetNodeMaintenanceCall) (GetNodeMaintenanceAnswer, error)
+	// PutNodeMaintenance answers PUT /nodes/api/nodes/{node}/maintenance.
+	// Put a node in maintenance: set its window by hand
+	PutNodeMaintenance(ctx context.Context, call PutNodeMaintenanceCall) (PutNodeMaintenanceAnswer, error)
+	// EndNodeMaintenance answers DELETE /nodes/api/nodes/{node}/maintenance.
+	// End the window by hand of a node, also before it has started
+	EndNodeMaintenance(ctx context.Context, call EndNodeMaintenanceCall) (EndNodeMaintenanceAnswer, error)
+	// ListMaintenanceSchedules answers GET /nodes/api/nodes/{node}/maintenance/schedules.
+	// The recurring maintenance windows of a node
+	ListMaintenanceSchedules(ctx context.Context, call ListMaintenanceSchedulesCall) (ListMaintenanceSchedulesAnswer, error)
+	// AddMaintenanceSchedule answers POST /nodes/api/nodes/{node}/maintenance/schedules.
+	// Add a recurring maintenance window to a node
+	AddMaintenanceSchedule(ctx context.Context, call AddMaintenanceScheduleCall) (AddMaintenanceScheduleAnswer, error)
+	// RemoveMaintenanceSchedule answers DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}.
+	// Remove a recurring maintenance window of a node
+	RemoveMaintenanceSchedule(ctx context.Context, call RemoveMaintenanceScheduleCall) (RemoveMaintenanceScheduleAnswer, error)
+}
+
+// RegisterMaintenance registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterMaintenance(mux apicall.Mux, h MaintenanceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpGetNodeMaintenance.Pattern, gate(OpGetNodeMaintenance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetNodeMaintenance(ctx, GetNodeMaintenanceCall{c})
+		return a.isGetNodeMaintenanceAnswer, err
+	}, options...)))
+	mux.Handle(OpPutNodeMaintenance.Pattern, gate(OpPutNodeMaintenance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutNodeMaintenance(ctx, PutNodeMaintenanceCall{c})
+		return a.isPutNodeMaintenanceAnswer, err
+	}, options...)))
+	mux.Handle(OpEndNodeMaintenance.Pattern, gate(OpEndNodeMaintenance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.EndNodeMaintenance(ctx, EndNodeMaintenanceCall{c})
+		return a.isEndNodeMaintenanceAnswer, err
+	}, options...)))
+	mux.Handle(OpListMaintenanceSchedules.Pattern, gate(OpListMaintenanceSchedules, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListMaintenanceSchedules(ctx, ListMaintenanceSchedulesCall{c})
+		return a.isListMaintenanceSchedulesAnswer, err
+	}, options...)))
+	mux.Handle(OpAddMaintenanceSchedule.Pattern, gate(OpAddMaintenanceSchedule, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.AddMaintenanceSchedule(ctx, AddMaintenanceScheduleCall{c})
+		return a.isAddMaintenanceScheduleAnswer, err
+	}, options...)))
+	mux.Handle(OpRemoveMaintenanceSchedule.Pattern, gate(OpRemoveMaintenanceSchedule, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RemoveMaintenanceSchedule(ctx, RemoveMaintenanceScheduleCall{c})
+		return a.isRemoveMaintenanceScheduleAnswer, err
 	}, options...)))
 }
 

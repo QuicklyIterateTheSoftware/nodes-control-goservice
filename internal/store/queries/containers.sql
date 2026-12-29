@@ -55,14 +55,18 @@ WHERE node_id = $1;
 -- What decides whether a node can take a container.
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
   d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
-  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
-FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns,
+  m.starts_at AS maintenance_since, m.ends_at AS maintenance_until, m.reason AS maintenance_reason, m.containers AS maintenance_containers,
+  EXISTS (SELECT FROM maintenance_schedule s WHERE s.node_id = node.id) AS maintenance_scheduled
+FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id LEFT JOIN maintenance_window m ON m.node_id = node.id
 ORDER BY node.id;
 
 -- name: ListLoads :many
 -- What decides how much memory each container still takes.
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner
-FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id;
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner,
+  (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
+FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
+LEFT JOIN maintenance_stop m ON m.container_id = c.id AND m.revision = c.changed_revision AND c.wanted = 'stopped';
 
 -- name: SumWanted :one
 -- About how many bytes the requests of a node have in its wanted list, without one container.

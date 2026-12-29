@@ -358,23 +358,36 @@ func (n *Nodes) StartContainer(ctx context.Context, id, by string) (apigen.Conta
 		if c.SealedFor != nil && *c.SealedFor != deref(room.SealingKey) {
 			return ErrSecretsLost
 		}
-		revision, err := w.change(ctx, c.NodeID)
-		if err != nil {
-			return err
-		}
 		n.Log.InfoContext(ctx, "a container is started again", "container", c.ID, "node", c.NodeID, "generation", c.Generation+1, "by", by)
-		if err := w.Queries.StartContainer(ctx, store.StartContainerParams{ID: c.ID, Generation: c.Generation + 1, ChangedAt: n.now(), ChangedRevision: revision}); err != nil {
-			return err
-		}
-		return n.ownVolumes(ctx, w, c.NodeID, c.ID, r, revision)
+		return n.startAgain(ctx, w, c, n.now())
 	})
+}
+
+// startAgain gives a container a new generation of the same request.
+func (n *Nodes) startAgain(ctx context.Context, w *work, c store.Container, now time.Time) error {
+	r, err := requestOf(c)
+	if err != nil {
+		return err
+	}
+	revision, err := w.change(ctx, c.NodeID)
+	if err != nil {
+		return err
+	}
+	if err := w.Queries.StartContainer(ctx, store.StartContainerParams{ID: c.ID, Generation: c.Generation + 1, ChangedAt: now, ChangedRevision: revision}); err != nil {
+		return err
+	}
+	return n.ownVolumes(ctx, w, c.NodeID, c.ID, r, revision)
 }
 
 // StopContainer stops a container. It keeps its place and its volumes.
 func (n *Nodes) StopContainer(ctx context.Context, id, by string) (apigen.Container, error) {
 	return n.changeContainer(ctx, id, func(w *work, c store.Container) error {
 		if c.Wanted == apigen.ContainerWantedStopped.String() {
-			return nil
+			ours, err := w.DeleteMaintenanceStop(ctx, c.ID)
+			if ours > 0 {
+				n.Log.InfoContext(ctx, "a container that a maintenance has stopped stays stopped", "container", c.ID, "node", c.NodeID, "by", by)
+			}
+			return err
 		}
 		revision, err := w.change(ctx, c.NodeID)
 		if err != nil {
@@ -403,7 +416,7 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 			if err != nil {
 				return err
 			}
-			if _, err := w.stays(ctx, c, memoryMb, needs{asker: askerOf(c.ID, deref(c.Owner), r)}, n.now()); err != nil {
+			if _, err := w.stays(ctx, c, memoryMb, needs{memoryOnly: true, asker: askerOf(c.ID, deref(c.Owner), r)}, n.now()); err != nil {
 				return err
 			}
 		}

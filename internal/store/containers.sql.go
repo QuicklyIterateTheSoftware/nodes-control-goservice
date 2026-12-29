@@ -722,8 +722,10 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner,
+  (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
+LEFT JOIN maintenance_stop m ON m.container_id = c.id AND m.revision = c.changed_revision AND c.wanted = 'stopped'
 `
 
 type ListLoadsRow struct {
@@ -737,6 +739,7 @@ type ListLoadsRow struct {
 	MemoryUsedBytes    *int64
 	LimitMb            *int32
 	Owner              *string
+	StartsAgain        bool
 }
 
 // What decides how much memory each container still takes.
@@ -760,6 +763,7 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 			&i.MemoryUsedBytes,
 			&i.LimitMb,
 			&i.Owner,
+			&i.StartsAgain,
 		); err != nil {
 			return nil, err
 		}
@@ -1045,29 +1049,36 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
   d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
-  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
-FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns,
+  m.starts_at AS maintenance_since, m.ends_at AS maintenance_until, m.reason AS maintenance_reason, m.containers AS maintenance_containers,
+  EXISTS (SELECT FROM maintenance_schedule s WHERE s.node_id = node.id) AS maintenance_scheduled
+FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id LEFT JOIN maintenance_window m ON m.node_id = node.id
 ORDER BY node.id
 `
 
 type ListRoomsRow struct {
-	ID                string
-	TargetName        string
-	Joined            bool
-	ReceivedAt        *time.Time
-	MemoryTotalBytes  *int64
-	MemoryUsedBytes   *int64
-	UsableMemoryMb    *int32
-	MemoryOthersBytes *int64
-	LastCallAt        *time.Time
-	ReportedAt        *time.Time
-	DockerVersion     *string
-	Kvm               *bool
-	Directories       *bool
-	Abilities         []string
-	SealingKey        *string
-	AllotmentsApply   bool
-	MemoryTurns       bool
+	ID                    string
+	TargetName            string
+	Joined                bool
+	ReceivedAt            *time.Time
+	MemoryTotalBytes      *int64
+	MemoryUsedBytes       *int64
+	UsableMemoryMb        *int32
+	MemoryOthersBytes     *int64
+	LastCallAt            *time.Time
+	ReportedAt            *time.Time
+	DockerVersion         *string
+	Kvm                   *bool
+	Directories           *bool
+	Abilities             []string
+	SealingKey            *string
+	AllotmentsApply       bool
+	MemoryTurns           bool
+	MaintenanceSince      *time.Time
+	MaintenanceUntil      *time.Time
+	MaintenanceReason     *string
+	MaintenanceContainers *string
+	MaintenanceScheduled  bool
 }
 
 // What decides whether a node can take a container.
@@ -1098,6 +1109,11 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.SealingKey,
 			&i.AllotmentsApply,
 			&i.MemoryTurns,
+			&i.MaintenanceSince,
+			&i.MaintenanceUntil,
+			&i.MaintenanceReason,
+			&i.MaintenanceContainers,
+			&i.MaintenanceScheduled,
 		); err != nil {
 			return nil, err
 		}

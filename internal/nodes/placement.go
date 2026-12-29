@@ -38,6 +38,9 @@ func takes(l store.ListLoadsRow) bool {
 	if l.State != nil && busy(*l.State) {
 		return true // of an older generation too: it is there until the new one replaces it
 	}
+	if l.StartsAgain {
+		return true // a maintenance has stopped it, and nobody gets its memory before that ends
+	}
 	return l.Wanted == apigen.ContainerWantedRunning.String() && (l.State == nil || *l.ReportedGeneration != l.Generation)
 }
 
@@ -55,6 +58,7 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 type needs struct {
 	kvm, directories bool
 	abilities        []string
+	memoryOnly       bool // of a container as it is: no maintenance is against that
 	asker
 }
 
@@ -174,9 +178,12 @@ func nodeUnfit(name, why string) error {
 	return refusal("node-unfit", "the node %s cannot take it: %s", name, why)
 }
 
-func (w *work) situation(ctx context.Context) ([]store.ListRoomsRow, loads, error) {
+func (w *work) situation(ctx context.Context, now time.Time) ([]store.ListRoomsRow, loads, error) {
 	rooms, err := w.ListRooms(ctx)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := maintain(ctx, w.Queries, rooms, now); err != nil {
 		return nil, nil, err
 	}
 	all, err := w.ListLoads(ctx)
@@ -187,38 +194,48 @@ func (w *work) situation(ctx context.Context) ([]store.ListRoomsRow, loads, erro
 // how many bytes the request adds to the wanted list, and used what the container has already on its node: it may run there
 // while the database does not know it.
 func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
-	rooms, all, err := w.situation(ctx)
+	rooms, all, err := w.situation(ctx, now)
 	if err != nil {
 		return none, err
 	}
+	known, need := rooms, needsOf(r)
 	free := func(room store.ListRoomsRow) int64 {
 		return all.free(room, "") + min(used, all.others(room))
 	}
 	asked, by := int64(r.MemoryMb)*mib, takers{node: named}
 	if named != "" {
 		room := roomOf(rooms, named)
-		if why := unfit(room, needsOf(r), now); why != "" {
+		if inMaintenance(room) && room.Joined && lacks(room, need) == "" { // whatever else there is now, it can be waited for
+			return none, w.maintained(ctx, noSpace(r.MemoryMb, 0, 0, by, ""), []store.ListRoomsRow{room}, who, now)
+		}
+		if why := unfit(room, need, now); why != "" {
 			return none, nodeUnfit(room.TargetName, why)
 		}
 		rooms = []store.ListRoomsRow{room}
 	} else {
-		need, known := needsOf(r), rooms
 		if len(known) > 0 && !slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return lacks(room, need) == "" }) {
 			return none, nodeUnfit(known[0].TargetName, lacks(known[0], need)+", and no other node can take it either")
 		}
 		rooms = slices.DeleteFunc(slices.Clone(known), func(room store.ListRoomsRow) bool {
-			return unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
+			return inMaintenance(room) || unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
 		})
 		able := slices.DeleteFunc(slices.Clone(rooms), func(room store.ListRoomsRow) bool { return tooOld(room, need) != "" })
-		if len(rooms) > 0 && len(able) == 0 { // to wait for memory would not help
+		waits := slices.ContainsFunc(known, func(room store.ListRoomsRow) bool {
+			return inMaintenance(room) && room.Joined && lacks(room, need) == ""
+		})
+		if len(rooms) > 0 && len(able) == 0 && !waits { // to wait for memory would not help
 			return none, nodeUnfit(rooms[0].TargetName, tooOld(rooms[0], need)+", as do those of all other nodes that could take it")
 		}
 		rooms = able
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 		by = takersOf(known, rooms, need, asked)
 	}
+	refuse := func(err error) error {
+		held, failed := w.heldBack(ctx, known, all, need, who, asked, now)
+		return cmp.Or(failed, w.maintained(ctx, err, held, who, now))
+	}
 	if len(rooms) == 0 {
-		return none, noSpace(r.MemoryMb, 0, 0, by, "")
+		return none, refuse(noSpace(r.MemoryMb, 0, 0, by, ""))
 	}
 	var short error
 	if most := free(rooms[0]); most < asked {
@@ -231,7 +248,12 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		short = noSpace(r.MemoryMb, most, min(used, all.others(rooms[0])), by, why)
 	}
 	if rooms, err = w.share(ctx, rooms, all, who, free, r.MemoryMb, by, short, now); err != nil {
-		return none, err
+		return none, refuse(err)
+	}
+	if slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return inMaintenance(room) && room.MemoryTurns }) { // it need not wait for that node any more
+		if err := w.EndMemoryTurns(ctx, store.EndMemoryTurnsParams{ContainerID: who.container, Until: now.Add(-turnFor)}); err != nil {
+			return none, err
+		}
 	}
 	for _, room := range rooms {
 		if free(room) < asked {
@@ -263,7 +285,7 @@ func (w *work) listFull(ctx context.Context, node, without string, size int) (bo
 // stays checks that the node of a container can give it so much memory, and what else it needs. Nothing is asked of the node when
 // the container has as much already: then a change waits for a node that is away. Only its agent has to know what the request has in any case.
 func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, need needs, now time.Time) (room store.ListRoomsRow, _ error) {
-	rooms, all, err := w.situation(ctx)
+	rooms, all, err := w.situation(ctx, now)
 	if err != nil {
 		return room, err
 	}
@@ -279,7 +301,12 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if err != nil {
 		return room, err
 	}
-	if takes(own) && int64(memoryMb)*mib <= counted(own) && !anew {
+	enough := takes(own) && int64(memoryMb)*mib <= counted(own) && !anew
+	if inMaintenance(room) && !need.memoryOnly && !(enough && onItsWay(own)) {
+		has := all.limits(room.ID, "") - all.limits(room.ID, c.ID)
+		return room, w.maintained(ctx, noSpace(memoryMb, 0, has, takers{node: room.ID}, ""), []store.ListRoomsRow{room}, need.asker, now)
+	}
+	if enough {
 		return room, nil
 	}
 	if why := unfit(room, need, now); why != "" {
