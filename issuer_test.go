@@ -32,8 +32,8 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+	"qits.wohlben.eu/public-ingress-golib"
 	"qits.wohlben.eu/qits-integrations-golib/downloadkey"
-	"qits.wohlben.eu/qits-integrations-golib/publicclaim"
 )
 
 // entryHost is the public host of the project in this test.
@@ -159,7 +159,7 @@ func startEntry(t *testing.T, p *testPKI) *entry {
 		t.Fatal(err)
 	}
 	f := &entry{t: t, addr: ln.Addr().String(), ln: ln}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{publicclaim.IngressALPN},
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{publicingress.ALPN},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: p.pool, Certificates: []tls.Certificate{p.leaf(t, []string{entryHost}, "")}}
 	go func() {
 		for {
@@ -183,7 +183,7 @@ func startEntry(t *testing.T, p *testPKI) *entry {
 
 func (f *entry) handle(tc *tls.Conn) {
 	defer tc.Close()
-	if err := tc.Handshake(); err != nil || tc.ConnectionState().NegotiatedProtocol != publicclaim.IngressALPN {
+	if err := tc.Handshake(); err != nil || tc.ConnectionState().NegotiatedProtocol != publicingress.ALPN {
 		return
 	}
 	cfg := yamux.DefaultConfig()
@@ -204,7 +204,7 @@ func (f *entry) handle(tc *tls.Conn) {
 	sc := bufio.NewScanner(control)
 	sc.Buffer(make([]byte, 4096), 64<<10)
 	for sc.Scan() {
-		var m publicclaim.Message
+		var m publicingress.Message
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
 			f.t.Errorf("session %d: %q is no line: %v", s.n, sc.Text(), err)
 			return
@@ -212,13 +212,13 @@ func (f *entry) handle(tc *tls.Conn) {
 		f.mu.Lock()
 		f.lines = append(f.lines, fmt.Sprintf("%d %s", s.n, sc.Text()))
 		switch m.Op {
-		case "claim":
+		case publicingress.OpClaim:
 			f.cur = s
-		case "ended":
+		case publicingress.OpEnded:
 			for _, e := range m.Ended {
 				s.ended[e.ID] = max(s.ended[e.ID], e.Until)
 			}
-		case "issuer-keys":
+		case publicingress.OpIssuerKeys:
 			s.trusted = nil
 			for _, k := range m.Keys {
 				raw, err := base64.RawURLEncoding.Strict().DecodeString(k)
@@ -231,8 +231,8 @@ func (f *entry) handle(tc *tls.Conn) {
 			s.atKeys = &entrySession{n: s.n, trusted: s.trusted, ended: maps.Clone(s.ended)}
 		}
 		f.mu.Unlock()
-		if m.Op == "claim" {
-			raw, _ := json.Marshal(publicclaim.Message{Op: "claimed", Prefixes: m.Prefixes, Task: "entry-1"})
+		if m.Op == publicingress.OpClaim {
+			raw, _ := json.Marshal(publicingress.Message{Op: publicingress.OpClaimed, Prefixes: m.Prefixes, Task: "entry-1"})
 			if _, err := control.Write(append(raw, '\n')); err != nil {
 				return
 			}
@@ -291,7 +291,7 @@ func soon(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// The whole chain of a download key: the service issues it in a join token, ends it, and the real publicclaim client
+// The whole chain of a download key: the service issues it in a join token, ends it, and the real publicingress client
 // tells an entry, which refuses the key from then on; an entry that restarts knows every ended key before it trusts
 // the issuer.
 func TestTheEntryRefusesTheDownloadKeysThatEnded(t *testing.T) {
@@ -316,13 +316,13 @@ func TestTheEntryRefusesTheDownloadKeysThatEnded(t *testing.T) {
 	p := newTestPKI(t)
 	f := startEntry(t, p)
 	t.Setenv("QITS_WORKLOAD_CERTIFICATE_URL", "https://127.0.0.1:1/x")
-	t.Setenv(publicclaim.EnvEndpointHost, entryHost)
-	t.Setenv(publicclaim.EnvEndpointPort, "8443")
-	publicOptions = func(o *publicclaim.Options) {
+	t.Setenv(publicingress.EnvEndpointHost, entryHost)
+	t.Setenv(publicingress.EnvEndpointPort, "8443")
+	publicOptions = func(o *publicingress.Options) {
 		o.Address, o.Roots, o.Workload = f.addr, p.pool, testWorkload{p.leaf(t, nil, "application:nodes-control")}
 		o.ReleaseGrace, o.DrainTimeout = 10*time.Millisecond, time.Second
 	}
-	t.Cleanup(func() { publicOptions = func(*publicclaim.Options) {} })
+	t.Cleanup(func() { publicOptions = func(*publicingress.Options) {} })
 	serving, stop := context.WithCancel(ctx)
 	done := servePublic(serving, server.Deps{Nodes: e.Nodes, Log: quiet}, issuer, noToken{}, quiet)
 	t.Cleanup(func() {
