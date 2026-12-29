@@ -385,9 +385,11 @@ to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDAT
 - **Its rights:** root, with `/usr/local/bin`, `/etc/systemd/system` and its own directory to write to, systemd's socket, and one capability, to read the files of the others.
 - **Not** in the container of `docker/agent.Dockerfile`, and not where SELinux lets systemd start nothing from `/var/lib`.
 - **Its tests** end it at each write, renaming and command and start it anew (`internal/agent/update/cut_test.go`), on a machine that is only pretended.
+  `docs/trials/update-trial.sh` shows it on a real systemd and Docker, in a virtual machine: run it before a release that changes the updater, its start line or a unit of the agent. It takes hours.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 [docs/shared-networks.md](docs/shared-networks.md) is the design of the shared networks, with the trials on the first machines.
+[docs/trials/update-trial.md](docs/trials/update-trial.md) says how to run the trials of the updates, which cases a change needs, and how to read them.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which installs the three systemd services, says whether the node works, and compares the machine before and

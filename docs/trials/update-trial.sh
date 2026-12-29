@@ -79,10 +79,10 @@ one() { # <name>: a case, or <case>#2 for the same once more
   if [ $code = 124 ] || [ $code = 137 ]; then result=BROKEN why="the time limit of $most minutes"
   elif grep -q "^ *--- PASS: TestTheUpdateTrial/$case " "$log"; then
     if grep -q 'PROOF: ' "$log"; then result=PASSED; else result=BROKEN why="it passed without a proof"; fi
-  elif grep -q 'BROKEN: ' "$log"; then result=BROKEN why=$(grep -m1 -o 'BROKEN: .*' "$log" | cut -c1-300)
+  elif grep -q 'BROKEN: ' "$log"; then result=BROKEN why=$(grep -m1 -o 'BROKEN: .*' "$log" | cut -c9-300)
   elif grep -q "^ *--- FAIL: TestTheUpdateTrial/$case " "$log"; then
     # The errors have no time in front of them, the notes do.
-    result=RED why=$(grep -E '^ +update_[a-z]+_test.go:[0-9]+: ' "$log" | grep -vE '_test.go:[0-9]+: [0-9]{2}:[0-9]{2}:[0-9]{2} ' | grep -v ' has failed, and the machine' | head -n 3 | cut -c1-300 | tr '\n\t' '  ')
+    result=RED why=$(grep -E '^ +update_[a-z]+_test.go:[0-9]+: ' "$log" | grep -vE '_test.go:[0-9]+: [0-9]{2}:[0-9]{2}:[0-9]{2} ' | grep -v ' has failed, and the machine' | head -n 3 | sed 's/^ *//' | cut -c1-300 | tr '\n\t' '  ')
   else result=BROKEN why="the case was not reached (exit $code)"; fi
   { echo; echo "RESULT $result $why"; echo "peak of memory: $peak MiB"; echo; echo "==== inside the machine"; cat "$dir/logs/$case.txt" 2>/dev/null; echo; echo "==== the console, its end"; tail -n 150 "$dir/console.txt"; } >> "$log"
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$name" "$commit" "$result" "$took" "$why" >> "$results"
@@ -115,5 +115,7 @@ else
     fi
     one "$name"
   done
+  # Of the whole queue, with the results of the runs before. The last one of a case counts.
+  bad=$(awk -v commit="$commit" 'NR == FNR { split($0, f, "\t"); if (f[3] == commit) is[f[2]] = f[4]; next } NF && $1 !~ /^#/ && is[$1] != "PASSED" { n++ } END { print n + 0 }' "$results" "$queue")
 fi
-[ $bad = 0 ] && echo "RESULT: PASS" || { echo "RESULT: FAIL, $bad not passed: $results"; exit 1; }
+[ $bad = 0 ] && echo "RESULT: PASS" || { echo "RESULT: FAIL, $bad cases have not passed: $results"; exit 1; }
