@@ -667,6 +667,7 @@ func TestTheNextUpdaterKnowsWhatHasFailed(t *testing.T) {
 	for name, c := range map[string][2]string{
 		"failed":                {`{"version":1,"offer":` + offer("bad") + `,"failed":` + failed + `}`, `{"failed":` + failed + `,"offer":` + offer("bad") + `,"version":1}`},
 		"in the middle of it":   {`{"version":1,"step":"judge","reason":"y","units":{},"tries":2,"offer":` + offer("bad") + `}`, `{"offer":` + offer("bad") + `,"tries":2,"version":1}`},
+		"while waiting":         {`{"version":1,"waitSince":"2026-12-29T10:00:00Z","tries":1,"offer":` + offer("bad") + `}`, `{"offer":` + offer("bad") + `,"tries":1,"version":1}`},
 		"it is this program":    {`{"version":1,"offer":` + offer("good") + `,"failed":` + failed + `}`, ""},
 		"damaged":               {`{"version":1,"offer":`, ""},
 		"of another version":    {`{"version":2,"offer":` + offer("bad") + `}`, ""},

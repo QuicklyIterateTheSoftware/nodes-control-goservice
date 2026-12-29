@@ -376,7 +376,7 @@ func (s Service) handOver(program string) error {
 	raw, err := statefile.Read(s.Journal(), 1<<20)
 	if err == nil && json.Unmarshal(raw, &j) == nil && json.Unmarshal(raw, &known) == nil && known.Version == JournalVersion &&
 		known.Offer.SHA256 != "" && known.Offer.SHA256 != is { // when it is the offered one, that has worked after all
-		for _, name := range []string{"step", "units", "reason", "old"} {
+		for _, name := range []string{"step", "units", "reason", "old", "waitSince"} {
 			delete(j, name)
 		}
 		if raw, err = json.Marshal(j); err != nil {
