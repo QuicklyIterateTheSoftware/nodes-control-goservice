@@ -7,17 +7,18 @@ The agent updates itself (contract, section 12.1). The other tests only pretend 
 | file | what it is |
 |---|---|
 | `docs/trials/update-build.sh` | makes the directory of the trials: QEMU, a disk with Docker, the agents, the program of the trial |
-| `docs/trials/update-trial.sh` | runs cases, each on a new machine |
-| `docs/trials/update-queue` | the cases that it runs when none is named, with their limits |
+| `docs/trials/update-trial.sh` | runs cases, each on a new machine, several beside each other with `-m` |
+| `docs/trials/update-queue` | the cases that it runs when none is named, with their limits, and which run alone |
+| `docs/trials/update-round.sh` | builds and runs the whole queue on the fold of a release request |
 | `docs/trials/guest/` | what runs inside the machine: one program, and the network at its start |
 | `internal/endtoend/update_*_test.go` | the control service, the power switch and the cases; all names are in `cases` in `update_cases_test.go` |
 
 ## What it needs
 
 - An amd64 machine with Debian 12, as in the containers of the agents, with Go, Python, curl and `dpkg-deb`. No root and no `/dev/kvm`.
-- **Memory:** one machine at a time, with 768 MiB. With QEMU and the control service that was at most 900 MiB. The build takes more, as any Go build.
+- **Memory:** a machine has 768 MiB. With QEMU and the control service that was at most 900 MiB, and the script counts 1200 for each. The build takes more, as any Go build.
 - **Disk:** about 1.5 GB. Nothing of it is committed.
-- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue eight to nine hours. A host with other load makes it slower, and then a case can end as BROKEN.
+- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue about eight hours with one machine and @TOTAL@. A host with other load makes it slower, and then a case can end as BROKEN.
 
 `update-build.sh` downloads QEMU, Docker and the image of Debian 13, about 400 MB, from `snapshot.debian.org` and `cloud.debian.org`. [vm-trial.sums](vm-trial.sums) has each address with its SHA-256, and a file with another one is refused.
 
@@ -43,9 +44,37 @@ touch <directory>/stop                                 # ends it after the case 
 Without a case it runs those of the queue that have no result for this commit yet, so it can be started again at any time. A case that needs a clone which was not given is left out, and the output says so.
 The `real-*` cases use the door of the control service itself; all others play it, so that each case can say what it answers.
 
+## Several machines, and which cases run alone
+
+`-m 3` runs up to three cases beside each other. Each machine has a directory (`<directory>/machines/<n>`) with its own disk, seed, database and console, and free ports; one process writes `results.tsv`. A machine starts only when the memory and the load allow it (`KEEP_FREE`, `MOST_LOAD`), at any number.
+The fourth word of a line in `update-queue` says `beside` or `alone`. The cases beside each other come first, then those alone, one after the other. A case that is not in the queue runs alone. **These are alone, as the time that the machine gets decides their result:**
+
+| cases | why |
+|---|---|
+| `slow-*`, `*-slow`, `before-slow-cpu` | they give the machine a part of the time, and measure against that |
+| `cut-*`, `retry-cut*` | the power is cut at one moment, and the start after it has its own times |
+| `lock-*` | the lock is held for a fixed time after the start of the machine: a slower start is after it |
+| `start-boot-busy` | its load is the machine's own, and both processors are full |
+| `start-boot-nocard` | the machine looks once, 25 s after the network runs, and ends |
+
+A case that is red only beside others belongs to them, too: run it by its name, without `-m`, before you believe a red.
+A fifth word `ends` says that a red of this case ends the round at once: the machines that run are ended without a result. Every other red is noted, and the round goes on. That word counts only for the queue, not for named cases.
+
+## A round on the fold of a release request
+
+What the nodes get is the fold of the request, not one branch. This makes a clone of the fold, merges the trial of this clone into it, builds, and runs the queue:
+
+```bash
+WITH=<commit of the mend> BEFORE=<live version> docs/trials/update-round.sh <directory> rel/<request>/fold 3
+```
+
+It goes on only when nothing but the files of the trial differs from the fold, and no file of a package that the agent is built from; it prints the commit of the fold, and each log has it. Started again it goes on where it was. When the fold has moved on, it begins anew; name the commit instead of the branch to stay with it.
+
 ## Read the result
 
-`<directory>/results.tsv` has a line for each case, `<directory>/cases/<case>.log` everything: the notes of the trial, the journal of the machine, and its console.
+In rounds 12 and 13 of `uninstall-loop` the network starts in the gap, **not the helper**: the lock keeps that out on purpose. They pass, as a start really fell into the gap and nothing was left.
+
+`<directory>/results.tsv` has a line for each case, with how many machines ran when it began, `<directory>/cases/<case>.log` everything: the notes of the trial, the journal of the machine, and its console.
 
 - **`PROOF:`** the case did what its name says, such as "the power is cut" or "the network ended by itself 6 times".
 - **`MEASURED:`** a time or a number. It decides nothing by itself.

@@ -73,7 +73,7 @@ one() { # <name> <machine> <how many run with it>: the name is a case, <case>#2 
   rm -f "$m/logs/$case.txt"
   LD_LIBRARY_PATH=$libraries "$dir/qemu/usr/bin/qemu-img" create -q -f qcow2 -F qcow2 -b "$dir/prepared.qcow2" "$m/disk.qcow2" || return
   since=$(date +%s)
-  echo "case $name, commit $commit, begun $(date -u +%FT%TZ) on machine $2, $3 at work, load of the host $(cut -d' ' -f1-3 /proc/loadavg)" > "$log"
+  echo "case $name, commit $commit ($(cat "$dir/programs/what" 2>/dev/null)), begun $(date -u +%FT%TZ) on machine $2, $3 at work, load of the host $(cut -d' ' -f1-3 /proc/loadavg)" > "$log"
   # TMPDIR gives the trial a database of its own: pgtest shares one for each TMPDIR. The ports are any that are free.
   (cd "$repo/internal/endtoend" && TMPDIR=$m/tmp XDG_CACHE_HOME=$dir/cache GOMEMLIMIT=100MiB NODES_UPDATE_TRIAL=$m NODES_UPDATE_CASES=$case NODES_UPDATE_ROUNDS=$rounds \
     exec timeout -k 20 "${most}m" "$m/programs/trial" -test.run '^TestTheUpdateTrial$' -test.v -test.timeout 0) >> "$log" 2>&1 < /dev/null &
