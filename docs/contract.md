@@ -2079,7 +2079,7 @@ node as `nodes` has it in the first call. Read again after a `NodesChanged` with
 | `settingConflicts` | array | what a switch with the setting would conflict with now. `[]` without a setting, and once the node is in a swarm |
 | `switch` | object or null | its last switch (section 18.5) |
 
-- **`current`**: its second process called in the last 60 s, and its last report had `networks`, `localNetworks` and `swarmState`, and of an active manager
+- **`current`**: its second process called and reported in the last 60 s, and its last report had `networks`, `localNetworks` and `swarmState`, and of an active manager
   the range. A machine without any Docker (`networks` is `[]`) has no `swarmState`, and is `current`.
 - **`out-of-date`**: else. The last known values are shown, and count for the conflicts.
 - **`missing`**: it has reported none since its last join, or its agent is from before nodes-12. A removal and a new join drop what was reported. The setting stays, as it is
