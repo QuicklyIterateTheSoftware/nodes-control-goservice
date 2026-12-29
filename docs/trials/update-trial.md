@@ -76,7 +76,13 @@ A round takes hours, so start it detached: `setsid nohup <the command above> > <
 
 - **See a red at once:** `<directory>/ALARM` exists as soon as a case has not passed, with its reason and its log. The last line of `run.log` is `RESULT:` when all is over.
 - **Stop it** after the cases that run now: `touch <directory>/stop`. **At once:** `pkill -TERM -f 'update-trial.sh <directory> '`, which also ends the machines, without a result.
-- The refold of a request with the same code of the agent does not end a round that names the commit.
+- **When the request is folded anew:** the round stays on the commit that it was built from, and counts as long as the code of the agent is the same. This compares two folds, with all that the agent and its relay are built from, and needs a clone that has both commits; run it in the clone of the round, `<directory>/fold`, after `git fetch origin rel/<request>/fold`:
+
+```bash
+A=<fold of the round> B=<fold of now>; git diff --stat --exit-code $A $B -- go.mod go.sum cmd/nodes-agent cmd/nodes-relay internal/agent \
+  $(go list -deps -f '{{with .Module}}{{if .Main}}{{$.Dir}}{{end}}{{end}}' ./cmd/nodes-agent ./cmd/nodes-relay) && echo THE SAME AGENT
+```
+
 
 ## Read the result
 
