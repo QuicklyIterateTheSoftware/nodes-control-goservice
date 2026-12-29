@@ -345,9 +345,7 @@ func TestMemoryGetsFree(t *testing.T) {
 // Two tasks run during a deployment. A stream of one hears of what is written through the other, and when its own one ends, the
 // next stream begins with the whole state.
 func TestTwoTasksServeTheStream(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "alpha")
-	alpha := withDocker(t, e, 1, "alpha", 8000)
+	e, alpha := oneManager(t)
 	has(e, t, releases, cid(1), request(100, nil))
 
 	was := e.Nodes
@@ -369,8 +367,20 @@ func TestTwoTasksServeTheStream(t *testing.T) {
 	if d := time.Since(at); d > time.Second {
 		t.Errorf("it took %v", d)
 	}
+	services := listen(t, e, url, deployer).ready()
+	deploys(t, e, deployer, cid(2), "example", "d1")
+	at = time.Now()
+	alpha.says(t, reportedService(cid(2), "example", 1, "running", "healthy"))
+	services.until("the result to the other task", func(string) bool {
+		r := services.rows[cid(2)].Result
+		return r != nil && r.Outcome == "healthy"
+	})
+	if d := time.Since(at); d > time.Second {
+		t.Errorf("the result took %v", d)
+	}
 	stop()
 	s.ended()
+	services.ended()
 	<-watched
 	if status, raw := via(t, e, url, releases, "GET", livePath, nil); status != 503 || !strings.Contains(string(raw), "unavailable") {
 		t.Errorf("a task that ends: %d %s", status, raw)
