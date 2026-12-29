@@ -4649,6 +4649,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "removeMaintenanceSchedule",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/maintenance/schedules/00000000-0000-4000-8000-0000000000ff",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/removeMaintenanceSchedule.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -6415,8 +6431,23 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/getNodeMaintenance.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id",
+              "$.schedules[*].createdBy",
+              "$.schedules[*].id",
+              "$.stopped[*].id",
+              "$.window.setBy"
+            ],
+            "instants": [
+              "$.maintenance.since",
+              "$.maintenance.until",
+              "$.nextStartsAt",
+              "$.schedules[*].createdAt",
+              "$.schedules[*].nextStartsAt",
+              "$.window.setAt",
+              "$.window.startsAt",
+              "$.window.until"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -6431,8 +6462,14 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/listMaintenanceSchedules.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$[*].createdBy",
+              "$[*].id"
+            ],
+            "instants": [
+              "$[*].createdAt",
+              "$[*].nextStartsAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -6452,8 +6489,23 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/putNodeMaintenance.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id",
+              "$.schedules[*].createdBy",
+              "$.schedules[*].id",
+              "$.stopped[*].id",
+              "$.window.setBy"
+            ],
+            "instants": [
+              "$.maintenance.since",
+              "$.maintenance.until",
+              "$.nextStartsAt",
+              "$.schedules[*].createdAt",
+              "$.schedules[*].nextStartsAt",
+              "$.window.setAt",
+              "$.window.startsAt",
+              "$.window.until"
+            ],
             "strings": [],
             "listFilteredTo": null
           },
@@ -6484,8 +6536,17 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/endNodeMaintenance.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.node.id",
+              "$.running[*].id",
+              "$.schedules[*].createdBy",
+              "$.schedules[*].id"
+            ],
+            "instants": [
+              "$.nextStartsAt",
+              "$.schedules[*].createdAt",
+              "$.schedules[*].nextStartsAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           },
@@ -6526,8 +6587,14 @@
           "status": 201,
           "file": "a-node-in-maintenance-asked-by-an-admin/addMaintenanceSchedule.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.createdBy",
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.nextStartsAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           },
@@ -6589,8 +6656,17 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/getNode.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.capabilities.dockerReportedAt",
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.maintenance.since",
+              "$.maintenance.until",
+              "$.report.reportedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -6605,8 +6681,18 @@
           "status": 200,
           "file": "a-node-in-maintenance-asked-by-an-admin/getContainer.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -6621,8 +6707,13 @@
           "status": 409,
           "file": "a-node-in-maintenance-asked-by-an-admin/startContainer.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.maintenance[*].node.id",
+              "$.node"
+            ],
+            "instants": [
+              "$.maintenance[*].until"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -6642,8 +6733,12 @@
           "status": 409,
           "file": "a-node-in-maintenance-asked-by-an-admin/putContainer.json",
           "frozen": {
-            "ids": [],
-            "instants": [],
+            "ids": [
+              "$.maintenance[*].node.id"
+            ],
+            "instants": [
+              "$.maintenance[*].until"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
