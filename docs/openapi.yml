@@ -338,6 +338,11 @@ components:
       properties:
         memory: { $ref: "#/components/schemas/MemoryUsage" }
         cpu: { $ref: "#/components/schemas/CpuUsage" }
+        load:
+          description: "Null or left out: an agent from before nodes-71."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoad"
+          - type: "null"
         fileSystems:
           type: array
           maxItems: 64
@@ -992,6 +997,54 @@ components:
           type: array
           description: "Each service that has an allotment or a container there."
           items: { $ref: "#/components/schemas/ServiceMemory" }
+    LoadOf:
+      type: string
+      enum: [machine, container, host, unknown]
+      description: "Whose figure it is. machine: of the whole machine, which is no container. container: of the container that the node is, such as an LXC, and nothing else on its host. host: of the host of that container, with everything else that runs there. unknown: the agent cannot tell, as the machine has no cgroup v2."
+    MachineLoad:
+      type: object
+      required: [seconds, average, busy, waiting]
+      description: "How much a machine has to do. It is for a service that chooses a node: nodes-control itself places by memory only. It was measured with memory and cpu, at most about 5 s before receivedAt. What the machine cannot tell is null, never 0."
+      properties:
+        seconds: { type: [integer, "null"], format: int32, minimum: 1, maximum: 3600, description: "Over how many seconds up to now busy and waiting are averaged: about 30, less right after the agent started. Null: it has just started, and both are null." }
+        average:
+          description: "Linux's load average. It counts what waits for a disk like what waits for a processor: high beside a low busy.percent, it is most likely a disk. Null: not known."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadAverage"
+          - type: "null"
+        busy:
+          description: "How busy the processors were. Null: not known."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadBusy"
+          - type: "null"
+        waiting:
+          description: "How long work had to wait (the kernel's pressure stall information). Null: the kernel does not count it, or the agent has just started."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadWaiting"
+          - type: "null"
+    MachineLoadAverage:
+      type: object
+      required: [oneMinute, cpus, of]
+      properties:
+        oneMinute: { type: number, minimum: 0, description: "The load average of the last minute." }
+        cpus: { type: [integer, "null"], format: int32, minimum: 1, description: "The processors that this load is spread over. From this number on, as much runs or waits as there are processors. In a container it can be more than cpu.cores. Null: not known." }
+        of: { $ref: "#/components/schemas/LoadOf" }
+    MachineLoadBusy:
+      type: object
+      required: [percent, cpus, of]
+      properties:
+        percent: { type: number, minimum: 0, maximum: 100, description: "The busy share of the time of these processors, with one decimal. Waiting for a disk is not busy." }
+        cpus: { type: integer, format: int32, minimum: 1, description: "How many processors it is of: those that the node may use." }
+        of: { $ref: "#/components/schemas/LoadOf" }
+    MachineLoadWaiting:
+      type: object
+      required: [cpuPercent, ioPercent, allIoPercent, of]
+      description: "Shares of the time, each with one decimal."
+      properties:
+        cpuPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which something waited for a processor. Null: not known." }
+        ioPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which something waited for a disk. Null: not known." }
+        allIoPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which everything that had work waited for a disk, so nothing went on. It is a part of ioPercent. Null: not known." }
+        of: { $ref: "#/components/schemas/LoadOf" }
     LocalNetwork:
       type: object
       required: [interface, subnet]
@@ -1304,7 +1357,7 @@ components:
           - type: "null"
     NodeResources:
       type: object
-      required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, fileSystems, unmeasurableMountPoints]
+      required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, load, fileSystems, unmeasurableMountPoints]
       description: What the agent of a node last measured of its machine.
       properties:
         nodeId: { type: string, format: uuid, description: The id of its target. }
@@ -1324,6 +1377,11 @@ components:
         cpu:
           oneOf:
           - $ref: "#/components/schemas/CpuUsage"
+          - type: "null"
+        load:
+          description: "How much the machine has to do. Null while missing, and from an agent before nodes-71."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoad"
           - type: "null"
         fileSystems:
           type: array
@@ -3032,7 +3090,7 @@ paths:
     get:
       summary: What the agent of each node last measured of its machine
       description: >-
-        Memory, processors and file systems, as the agents send them every 15 seconds. They do not count as a change:
+        Memory, processors, load and file systems, as the agents send them every 15 seconds. They do not count as a change:
         no NodesChanged tells of them.
       operationId: listNodeResources
       tags: [Nodes]

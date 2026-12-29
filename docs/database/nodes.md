@@ -273,6 +273,7 @@ erDiagram
     double cpu_busy_percent
     integer cpu_cores "not null"
     jsonb file_systems "not null"
+    jsonb load
     bigint memory_available_bytes "not null"
     bigint memory_total_bytes "not null"
     bigint memory_used_bytes "not null"

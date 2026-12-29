@@ -14775,6 +14775,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -14869,6 +14888,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -14999,6 +15037,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15139,6 +15196,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15269,6 +15345,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15411,6 +15506,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,

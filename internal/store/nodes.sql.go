@@ -795,7 +795,7 @@ func (q *Queries) ListJoinTokens(ctx context.Context) ([]ListJoinTokensRow, erro
 }
 
 const listNodeResources = `-- name: ListNodeResources :many
-SELECT node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes, cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points FROM node_resources
+SELECT node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes, cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points, load FROM node_resources
 `
 
 func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error) {
@@ -817,6 +817,7 @@ func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error)
 			&i.CpuBusyPercent,
 			&i.FileSystems,
 			&i.UnmeasurableMountPoints,
+			&i.Load,
 		); err != nil {
 			return nil, err
 		}
@@ -1161,16 +1162,16 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 
 const putNodeResources = `-- name: PutNodeResources :execrows
 INSERT INTO node_resources (node_id, received_at, memory_total_bytes, memory_available_bytes, memory_used_bytes,
-  cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points)
+  cpu_cores, cpu_busy_percent, file_systems, unmeasurable_mount_points, load)
 SELECT node.id, $1::timestamptz, $2::bigint, $3::bigint,
   $4::bigint, $5::integer, $6::double precision,
-  $7::jsonb, $8::text[]
-FROM node WHERE node.id = $9 AND node.address IS NOT NULL AND node.signing_key = $10::text
+  $7::jsonb, $8::text[], $9::jsonb
+FROM node WHERE node.id = $10 AND node.address IS NOT NULL AND node.signing_key = $11::text
 FOR SHARE
 ON CONFLICT (node_id) DO UPDATE SET received_at = excluded.received_at,
   memory_total_bytes = excluded.memory_total_bytes, memory_available_bytes = excluded.memory_available_bytes,
   memory_used_bytes = excluded.memory_used_bytes, cpu_cores = excluded.cpu_cores, cpu_busy_percent = excluded.cpu_busy_percent,
-  file_systems = excluded.file_systems, unmeasurable_mount_points = excluded.unmeasurable_mount_points
+  file_systems = excluded.file_systems, unmeasurable_mount_points = excluded.unmeasurable_mount_points, load = excluded.load
 `
 
 type PutNodeResourcesParams struct {
@@ -1182,6 +1183,7 @@ type PutNodeResourcesParams struct {
 	CpuBusyPercent          *float64
 	FileSystems             []byte
 	UnmeasurableMountPoints []string
+	Load                    []byte
 	NodeID                  string
 	SigningKey              string
 }
@@ -1198,6 +1200,7 @@ func (q *Queries) PutNodeResources(ctx context.Context, arg PutNodeResourcesPara
 		arg.CpuBusyPercent,
 		arg.FileSystems,
 		arg.UnmeasurableMountPoints,
+		arg.Load,
 		arg.NodeID,
 		arg.SigningKey,
 	)

@@ -262,10 +262,11 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		// laptop sent its values 5 s ago, platform 2 minutes ago, and spare has not joined.
 		"the resources of nodes, asked by an agent of the platform": func() map[string]any {
 			network()
-			measured := func(node int, name string, busy any, unmeasurable ...string) {
+			measured := func(node int, name string, busy, load any, unmeasurable ...string) {
 				e.Must(t, "", "PUT", "/nodes/api/agent/resources", map[string]any{
 					"memory": map[string]any{"totalBytes": 8331116544, "availableBytes": 5368709120, "usedBytes": 2962407424},
 					"cpu":    map[string]any{"cores": 4, "busyPercent": busy},
+					"load":   load,
 					"fileSystems": []any{
 						map[string]any{"mountPoint": "/", "sizeBytes": 250375106560, "usedBytes": 98784247808, "availableBytes": 138826170368},
 						map[string]any{"mountPoint": "/boot/efi", "sizeBytes": 535805952, "usedBytes": 6418432, "availableBytes": 529387520},
@@ -275,9 +276,14 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			}
 			now := e.Clock.Now()
 			e.Clock.Set(now.Add(-2 * time.Minute))
-			measured(1, "platform", nil)
+			measured(1, "platform", nil, nil) // an agent from before nodes-71
 			e.Clock.Set(now.Add(-5 * time.Second))
-			measured(2, "laptop", 12.5, "/home")
+			measured(2, "laptop", 12.5, map[string]any{ // a container whose work waits for its disk
+				"seconds": 30,
+				"average": map[string]any{"oneMinute": 23.7, "cpus": 12, "of": "host"},
+				"busy":    map[string]any{"percent": 17.3, "cpus": 4, "of": "host"},
+				"waiting": map[string]any{"cpuPercent": 1.2, "ioPercent": 93.4, "allIoPercent": 71.5, "of": "container"},
+			}, "/home")
 			e.Clock.Set(now)
 			return params(robot)
 		},
