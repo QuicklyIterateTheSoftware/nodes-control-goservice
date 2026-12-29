@@ -642,7 +642,7 @@ gap() {
   [ ! -e /run/trial/gap ] || return 0
   opened=$(now); pid=
   logger -t trial-gap opened
-  { echo "opened $opened"; echo "uninstall $PPID"; echo "before $(holder)"; } > /run/trial/gap
+  { echo "opened $opened"; echo "uninstall $PPID"; echo "before $(holder)"; echo "run $(findmnt -no OPTIONS /run)"; } > /run/trial/gap
   while ! tried && [ $SECONDS -lt 40 ]; do sleep 0.2; done
   { echo "helper $pid"; echo "after $(holder)"; echo "line $(/usr/bin/systemctl show nodes-agent -p ExecStartPre --value | grep -e --install)"; echo "closed $(now)"; } >> /run/trial/gap
   logger -t trial-gap closed
