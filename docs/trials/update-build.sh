@@ -146,7 +146,13 @@ agent tryfails "$repo" $updates "${says[@]}" "$rest" "$waits
 		return errors.New(\"this try fails, as it has to\")
 	}
 $rest"
-seeds="base good peer ends updbad updends impatient trygood tryslow tryfails"
+# Its try is over and its program the kept one; it stays there, before it writes the unit, and a stop ends it at that very place.
+agent trylate "$repo" internal/agent/service/updater.go '	if err := write(path, bytes.NewReader(updateUnit), 0o644); err != nil {' '	signal.Reset(syscall.SIGTERM)
+	fmt.Fprintln(os.Stderr, "A TRY WAITS OF trylate, which is over")
+	time.Sleep(3 * time.Minute)
+	if err := write(path, bytes.NewReader(updateUnit), 0o644); err != nil {' '	"syscall"' '	"os/signal"
+	"syscall"'
+seeds="base good peer ends updbad updends impatient trygood tryslow tryfails trylate"
 [ -z "${BEFORE:-}" ] || { agent beforeends "$(cd "$BEFORE" && pwd)" $main "$starts" "$starts; os.Exit(3)"; seeds="$seeds beforeends"; }
 [ -z "${TODAY:-}" ] || { agent today "$(cd "$TODAY" && pwd)"; seeds="$seeds today"; }
 [ -z "${OLD:-}" ] || { agent old "$(cd "$OLD" && pwd)"; seeds="$seeds old"; }

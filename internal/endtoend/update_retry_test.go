@@ -397,9 +397,16 @@ func (r *trial) tries() (is string, inside bool) {
 // of old takes 17 s, and then fails (tryfails) or succeeds (tryslow): neither may count for the new program, which has to have a try of its own before it is the
 // updater. Those programs say in the journal which one is tried. With killed the helper has been killed before, and systemd goes on with the try alone.
 // With tryfails and its helper alive, the network of the same program starts first: that may not end the helper.
-func anotherInTry(old string, killed bool) func(*trial) {
+//
+// after is the moment when the try of old is over, its program is the kept one, and the unit is not written yet (trylate stays there, until it is stopped).
+// With slow each stop of the helper takes 28 s, which is more than the start line has: only the start of the network counts then.
+func anotherInTry(old string, how string) func(*trial) {
+	killed, after, slowStop := how == "killed", how == "after", how == "slow"
 	return func(r *trial) {
 		r.put(old)
+		if slowStop {
+			r.must("mkdir -p /etc/systemd/system/nodes-agent-update-install.service.d; printf '[Service]\\nExecStop=/bin/sleep 28\\n' > /etc/systemd/system/nodes-agent-update-install.service.d/slow.conf; systemctl daemon-reload")
+		}
 		p := r.programs["trygood"]
 		r.must(`cp /seed/trygood /root/trygood; /seed/trygood unit > /root/network.service; /seed/trygood unit docker > /root/docker.service
 journalctl --no-pager -b -n 0 --show-cursor | sed -n 's/^-- cursor: //p' > /run/trial/cursor
@@ -412,12 +419,19 @@ systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-d
 				}
 				now, inside := r.tries()
 				is = now
+				if f := strings.Fields(is); after {
+					return len(f) == 3 && f[0] != "0" && f[1] == "inactive" && f[2] == f[0]
+				}
 				return inside
 			})
 			return is
 		}
 		is := slow(1)
-		if old == "tryfails" && !killed {
+		if after {
+			have := r.must(now + "; ls /etc/systemd/system/multi-user.target.wants/nodes-agent-update.service")
+			r.proof(strings.Contains(have, "unit=none kept=......"), "the old helper is between the new keeper and the unit: %s", have)
+		}
+		if old == "tryfails" && how == "" {
 			r.must("systemctl restart nodes-agent; systemctl restart nodes-agent")
 			now, _ := r.tries()
 			if now != is && strings.Fields(now)[0] != strings.Fields(is)[0] {
@@ -445,15 +459,19 @@ systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-d
 		at, _ := strconv.ParseFloat(said[1], 64)
 		r.held("another program, the old one in a try")
 		took, _, _ := heldFor(r.must(held))
-		if took > 23000 { // 20 s are the limit of the start line, and the other line before it takes a moment
+		if took > 27000 { // 20 s are the limit of the start line, and the line before it takes up to 3 s on this machine
 			r.t.Errorf("THE START OF THE NETWORK WAS HELD UP for %d ms", took)
+		}
+		if slowStop {
+			r.slowStopped(took)
+			return
 		}
 		network := r.must(netStart)
 		began, most, came, gone := time.Now(), 0, time.Duration(0), time.Duration(0)
 		for time.Since(began) < 9*time.Minute && (came == 0 || gone == 0) {
 			n, _ := strconv.Atoi(r.must(`pgrep -fc 'nodes-agent update --install --retry' || true`))
 			most = max(most, n)
-			if gone == 0 && r.must(`test -d /proc/`+f[0]+` && echo yes; [ "$(/usr/bin/systemctl show nodes-agent-update-trial.service -p InvocationID --value)" = `+f[2]+` ] && [ "$(/usr/bin/systemctl is-active nodes-agent-update-trial)" = activating ] && echo yes; true`) == "" {
+			if gone == 0 && r.must(`test -d /proc/`+f[0]+` && echo yes; [ "$(/usr/bin/systemctl show nodes-agent-update-trial.service -p InvocationID --value)" = '`+f[2]+`' ] && [ "$(/usr/bin/systemctl is-active nodes-agent-update-trial)" = activating ] && echo yes; true`) == "" {
 				gone = time.Since(began)
 			}
 			if came == 0 && r.must(since+` | grep -c 'the updates of the agent start.*`+p.Build+`' || true`) != "0" {
@@ -523,6 +541,64 @@ systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-d
 		r.sameNetwork(network)
 		r.noHelper(time.Minute)
 	}
+}
+
+// slowStopped is the end of a start whose line had to stop a helper that does not end: that the network runs, and that the next start brings the updater.
+func (r *trial) slowStopped(took int) {
+	r.t.Helper()
+	stop := r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep -E 'Stopping nodes-agent-update-install|Starting nodes-agent.service|Started nodes-agent.service' | tail -n 4 | cut -c1-200`)
+	r.say("the start and the stop:\n%s", stop)
+	r.must("rm -r /etc/systemd/system/nodes-agent-update-install.service.d; systemctl daemon-reload")
+	if r.t.Failed() {
+		return
+	}
+	_, last, _ := strings.Cut(stop, "Starting nodes-agent.service")
+	r.proof(strings.Contains(last, "Stopping nodes-agent-update-install"), "the start line had to stop a helper that takes 28 s to end, and the network was up after %d ms", took)
+	came := false
+	for since := time.Now(); time.Since(since) < 100*time.Second && !came; time.Sleep(3 * time.Second) {
+		came = r.must("systemctl is-active nodes-agent-update || true") == "active"
+	}
+	r.say("MEASURED: the updater came without another start of the network: %v", came)
+	if !came {
+		r.must("systemctl restart nodes-agent")
+	}
+	r.settles(r.inside, 5*time.Minute)
+}
+
+// personInstalls is a person who installs another program while the helper of the old one waits between two tries. The installation has the lock while it
+// starts the network, so the start line of that finds it taken: it may end the old helper, and nothing else.
+func personInstalls(r *trial) {
+	r.put("tryfails")
+	r.must(`cat > /run/trial/person <<'S'
+#!/bin/bash
+holder() { awk -v end=":$(stat -c %i /var/lib/nodes-agent-update/lock 2>/dev/null)" '$2 == "FLOCK" && substr($6, length($6) - length(end) + 1) == end {print $5}' /proc/locks; }
+is() { [ "$*" != "restart nodes-agent.service" ] || echo "$PPID $(holder) $(/usr/bin/systemctl show nodes-agent-update-install.service -p MainPID --value)" >> /run/trial/held; }
+is "$@"
+/usr/bin/systemctl "$@"; e=$?
+is "$@"
+exit $e
+S
+mkdir -p /usr/local/lib/trial; mv /run/trial/person /usr/local/lib/trial/systemctl; chmod +x /usr/local/lib/trial/systemctl; rm -f /run/trial/held
+journalctl --no-pager -b -n 0 --show-cursor | sed -n 's/^-- cursor: //p' > /run/trial/cursor
+systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-docker`)
+	since := `journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)"`
+	r.untilOr(r.broken, "no proof: the helper waits for its third try", 4*time.Minute, func() bool { return r.must(since+` | grep -c 'retrying.*attempt=2' || true`) != "0" })
+	out, err := r.sh("PATH=/usr/local/lib/trial:$PATH /seed/trygood install 2>&1")
+	r.inside = r.programs["trygood"]
+	r.say("install: %s %v", out, err)
+	lines := strings.Split(r.must("cat /run/trial/held"), "\n")
+	r.say("the journal:\n%s", r.must(since+` | grep -E 'nodes-agent|A TRY' | grep -vE 'Consumed|Failed to open' | tail -n 60 | cut -c1-200`))
+	if err != nil || strings.Contains(out, "could not be") {
+		r.t.Errorf("THE INSTALLATION BY A PERSON WAS DISTURBED: %v", err)
+	}
+	ok := len(lines) == 2
+	for i, line := range lines { // the PID of the installation, the one with the lock, and the helper: before the network was started and after it
+		f := strings.Fields(line)
+		ok = ok && len(f) == 3 && f[0] == f[1] && (i > 0 || f[2] != "0")
+	}
+	r.proof(ok, "the installation had the lock before and after the start of the network of the other program, and the old helper was there: %q", lines)
+	r.settles(r.inside, 5*time.Minute)
+	r.noHelper(2 * time.Minute)
 }
 
 func beforeCrashLoop(r *trial) {

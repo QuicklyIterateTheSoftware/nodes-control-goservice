@@ -58,6 +58,7 @@ The fourth word of a line in `update-queue` says `beside` or `alone`. The cases 
 | `start-boot-nocard` | the machine looks once, 25 s after the network runs, and ends |
 
 The cases `crash-loop-fails-in*` and `crash-loop-killed*` start another program while the helper of the old one is in a try, or has been killed in it. The old try fails, or succeeds (`-ok`); the new program has to have a try of its own.
+`crash-loop-after`: the old helper is ended between the new keeper and the unit. `crash-loop-slow-stop`: its stop takes longer than the start line has. `crash-loop-person`: a person installs the new program, with the lock, and the start line may not disturb that. That it does not disturb the updater, which has the lock while it exchanges the program, is shown by `good` and `bad-*`.
 
 A case that is red only beside others belongs to them, too: run it by its name, without `-m`, before you believe a red.
 A fifth word `ends` says that a red of this case ends the round at once: the machines that run are ended without a result. Every other red is noted, and the round goes on. That word counts only for the queue, not for named cases.

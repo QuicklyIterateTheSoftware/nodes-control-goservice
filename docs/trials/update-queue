@@ -8,6 +8,9 @@ crash-loop-fails-in 30 8 beside ends
 crash-loop-fails-in-ok 30 10 beside
 crash-loop-killed 30 8 beside
 crash-loop-killed-ok 30 8 beside
+crash-loop-after 30 8 beside
+crash-loop-slow-stop 30 9 beside
+crash-loop-person 30 7 beside
 crash-loop 25 4 beside
 good 35 10 beside
 bad-ends 35 9 beside
