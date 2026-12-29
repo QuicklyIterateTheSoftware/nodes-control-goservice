@@ -206,7 +206,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 	if named != "" {
 		room := roomOf(rooms, named)
 		if waitsFor(room, need) { // whatever else there is now, it can be waited for
-			return none, w.maintained(ctx, noSpace(r.MemoryMb, 0, 0, by, ""), []store.ListRoomsRow{room}, who, now)
+			return none, w.maintained(ctx, noSpace(r.MemoryMb, 0, 0, by, ""), heldBack([]store.ListRoomsRow{room}, need, asked), who, now)
 		}
 		if why := unfit(room, need, now); why != "" {
 			return none, nodeUnfit(room.TargetName, why)
@@ -298,8 +298,11 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	}
 	enough := takes(own) && int64(memoryMb)*mib <= counted(own) && !anew
 	if inMaintenance(room) && !need.memoryOnly && !(enough && onItsWay(own)) {
+		if !room.Joined {
+			return room, nodeUnfit(room.TargetName, unfit(room, need, now))
+		}
 		has := all.limits(room.ID, "") - all.limits(room.ID, c.ID)
-		return room, w.maintained(ctx, noSpace(memoryMb, 0, has, takers{node: room.ID}, ""), []store.ListRoomsRow{room}, need.asker, now)
+		return room, w.maintained(ctx, noSpace(memoryMb, 0, has, takers{node: room.ID}, ""), heldBack([]store.ListRoomsRow{room}, need, int64(memoryMb)*mib), need.asker, now)
 	}
 	if enough {
 		return room, nil

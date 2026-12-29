@@ -26,7 +26,7 @@ DELETE FROM maintenance_schedule WHERE id = $1 AND node_id = $2;
 
 -- name: ListMaintenanceStops :many
 -- Those that still count.
-SELECT c.id, c.node_id FROM maintenance_stop m JOIN container c ON c.id = m.container_id
+SELECT c.id, c.node_id, m.revision FROM maintenance_stop m JOIN container c ON c.id = m.container_id
 WHERE c.wanted = 'stopped' AND c.changed_revision = m.revision ORDER BY c.requested_at, c.id;
 
 -- name: PutMaintenanceStop :exec
@@ -34,6 +34,10 @@ INSERT INTO maintenance_stop (container_id, revision) VALUES ($1, $2) ON CONFLIC
 
 -- name: DeleteMaintenanceStop :execrows
 DELETE FROM maintenance_stop WHERE container_id = $1;
+
+-- name: ForgetMaintenanceStop :exec
+-- The node says that this generation has ended by itself: it is not started again.
+DELETE FROM maintenance_stop m USING container c WHERE c.id = m.container_id AND c.id = $1 AND c.node_id = $2 AND c.generation = $3;
 
 -- name: DeleteMaintenanceStopsOf :exec
 DELETE FROM maintenance_stop WHERE container_id IN (SELECT id FROM container WHERE node_id = $1);

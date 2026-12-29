@@ -280,15 +280,20 @@ func TestAMaintenanceStopsAndStartsTheContainers(t *testing.T) {
 	alpha.containers[2] = reported(cid(3), 1, "exited", nil)
 	alpha.containers[6] = reported(cid(7), 1, "exited", map[string]any{"exitCode": 0})
 	alpha.report(t)
+	isMaintained(t, e, "alpha", "08:00 to ended stop, running, stopped 1 6")
+	alpha.containers[6] = reported(cid(7), 1, "stopped", map[string]any{"exitCode": 0}) // which its agent says once it has heard
+	// One is removed from the machine by hand, as with docker container prune.
+	alpha.containers[0] = reported(cid(1), 1, "gone", nil)
+	alpha.report(t)
 	refusedNow(t, e, workspaces, "POST", containersPath+"/"+cid(1)+"/start", nil, "no-space, needs 1, alpha until ended")
-	isMaintained(t, e, "alpha", "08:00 to ended stop, running, stopped 1 6 7")
+	isMaintained(t, e, "alpha", "08:00 to ended stop, running, stopped 1 6")
 
 	// It is made longer, and shorter, and that changes nothing for them. Its start stays.
 	later(t, e, time.Hour, both)
-	if now = maintain(t, e, "alpha", map[string]any{"containers": "stop", "until": "3h"}); now.String() != "08:00 to 12:00 stop, running, stopped 1 6 7" {
+	if now = maintain(t, e, "alpha", map[string]any{"containers": "stop", "until": "3h"}); now.String() != "08:00 to 12:00 stop, running, stopped 1 6" {
 		t.Error(now)
 	}
-	if now = maintain(t, e, "alpha", map[string]any{"until": "1h"}); now.String() != "08:00 to 10:00 keep, running, stopped 1 6 7" {
+	if now = maintain(t, e, "alpha", map[string]any{"until": "1h"}); now.String() != "08:00 to 10:00 keep, running, stopped 1 6" {
 		t.Error(now)
 	}
 	tendWindows(t, e)
@@ -450,6 +455,52 @@ func TestAWindowWhileTheServiceIsDown(t *testing.T) {
 	}
 }
 
+// The node was away all through a window that stops: it never heard of that, so nothing is made anew there. What had ended there is not started.
+func TestANodeThatNeverHeardOfItsMaintenance(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	node := map[*machine]int{alpha: 8000}
+	for n := 1; n <= 3; n++ {
+		has(e, t, workspaces, cid(n), request(1000, nil))
+	}
+	alpha.runs(t)
+	e.Clock.Add(10 * time.Minute) // away
+	maintain(t, e, "alpha", map[string]any{"containers": "stop", "until": "1h"})
+	isMaintained(t, e, "alpha", "08:10 to 09:10 stop, running, stopped 1 2 3")
+	alpha.containers[1] = reported(cid(2), 1, "exited", map[string]any{"exitCode": 0})
+	later(t, e, 30*time.Minute, node) // its report comes before it has read the list
+	isMaintained(t, e, "alpha", "08:10 to 09:10 stop, running, stopped 1 3")
+	e.Clock.Add(time.Hour)
+	tendWindows(t, e)
+	for n, want := range map[int]string{1: "running 1", 2: "stopped 1", 3: "running 1"} {
+		if c := view(t, e, cid(n)); fmt.Sprintf("%s %d", c.Wanted, c.Generation) != want {
+			t.Errorf("%d: %s %d, want %s", n, c.Wanted, c.Generation, want)
+		}
+	}
+	list := alpha.take(t)
+	for _, c := range list.Containers {
+		if c.ID != cid(2) && (c.Wanted != "running" || c.Generation != 1) {
+			t.Errorf("%+v", c)
+		}
+	}
+	isMaintained(t, e, "alpha", "-, running 1 3, stopped")
+}
+
+// A node that is removed in its maintenance starts nothing, and says why: there is nothing to wait for.
+func TestANodeThatIsRemovedInItsMaintenance(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	has(e, t, workspaces, cid(1), request(1000, nil))
+	alpha.runs(t)
+	maintain(t, e, "alpha", map[string]any{"containers": "stop"})
+	refusedNow(t, e, workspaces, "PUT", containersPath+"/"+cid(2), request(9000, map[string]any{"node": "alpha"}), "no-space, needs 9000") // which it never has
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
+	refusedNow(t, e, workspaces, "POST", containersPath+"/"+cid(1)+"/start", nil, "node-unfit, needs -")
+	isMaintained(t, e, "alpha", "08:00 to ended stop, running, stopped 1")
+}
+
 // Two tasks of the service, whose clocks need not agree to the second: each container is stopped once and started once, and each is told once.
 func TestTwoTasksTendAMaintenance(t *testing.T) {
 	e := testkit.Start(t)
@@ -516,6 +567,17 @@ func TestATurnOutlastsAMaintenance(t *testing.T) {
 	maintain(t, e, "alpha", map[string]any{"until": "9m"})
 	refusedNow(t, e, workspaces, "PUT", containersPath+"/"+cid(3), job(500), "no-space, needs 500, alpha until 08:09")
 	turns(1) // nobody gets one by asking now
+	// By these two qits-release leaves a node out.
+	var rows []allotment
+	e.Must(t, "qits:agent", "GET", "/nodes/api/allotments?node=alpha", nil, &rows)
+	for _, row := range rows {
+		if row.NewJobMb != nil || row.NewPermanentMb != nil {
+			t.Errorf("a new container could get memory during the maintenance: %s", row)
+		}
+	}
+	if len(rows) != 2 {
+		t.Errorf("%v", rows)
+	}
 	for range 5 {
 		later(t, e, 2*time.Minute, node)
 		if e.Nodes.Now().Minute() < 9 {
@@ -600,6 +662,9 @@ func TestTheWindowsOfANode(t *testing.T) {
 		"no time":        {"until": "tomorrow"},
 		"no start":       {"startsAt": "later"},
 		"no such choice": {"containers": "kill"},
+		"far away":       {"until": "9999-12-31T23:59:59-10:00"},
+		"far ahead":      {"startsAt": "4000d"},
+		"long ago":       {"startsAt": "0001-01-01T00:00:00Z"},
 		"too many words": {"reason": strings.Repeat("x", 1025)},
 	} {
 		t.Run(what, func(t *testing.T) { e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", path, body) })

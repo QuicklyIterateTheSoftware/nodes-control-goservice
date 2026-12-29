@@ -359,12 +359,13 @@ func (n *Nodes) StartContainer(ctx context.Context, id, by string) (apigen.Conta
 			return ErrSecretsLost
 		}
 		n.Log.InfoContext(ctx, "a container is started again", "container", c.ID, "node", c.NodeID, "generation", c.Generation+1, "by", by)
-		return n.startAgain(ctx, w, c, n.now())
+		c.Generation++
+		return n.runAgain(ctx, w, c, n.now())
 	})
 }
 
-// startAgain gives a container a new generation of the same request.
-func (n *Nodes) startAgain(ctx context.Context, w *work, c store.Container, now time.Time) error {
+// runAgain has a stopped or ended container run, of the same request, with the generation that c has.
+func (n *Nodes) runAgain(ctx context.Context, w *work, c store.Container, now time.Time) error {
 	r, err := requestOf(c)
 	if err != nil {
 		return err
@@ -373,7 +374,7 @@ func (n *Nodes) startAgain(ctx context.Context, w *work, c store.Container, now 
 	if err != nil {
 		return err
 	}
-	if err := w.Queries.StartContainer(ctx, store.StartContainerParams{ID: c.ID, Generation: c.Generation + 1, ChangedAt: now, ChangedRevision: revision}); err != nil {
+	if err := w.Queries.StartContainer(ctx, store.StartContainerParams{ID: c.ID, Generation: c.Generation, ChangedAt: now, ChangedRevision: revision}); err != nil {
 		return err
 	}
 	return n.ownVolumes(ctx, w, c.NodeID, c.ID, r, revision)

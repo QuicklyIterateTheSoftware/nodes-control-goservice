@@ -67,6 +67,7 @@ func TestWhenAMaintenanceHolds(t *testing.T) {
 	nightly := every(t, nil, "22:00", "02:00", "UTC", "keep")
 	chained := windows{hand: hand(t, "2026-12-18T01:00:00Z", "2026-12-18T04:00:00Z", "stop"), schedules: []recurring{nightly}}
 	open := windows{hand: hand(t, "2026-12-17T10:00:00Z", "", "keep"), schedules: []recurring{nightly}}
+	gap := func(zone, start, end string) windows { return of(every(t, nil, start, end, zone, "keep")) }
 	for _, c := range []struct {
 		what      string
 		of        windows
@@ -90,6 +91,15 @@ func TestWhenAMaintenanceHolds(t *testing.T) {
 		{"a whole day", of(every(t, []string{"SUN"}, "00:00", "00:00", "UTC", "keep")), "2026-12-20T12:00:00Z", "2026-12-20T00:00:00Z to 2026-12-21T00:00:00Z"},
 		{"an hour less in spring", night, "2026-03-29T02:30:00Z", "2026-03-29T00:00:00Z to 2026-03-29T03:00:00Z"},
 		{"an hour more in autumn", night, "2026-10-25T02:30:00Z", "2026-10-24T23:00:00Z to 2026-10-25T04:00:00Z"},
+		// Over 02:00 to 03:00, which there is not: 2026-03-29 from 01:00Z in Berlin, 2026-03-08 from 07:00Z in New York.
+		{"from what is left out, ahead", gap("Europe/Berlin", "02:30", "03:15"), "2026-03-29T01:10:00Z", "2026-03-29T01:00:00Z to 2026-03-29T01:15:00Z"},
+		{"from what is left out, behind", gap("America/New_York", "02:30", "03:15"), "2026-03-08T07:10:00Z", "2026-03-08T07:00:00Z to 2026-03-08T07:15:00Z"},
+		{"into what is left out, ahead", gap("Europe/Berlin", "01:45", "02:30"), "2026-03-29T00:50:00Z", "2026-03-29T00:45:00Z to 2026-03-29T01:00:00Z"},
+		{"into what is left out, behind", gap("America/New_York", "01:45", "02:30"), "2026-03-08T06:50:00Z", "2026-03-08T06:45:00Z to 2026-03-08T07:00:00Z"},
+		{"all left out", gap("America/New_York", "02:15", "02:45"), "2026-03-08T07:00:00Z", "-"},
+		{"from midnight, which is left out", gap("America/Santiago", "00:00", "02:00"), "2026-09-06T04:30:00Z", "2026-09-06T04:00:00Z to 2026-09-06T05:00:00Z"},
+		{"from what comes twice", gap("Europe/Berlin", "02:30", "03:30"), "2026-10-25T02:00:00Z", "2026-10-25T01:30:00Z to 2026-10-25T02:30:00Z"},
+		{"into what comes twice", gap("America/New_York", "00:30", "01:30"), "2026-11-01T05:15:00Z", "2026-11-01T04:30:00Z to 2026-11-01T05:30:00Z"},
 		{"into the one by hand", chained, "2026-12-18T00:00:00Z", "2026-12-17T22:00:00Z to 2026-12-18T04:00:00Z"},
 		{"both", chained, "2026-12-18T01:30:00Z", "2026-12-17T22:00:00Z to 2026-12-18T04:00:00Z stop"},
 		{"the rest", chained, "2026-12-18T03:00:00Z", "2026-12-18T01:00:00Z to 2026-12-18T04:00:00Z stop"},
@@ -106,6 +116,9 @@ func TestWhenAMaintenanceHolds(t *testing.T) {
 		if got := some.next(utc(t, now)); got == nil || !got.Equal(utc(t, want)) {
 			t.Errorf("after %s it starts at %v, want %s", now, got, want)
 		}
+	}
+	if got := gap("America/New_York", "02:15", "02:45").next(utc(t, "2026-03-07T12:00:00Z")); got == nil || !got.Equal(utc(t, "2026-03-09T06:15:00Z")) {
+		t.Errorf("after the one that is left out it starts at %v", got)
 	}
 	if got := (windows{hand: hand(t, "2026-12-17T10:00:00Z", "", "keep")}).next(utc(t, "2026-12-17T10:00:00Z")); got != nil {
 		t.Errorf("the one that holds starts next at %s", got)

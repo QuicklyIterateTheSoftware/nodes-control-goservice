@@ -1519,7 +1519,8 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 - `startsAt` and `until` are a time or a duration, such as `2h`, `1d` or `PT90M`. `until` as a duration counts from the start of the window, or from now when it has started. Without `startsAt` it starts now; when the present one
   holds already, its start stays, so the same call makes it longer or shorter. The new window replaces all of the old one: give `reason` and `containers` again.
 - A recurring window starts on its `days` (none: every day) at `start` and ends at `end`, in the local time of `zone`, so it keeps its hours over daylight saving time. An `end` at or before `start` is on the next day; an equal one makes a whole day. The day is
-  the one on which it starts.
+  the one on which it starts. A time that the clocks leave out in spring is the moment at which they are put forward, and one that they show twice in autumn is one of the two, always the same in a zone.
+- A window by hand starts and ends at most ten years from now. One without `until` lasts until somebody ends it.
 - **Windows that overlap or follow one another without a gap are one maintenance**, with one start and one end: `until` is when the last one ends. These are the rules of the windows of targets in qits-system.
 - It holds by the clock, from the first moment to the last. Nobody has to call, and this service may be down when it starts or ends.
 
@@ -1527,7 +1528,8 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 
 - The node gets no new container, starts no stopped one, and makes none anew with more memory. A new generation of a container that runs, with as much memory as before or less, is taken.
 - **A container that runs can still get more memory** with `PUT .../memory`, if the node has it free, so that a release that runs there can finish what it does in its container. What it would request anew there waits.
-- **Swarm services are not touched** (sections 16 and 17), nor are the relays, the mirror and the cleanup of the node. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
+- **Swarm services are not touched** (sections 16 and 17), nor are the relays, the mirror, the cleanup and the updates of the agent (section 12) of the node. A machine that is switched off in the middle of
+  an update of its agent holds up those of the others, in a maintenance as ever: `qits nodes update retry --skip`. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
   `active` afterwards. A service that can run on that machine only, for a volume or a constraint, is down for that time, or is scaled to 0 before with `PUT /nodes/api/services/<id>/replicas`.
 
 **The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that can take it once that has ended, the first to end first:
@@ -1544,16 +1546,20 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 - **The live stream** has `maintenance` in the row of the node, with `since`, `until`, `reason` and `containers`. When it ends, a row without it comes, with `freeMemoryMb`: normally within a second, and within 5 at most.
 - **Turns** (section 14.11) that a service has on the node stay, as long as it asks again within 3 minutes as always. Nobody gets a turn because of a maintenance, and whoever gets its memory on another node gives up the one here.
 
+**A service that chooses the node itself** leaves out a node whose `maintenance` is not `null` in `GET /nodes/api/nodes`, or is there in its row of the live stream. In `GET /nodes/api/allotments`, `newPermanentMb` and `newJobMb` are `null` then, as when the
+node is away. **`GET /nodes/api/resources` does not tell:** its `freeBytes` and its load are those of the machine, in a maintenance too. Between the look and the request a window can start, so the refusal decides.
+
 **What becomes of the containers that run** is chosen for each window: `keep`, which is the default, or `stop`.
 
 - **`keep`:** they run on. One that ends by itself does not start again before the end, but for what its restart policy does.
 - **`stop`:** every container that runs or is on its way there is stopped, as with a stop of section 14.4, within a second of the start. **That includes the desk and the workspaces when they are on this node.** So look before: `running` of `GET .../maintenance` has exactly those that would be stopped now.
-- `stoppedByMaintenance` of a container is `true` then, and `stopped` of `GET .../maintenance` has all of them. **When the maintenance ends, these start again, and no others**, with a new generation: the first moment without any window, also when only the first of two windows said `stop`.
+- `stoppedByMaintenance` of a container is `true` then, and `stopped` of `GET .../maintenance` has all of them. **When the maintenance ends, these start again, and no others**, with a new generation, also one that somebody has removed from the machine meanwhile, as with `docker container prune`: the first moment without any window, also when only the first of two windows said `stop`.
 - **Their place, volumes and memory stay theirs.** Their limits count for the node meanwhile, so nobody else gets that memory, and nothing is checked when they start.
 - **What a person does meanwhile counts:** one that is given up is gone, and one that is stopped, although it is stopped already, stays stopped. It cannot be started before the end. Another memory is taken, and counts.
-- One that had ended by itself before its node heard of the stop is not started again. One that had been stopped before was never touched.
+- One that had ended by itself before its node heard of the stop is not started again, and loses `stoppedByMaintenance` and its memory when the node says so. One that had been stopped before was never touched.
 - With another PUT, `keep` instead of `stop` starts nothing before the end, and `stop` instead of `keep` stops at once.
-- When this service is down at the start or the end, that is done when it is back. After a window that passed meanwhile nothing is done. A node that is away does its part when it is back.
+- When this service is down at the start or the end, that is done when it is back. After a window that passed meanwhile nothing is done.
+- A node that is away does its part when it is back. When it was away until after the end, it never heard of the stop: its containers run on, with the same generation.
 - When the node is removed, its windows stay, as they are about the machine. They go with its target.
 
 ## 15. Containers: what the agent calls

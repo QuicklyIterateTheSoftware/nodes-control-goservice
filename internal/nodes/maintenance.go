@@ -21,6 +21,8 @@ const (
 	// maintenanceMargin is how far the clocks of two tasks of this service may be apart: nothing is stopped or started so close to where that would
 	// change again, or the two would undo each other's work at the start and the end of a window.
 	maintenanceMargin = 5 * time.Second
+	// maintenanceReach is how far from now the start and the end of a window by hand may be. A year of five digits could not be answered as JSON.
+	maintenanceReach = 10 * 366 * 24 * time.Hour
 )
 
 // ErrUnknownSchedule is a recurring window that the node does not have.
@@ -223,7 +225,8 @@ func (n *Nodes) tend(ctx context.Context, t *tx, w *work, node string, of window
 	return true, t.tell(ctx, changeMaintenance, node)
 }
 
-// stopForMaintenance stops what runs on a node or is on its way there, and notes it. It leaves what has ended by itself, which would else start again.
+// stopForMaintenance stops what runs on a node or is on its way there, and notes it. It leaves what has ended by itself, which would else start again;
+// one of which the node says so only later is forgotten then (takeContainers).
 func (n *Nodes) stopForMaintenance(ctx context.Context, w *work, node string, now time.Time, did *bool) error {
 	all, err := w.ListLoads(ctx)
 	if err != nil {
@@ -249,8 +252,10 @@ func (n *Nodes) stopForMaintenance(ctx context.Context, w *work, node string, no
 	return nil
 }
 
-// startAfterMaintenance starts what the maintenance of a node has stopped and nobody has touched since. Nothing is checked, as for what starts again after
-// a reboot: their memory was kept. One that cannot start is failed then, with its problem.
+// startAfterMaintenance starts what the maintenance of a node has stopped and nobody has touched since, also what somebody has removed from the machine
+// meanwhile. Nothing is checked, as for what starts again after a reboot: their memory was kept. One that cannot start is failed then, with its problem.
+//
+// A node that was away all the time never got a list with the stop. There the container still runs, or has ended by itself, so it stays the same one.
 func (n *Nodes) startAfterMaintenance(ctx context.Context, w *work, node string, now time.Time, did *bool) error {
 	stopped, err := w.ListMaintenanceStops(ctx)
 	if err != nil {
@@ -264,15 +269,15 @@ func (n *Nodes) startAfterMaintenance(ctx context.Context, w *work, node string,
 		if err != nil {
 			return err
 		}
-		ended, err := w.endedByItself(ctx, c)
+		heard, err := w.heard(ctx, c, s.Revision)
 		if err != nil {
 			return err
 		}
-		if ended {
-			continue
+		if heard {
+			c.Generation++
 		}
-		n.Log.InfoContext(ctx, "a container is started again after the maintenance of its node", "container", c.ID, "node", node, "generation", c.Generation+1)
-		if err := n.startAgain(ctx, w, c, now); err != nil {
+		n.Log.InfoContext(ctx, "a container runs again after the maintenance of its node", "container", c.ID, "node", node, "generation", c.Generation, "stopped", heard)
+		if err := n.runAgain(ctx, w, c, now); err != nil {
 			return err
 		}
 		*did = true
@@ -280,12 +285,15 @@ func (n *Nodes) startAfterMaintenance(ctx context.Context, w *work, node string,
 	return w.DeleteMaintenanceStopsOf(ctx, node)
 }
 
-// endedByItself reports whether the last word of a node is that a container had ended before it heard that it should.
-func (w *work) endedByItself(ctx context.Context, c store.Container) (bool, error) {
-	reported, err := w.ListReportedContainers(ctx, &c.ID)
-	return slices.ContainsFunc(reported, func(r store.ReportedContainer) bool {
-		return r.NodeID == c.NodeID && r.Generation == c.Generation && (r.State == "exited" || r.State == "failed" || r.State == "gone")
-	}), err
+// heard reports whether the node of a container may know of its stop, which had that revision. One with a volume that is to go counts too: it needs a
+// new one, which only a new generation gets.
+func (w *work) heard(ctx context.Context, c store.Container, revision int64) (bool, error) {
+	agent, err := w.GetDockerAgent(ctx, c.NodeID)
+	if err != nil || agent.ServedRevision >= revision {
+		return true, err
+	}
+	volumes, err := w.ListContainerVolumes(ctx, &c.ID)
+	return slices.ContainsFunc(volumes, func(v store.ContainerVolume) bool { return v.Remove }), err
 }
 
 // TendMaintenance does what is due at the start and the end of the windows.
@@ -361,15 +369,18 @@ func maintenanceDue(ctx context.Context, q *store.Queries, now time.Time) (due [
 
 // KeepMaintenance does TendMaintenance every so often, until ctx ends.
 func (n *Nodes) KeepMaintenance(ctx context.Context, every time.Duration) {
+	failing := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
 		}
-		if err := n.TendMaintenance(ctx); err != nil && ctx.Err() == nil {
-			n.Log.WarnContext(ctx, "the maintenance of the nodes cannot be looked after now", "error", err)
+		err := n.TendMaintenance(ctx)
+		if err != nil && !failing && ctx.Err() == nil { // once, and not every second while the database is away
+			n.Log.WarnContext(ctx, "the maintenance of the nodes cannot be looked after now, and is tried again", "error", err)
 		}
+		failing = err != nil
 	}
 }
 
@@ -421,6 +432,9 @@ func (n *Nodes) PutMaintenance(ctx context.Context, target string, r WindowReque
 				return Invalid("until is %s, which is not after the start of the window and after now", until.Format(time.RFC3339))
 			}
 			row.EndsAt = &until
+		}
+		if now.Sub(row.StartsAt) > maintenanceReach || row.StartsAt.Sub(now) > maintenanceReach || row.EndsAt != nil && row.EndsAt.Sub(now) > maintenanceReach {
+			return Invalid("the window starts or ends more than ten years from now: leave until out for one that lasts until somebody ends it")
 		}
 		n.Log.InfoContext(ctx, "the maintenance window of a node is set", "node", node.ID, "target", node.TargetName, "from", row.StartsAt, "until", row.EndsAt,
 			"containers", row.Containers, "reason", reason, "by", by)

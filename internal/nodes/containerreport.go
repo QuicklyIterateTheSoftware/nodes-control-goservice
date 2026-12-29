@@ -304,6 +304,12 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 				continue
 			}
 		}
+		if c.State == apigen.ReportedContainerStateExited || c.State == apigen.ReportedContainerStateFailed {
+			// Once its agent has heard of a stop, it says stopped of every container. So this one had ended before that.
+			if err := w.ForgetMaintenanceStop(ctx, store.ForgetMaintenanceStopParams{ID: c.ID, NodeID: node, Generation: c.Generation}); err != nil {
+				return err
+			}
+		}
 		if err := w.PutReportedContainer(ctx, store.PutReportedContainerParams(row)); err != nil {
 			return err
 		}

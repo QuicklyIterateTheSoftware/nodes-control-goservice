@@ -72,6 +72,22 @@ func (q *Queries) DeleteMaintenanceWindow(ctx context.Context, nodeID string) (i
 	return result.RowsAffected(), nil
 }
 
+const forgetMaintenanceStop = `-- name: ForgetMaintenanceStop :exec
+DELETE FROM maintenance_stop m USING container c WHERE c.id = m.container_id AND c.id = $1 AND c.node_id = $2 AND c.generation = $3
+`
+
+type ForgetMaintenanceStopParams struct {
+	ID         string
+	NodeID     string
+	Generation int64
+}
+
+// The node says that this generation has ended by itself: it is not started again.
+func (q *Queries) ForgetMaintenanceStop(ctx context.Context, arg ForgetMaintenanceStopParams) error {
+	_, err := q.db.Exec(ctx, forgetMaintenanceStop, arg.ID, arg.NodeID, arg.Generation)
+	return err
+}
+
 const insertMaintenanceSchedule = `-- name: InsertMaintenanceSchedule :exec
 INSERT INTO maintenance_schedule (id, node_id, days, start_time, end_time, zone, reason, containers, created_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -180,13 +196,14 @@ func (q *Queries) ListMaintenanceSchedules(ctx context.Context) ([]MaintenanceSc
 }
 
 const listMaintenanceStops = `-- name: ListMaintenanceStops :many
-SELECT c.id, c.node_id FROM maintenance_stop m JOIN container c ON c.id = m.container_id
+SELECT c.id, c.node_id, m.revision FROM maintenance_stop m JOIN container c ON c.id = m.container_id
 WHERE c.wanted = 'stopped' AND c.changed_revision = m.revision ORDER BY c.requested_at, c.id
 `
 
 type ListMaintenanceStopsRow struct {
-	ID     string
-	NodeID string
+	ID       string
+	NodeID   string
+	Revision int64
 }
 
 // Those that still count.
@@ -199,7 +216,7 @@ func (q *Queries) ListMaintenanceStops(ctx context.Context) ([]ListMaintenanceSt
 	var items []ListMaintenanceStopsRow
 	for rows.Next() {
 		var i ListMaintenanceStopsRow
-		if err := rows.Scan(&i.ID, &i.NodeID); err != nil {
+		if err := rows.Scan(&i.ID, &i.NodeID, &i.Revision); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

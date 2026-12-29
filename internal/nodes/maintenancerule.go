@@ -56,7 +56,8 @@ func recurringOf(row store.MaintenanceSchedule) (out recurring, _ bool) {
 	return recurring{row, start, end, zone}, ok1 && ok2 && ok3
 }
 
-// on is the occurrence that starts on a day, 0 for today in the zone at a time, or false when the day is none of its days.
+// on is the occurrence that starts on a day, 0 for today in the zone at a time, or false when the day is none of its days, or
+// when the clock is put forward over all of it.
 func (r recurring) on(at time.Time, offset int) (out windowSpan, _ bool) {
 	y, m, d := at.In(r.zone).Date()
 	day := time.Date(y, m, d+offset, 12, 0, 0, 0, time.UTC)
@@ -65,14 +66,30 @@ func (r recurring) on(at time.Time, offset int) (out windowSpan, _ bool) {
 	}
 	local := func(offset int, t time.Duration) time.Time {
 		y, m, d := day.Date()
-		return time.Date(y, m, d+offset, int(t/time.Hour), int(t%time.Hour/time.Minute), int(t%time.Minute/time.Second), 0, r.zone).UTC()
+		return localTime(time.Date(y, m, d+offset, 0, 0, 0, 0, time.UTC).Add(t), r.zone)
 	}
 	next := 0
 	if r.end <= r.start {
 		next = 1
 	}
-	until := local(next, r.end)
-	return windowSpan{from: local(0, r.start), until: &until, reason: r.Reason, stop: stops(r.Containers)}, true
+	from, until := local(0, r.start), local(next, r.end)
+	return windowSpan{from: from, until: &until, reason: r.Reason, stop: stops(r.Containers)}, from.Before(until)
+}
+
+// localTime is when the clocks of a zone show what wall shows as a time in UTC, one of the two when they show it twice. When they are put forward
+// over it, it is that moment. time.Date gives a time before or beyond it then, by the zone, and the end of a window could come before its start.
+func localTime(wall time.Time, zone *time.Location) time.Time {
+	h, m, s := wall.Clock()
+	at := time.Date(wall.Year(), wall.Month(), wall.Day(), h, m, s, 0, zone)
+	_, offset := at.Zone()
+	begins, ends := at.ZoneBounds()
+	switch shown := at.Unix() + int64(offset); {
+	case shown < wall.Unix():
+		at = ends
+	case shown > wall.Unix():
+		at = begins
+	}
+	return at.UTC()
 }
 
 // at is the occurrence that holds at a time. One lasts a day at most.
