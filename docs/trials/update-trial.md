@@ -134,3 +134,7 @@ In minutes, with 2 for the machine to start and join, without KVM. The third col
 ## Not tried
 
 SELinux, arm64, and the kernels of the real nodes.
+
+## The first cases, and then the round by itself
+
+`update-first.sh <directory> <branch or commit> [<machines>]` builds as `update-round.sh` does, runs the cases of the helper race, and starts the whole queue only when they allow it: each has passed with its proof, the real stop of a helper in its try took less than 10 s, and `crash-loop-slow-stop` has passed or shows only the known limit. With `NOTE_ON="<item>"` it posts each case that has not passed, and the tables. `update-results.py <directory> <machines>` prints the table of what is there and what is left, as Markdown.
