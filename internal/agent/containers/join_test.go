@@ -175,7 +175,7 @@ func joinedAll(t *testing.T, subnets *subnetsLoop, cleanup *cleanupLoop) (*machi
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
 	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets },
-		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup }, func(*Process) Mirrors { return &mirrorsLoop{} })
+		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup }, func(*Process) Mirrors { return &mirrorsLoop{} }, nil, nil)
 	m.join(laptop)
 	return m, services
 }

@@ -14,11 +14,13 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/cleanup"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/managed"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/mirror"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/relays"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/terminals"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 )
 
@@ -38,7 +40,7 @@ func dockerOptions(log *slog.Logger, s service.Service) containers.Options {
 		RuntimeDir:    cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), s.DockerRuntimeDir()),
 		AgentStateDir: s.StateDir(), AgentRuntimeDir: s.RuntimeDir(),
 		ControlFile: controlFile,
-		Version:     version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{}), relays.New(relays.Options{}), cleanup.New(cleanup.Options{}), mirror.New(mirror.Options{})),
+		Version:     version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{}), relays.New(relays.Options{}), cleanup.New(cleanup.Options{}), mirror.New(mirror.Options{}), managed.New(managed.Options{}), terminals.New(terminals.Options{})),
 	}
 }
 

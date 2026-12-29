@@ -193,6 +193,18 @@ func (e *Engine) route(c call) error {
 		return e.topContainer(c, parts[1])
 	case is("POST", "containers", "*", "update"):
 		return e.updateContainer(c, parts[1])
+	case is("POST", "containers", "*", "exec"):
+		return e.createExec(c, parts[1])
+	case is("POST", "containers", "*", "attach"):
+		return e.attachContainer(c, parts[1])
+	case is("POST", "containers", "*", "resize"):
+		return e.resizeContainer(c, parts[1])
+	case is("POST", "exec", "*", "start"):
+		return e.startExec(c, parts[1])
+	case is("POST", "exec", "*", "resize"):
+		return e.resizeExec(c, parts[1])
+	case is("GET", "exec", "*", "json"):
+		return e.inspectExec(c, parts[1])
 	case is("DELETE", "containers", "*"):
 		return e.removeContainer(c, parts[1])
 	case is("POST", "images", "create"):
@@ -247,6 +259,8 @@ func (e *Engine) route(c call) error {
 		return e.createSecret(c)
 	case is("DELETE", "secrets", "*"):
 		return e.removeSecret(c, parts[1])
+	case is("GET", "configs"):
+		return e.listConfigs(c)
 	}
 	return refuse(404, "page not found")
 }
