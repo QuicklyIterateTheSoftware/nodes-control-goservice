@@ -449,12 +449,21 @@ systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-d
 			r.proof(strings.Contains(have, "unit=none kept=......"), "the old helper is between the new keeper and the unit: %s", have)
 		}
 		if old == "tryfails" && how == "" {
-			r.must("systemctl restart nodes-agent; systemctl restart nodes-agent")
-			now, _ := r.tries()
-			if now != is && strings.Fields(now)[0] != strings.Fields(is)[0] {
-				r.t.Errorf("A START OF THE SAME PROGRAM HAS ENDED THE HELPER in its try: %s, then %s", is, now)
+			// A start takes 3 to 10 s here and the try 17 s, so the second one may be too late: one within the try is enough.
+			within, seen := 0, []string{is}
+			for within < 2 {
+				r.must("systemctl restart nodes-agent")
+				now, _ := r.tries()
+				seen = append(seen, now)
+				if strings.Fields(now)[0] != strings.Fields(is)[0] {
+					r.t.Errorf("A START OF THE SAME PROGRAM HAS ENDED THE HELPER in its try: %s, then %s", is, now)
+				}
+				if now != is {
+					break
+				}
+				within++
 			}
-			r.proof(now == is, "the same program: its network was started twice within one try, and the helper and its try are the same: %s, then %s", is, now)
+			r.proof(within > 0, "the same program: its network was started %d times within one try, and the helper and its try were the same: %q", within, seen)
 			is = slow(2)
 		}
 		kill, want := "", is
