@@ -23,7 +23,8 @@
 // # Refused for memory
 //
 // A 409 with the code no-space is a Refusal. Keep it, and make the same call again once Refusal.MayFit of a Node is true; look at
-// the nodes that came before the refusal too. Do not compare the wanted limit with FreeMemoryMb: a raise from 2048 to 6000 needs
+// the nodes that came before the refusal too. Not every node counts: one without /dev/kvm never takes a container that needs it. MayFit
+// knows that, and Refusal.Counts says it. Do not compare the wanted limit with FreeMemoryMb: a raise from 2048 to 6000 needs
 // 3952, and a node that has them may never have 6000.
 //
 // # A deployment
@@ -125,7 +126,7 @@ type Node struct {
 }
 
 // NewContainerMb is the largest new container that a service can get on the node now, a job or a permanent one. service is the
-// subject of its token. After no-space, ask again when it is enough. A job that runs can get FreeMemoryMb more instead.
+// subject of its token. After no-space, ask again when it is enough on a node that Refusal.Counts. A job that runs can get FreeMemoryMb more instead.
 func (n Node) NewContainerMb(service string, job bool) int64 {
 	if n.FreeMemoryMb == nil {
 		return 0
@@ -167,10 +168,13 @@ type ServiceMemory struct {
 type Refusal struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	// Node is the id of the only node that can take it, "" for any.
+	// Node is the id of the only node that can take it, or the first of Nodes, "" for any.
 	Node string `json:"node"`
+	// Nodes are the ids of those that can take it, when that are several and not all: the others have no /dev/kvm, or an agent that is
+	// too old for the request. Use Counts.
+	Nodes []string `json:"nodes"`
 	// FreeMemoryNeededMb is there with CodeNoSpace, unless the allotment of the service or the turn of another one is the reason.
-	// No free memory helps then: ask again when Node.NewContainerMb is enough, and after two minutes to keep a turn.
+	// No free memory helps then: ask again when Node.NewContainerMb is enough on a node that Counts, and after two minutes to keep a turn.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb"`
 }
 
@@ -183,11 +187,19 @@ const (
 	CodeTooLarge = "too-large"
 )
 
+// Counts reports whether the node can take what was refused at all. What is free on another one means nothing.
+func (r Refusal) Counts(n Node) bool {
+	if len(r.Nodes) > 0 {
+		return slices.Contains(r.Nodes, n.ID)
+	}
+	return r.Node == "" || r.Node == n.ID
+}
+
 // MayFit reports whether the call that was refused for memory can succeed now that a node has so much free. Another one may
 // still be faster: then the next refusal has the number to wait for.
 //
 // Never compare FreeMemoryMb with the wanted limit instead: a raise needs only what is more than the container has already, so
 // it would wait for too much, perhaps for ever.
 func (r Refusal) MayFit(n Node) bool {
-	return r.FreeMemoryNeededMb != nil && n.FreeMemoryMb != nil && (r.Node == "" || r.Node == n.ID) && *n.FreeMemoryMb >= *r.FreeMemoryNeededMb
+	return r.FreeMemoryNeededMb != nil && n.FreeMemoryMb != nil && r.Counts(n) && *n.FreeMemoryMb >= *r.FreeMemoryNeededMb
 }

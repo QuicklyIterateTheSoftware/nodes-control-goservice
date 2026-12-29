@@ -242,7 +242,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		Directories: is(r.Directories), Abilities: append([]string{}, r.Abilities...), MemoryOthersBytes: othersOf(r.Memory), Now: n.now()}); err != nil {
 		return err
 	}
-	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {
+	if err := n.takeContainers(ctx, w, node, r.Containers, applied); err != nil {
 		return err
 	}
 	if err := n.takeVolumes(ctx, w, node, r.Volumes); err != nil {
@@ -267,7 +267,7 @@ func othersOf(m *apigen.ReportedMemory) *int64 {
 }
 
 // takeContainers writes what is new only: most of a report repeats the last one.
-func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, reported []apigen.ReportedContainer) error {
+func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, reported []apigen.ReportedContainer, applied int64) error {
 	rows, err := w.ListReportedContainersOf(ctx, node)
 	if err != nil {
 		return err
@@ -276,7 +276,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 	for _, row := range rows {
 		before[row.ID] = row
 	}
-	numbers, err := w.numbersOfHeld(ctx, node, rows)
+	late, err := w.beforeTheChange(ctx, node, rows, applied)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		}
 		if was, ok := before[c.ID]; ok {
 			row.FirstSeenAt = was.FirstSeenAt
-			keepLimit(was, &row, numbers[c.ID])
+			keepLimit(was, &row, late[c.ID])
 			if was.State == row.State && was.Generation == row.Generation {
 				row.StateSince = was.StateSince
 			}

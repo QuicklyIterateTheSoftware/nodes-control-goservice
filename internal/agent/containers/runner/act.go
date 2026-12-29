@@ -155,7 +155,15 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 			return res
 		}
 	}
+	r.mu.Lock()
+	if it.sending = want; it.forced && s.held.known(d) && want > s.held.most {
+		r.unknownLimit(it) // the list has another limit already
+	}
+	r.mu.Unlock()
 	warnings, err := r.docker.UpdateMemory(ctx, d.ID, want, withSwap(s.want))
+	r.mu.Lock()
+	it.sending = 0
+	r.mu.Unlock()
 	if engine.IsNoContainer(err) {
 		return result{more: true}
 	}
@@ -165,12 +173,7 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 			it.held.most, it.held.sure = max(it.held.most, want), false
 		}
 		it.refused = refusal{}
-		if it.shown != nil && it.shown.LimitMb != nil {
-			shown := *it.shown // the old one was given away
-			shown.LimitMb, shown.LimitChange = nil, nil
-			it.shown = &shown
-			r.host.Changed()
-		}
+		r.unknownLimit(it)
 		r.mu.Unlock()
 		return r.blame(ctx, "its memory cannot be changed", err, secretsIn(d))
 	}
@@ -190,6 +193,17 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 	it.refused = refusal{container: d.ID, bytes: want, until: s.now.Add(memoryAgain),
 		text: clip(fmt.Sprintf("it runs on with the memory that it had: %d MiB could not be set: %s", s.want.MemoryMb, why))}
 	return result{more: true}
+}
+
+// unknownLimit takes back what the reports say of the limit in force. The lock is held.
+func (r *Runner) unknownLimit(it *item) {
+	if it.shown == nil || it.shown.LimitMb == nil {
+		return
+	}
+	shown := *it.shown // the old one was given away
+	shown.LimitMb, shown.LimitChange = nil, nil
+	it.shown = &shown
+	r.host.Changed()
 }
 
 // start starts a container that is there. That it was made is noted by now.

@@ -103,7 +103,9 @@ UPDATE container SET wanted = 'stopped', changed_at = $2, changed_revision = $3 
 UPDATE container SET wanted = 'ended', changed_at = $2, changed_revision = $3 WHERE id = $1;
 
 -- name: SetContainerMemory :exec
-UPDATE container SET memory_mb = $2, memory_change = memory_change + 1 WHERE id = $1;
+-- The revision is for the limit that is held (HoldLimit): once the node has a list with the change, a change of before cannot come any more.
+UPDATE container SET memory_mb = $2, memory_change = memory_change + 1,
+  changed_revision = CASE WHEN wanted = 'running' THEN sqlc.arg(revision)::bigint ELSE changed_revision END WHERE id = $1;
 
 -- name: DeleteContainer :exec
 DELETE FROM container WHERE id = $1;
