@@ -877,13 +877,26 @@ change the agent, so nothing restarts for one. A program without that text count
 
 **Which release.** The control service offers the agent that was built with it, in the newest release that has it, and no
 other. So a later release changes no agent before its own control service runs: not while its deployment is held, and not
-when it fails. "The new build" below is that of the running service. When it cannot find this agent in the store, or
+when it fails. The one exception is a revert after a rollback of the control service, see below. "The new build" below is that of the running service. When it cannot find this agent in the store, or
 has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` says `unavailable`.
 
 **After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
 with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
 gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
+
+**The limits of a rollback of the control service** (nodes-78). Read them before you roll it back, and before you release while it is rolled back:
+
+- **A held release can then reach the nodes.** The service knows the build of its own agent, but not which release it is itself. So it also offers a later
+  release with that same build, as a revert is, although the deployment of that release is held, and also when it was published before the rollback. The nodes with
+  the later agent then get the earlier one, one after the other. **Until the nodes may change, publish no revert.**
+- **What heals it: release the later version anew.** To start its service again is not enough: the revert has the higher number, so the nodes that got it keep the
+  earlier agent and show `current`. The new release has a higher number still, and reaches all nodes once a service with its agent runs.
+- **The release that is put back to must itself know what to say to a runner that still waits for the report:** 2026.1229.25310 or later. One before it answers `wait`, which
+  ends the watch: a new agent that has no contact stays, and shows `current`. **So do not roll back while `qits nodes update show` has a node at `installing`.** The agent's own
+  updater (12.1) does not ask the service whether to put an agent back.
+- **A service that does not find its own agent in the store answers the runner `503`,** as after a rollback by several releases, when the store has only later ones. Until the runner gets
+  an answer again, it puts back no agent for missing contact. One that does not stay up it still puts back.
 
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 
@@ -2510,13 +2523,23 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 1. The steps are told, and the mirror is stopped.
 2. The part is emptied. **Of the repositories only the content goes, and the directory `/srv/qits/mirror/githost` stays the same one.** Docker mounts the volume that names it once for all containers, and a preparer
    that runs keeps that mount: on another directory of that name the mirror could not start beside it. What a workspace has linked from the repositories stays intact.
-3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on.
+3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on. The repositories were only put aside until then, and are deleted now, for 10 minutes at most:
+   what is left then is no failure, and the next helper of the agent goes on with it.
 4. The mirror starts, and fills the part from the platform.
 5. **Once it serves, containers of release leases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes them anew within about 30 seconds, now with the
-   repositories; one that is made while no mirror serves does not get them. When the mirror does not serve within 90 seconds, they are removed all the same: the runner has seen it by then, and waits.
+   repositories; one that is made while no mirror serves does not get them.
 6. Steps begin again. What ran in those containers runs again.
 
-- **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. `resetWaits` says so, and no step begins until the reset is done, for 5 minutes at most while the mirror serves.
+- **The mirror serves when all three parts are ready,** which for git is when it holds every repository (nodes-105): 88 seconds for 79 of them on qits-laptop. There is no fixed time for that. Until then
+  the reset is not done, and `resetWaits` says how far it is, in the words of the mirror: `git: it is empty, and waits until the mirror serves: git: initial sync: 40 of 79 repositories held`.
+- **A mirror that does not get on holds no node for ever.** The reset ends without it when no further repository came for 10 minutes, or after an hour in all. Then the containers of step 5 are removed, steps go on
+  with what the mirror has, and `problem` says why and what is missing until the mirror serves. The mirror tells only the number of repositories, so a single one that takes longer than 10 minutes counts as no progress.
+  A step that needs one that is missing fails.
+- **What waits meanwhile:** steps of releases and image builds, from the stop of the mirror to the end of the reset. A step is refused with the reason in `release-waits`, uses up no attempt and is offered
+  again; it does not say how far the mirror is. The agent moves `until` on, 5 minutes ahead each time, so steps go on by themselves 15 minutes at most after an agent that is gone for good.
+  Another image, other settings or a switch to the runner wait for the end of the reset too.
+- **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
+- **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
 - **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
   does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
 - **Only a reset that could not empty the part** is tried again, with a stop of the mirror each time: after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
