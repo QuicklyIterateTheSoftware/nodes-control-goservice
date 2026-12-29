@@ -70,7 +70,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service",
 		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service",
-		"daemon-reload", "start nodes-agent-update-trial.service", "daemon-reload", "restart --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
+		"stop nodes-agent-update-trial.service", "daemon-reload", "start nodes-agent-update-trial.service", "daemon-reload", "restart --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	if info, err := os.Stat(s.Binary()); err != nil || info.Mode().Perm() != 0o755 {

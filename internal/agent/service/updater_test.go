@@ -43,7 +43,7 @@ func lived(t *testing.T, s Service, starts int) {
 }
 
 var (
-	trying     = []string{"daemon-reload", "start nodes-agent-update-trial.service"}
+	trying     = []string{"stop " + TrialUnit, "daemon-reload", "start " + TrialUnit}
 	installing = append(slices.Clone(trying), "daemon-reload", "restart --no-block nodes-agent-update.service")
 )
 
@@ -427,7 +427,7 @@ func TestABrokenUpdaterIsReplaced(t *testing.T) {
 			}
 			s.Systemctl, *calls = ctl, nil
 			if err := install(s, good); err != nil || content(s.Keeper()) != "good" || content(s.UnitPath(UpdateUnit)) != string(updateUnit) ||
-				there(s.Journal()) || !slices.Equal((*calls)[len(*calls)-4:], installing) {
+				there(s.Journal()) || !slices.Equal((*calls)[len(*calls)-len(installing):], installing) {
 				t.Errorf("%s, %s: %v, the keeper is %q, %q", name, how, err, content(s.Keeper()), *calls)
 			}
 		}
@@ -513,14 +513,16 @@ func TestTheNextUpdaterKnowsWhatHasFailed(t *testing.T) {
 func TestATrialThatFails(t *testing.T) {
 	s, program, calls := updating(t)
 	ctl := s.Systemctl
+	started := false
 	s.Systemctl = func(args ...string) error {
 		_ = ctl(args...)
 		switch args[0] {
 		case "start":
+			started = true
 			_ = os.WriteFile(s.TrialFile(), []byte("it finds no disk"), 0o600)
 			return errors.New("exit status 1")
 		case "stop":
-			if !there(s.UnitPath(TrialUnit)) {
+			if started && !there(s.UnitPath(TrialUnit)) {
 				t.Error("stopped without its file")
 			}
 		}
@@ -533,6 +535,111 @@ func TestATrialThatFails(t *testing.T) {
 	if there(s.TrialFile()) || there(s.Staged()) || there(s.UnitPath(TrialUnit)) {
 		t.Error("something is left")
 	}
+}
+
+// A new trial stops any leftover trial unit before replacing the staged binary, writing the trial unit,
+// reloading systemd, or starting the new trial, and ignores not-loaded errors when no prior trial exists.
+func TestInstallUpdaterStopsLeftoverTrialBeforeStagingAndStarting(t *testing.T) {
+	t.Run("stops_leftover_trial_before_writing_and_reloading", func(t *testing.T) {
+		s, program, calls := updating(t)
+		if err := os.MkdirAll(s.UpdateDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.Staged(), []byte("old-staged"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.UnitPath(TrialUnit), []byte("old-trial-unit"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.TrialFile(), []byte("old trial failure"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(program, []byte("new-program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		ctl := s.Systemctl
+		sawStop := false
+		sawReloadBeforeStart := false
+		s.Systemctl = func(args ...string) error {
+			switch {
+			case args[0] == "stop" && args[1] == TrialUnit:
+				if sawStop {
+					t.Errorf("unexpected second stop of %s", TrialUnit)
+				}
+				sawStop = true
+				if got := content(s.Staged()); got != "old-staged" {
+					t.Errorf("staged binary overwritten before stopping old trial: got %q", got)
+				}
+				if got := content(s.UnitPath(TrialUnit)); got != "old-trial-unit" {
+					t.Errorf("trial unit modified before stopping old trial: got %q", got)
+				}
+				if got := content(s.TrialFile()); got != "old trial failure" {
+					t.Errorf("trial file removed before stopping old trial: got %q", got)
+				}
+			case args[0] == "daemon-reload" && !sawReloadBeforeStart:
+				sawReloadBeforeStart = true
+				if !sawStop {
+					t.Error("daemon-reload ran before stopping leftover trial")
+				}
+				if got := content(s.Staged()); got != "new-program" {
+					t.Errorf("staged binary before daemon-reload = %q, want %q", got, "new-program")
+				}
+				if got := content(s.UnitPath(TrialUnit)); got != string(Trial(updateUnit)) {
+					t.Errorf("trial unit before daemon-reload was not rewritten")
+				}
+				if there(s.TrialFile()) {
+					t.Error("stale trial file still present before daemon-reload")
+				}
+			case args[0] == "start" && args[1] == TrialUnit:
+				if !sawStop || !sawReloadBeforeStart {
+					t.Errorf("start ran out of order: sawStop=%v sawReload=%v", sawStop, sawReloadBeforeStart)
+				}
+				if got := content(s.Staged()); got != "new-program" {
+					t.Errorf("staged binary at start = %q, want %q", got, "new-program")
+				}
+				if got := content(s.UnitPath(TrialUnit)); got != string(Trial(updateUnit)) {
+					t.Errorf("trial unit at start was not rewritten")
+				}
+			}
+			return ctl(args...)
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater: %v", err)
+		}
+		if !slices.Equal(*calls, installing) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, installing)
+		}
+		if content(s.Keeper()) != "new-program" || !s.UpdaterEnabled() {
+			t.Errorf("keeper=%q enabled=%v", content(s.Keeper()), s.UpdaterEnabled())
+		}
+		if there(s.Staged()) || there(s.UnitPath(TrialUnit)) || there(s.TrialFile()) {
+			t.Error("trial artifacts left behind")
+		}
+	})
+
+	t.Run("ignores_not_loaded_error_when_no_prior_trial", func(t *testing.T) {
+		s, program, calls := updating(t)
+		ctl := s.Systemctl
+		s.Systemctl = func(args ...string) error {
+			_ = ctl(args...)
+			if args[0] == "stop" && args[1] == TrialUnit {
+				return errors.New("Unit " + TrialUnit + " not loaded.")
+			}
+			return nil
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater failed when stop returned not-loaded error: %v", err)
+		}
+		if !slices.Equal(*calls, installing) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, installing)
+		}
+		if content(s.Keeper()) != "one" || !s.UpdaterEnabled() {
+			t.Errorf("keeper=%q enabled=%v", content(s.Keeper()), s.UpdaterEnabled())
+		}
+	})
 }
 
 // Wherever the installation or the replacement is cut off, a whole program is there with a unit that starts it, and the next one ends it.

@@ -165,9 +165,10 @@ func installUpdater(ctx context.Context, s service.Service, most time.Duration) 
 	deadline := time.Now().Add(most)
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	launch := startUpdaterInstall
 	ended := make(chan error, 1)
 	go func() {
-		ended <- installUpdaterOnce(ctx, deadline, s)
+		ended <- installUpdaterOnce(ctx, deadline, s, launch)
 	}()
 	timer := time.NewTimer(most)
 	defer timer.Stop()
@@ -179,7 +180,7 @@ func installUpdater(ctx context.Context, s service.Service, most time.Duration) 
 	}
 }
 
-func installUpdaterOnce(ctx context.Context, deadline time.Time, s service.Service) error {
+func installUpdaterOnce(ctx context.Context, deadline time.Time, s service.Service, launch func(ctx context.Context, program string) error) error {
 	// The updater reads the address of the control service from a file of root, which its unit may not write. On a node that has joined before there was one, only
 	// the second process would write it, and that starts later than this.
 	_, unwritten := agent.EnsureControl(s.StateDir(), s.ControlFile())
@@ -202,7 +203,6 @@ func installUpdaterOnce(ctx context.Context, deadline time.Time, s service.Servi
 	}
 
 	// Launch a detached transient unit so slow systemctl calls never hold up ExecStartPre or the network start.
-	launch := startUpdaterInstall
 	if launch == nil && s.Systemctl == nil {
 		launch = launchUpdaterInstall
 	}

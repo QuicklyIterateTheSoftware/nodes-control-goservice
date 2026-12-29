@@ -258,12 +258,19 @@ func (s Service) TrialSays(err error) error {
 	return err
 }
 
-// try runs the staged program with the unit of this one.
-func (s Service) try() error {
+// try stages program and runs it with the unit of this one.
+func (s Service) try(program string) error {
 	path := s.UnitPath(TrialUnit)
+	// Stop any leftover trial unit from a previously interrupted helper before replacing the staged
+	// binary, removing its trial file, or reloading, so systemd cannot join an already-running start
+	// job of an older staged program.
+	_ = s.systemctl("stop", TrialUnit)
 	defer os.Remove(path)
 	_ = os.Remove(s.TrialFile())
 	defer os.Remove(s.TrialFile())
+	if err := replace(s.Staged(), program, 0o755); err != nil {
+		return err
+	}
 	if err := write(path, bytes.NewReader(Trial(updateUnit)), 0o644); err != nil {
 		return err
 	}
@@ -415,10 +422,7 @@ func (s Service) InstallUpdater(program string) error {
 		return err
 	}
 	defer os.Remove(s.Staged())
-	if err := replace(s.Staged(), program, 0o755); err != nil {
-		return err
-	}
-	if err := s.try(); err != nil {
+	if err := s.try(program); err != nil {
 		return fmt.Errorf("this program cannot update the agent here: %w", err)
 	}
 	if blocked, err := s.updaterBlocked(first); blocked || err != nil {
