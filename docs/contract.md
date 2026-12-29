@@ -2481,3 +2481,39 @@ One node at a time: qits-laptop, then workstation, then ws-proof. Each only when
 start the agent again, or it takes the mirror once more.
 
 **Switch back first** before you put an older runner on the node, decommission its runner, or uninstall the agent.
+
+---
+
+## 24. Terminals and what the agents manage (nodes-20)
+
+Two features added for `qits-5352` so operators can open a shell or machine load view on any node—including relayed nodes with no public address—and inspect the platform objects each agent manages.
+
+### 24.1 What the agents manage (`managed` in `AgentContainerReport`)
+
+Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports.
+
+- **Platform objects only.** Everything that belongs to somebody else on the machine is excluded:
+  - **Images (`GET /nodes/api/nodes/{node}/images`):** images used by a platform container (managed `qits.nodes.id`, mirror `qits.nodes.mirror` / `qits.system.runner.mirror`, relay `qits.nodes.relay`, or a Swarm task container of a platform service), images used by a platform Swarm service (`qits.nodes.id` or `qits.platform.deployments.application`), images matching `cleanup.imagePrefixes`, or untagged images remembered as platform-owned.
+  - **Volumes (`GET /nodes/api/nodes/{node}/volumes`):** volumes carrying `qits.nodes.id`, mirror volumes, shared volumes named in `wanted.containers`, or volumes mounted by a platform container or platform Swarm service.
+  - **Configs (`GET /nodes/api/nodes/{node}/configs`):** on Swarm manager nodes, Swarm configs carrying `qits.nodes.id` or referenced by a platform Swarm service. Only metadata (`id`, `name`, `createdAt`, `updatedAt`, `usedBy`) is read—never `Spec.Data`.
+  - **Secrets (`GET /nodes/api/nodes/{node}/secrets`):** on Swarm manager nodes, Swarm secrets carrying `qits.nodes.id` or referenced by a platform Swarm service. On the wire and in every API answer, a secret has **only `{"name": "<name>"}`**—never a value, id, or label. The control service unions reported Swarm secret names with the `secretNames` of managed containers and platform Swarm services running tasks on the node.
+- Ephemeral terminal containers (`qits.nodes.terminal`) are excluded from platform container counts, orphans, and cleanup.
+
+### 24.2 Terminals (`EXEC` and `GLANCES`)
+
+An agent that supports terminals announces `"terminal"` in `AgentContainerReport.abilities`. Nothing new listens on the node: the agent opens an outbound full-duplex stream to the control service over its existing HTTP/2 connection.
+
+- **Authorization.** Opening (`POST /nodes/api/nodes/{node}/terminals`), attaching over WebSocket (`GET /nodes/api/terminals/{terminal}` with `Upgrade: websocket`), and closing (`DELETE /nodes/api/terminals/{terminal}`) require a non-service caller holding `qits:admin`, `qits:admin-agent`, or `qits:desk-admin`. Platform service clients (`qits:system`), `qits:agent`, and `qits:desk` are always refused with `403`. Plain HTTP `GET /nodes/api/terminals` and `GET /nodes/api/terminals/{terminal}` take the reader roles. Terminal routes have no `x-qits-action`.
+- **Wakeup via `WantedList.terminals`.** When a person opens a terminal, the control service places a `WantedTerminal` entry in the node's `WantedList` and wakes the node's long-poll (`GET /nodes/api/agent/containers`). Once the agent connects to `POST /nodes/api/agent/terminals/{terminal}`, the entry is dropped from `WantedList`.
+- **Outbound HTTP/2 binary frame stream (`POST /nodes/api/agent/terminals/{terminal}`).** Authenticated with `Nodes-Agent-Token`. Runs over the docker agent's existing HTTP/2 `*http.Client`, so relayed nodes stay within `forwardsPerNode = 2` TCP connections and require zero extra ports or connections. Frames are `[kind: 1 byte][length: 4 bytes uint32 BE][payload]` (max payload 64 KiB):
+  - `0x01` `Ready` (agent → control): PTY is started and live.
+  - `0x02` `Data` (bidirectional): raw PTY bytes.
+  - `0x03` `Resize` (control → agent): `cols` uint16 BE, `rows` uint16 BE.
+  - `0x04` `Exit` (agent → control): exit code int32 BE.
+  - `0x05` `Error` (agent → control): UTF-8 error message if starting failed.
+  - `0x06` `Close` (control → agent): terminate session.
+  - `0x07` `Ping` (bidirectional): keepalive every 20 seconds so relayed connections never hit `forwardIdle`.
+- **Browser WebSocket (`GET /nodes/api/terminals/{terminal}`).** Enforces CSWSH `Origin` validation (same host, loopback, `https://qits.<domain>`, `https://<label>.qits.<domain>` excluding `public`, `https://nodes.<domain>`), accepts subprotocol `qits.bearer`, replays a 64 KiB UTF-8 scrollback buffer on attach, supports multiple attached clients, accepts JSON `{"type":"data","data":"..."}` and `{"type":"resize","cols":N,"rows":M}` frames, sends valid UTF-8 text frames, and closes with `1000` after `\r\n\x1b[33m[terminal exited (code N)]\x1b[0m\r\n`. Limits: 4 per node, 16 globally; idle timeout 15m; linger 30s.
+- **Agent execution.**
+  - `EXEC`: validates `shell` (`bash` or `sh`) and verifies defense-in-depth that the target container is a running platform container before calling Docker Engine `POST /containers/{id}/exec` + hijacked `POST /exec/{execID}/start`.
+  - `GLANCES`: per-node singleton (`200` on concurrent/repeat open). Pulls the pinned Glances image (`Dockerfile.pins`, `QITS_NODES_GLANCES_IMAGE`, also listed in `GET /nodes/api/pins/images`) using a short-lived `oauth2` token sealed for the node's `sealingKey` when missing, creates ephemeral container `nodes-terminal-glances-<id[:8]>` labelled `qits.nodes.terminal=<id>` (`AutoRemove: true`, `PidMode: host`, `NetworkMode: host`, `/var/run/docker.sock:/var/run/docker.sock:ro`, `Memory: 256 MiB`), attaches over hijacked `/containers/{id}/attach` + starts it, and force-removes it on close/exit and on agent boot sweep.
