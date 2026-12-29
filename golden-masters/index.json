@@ -10429,6 +10429,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": {
@@ -10588,6 +10589,7 @@
             "volumes": [],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": {
@@ -10724,6 +10726,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": null
@@ -10922,6 +10925,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": null
@@ -11144,6 +11148,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": null
@@ -11356,6 +11361,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": null
@@ -11571,6 +11577,7 @@
             ],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "memory": null
@@ -19215,6 +19222,7 @@
             "volumeNames": [
               "example-data"
             ],
+            "containerNetworks": [],
             "taskContainers": [
               {
                 "id": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3",
@@ -19538,6 +19546,7 @@
             "volumeNames": [
               "example-data"
             ],
+            "containerNetworks": [],
             "taskContainers": [
               {
                 "id": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3",
@@ -20824,6 +20833,7 @@
             "volumes": [],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "subnets": {
@@ -21955,6 +21965,7 @@
             "volumes": [],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "subnets": {
@@ -24241,6 +24252,7 @@
             "volumes": [],
             "directories": true,
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "subnets": {
@@ -24437,6 +24449,7 @@
               "terminal"
             ],
             "volumeNames": [],
+            "containerNetworks": [],
             "taskContainers": [],
             "swarm": null,
             "managed": {

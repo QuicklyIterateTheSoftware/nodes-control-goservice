@@ -83,16 +83,20 @@ type wantedService struct {
 
 // member is what a machine is in a swarm.
 type member struct {
-	id, node, role                    string
-	silent                            bool // Swarm does not answer
-	nodes                             []any
-	services, unmanaged, tasks, names []any
-	asked                             []string // for inspect documents
-	abilities                         []any    // nil: an agent from before them
+	id, node, role                              string
+	silent                                      bool // Swarm does not answer
+	nodes                                       []any
+	services, unmanaged, tasks, names, networks []any
+	asked                                       []string // for inspect documents
+	abilities                                   []any    // nil: an agent from before them
 }
 
 func (m *member) add(body map[string]any, revision int64) {
-	body["volumeNames"], body["taskContainers"], body["swarm"] = m.names, m.tasks, nil
+	networks := m.networks
+	if networks == nil {
+		networks = []any{}
+	}
+	body["volumeNames"], body["containerNetworks"], body["taskContainers"], body["swarm"] = m.names, networks, m.tasks, nil
 	if body["docker"] == nil {
 		return
 	}

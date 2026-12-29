@@ -7619,6 +7619,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -7780,6 +7781,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -7975,6 +7977,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -8282,6 +8285,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -8539,6 +8543,7 @@
                 }
               ]
             },
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -8680,6 +8685,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -8870,6 +8876,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -9049,6 +9056,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -9347,6 +9355,7 @@
               "terminal"
             ],
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -9501,6 +9510,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [],
             "directories": true,
             "docker": {
@@ -9671,6 +9681,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -9864,6 +9875,7 @@
         "body": {
           "content": {
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-workspaces",
@@ -10050,6 +10062,7 @@
               "terminal"
             ],
             "agentVersion": "2026.1224.93000",
+            "containerNetworks": [],
             "containers": [
               {
                 "consumer": "qits-release",
