@@ -355,7 +355,7 @@ func Pact(t *testing.T, golden fs.FS) contracts.ConsumerPact {
 	}
 	rows = append(rows, containerRows(docker, call, client, refused)...)
 	for i := range rows {
-		if rows[i].Client == call {
+		if rows[i].Client == call || rows[i].Client == "internal/agent/control.Client.openTerminalOnce" {
 			if rows[i].RequestHeaders == nil {
 				rows[i].RequestHeaders = map[string]string{}
 			}
@@ -652,7 +652,42 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 				return err
 			},
 		},
+		{
+			State: "a node with managed platform objects, asked by its agent", OperationID: "putAgentContainers", Variant: "(managed)", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := report(ctx, base, op)
+				return err
+			},
+		},
+		{
+			State: "a node with a pending terminal, asked by its agent", OperationID: "getAgentContainers", Variant: "(terminals)",
+			Consumes: []string{"version", "revision", "network.id", "network.name", "containers", "removals", "logs",
+				"terminals[].id", "terminals[].kind", "terminals[].container", "terminals[].shell"},
+			KeepsElements: []string{"terminals"},
+			Exact:         []string{"version", "terminals[].kind"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err != nil {
+					return err
+				}
+				if len(l.Terminals) != 1 || l.Terminals[0].Kind != control.TerminalKindExec {
+					return fmt.Errorf("terminals read as %+v", l.Terminals)
+				}
+				return nil
+			},
+		},
 		{State: manager, OperationID: "putAgentServiceInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: serviceInspect(inspectHash)},
+	}
+	terminalCall := func(ctx context.Context, base string, op contracts.Operation) error {
+		res, err := client(base, op).OpenTerminal(ctx, op.Params["terminal"], func() io.Reader { return bytes.NewReader(nil) })
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		return err
 	}
 	service := []string{"putAgentServiceInspect"}
 	for _, r := range []struct {
@@ -668,6 +703,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs", "putAgentServiceComparison"}},
+		{"no such container, asked by the agent of a node", 404, "unknown-terminal", []string{"openAgentTerminal"}},
 		{"services of a node that was removed, asked by its agent", 401, control.AgentRefused, service},
 		{manager + " whose clock is ten minutes slow", 401, control.ClockSkew, service},
 		{manager + " with a token that was used", 401, control.TokenReplayed, service},
@@ -676,7 +712,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{"no such service, asked by the agent of a node", 404, "unknown-service", service},
 	} {
 		if r.operations == nil {
-			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison"}
+			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison", "openAgentTerminal"}
 		}
 		for _, operation := range r.operations {
 			row := refusal(r.state, r.status, r.code)
@@ -701,6 +737,8 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 					err = serviceInspect(hash)(ctx, base, op)
 				case "putAgentServiceComparison":
 					err = comparison(ctx, base, op)
+				case "openAgentTerminal":
+					err = terminalCall(ctx, base, op)
 				default:
 					err = logs(ctx, base, op)
 				}
@@ -710,7 +748,12 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		}
 	}
 	for i := range rows {
-		rows[i].Trigger, rows[i].Client = trigger, call
+		rows[i].Trigger = trigger
+		if rows[i].OperationID == "openAgentTerminal" {
+			rows[i].Client = "internal/agent/control.Client.openTerminalOnce"
+		} else {
+			rows[i].Client = call
+		}
 	}
 	return rows
 }

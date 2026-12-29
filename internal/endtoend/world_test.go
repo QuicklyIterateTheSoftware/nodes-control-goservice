@@ -25,11 +25,13 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/cleanup"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/managed"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/mirror"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/relays"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/runner"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/services"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/subnets"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/terminals"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
@@ -380,7 +382,9 @@ func (n *node) start() {
 				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),
 				relays.New(relays.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
 				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
-				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}))})
+				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}),
+				managed.New(managed.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
+				terminals.New(terminals.Options{Docker: engine.New(n.d.Socket)}))})
 	}()
 	n.end = func() {
 		cancel()

@@ -188,6 +188,17 @@
         }
       ]
     },
+    "nodes configs": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes containers give-up": {
       "args": [
         {
@@ -315,6 +326,17 @@
         {
           "names": [
             "--to"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes images": {
+      "args": [
+        {
+          "names": [
+            "--node"
           ],
           "type": "string",
           "required": true
@@ -473,6 +495,17 @@
       ]
     },
     "nodes revoke-invite": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes secrets": {
       "args": [
         {
           "names": [
@@ -843,6 +876,17 @@
           "type": "integer",
           "required": true
         },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes volumes": {
+      "args": [
         {
           "names": [
             "--node"

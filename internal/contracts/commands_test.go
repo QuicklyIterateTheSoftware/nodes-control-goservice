@@ -25,5 +25,9 @@ func TestNoCommandPrintsAToken(t *testing.T) {
 		if command.OperationID == "createJoinToken" {
 			t.Errorf("qits %s would print a join token", command.Command)
 		}
+		switch command.OperationID {
+		case "openTerminal", "listTerminals", "getTerminal", "closeTerminal":
+			t.Errorf("terminal operation %s must not have x-qits-action (%s)", command.OperationID, command.Command)
+		}
 	}
 }
