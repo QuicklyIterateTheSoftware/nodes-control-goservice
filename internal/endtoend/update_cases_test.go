@@ -8,7 +8,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// cases are those of docs/trials/update-trial.sh, which reads their names here. Each begins and ends with an agent that works.
+// cases are those of docs/trials/update-trial.sh. Each begins and ends with an agent that works.
 var cases = map[string]func(*trial){
 	// What the unit may do, and the start line of the network unit.
 	"rights":            rights,

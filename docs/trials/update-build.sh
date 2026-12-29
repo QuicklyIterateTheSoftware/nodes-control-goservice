@@ -1,49 +1,51 @@
 #!/bin/bash
-# The updates of the agent by itself (docs/contract.md, 12.1) on a real machine, which is virtual: with a kernel, a systemd and a Docker of its own, good and
-# bad agents of this clone, power cuts, and a control service that goes away. It needs no root and no /dev/kvm, and says PASS or FAIL.
+# Makes ready what update-trial.sh needs: QEMU, a disk with Docker on it, good and bad agents of this clone, and the program of the trial (docs/trials/update-trial.md).
 #
-#   docs/trials/update-trial.sh <directory> [<case> ...]
+#   docs/trials/update-build.sh <directory>
 #
-# Without a case it runs all: as many as begin in the first 15 minutes of a machine, and then takes a new one for the others, about three hours in all. The
-# cases are in internal/endtoend/update_cases_test.go; one takes 1 to 11 minutes, and each machine 2 more to start and join. The cases real-* use the door of
-# the control service itself for the whole run, so they go in a run of their own: `update-trial.sh <directory> real-good real-bad`.
+# The first time it downloads about 400 MB, checked against vm-trial.sums, and starts a virtual machine once to prepare the disk. Later it only builds the programs
+# again, which is needed after each change of this clone. It needs no root and no /dev/kvm, but Go, Python, curl, dpkg-deb and an amd64 machine with Debian 12.
 #
-# The directory keeps the downloads (about 400 MB, the same as of vm-trial.sh), a disk with Docker on it, and what came out: results.txt, notes.txt and
-# logs/<case>.txt. It needs Go, Python, curl, dpkg-deb, 1.5 GB of memory and an amd64 machine with Debian 12.
-#
-#   TODAY=<directory>   a clone of the version from which a node comes to this one, and
-#   SCRIPT=<file>       the text of AgentScript in qits-system-runner-godaemon: without both, today-* and runner-* are left out
-#   OLD, NEXT=<directory>  the same for a node from before /etc/nodes-agent/control.json, and for one of the release after TODAY (old-*, next-*)
-#   BEFORE=<directory>  a clone of another version that has the updater, to compare how long both hold up the start of the network (before-*)
-#   ONCE=1              ends after one machine, so that somebody else can have the memory; name the cases that are left the next time
-#   BUILT=1             takes the programs of the last run
+#   DOWNLOADS=<directory>  where the downloads are kept: <directory> without it. That of vm-trial.sh has the same ones
+#   QEMU=<directory>       where QEMU is unpacked: <directory>/qemu without it
+#   BEFORE=<directory>     a clone of another version that has the updater, such as the live one: for before-* and live-*
+#   TODAY=<directory>      a clone of the version from which a node comes to this one: for today-*
+#   OLD, NEXT=<directory>  the same for a node from before /etc/nodes-agent/control.json, and for one of the release after TODAY: for old-* and next-*
+#   SCRIPT=<file>          the text of AgentScript in qits-system-runner-godaemon: for today-*, old-*, next-* and runner-*
 set -u
-[ $# -ge 1 ] || { echo "usage: $0 <directory for the downloads> [<case> ...]"; exit 2; }
+[ $# = 1 ] || { echo "usage: $0 <directory>"; exit 2; }
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1" && dir=$(cd "$1" && pwd) || exit 2
-shift
+downloads=${DOWNLOADS:-$dir} && mkdir -p "$downloads" && downloads=$(cd "$downloads" && pwd) || exit 2
+qemu=$dir/qemu
+if [ -n "${QEMU:-}" ]; then # update-trial.sh finds it by the link
+  [ -L "$qemu" ] || [ ! -e "$qemu" ] || { echo "$qemu is there already"; exit 2; }
+  mkdir -p "$QEMU" && ln -sfn "$(cd "$QEMU" && pwd)" "$qemu" || exit 2
+fi
+exec 9> "$dir/lock"
+flock -n 9 || { echo "a trial runs in $dir"; exit 2; }
 while read -r sum part url; do
   case "$sum" in '#'*) continue ;; esac
-  mkdir -p "$dir/$part"
-  file="$dir/$part/$(basename "$url")"
+  mkdir -p "$downloads/$part"
+  file="$downloads/$part/$(basename "$url")"
   echo "$sum  $file" | sha256sum -c --status 2>/dev/null && continue
   curl -fsSL --retry 3 -o "$file" "$url" && echo "$sum  $file" | sha256sum -c --quiet || { rm -f "$file"; echo "not downloaded: $url"; exit 2; }
 done < "$repo/docs/trials/vm-trial.sums"
-image=$dir/image/$(basename "$(awk '$2 == "image" {print $3}' "$repo/docs/trials/vm-trial.sums")")
+image=$downloads/image/$(basename "$(awk '$2 == "image" {print $3}' "$repo/docs/trials/vm-trial.sums")")
 
-if [ ! -e "$dir/qemu/whole" ]; then
-  for p in "$dir"/host/*.deb; do dpkg-deb -x "$p" "$dir/qemu" || exit 2; done
-  : > "$dir/qemu/whole"
+if [ ! -e "$qemu/whole" ]; then
+  for p in "$downloads"/host/*.deb; do dpkg-deb -x "$p" "$qemu" || exit 2; done
+  : > "$qemu/whole"
 fi
-libraries=$dir/qemu/usr/lib/x86_64-linux-gnu:$dir/qemu/lib/x86_64-linux-gnu
-if LD_LIBRARY_PATH=$libraries ldd "$dir/qemu/usr/bin/qemu-system-x86_64" | grep 'not found'; then echo "QEMU does not run here"; exit 2; fi
+libraries=$qemu/usr/lib/x86_64-linux-gnu:$qemu/lib/x86_64-linux-gnu
+if LD_LIBRARY_PATH=$libraries ldd "$qemu/usr/bin/qemu-system-x86_64" | grep 'not found'; then echo "QEMU does not run here"; exit 2; fi
 
-if [ -z "${BUILT:-}" ]; then # with BUILT=1 it takes the programs of the last run
 # The programs. A bad one is this clone with one line that is another one; nothing is written into the clone.
 mkdir -p "$dir/programs" "$dir/seed" "$dir/patched"
+rm -f "$dir/programs"/* "$dir/seed"/* # also those of a version that is not given this time
 : > "$dir/programs/list"
 (cd "$repo" && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "$dir/patched/relay" ./cmd/nodes-relay && gzip -n9 < "$dir/patched/relay" > "$dir/patched/relay.gz" &&
-  CGO_ENABLED=0 go build -trimpath -o "$dir/seed/guest" ./docs/trials/guest) || exit 2
+  CGO_ENABLED=0 go build -trimpath -o "$dir/seed/guest" ./docs/trials/guest && go test -c -trimpath -o "$dir/programs/trial" ./internal/endtoend) || exit 2
 number=0
 agent() { # <name> <clone> [<file> <what is in it once> <what is there instead> ...]
   local version build replace
@@ -131,20 +133,18 @@ seeds="base good peer ends updbad updends impatient"
 cp "$repo/docs/trials/guest/boot.sh" "$dir/seed/"
 for p in $seeds; do cp "$dir/programs/$p" "$dir/seed/"; done
 [ -z "${SCRIPT:-}" ] || cp "$SCRIPT" "$dir/seed/runner.sh" # AgentScript of qits-system-runner-godaemon
+git -C "$repo" describe --always --dirty --abbrev=12 --exclude "*" > "$dir/programs/commit" || exit 2 # results.tsv says it
 
-fi
-
-qemu() { # <disk> <seed>: only for the preparation; the trial starts it itself
-  LD_LIBRARY_PATH=$libraries timeout 1100 "$dir/qemu/usr/bin/qemu-system-x86_64" -L "$dir/qemu/usr/share/qemu" -L "$dir/qemu/usr/share/seabios" \
+machine() { # <disk> <seed>: only for the preparation; the trial starts its own
+  LD_LIBRARY_PATH=$libraries timeout 1100 "$qemu/usr/bin/qemu-system-x86_64" -L "$qemu/usr/share/qemu" -L "$qemu/usr/share/seabios" \
     -accel tcg,thread=multi,tb-size=96 -cpu qemu64 -smp 2 -m 768 -nodefaults -no-reboot -display none -vga std -serial "file:$dir/prepare.console" \
     -serial "file:$dir/prepare.log" -drive "file=$1,if=virtio,cache=unsafe" \
     -drive "file.driver=vvfat,file.dir=$2,file.label=CIDATA,format=raw,if=virtio,read-only=on" -nic user,model=virtio,mac=52:54:00:00:01:01
 }
-img() { LD_LIBRARY_PATH=$libraries "$dir/qemu/usr/bin/qemu-img" "$@"; }
-exit 0
+img() { LD_LIBRARY_PATH=$libraries "$qemu/usr/bin/qemu-img" "$@"; }
 if [ ! -e "$dir/prepared.qcow2" ]; then
   echo "A disk with Docker is prepared, which takes some minutes: $dir/prepare.log"
-  mkdir -p "$dir/first" && cp -r "$dir/vm" "$dir/first/docker"
+  mkdir -p "$dir/first" && cp -r "$downloads/vm" "$dir/first/docker"
   printf 'instance-id: update\nlocal-hostname: node\n' > "$dir/first/meta-data"
   cat > "$dir/first/user-data" <<'YAML'
 #cloud-config
@@ -203,27 +203,9 @@ touch /etc/cloud/cloud-init.disabled
 sync
 echo PREPARED
 SH
-  img create -q -f qcow2 -F qcow2 -b "$image" "$dir/preparing.qcow2" && qemu "$dir/preparing.qcow2" "$dir/first"
+  img create -q -f qcow2 -F qcow2 -b "$image" "$dir/preparing.qcow2" && machine "$dir/preparing.qcow2" "$dir/first"
   grep -aq '^PREPARED' "$dir/prepare.log" || { tail -n 20 "$dir/prepare.log"; echo "the disk cannot be prepared"; exit 2; }
   mv "$dir/preparing.qcow2" "$dir/prepared.qcow2"
 fi
 
-all=$(grep -o '^	"[a-z0-9-]*":' "$repo/internal/endtoend/update_cases_test.go" | tr -d '	":')
-[ -n "${TODAY:-}" ] && [ -n "${SCRIPT:-}" ] || all=$(echo "$all" | grep -vE '^(today|runner)-')
-[ -n "${OLD:-}" ] || all=$(echo "$all" | grep -v '^old-')
-[ -n "${NEXT:-}" ] || all=$(echo "$all" | grep -v '^next-')
-[ -n "${BEFORE:-}" ] || all=$(echo "$all" | grep -v '^before-')
-all=$(echo "$all" | grep -v '^real-')
-[ $# = 0 ] || all=$*
-rc=0
-while [ -n "$all" ]; do
-  img create -q -f qcow2 -F qcow2 -b "$dir/prepared.qcow2" "$dir/disk.qcow2" || exit 2
-  (cd "$repo/internal/endtoend" && XDG_CACHE_HOME=$dir/cache NODES_UPDATE_TRIAL=$dir NODES_UPDATE_CASES=$all "$dir/programs/trial" -test.run '^TestTheUpdateTrial$' -test.v -test.timeout 40m) > "$dir/run.txt" 2>&1 || rc=1
-  done=$(grep -oE '^ +--- (PASS|FAIL): TestTheUpdateTrial/[a-z0-9-]+' "$dir/run.txt" | sed 's,.*/,,')
-  grep -E '^ +--- ' "$dir/run.txt"
-  [ -n "$done" ] || { tail -n 30 "$dir/run.txt"; echo "RESULT: FAIL"; exit 1; }
-  all=$(for c in $all; do echo "$done" | grep -qx "$c" || echo "$c"; done)
-  [ -z "${ONCE:-}" ] || break # so that somebody else can have the memory in between
-done
-[ $rc = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"
-exit $rc
+echo "READY: $(cat "$dir/programs/commit"), $(wc -l < "$dir/programs/list") agents"

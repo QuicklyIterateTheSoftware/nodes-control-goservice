@@ -429,7 +429,7 @@ func (r *trial) broken(format string, args ...any) {
 	r.t.Fatalf("BROKEN: "+format, args...)
 }
 
-// proof writes down that the case did what its name says; without such a line a pass does not count (drive.sh).
+// proof writes down that the case did what its name says; without such a line a pass does not count (docs/trials/update-trial.sh).
 func (r *trial) proof(ok bool, format string, args ...any) {
 	r.t.Helper()
 	if !ok {

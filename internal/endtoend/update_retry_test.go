@@ -275,7 +275,7 @@ func retryReplaced(r *trial) {
 	r.settles(r.programs["good"], 5*time.Minute)
 }
 
-// retryStop is a person who stops the network while the helper tries. Since 771a1bd the helper goes on then, and may bring the updater; but nobody may start
+// retryStop is a person who stops the network while the helper tries. The helper goes on then, and may bring the updater; but nobody may start
 // the network again, and the next start by the person has everything.
 func retryStop(r *trial) {
 	for _, inside := range []bool{false, true} {

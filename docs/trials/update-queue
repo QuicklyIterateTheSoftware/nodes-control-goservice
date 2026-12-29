@@ -1,4 +1,4 @@
-# case  limit in minutes  expected minutes (with 2 for the machine to start and join)
+# What update-trial.sh runs without a case: the case (#2 is the same once more), its limit in minutes, and the minutes it is expected to take, with 2 for the machine to start and join.
 crash-loop 25 5
 crash-keeper 30 6
 crash-keeper-slow 40 12
