@@ -75,7 +75,7 @@ func door(s service.Service, h *http.Client) func() (Door, func(), error) {
 	var is *agent.Identity
 	var c *control.Client
 	return func() (Door, func(), error) {
-		id, err := agent.LoadIdentity(s.StateDir())
+		id, err := agent.LoadIdentity(s.StateDir(), s.ControlFile())
 		if err != nil {
 			return nil, nil, err
 		}

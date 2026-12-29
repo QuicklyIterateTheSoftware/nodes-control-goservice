@@ -12,8 +12,9 @@ import (
 type measured struct {
 	memory  *control.Memory
 	cpu     *control.CPU
+	load    *control.Load
 	storage *resources.Storage
-	at      time.Time // of memory and cpu
+	at      time.Time // of memory, cpu and load
 }
 
 // resources are the values to send and show, once memory and processors were read.
@@ -21,7 +22,7 @@ func (m measured) resources() (control.Resources, bool) {
 	if m.memory == nil || m.cpu == nil {
 		return control.Resources{}, false
 	}
-	r := control.Resources{Memory: *m.memory, CPU: *m.cpu, FileSystems: []control.FileSystem{}, UnmeasurableMountPoints: []string{}}
+	r := control.Resources{Memory: *m.memory, CPU: *m.cpu, Load: m.load, FileSystems: []control.FileSystem{}, UnmeasurableMountPoints: []string{}}
 	if m.storage != nil {
 		r.FileSystems, r.UnmeasurableMountPoints = m.storage.FileSystems, m.storage.Unmeasurable()
 	}
@@ -47,12 +48,16 @@ func (a *agent) measure(ctx context.Context, m Measure) {
 		if err2 != nil {
 			once("cpu", "the processors of the machine cannot be read", "error", err2)
 		}
+		var load control.Load
+		if err2 == nil {
+			load = m.Reader.Load()
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if err == nil && err2 == nil {
-			a.measured.memory, a.measured.cpu, a.measured.at = &memory, &cpu, a.o.Now().UTC()
+			a.measured.memory, a.measured.cpu, a.measured.load, a.measured.at = &memory, &cpu, &load, a.o.Now().UTC()
 		} else {
-			a.measured.memory, a.measured.cpu = nil, nil // only current values
+			a.measured.memory, a.measured.cpu, a.measured.load = nil, nil, nil // only current values
 		}
 	}
 	seldom := func() {

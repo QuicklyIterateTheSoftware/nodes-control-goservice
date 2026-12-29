@@ -1,6 +1,7 @@
 // Package resources measures the machine from Linux itself: memory from /proc/meminfo, the processors from /proc/stat,
-// and the file systems from /proc/self/mountinfo with statfs. It needs neither Docker nor the control service, and keeps
-// nothing but the last sample of the processors.
+// the file systems from /proc/self/mountinfo with statfs, and the load from sysinfo(2) and the pressure files. It needs
+// neither Docker nor the control service, and keeps nothing but the samples of the last half minute of the processors and
+// the load.
 package resources
 
 import (
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -26,9 +28,19 @@ type Reader struct {
 	Proc string
 	// Statfs is unix.Statfs when nil.
 	Statfs func(path string, st *unix.Statfs_t) error
+	// Cgroup is where cgroup v2 is mounted; "" is /sys/fs/cgroup.
+	Cgroup string
+	// Present lists the processors that the kernel found; "" is /sys/devices/system/cpu/present.
+	Present string
+	// Sysinfo is unix.Sysinfo when nil.
+	Sysinfo func(*unix.Sysinfo_t) error
+	// Now is time.Now when nil.
+	Now func() time.Time
 
-	last *cpuTimes // the last sample
-	busy *float64
+	last    *cpuTimes // the last sample
+	cores   int       // of the last sample
+	busy    *float64
+	samples []loadSample // of the last half minute, the oldest first
 }
 
 func (r *Reader) path(name string) string {
@@ -94,18 +106,28 @@ func (r *Reader) CPU() (control.CPU, error) {
 	if err != nil {
 		return control.CPU{}, err
 	}
-	if r.last != nil && now.total > r.last.total && now.idle >= r.last.idle {
-		total, idle := float64(now.total-r.last.total), float64(min(now.idle-r.last.idle, now.total-r.last.total))
-		busy := math.Round(1000*(total-idle)/total) / 10
-		r.busy = &busy
+	if r.last != nil {
+		if busy := busyShare(*r.last, now); busy != nil {
+			r.busy = busy
+		}
 	}
-	r.last = &now
+	r.last, r.cores = &now, cores
 	out := control.CPU{Cores: cores}
 	if r.busy != nil {
 		busy := *r.busy
 		out.BusyPercent = &busy
 	}
 	return out, nil
+}
+
+// busyShare is the busy share between two samples in percent, with one decimal: nil when no time has passed.
+func busyShare(before, now cpuTimes) *float64 {
+	if now.total <= before.total || now.idle < before.idle {
+		return nil
+	}
+	total, idle := float64(now.total-before.total), float64(min(now.idle-before.idle, now.total-before.total))
+	busy := math.Round(1000*(total-idle)/total) / 10
+	return &busy
 }
 
 // parseStat is the number of cpuN lines and the times of the "cpu" line: user, nice, system, idle, iowait, irq, softirq

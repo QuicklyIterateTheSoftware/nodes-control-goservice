@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
 
@@ -185,7 +184,7 @@ func (l *Loop) helper(ctx context.Context, image string, h helper, o objects) (e
 		case time.Now().After(end):
 			return errors.New("the helper did not end within " + h.within.String())
 		}
-		if !agent.Wait(ctx, l.o.Poll) {
+		if !l.waits(ctx) {
 			return ctx.Err()
 		}
 	}

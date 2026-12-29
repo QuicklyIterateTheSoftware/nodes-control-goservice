@@ -202,7 +202,8 @@ func newMachine(t *testing.T) *machine {
 	_ = os.WriteFile(program, []byte("one"), 0o700)
 	m.o = Options{
 		StateDir: filepath.Join(top, "own"), RuntimeDir: filepath.Join(top, "run"), AgentStateDir: filepath.Join(top, "agent"), AgentRuntimeDir: filepath.Join(top, "agent-run"),
-		Version: "dev", Log: slog.New(slog.NewTextHandler(&m.log, nil)), HTTP: &http.Client{Transport: m.service}, Program: program,
+		ControlFile: agent.ControlFile(filepath.Join(top, "etc")),
+		Version:     "dev", Log: slog.New(slog.NewTextHandler(&m.log, nil)), HTTP: &http.Client{Transport: m.service}, Program: program,
 		Loop: func(p *Process) (Loop, error) { m.loop = &loop{p: p}; return m.loop, nil },
 	}
 	return m
@@ -597,3 +598,86 @@ func TestTheSecrets(t *testing.T) {
 		t.Error("a key that cannot be read is replaced")
 	}
 }
+
+// Once a node has migrated (or joined with control.json), changing url/audience in state.json has no effect on
+// nodes-agent docker, while a legitimate update to control.json is picked up.
+func TestTheProcessIgnoresAnAddressInTheState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		var hostsMu sync.Mutex
+		hosts := map[string]int{}
+		inner := m.service
+		m.o.HTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hostsMu.Lock()
+			hosts[r.URL.Host]++
+			hostsMu.Unlock()
+			if r.URL.Host == "nodes.other.example" {
+				r = r.Clone(r.Context())
+				r.URL.Host = "nodes.example.org"
+			}
+			return inner.RoundTrip(r)
+		})}
+
+		// Pre-migration node: only state.json exists, no control.json.
+		m.join(laptop)
+		stop := m.start()
+		defer func() { _ = stop() }()
+		m.after(lookAtState)
+		if st := m.status(); st.Service != "ok" {
+			t.Fatalf("after one-time migration: %+v", st)
+		}
+		if ctrl, err := agent.LoadControl(m.o.ControlFile); err != nil || ctrl.URL != "https://nodes.example.org" {
+			t.Fatalf("migrated control file: %+v %v", ctrl, err)
+		}
+
+		// The network process rewrites state.json with an attacker's control service URL and audience.
+		st, err := agent.Load(m.o.AgentStateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.URL = "https://nodes.attacker.example"
+		st.Audience = "attacker.example"
+		if err := st.Save(m.o.AgentStateDir); err != nil {
+			t.Fatal(err)
+		}
+		m.after(time.Minute)
+		hostsMu.Lock()
+		attacked := hosts["nodes.attacker.example"]
+		hostsMu.Unlock()
+		if attacked != 0 {
+			t.Fatalf("process contacted attacker URL from state.json (%d calls)", attacked)
+		}
+		if strings.Count(m.log.String(), "the node of this machine") != 1 {
+			t.Errorf("process restarted session on tampered state.json: %s", m.log.String())
+		}
+
+		// A legitimate re-join updates control.json: the process detects the change and switches to the new control service.
+		if err := agent.SaveControl(m.o.ControlFile, "https://nodes.other.example", ""); err != nil {
+			t.Fatal(err)
+		}
+		m.after(lookAtState)
+		hostsMu.Lock()
+		switched := hosts["nodes.other.example"]
+		hostsMu.Unlock()
+		if switched == 0 {
+			t.Error("process did not pick up updated control.json")
+		}
+		if strings.Count(m.log.String(), "the node of this machine") != 2 {
+			t.Errorf("expected session restart on updated control.json: %s", m.log.String())
+		}
+
+		// A damaged control.json never falls back to state.json.
+		_ = os.WriteFile(m.o.ControlFile, []byte("{"), 0o600)
+		m.after(time.Minute)
+		hostsMu.Lock()
+		attacked = hosts["nodes.attacker.example"]
+		hostsMu.Unlock()
+		if attacked != 0 {
+			t.Fatalf("process fell back to state.json after damaged control.json (%d calls)", attacked)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -20,6 +20,7 @@ import (
 
 const (
 	maxReportedThings   = 10000 // containers, and volumes
+	maxAgentAbilities   = 100
 	maxContainerProblem = 1000
 )
 
@@ -71,6 +72,10 @@ func cleanReport(r *apigen.AgentContainerReport) error {
 	case len(r.Containers) > maxReportedThings || len(r.Volumes) > maxReportedThings:
 		return Invalid("more than %d containers or volumes", maxReportedThings)
 	}
+	r.Abilities = slices.DeleteFunc(r.Abilities, func(word string) bool { return !printable(word, 64) })
+	slices.Sort(r.Abilities)
+	r.Abilities = slices.Compact(r.Abilities)
+	r.Abilities = r.Abilities[:min(len(r.Abilities), maxAgentAbilities)]
 	r.Containers = slices.DeleteFunc(r.Containers, func(c apigen.ReportedContainer) bool { return !isUUID(c.ID) })
 	r.Volumes = slices.DeleteFunc(r.Volumes, func(v apigen.ReportedVolume) bool { return !isUUID(v.ID) })
 	seen := map[string]bool{}
@@ -231,7 +236,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	}
 	if err := w.SetDockerReport(ctx, store.SetDockerReportParams{NodeID: node, ReportHash: hash, AgentVersion: &r.AgentVersion, SealingKey: &r.SealingKey,
 		DockerVersion: &r.Docker.Version, Swarm: swarm.String(), Kvm: r.Docker.Kvm, Architecture: &r.Docker.Architecture, AppliedRevision: applied,
-		Directories: is(r.Directories), MemoryOthersBytes: othersOf(r.Memory), Now: n.now()}); err != nil {
+		Directories: is(r.Directories), Abilities: append([]string{}, r.Abilities...), MemoryOthersBytes: othersOf(r.Memory), Now: n.now()}); err != nil {
 		return err
 	}
 	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {
@@ -268,6 +273,10 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 	for _, row := range rows {
 		before[row.ID] = row
 	}
+	numbers, err := w.numbersOfHeld(ctx, node, rows)
+	if err != nil {
+		return err
+	}
 	keep := []string{}
 	for _, c := range reported {
 		keep = append(keep, c.ID)
@@ -282,6 +291,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		}
 		if was, ok := before[c.ID]; ok {
 			row.FirstSeenAt = was.FirstSeenAt
+			keepLimit(was, &row, numbers[c.ID])
 			if was.State == row.State && was.Generation == row.Generation {
 				row.StateSince = was.StateSince
 			}

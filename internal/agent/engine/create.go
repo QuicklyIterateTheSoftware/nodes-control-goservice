@@ -29,7 +29,9 @@ type Spec struct {
 	// NetworkMode is the name of a network, bridge, host or none. One that is missing is found out only at the start.
 	NetworkMode string
 	Mounts      []Mount
-	Devices     []Device
+	// Tmpfs are directories in memory.
+	Tmpfs   []Tmpfs
+	Devices []Device
 	// GroupAdd are names or numbers.
 	GroupAdd []string
 	Restart  RestartPolicy
@@ -40,6 +42,8 @@ type Spec struct {
 	CapDrop, CapAdd []string
 	// SecurityOpt are like no-new-privileges, apparmor=unconfined and seccomp=<the profile's JSON>, not its path.
 	SecurityOpt []string
+	// MaskedPaths are not to be seen in it, and ReadonlyPaths not to be written, in the place of Docker's own lists. nil leaves those, and empty is none.
+	MaskedPaths, ReadonlyPaths []string
 	// ReadOnly is for the image's files, not for the mounts.
 	ReadOnly bool
 	// Log is where its output goes; nil is the daemon's default.
@@ -72,6 +76,12 @@ type Mount struct {
 	Subpath string
 	// NoCopy leaves an empty volume empty. Else Docker fills it from the image, with the owner and the mode that the directory has there.
 	NoCopy bool
+}
+
+// Tmpfs is a directory in memory that every user can write to and run programs from. Set-user-ID bits and device files do nothing in it.
+type Tmpfs struct {
+	Target string
+	Size   int64 // bytes
 }
 
 // Device is one of the machine's.
@@ -129,6 +139,10 @@ type hostConfig struct {
 	CapDrop       []string       `json:",omitempty"`
 	CapAdd        []string       `json:",omitempty"`
 	SecurityOpt   []string       `json:",omitempty"`
+	// Tmpfs has the options of mount by the path. Only here can programs run in one with every Docker: for one in Mounts that needs API 1.46.
+	Tmpfs         map[string]string `json:",omitempty"`
+	MaskedPaths   []string          `json:",omitzero"`
+	ReadonlyPaths []string          `json:",omitzero"`
 
 	ReadonlyRootfs bool       `json:",omitempty"`
 	LogConfig      *LogConfig `json:",omitempty"`
@@ -148,9 +162,16 @@ type createBody struct {
 
 func (s Spec) body() createBody {
 	host := hostConfig{Memory: s.Memory, MemorySwap: s.MemorySwap, NetworkMode: s.NetworkMode, Devices: s.Devices, GroupAdd: s.GroupAdd,
-		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, ReadonlyRootfs: s.ReadOnly, LogConfig: s.Log}
+		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, ReadonlyRootfs: s.ReadOnly, LogConfig: s.Log,
+		MaskedPaths: s.MaskedPaths, ReadonlyPaths: s.ReadonlyPaths}
 	if s.Restart != (RestartPolicy{}) {
 		host.RestartPolicy = &s.Restart
+	}
+	for _, m := range s.Tmpfs {
+		if host.Tmpfs == nil {
+			host.Tmpfs = map[string]string{}
+		}
+		host.Tmpfs[m.Target] = fmt.Sprintf("rw,exec,nosuid,nodev,mode=1777,size=%d", m.Size)
 	}
 	for _, m := range s.Mounts {
 		b := mountBody{Type: "volume", Source: m.Volume, Target: m.Target, ReadOnly: m.ReadOnly}

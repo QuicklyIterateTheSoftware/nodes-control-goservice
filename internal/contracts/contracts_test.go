@@ -199,7 +199,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		return made[0].ID
 	}
 	// all names what every operation with roles needs. Whoever is refused by role is refused before it is read.
-	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion}
+	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion, "service", "dev-qits-release"}
 	// asks is what the runner of laptop says of its machine.
 	asks := func(installed string) map[string]any {
 		return params(runner, "node", testkit.ID(2), "platform", "linux-amd64", "installed", testkit.Build(installed))
@@ -280,16 +280,17 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"nodes, asked by somebody without a role": func() map[string]any { network(); return params(nobody, all...) },
 		"nodes, asked by an agent of the platform": func() map[string]any {
 			network()
-			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7")
+			return params(robot, "node", "laptop", "other", "platform", "address", "192.168.7.7", "service", "dev-qits-release")
 		},
 
 		// laptop sent its values 5 s ago, platform 2 minutes ago, and spare has not joined.
 		"the resources of nodes, asked by an agent of the platform": func() map[string]any {
 			network()
-			measured := func(node int, name string, busy any, unmeasurable ...string) {
+			measured := func(node int, name string, busy, load any, unmeasurable ...string) {
 				e.Must(t, "", "PUT", "/nodes/api/agent/resources", map[string]any{
 					"memory": map[string]any{"totalBytes": 8331116544, "availableBytes": 5368709120, "usedBytes": 2962407424},
 					"cpu":    map[string]any{"cores": 4, "busyPercent": busy},
+					"load":   load,
 					"fileSystems": []any{
 						map[string]any{"mountPoint": "/", "sizeBytes": 250375106560, "usedBytes": 98784247808, "availableBytes": 138826170368},
 						map[string]any{"mountPoint": "/boot/efi", "sizeBytes": 535805952, "usedBytes": 6418432, "availableBytes": 529387520},
@@ -299,16 +300,21 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			}
 			now := e.Clock.Now()
 			e.Clock.Set(now.Add(-2 * time.Minute))
-			measured(1, "platform", nil)
+			measured(1, "platform", nil, nil) // an agent from before nodes-71
 			e.Clock.Set(now.Add(-5 * time.Second))
-			measured(2, "laptop", 12.5, "/home")
+			measured(2, "laptop", 12.5, map[string]any{ // a container whose work waits for its disk
+				"seconds": 30,
+				"average": map[string]any{"oneMinute": 23.7, "cpus": 12, "of": "host"},
+				"busy":    map[string]any{"percent": 17.3, "cpus": 4, "of": "host"},
+				"waiting": map[string]any{"cpuPercent": 1.2, "ioPercent": 93.4, "allIoPercent": 71.5, "of": "container"},
+			}, "/home")
 			e.Clock.Set(now)
 			return params(robot)
 		},
 		"no nodes, asked by an admin": func() map[string]any { return params(admin) },
 		"nodes, asked by an admin with wrong values": func() map[string]any {
 			network()
-			return params(admin, "node", "laptop", "other", "platform")
+			return params(admin, "node", "laptop", "other", "platform", "service", "dev-qits-release")
 		},
 		"as many gateways as there can be, asked by an admin": func() map[string]any {
 			network()
@@ -460,7 +466,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"no such target, asked by an admin": func() map[string]any {
 			network()
-			return params(admin, "node", "nowhere", "other", "platform")
+			return params(admin, "node", "nowhere", "other", "platform", "service", "dev-qits-release")
 		},
 		"nodes, asked by the agent of one": func() map[string]any {
 			network()
@@ -788,6 +794,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"container":          entitydocs.Domain("getContainer", "listContainers", "getAgentContainers"),
 			"container_volume":   entitydocs.Domain("getContainer", "listContainers", "listOrphans", "getAgentContainers"),
 			"shared_volume":      entitydocs.Domain("getAgentContainers"),
+			"allotment":          entitydocs.Domain("listAllotments"),
+			"memory_turn":        entitydocs.Technical("the containers that a service below its allotment was refused for want of memory, for 3 minutes; listAllotments shows that the service waits"),
 			"docker_agent":       entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes", "listSubnets"),
 			"reported_container": entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":    entitydocs.Domain("getContainer", "listContainers", "listOrphans"),

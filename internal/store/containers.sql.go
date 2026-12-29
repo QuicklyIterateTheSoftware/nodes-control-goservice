@@ -207,7 +207,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -236,6 +236,7 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.SwarmBefore,
 		&i.MemoryOthersBytes,
 		&i.ServiceAbilities,
+		&i.Abilities,
 	)
 	return i, err
 }
@@ -300,6 +301,30 @@ func (q *Queries) HoldAgent(ctx context.Context, arg HoldAgentParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const holdLimit = `-- name: HoldLimit :exec
+UPDATE reported_container SET limit_mb = greatest(limit_mb, $3::integer), limit_change = 0
+WHERE node_id = $1 AND id = $2 AND limit_mb IS NOT NULL AND coalesce(limit_change, 0) < $4::bigint
+`
+
+type HoldLimitParams struct {
+	NodeID string
+	ID     string
+	Before int32
+	Change int64
+}
+
+// The wanted limit before has not come into force, and still can: until its node says more the larger of the two may be there. 0 is the
+// number of no change. A node that never said a limit has none to hold.
+func (q *Queries) HoldLimit(ctx context.Context, arg HoldLimitParams) error {
+	_, err := q.db.Exec(ctx, holdLimit,
+		arg.NodeID,
+		arg.ID,
+		arg.Before,
+		arg.Change,
+	)
+	return err
 }
 
 const insertContainer = `-- name: InsertContainer :exec
@@ -572,7 +597,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -607,6 +632,7 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.SwarmBefore,
 			&i.MemoryOthersBytes,
 			&i.ServiceAbilities,
+			&i.Abilities,
 		); err != nil {
 			return nil, err
 		}
@@ -649,7 +675,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
 `
 
@@ -662,6 +688,8 @@ type ListLoadsRow struct {
 	State              *string
 	ReportedGeneration *int64
 	MemoryUsedBytes    *int64
+	LimitMb            *int32
+	Owner              *string
 }
 
 // What decides how much memory each container still takes.
@@ -683,6 +711,8 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 			&i.State,
 			&i.ReportedGeneration,
 			&i.MemoryUsedBytes,
+			&i.LimitMb,
+			&i.Owner,
 		); err != nil {
 			return nil, err
 		}
@@ -967,7 +997,8 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id
 `
@@ -986,7 +1017,10 @@ type ListRoomsRow struct {
 	DockerVersion     *string
 	Kvm               *bool
 	Directories       *bool
+	Abilities         []string
 	SealingKey        *string
+	AllotmentsApply   bool
+	MemoryTurns       bool
 }
 
 // What decides whether a node can take a container.
@@ -1013,7 +1047,10 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.DockerVersion,
 			&i.Kvm,
 			&i.Directories,
+			&i.Abilities,
 			&i.SealingKey,
+			&i.AllotmentsApply,
+			&i.MemoryTurns,
 		); err != nil {
 			return nil, err
 		}
@@ -1327,7 +1364,7 @@ func (q *Queries) SetContainerMemory(ctx context.Context, arg SetContainerMemory
 
 const setDockerReport = `-- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = $12::timestamptz, reported_at = $12::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10,
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10, abilities = $13,
   memory_others_bytes = $11
 WHERE node_id = $1
 `
@@ -1345,6 +1382,7 @@ type SetDockerReportParams struct {
 	Directories       bool
 	MemoryOthersBytes *int64
 	Now               time.Time
+	Abilities         []string
 }
 
 func (q *Queries) SetDockerReport(ctx context.Context, arg SetDockerReportParams) error {
@@ -1361,6 +1399,7 @@ func (q *Queries) SetDockerReport(ctx context.Context, arg SetDockerReportParams
 		arg.Directories,
 		arg.MemoryOthersBytes,
 		arg.Now,
+		arg.Abilities,
 	)
 	return err
 }

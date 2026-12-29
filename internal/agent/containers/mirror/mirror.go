@@ -31,11 +31,16 @@ import (
 const (
 	lookEvery = 15 * time.Second
 	lookSoon  = 2 * time.Second
+	// watchEvery is how often a mirror that is said to serve is asked whether it does, also in the middle of the work. staleAfter is how long its last answer counts.
+	watchEvery = 5 * time.Second
+	staleAfter = 20 * time.Second
 
 	// idleWait is how long what runs may keep a mirror of which only the image is to change: the old one serves as well. changeWait is the same for other changes: the old one may
 	// have a client or an address that is no longer good. The numbers are those of the runner (hold.go there, measured in qits-5199 and qits-5569).
 	idleWait   = 2 * time.Hour
 	changeWait = 10 * time.Minute
+	// resetWait is the same for a reset: the mirror serves meanwhile, and no build or push of an image takes longer (ResetMax there).
+	resetWait = time.Hour
 	// drainMax is how long no step begins after that, until what runs has ended.
 	drainMax = 10 * time.Minute
 	// holdMax is how long steps wait for a swap at most when nobody takes the wait back.
@@ -44,6 +49,8 @@ const (
 	// trialMax is how long a new mirror may take to serve. Each failure in a row doubles it, up to trialPause, which is also how long one that failed is not tried again.
 	trialMax   = 90 * time.Second
 	trialPause = time.Hour
+	// resetPause is how long a reset that failed is not tried again: each try stops the mirror. It doubles as well, up to trialPause.
+	resetPause = time.Minute
 
 	stopTimeout  = 10 * time.Second
 	probeTimeout = 3 * time.Second
@@ -67,6 +74,8 @@ type Options struct {
 	Tick, Poll time.Duration
 	// Ready asks the mirror whether a part of it is ready.
 	Ready func(ctx context.Context, url string) bool
+	// Stale takes the place of staleAfter.
+	Stale time.Duration
 }
 
 // New makes the loop for containers.Join.
@@ -83,10 +92,15 @@ type Loop struct {
 	dir    string
 	wake   chan struct{}
 
-	mu     sync.Mutex // the next three
+	mu     sync.Mutex // the next four
 	wanted *control.WantedMirror
 	node   string
+	// report is only written by Run's goroutine, also in the middle of the work, so what it has is the newest. heard is when the mirror was last asked for it.
 	report *control.ReportedMirror
+	heard  time.Time
+
+	// doubt tells of a report that has become too old.
+	doubt *time.Timer
 
 	// The rest is only Run's.
 	nextLook time.Time
@@ -94,8 +108,10 @@ type Loop struct {
 	told     told
 	held     bool // there may be a volume that holds builds
 	pulling  *pulling
-	// since is when the wait for an idle moment began, zero for none; waits is what for.
-	since time.Time
+	// looksAt is the node of this look, at where its mirror listens, and watched when it was last asked.
+	looksAt string
+	at      gateways
+	watched time.Time
 	// pending is the change that waits, and since when.
 	pending struct {
 		stamp string
@@ -113,8 +129,10 @@ func newLoop(h Host, o Options) *Loop {
 	if o.Ready == nil {
 		o.Ready = ready
 	}
-	o.Tick, o.Poll = cmp.Or(o.Tick, time.Second), cmp.Or(o.Poll, 100*time.Millisecond)
-	return &Loop{o: o, host: h, log: h.Log(), docker: o.Docker, dir: filepath.Join(h.StateDir(), "mirror"), wake: make(chan struct{}, 1), held: true}
+	o.Tick, o.Poll, o.Stale = cmp.Or(o.Tick, time.Second), cmp.Or(o.Poll, 100*time.Millisecond), cmp.Or(o.Stale, staleAfter)
+	doubt := time.AfterFunc(o.Stale, h.Changed)
+	doubt.Stop()
+	return &Loop{doubt: doubt, o: o, host: h, log: h.Log(), docker: o.Docker, dir: filepath.Join(h.StateDir(), "mirror"), wake: make(chan struct{}, 1), held: true}
 }
 
 // Run is of containers.Mirrors.
@@ -122,10 +140,13 @@ func (l *Loop) Run(ctx context.Context) error {
 	tick := time.NewTicker(l.o.Tick)
 	defer tick.Stop()
 	defer l.stopPull()
+	defer l.doubt.Stop()
 	l.nextLook = time.Time{}
 	for {
 		if !l.host.Now().Before(l.nextLook) {
 			l.look(ctx)
+		} else if l.watch(ctx) {
+			l.nextLook = time.Time{}
 		}
 		select {
 		case <-ctx.Done():
@@ -156,6 +177,11 @@ func (l *Loop) Add(r *control.ContainersReport) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r.Mirror = l.report
+	if r.Mirror != nil && r.Mirror.Serves.Any() && time.Since(l.heard) > l.o.Stale { // the loop waits for something, such as a Docker that does not answer
+		old := *l.report
+		old.State, old.Serves = control.MirrorUnknown, control.MirrorParts{}
+		r.Mirror = &old
+	}
 }
 
 // asked is what is wanted now.
@@ -165,6 +191,17 @@ func (l *Loop) asked() (*control.WantedMirror, string) {
 	return l.wanted, l.node
 }
 
+// overtaken is whether something else is wanted by now than what this look began with. Resets do not count: they never end a wait.
+func (l *Loop) overtaken(w *control.WantedMirror) bool {
+	now, node := l.asked()
+	if node != l.looksAt || now == nil || w == nil {
+		return node != l.looksAt || now != w
+	}
+	a, b := *now, *w
+	a.Resets, b.Resets = control.MirrorResets{}, control.MirrorResets{}
+	return !reflect.DeepEqual(a, b)
+}
+
 // look is one pass: it brings the mirror a step nearer to what is wanted, and says how it is.
 func (l *Loop) look(ctx context.Context) {
 	w, node := l.asked()
@@ -172,7 +209,11 @@ func (l *Loop) look(ctx context.Context) {
 	if node == "" {
 		return
 	}
+	l.looksAt = node
 	err := l.load(node)
+	if l.last() == nil { // the work may take long
+		l.shows(l.sees(ctx, node, err))
+	}
 	if err == nil {
 		err = l.work(ctx, w, node)
 	}
@@ -191,15 +232,70 @@ func (l *Loop) look(ctx context.Context) {
 	}
 }
 
-// shows puts a new report in the place of the last one.
+func (l *Loop) last() *control.ReportedMirror {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.report
+}
+
+// shows puts a new report in the place of the last one. Only Run's goroutine calls it.
 func (l *Loop) shows(r *control.ReportedMirror) {
 	l.mu.Lock()
-	news := l.report == nil || !same(l.report, r)
-	l.report = r
+	news := l.node == l.looksAt && (l.report == nil || !same(l.report, r))
+	if news {
+		l.report = r
+	}
 	l.mu.Unlock()
 	if news {
 		l.host.Changed()
 	}
+}
+
+// marks changes the last report in the middle of the work, which can take minutes. The end of the look sees everything anew.
+func (l *Loop) marks(change func(r *control.ReportedMirror)) {
+	was := l.last()
+	if was == nil {
+		return
+	}
+	r := *was
+	r.Replacement, r.ResetWaits = l.replacement, text(l.resetWaits)
+	change(&r)
+	l.shows(&r)
+}
+
+// marksStop is right before a mirror is stopped: nobody is sent to it from here on.
+func (l *Loop) marksStop() {
+	l.marks(func(r *control.ReportedMirror) {
+		r.State, r.Serves, r.StartedAt = control.MirrorDown, control.MirrorParts{}, nil
+	})
+}
+
+// marksStart is right after another one was started.
+func (l *Loop) marksStart(c *engine.Container) {
+	now := l.host.Now().UTC()
+	l.marks(func(r *control.ReportedMirror) {
+		r.Manager, r.Client = holder(c)
+		r.Image, r.State, r.Serves, r.StartedAt = &c.Image, control.MirrorStarting, control.MirrorParts{}, &now
+	})
+}
+
+func holder(c *engine.Container) (manager string, client *string) {
+	switch {
+	case mine(c):
+		return control.MirrorAgent, text(c.Labels[labelClient])
+	case ofTheRunner(c):
+		return control.MirrorRunner, nil
+	}
+	return control.MirrorForeign, nil
+}
+
+// watch asks a mirror that is said to serve whether it still does, now and then. It is true when the answer is another one.
+func (l *Loop) watch(ctx context.Context) bool {
+	r := l.last()
+	if r == nil || !r.Serves.Any() || l.host.Now().Sub(l.watched) < watchEvery {
+		return false
+	}
+	return l.serves(ctx, l.at) != r.Serves && ctx.Err() == nil
 }
 
 // ready asks the mirror whether a part is ready.
@@ -221,11 +317,49 @@ func ready(ctx context.Context, url string) bool {
 
 var probes = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// serves asks all parts at once.
-func (l *Loop) serves(ctx context.Context, g gateways) (p control.MirrorParts) {
+// serves asks all parts at once, and has the report say it. The mirror that is asked is the one of the report.
+func (l *Loop) serves(ctx context.Context, g gateways) control.MirrorParts {
+	p := l.asks(ctx, g)
+	if ctx.Err() == nil {
+		l.marks(func(r *control.ReportedMirror) { r.Serves, r.State = p, l.state(p, r.StartedAt) })
+	}
+	return p
+}
+
+func (l *Loop) state(p control.MirrorParts, started *time.Time) string {
+	switch {
+	case p.All():
+		return control.MirrorServes
+	case p.Any():
+		return control.MirrorPartly
+	case started != nil && l.host.Now().Sub(*started) < trialMax:
+		return control.MirrorStarting
+	}
+	return control.MirrorDown
+}
+
+func (l *Loop) asks(ctx context.Context, g gateways) (p control.MirrorParts) {
 	if !g.main.IsValid() {
 		return p
 	}
+	l.at, l.watched = g, l.host.Now()
+	began := time.Now()
+	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
+		l.mu.Lock()
+		doubted := l.report != nil && l.report.Serves.Any() && time.Since(l.heard) > l.o.Stale
+		l.heard = began
+		l.mu.Unlock()
+		l.doubt.Stop()
+		if p.Any() {
+			l.doubt.Reset(l.o.Stale + time.Millisecond)
+		}
+		if doubted {
+			l.host.Changed()
+		}
+	}()
 	at := "http://" + netip.AddrPortFrom(g.main, port).String()
 	var wg sync.WaitGroup
 	for part, into := range map[string]*bool{"git": &p.Git, "artifacts": &p.Packages, "images": &p.Images} {
@@ -279,14 +413,7 @@ func (l *Loop) sees(ctx context.Context, node string, problem error) *control.Re
 		r.State = control.MirrorAbsent
 		return r
 	}
-	switch {
-	case mine(v.main):
-		r.Manager, r.Client = control.MirrorAgent, text(v.main.Labels[labelClient])
-	case ofTheRunner(v.main):
-		r.Manager = control.MirrorRunner
-	default:
-		r.Manager = control.MirrorForeign
-	}
+	r.Manager, r.Client = holder(v.main)
 	d, err := l.docker.Inspect(ctx, v.main.ID)
 	if err != nil {
 		problem = cmp.Or(problem, err)
@@ -303,14 +430,8 @@ func (l *Loop) sees(ctx context.Context, node string, problem error) *control.Re
 	}
 	started := d.State.StartedAt.UTC()
 	r.StartedAt = &started
-	switch r.Serves = l.serves(ctx, g); {
-	case r.Serves.All():
-		r.State = control.MirrorServes
-	case r.Serves.Any():
-		r.State = control.MirrorPartly
-	case l.host.Now().Sub(started) < trialMax:
-		r.State = control.MirrorStarting
-	}
+	r.Serves = l.asks(ctx, g)
+	r.State = l.state(r.Serves, r.StartedAt)
 	return r
 }
 
@@ -386,8 +507,11 @@ func (l *Loop) here(ctx context.Context, image string, login *containers.Login) 
 	return false, nil
 }
 
-// waits lets time pass, and is false when the process ends.
-func (l *Loop) waits(ctx context.Context) bool { return agent.Wait(ctx, l.o.Poll) }
+// waits lets time pass in the middle of the work, and is false when the process ends.
+func (l *Loop) waits(ctx context.Context) bool {
+	l.watch(ctx)
+	return agent.Wait(ctx, l.o.Poll)
+}
 
 // same is whether two reports say the same.
 func same(a, b *control.ReportedMirror) bool { return reflect.DeepEqual(a, b) }

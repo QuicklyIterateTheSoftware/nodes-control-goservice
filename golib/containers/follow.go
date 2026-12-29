@@ -47,7 +47,7 @@ type FollowOptions struct {
 	// has one too that this stream never named, as after a restart of the service. Optional.
 	Held func() []string
 	// Node gets the free memory of each node after every connect, then of each one where it changed: after no-space, ask again
-	// when a node has enough. Optional.
+	// once Refusal.MayFit is true. Optional.
 	Node func(Node)
 	// Ready is called after each connect, once Container and Node had everything. Optional.
 	Ready func()

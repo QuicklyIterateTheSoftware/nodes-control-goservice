@@ -40,8 +40,20 @@ func TestTheUnits(t *testing.T) {
 
 // Without a loop of its own the process would say for ever that there is no Docker.
 func TestTheSecondProcessHasItsLoop(t *testing.T) {
-	if dockerOptions(slog.New(slog.DiscardHandler), service.Service{Root: t.TempDir()}).Loop == nil {
+	s := service.Service{Root: t.TempDir()}
+	t.Setenv("CONFIGURATION_DIRECTORY", "")
+	o := dockerOptions(slog.New(slog.DiscardHandler), s)
+	if o.Loop == nil {
 		t.Error("it has none")
+	}
+	if o.ControlFile != s.ControlFile() {
+		t.Errorf("ControlFile = %q, want %q", o.ControlFile, s.ControlFile())
+	}
+	cfg := filepath.Join(t.TempDir(), "nodes-agent")
+	t.Setenv("CONFIGURATION_DIRECTORY", cfg)
+	o = dockerOptions(slog.New(slog.DiscardHandler), s)
+	if o.ControlFile != agent.ControlFile(cfg) {
+		t.Errorf("ControlFile with CONFIGURATION_DIRECTORY = %q, want %q", o.ControlFile, agent.ControlFile(cfg))
 	}
 }
 

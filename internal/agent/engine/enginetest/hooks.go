@@ -55,7 +55,7 @@ func (e *Engine) Containers() []Container {
 }
 
 func (c *container) view() Container {
-	v := Container{ID: c.id, Name: c.name, Config: c.config, State: c.state, RestartCount: c.restartCount}
+	v := Container{ID: c.id, Name: c.name, Config: c.config, Body: c.body, State: c.state, RestartCount: c.restartCount}
 	v.State.Status = c.status()
 	v.Config.HostConfig.Mounts = slices.Clone(v.Config.HostConfig.Mounts)
 	return v
@@ -92,10 +92,31 @@ func (e *Engine) SetHealth(name, health string) {
 	})
 }
 
-// SetMemory is what it uses now, and how much of that is file cache which can be dropped. It stays over restarts.
+// SetMemory is what it uses now, and how much of that is file cache which can be dropped. It stays over restarts. As with cgroup v2 a limit that
+// the rest does not fit in kills it.
 func (e *Engine) SetMemory(name string, usage, inactiveFile int64) {
 	e.t.Helper()
 	e.with(name, func(c *container) { c.usage, c.cache = usage, inactiveFile })
+}
+
+// SetTmpfs is how much of what it uses is in tmpfs. As in the kernel, the group counts that as "file", and not among the pages of files that it can drop.
+func (e *Engine) SetTmpfs(name string, bytes int64) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.shared = bytes })
+}
+
+// SetUnwritten is how much of its file cache is not on disk yet.
+func (e *Engine) SetUnwritten(name string, bytes int64) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.unwritten = bytes })
+}
+
+// HoldStats lets the next measurement of a container last until release is called.
+func (e *Engine) HoldStats(name string) (release func()) {
+	e.t.Helper()
+	hold := make(chan struct{})
+	e.with(name, func(c *container) { c.holdStats = hold })
+	return sync.OnceFunc(func() { close(hold) })
 }
 
 // SetTTY gives it a terminal: its log is then one stream without frames.
@@ -138,7 +159,7 @@ func (e *Engine) HoldRemoval(name string) (release func()) {
 }
 
 // HoldUpdate lets the next change of a container's limits last until release is called. As with the real one an inspect has the
-// new limits already, though the kernel does not have them yet.
+// new limits already, though the kernel does not have them yet, a later change waits behind it, and it goes on when the caller is gone.
 func (e *Engine) HoldUpdate(name string) (release func()) {
 	e.t.Helper()
 	hold := make(chan struct{})

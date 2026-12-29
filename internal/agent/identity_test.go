@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,21 +30,28 @@ func TestAnotherProcessCallsAsTheNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, runtime := t.TempDir(), t.TempDir()
-	if _, err := LoadIdentity(dir); !errors.Is(err, ErrNotJoined) {
+	dir, runtime, cfg := t.TempDir(), t.TempDir(), t.TempDir()
+	ctrl := ControlFile(cfg)
+	if _, err := LoadIdentity(dir, ctrl); !errors.Is(err, ErrNotJoined) {
 		t.Errorf("without a state: %v", err)
+	}
+	if _, err := os.Stat(ctrl); err == nil {
+		t.Error("control file was created before join")
 	}
 	fresh, _ := newState("https://nodes.example.org")
 	_ = fresh.Save(dir)
-	if _, err := LoadIdentity(dir); !errors.Is(err, ErrNotJoined) {
+	if _, err := LoadIdentity(dir, ctrl); !errors.Is(err, ErrNotJoined) {
 		t.Errorf("before the answer to the join: %v", err)
 	}
+	if _, err := os.Stat(ctrl); err == nil {
+		t.Error("control file was created for half-joined state")
+	}
 	_ = os.WriteFile(File(dir), []byte("{"), 0o600)
-	if _, err := LoadIdentity(dir); err == nil || errors.Is(err, ErrNotJoined) {
+	if _, err := LoadIdentity(dir, ctrl); err == nil || errors.Is(err, ErrNotJoined) {
 		t.Errorf("a damaged state: %v", err)
 	}
 	_ = os.WriteFile(File(dir), raw, 0o600)
-	id, err := LoadIdentity(dir)
+	id, err := LoadIdentity(dir, ctrl)
 	if err != nil || id.Name != "laptop" || len(id.Addresses) != 1 {
 		t.Fatalf("%v", err)
 	}
@@ -56,7 +64,7 @@ func TestAnotherProcessCallsAsTheNode(t *testing.T) {
 		change(&other)
 		at := t.TempDir()
 		_ = other.Save(at)
-		if o, err := LoadIdentity(at); err != nil || id.Same(o) != (name == "") {
+		if o, err := LoadIdentity(at, ControlFile(t.TempDir())); err != nil || id.Same(o) != (name == "") {
 			t.Errorf("%s: %v, the same: %t", name, err, id.Same(o))
 		}
 	}
@@ -118,5 +126,147 @@ func TestAnotherProcessCallsAsTheNode(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 1 {
 		t.Errorf("%q", files)
+	}
+}
+
+// Once control.json exists — whether written by join or migrated once from state.json — a changed URL or Audience
+// in state.json has no effect on root processes.
+func TestControlFileIgnoresTamperedState(t *testing.T) {
+	raw, err := os.ReadFile("testdata/oldest-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"migrated once", "written by SaveControl"} {
+		t.Run(mode, func(t *testing.T) {
+			stateDir, cfgDir := t.TempDir(), t.TempDir()
+			ctrlPath := ControlFile(cfgDir)
+			if err := os.WriteFile(File(stateDir), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wantURL := "https://nodes.example.org"
+			wantAud := "nodes-control.example.org"
+			if mode == "written by SaveControl" {
+				wantURL = "https://nodes.trusted.example"
+				wantAud = "nodes-control.trusted.example"
+				if err := SaveControl(ctrlPath, "https://nodes.public.trusted.example", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, err := LoadIdentity(stateDir, ctrlPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.url != wantURL || first.audience != wantAud {
+				t.Fatalf("first identity: url=%q audience=%q, want %q / %q", first.url, first.audience, wantURL, wantAud)
+			}
+			// Now the unprivileged network process tampers with URL and Audience in state.json.
+			st, err := Load(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.URL = "https://nodes.attacker.example"
+			st.Audience = "attacker.example"
+			if err := st.Save(stateDir); err != nil {
+				t.Fatal(err)
+			}
+			after, err := LoadIdentity(stateDir, ctrlPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.url != wantURL || after.audience != wantAud || !first.Same(after) {
+				t.Fatalf("tampered state took effect: url=%q audience=%q (want %q / %q)", after.url, after.audience, wantURL, wantAud)
+			}
+		})
+	}
+}
+
+// Damaged, symlinked, or empty control file paths fail closed and never fall back to state.json.
+func TestControlFileErrorsNeverFallBackToState(t *testing.T) {
+	raw, err := os.ReadFile("testdata/oldest-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	if err := os.WriteFile(File(stateDir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadIdentity(stateDir, ""); err == nil {
+		t.Error("empty controlFile accepted by LoadIdentity")
+	}
+	if _, err := EnsureControl(stateDir, ""); err == nil {
+		t.Error("empty controlFile accepted by EnsureControl")
+	}
+	if _, err := LoadControl(""); err == nil {
+		t.Error("empty path accepted by LoadControl")
+	}
+	if err := SaveControl("", "https://nodes.example.org", ""); err == nil {
+		t.Error("empty path accepted by SaveControl")
+	}
+	if err := SaveControl(ControlFile(t.TempDir()), "http://nodes.example.org", ""); err == nil {
+		t.Error("non-https URL accepted by SaveControl")
+	}
+
+	cases := map[string]func(path string){
+		"corrupt json":  func(p string) { _ = os.WriteFile(p, []byte("{"), 0o600) },
+		"wrong version": func(p string) { _ = os.WriteFile(p, []byte(`{"version":2,"url":"https://nodes.example.org"}`), 0o600) },
+		"bad url":       func(p string) { _ = os.WriteFile(p, []byte(`{"version":1,"url":"http://nodes.example.org"}`), 0o600) },
+		"symlink to valid": func(p string) {
+			target := filepath.Join(t.TempDir(), "other.json")
+			_ = os.WriteFile(target, []byte(`{"version":1,"url":"https://nodes.attacker.example"}`), 0o600)
+			_ = os.Symlink(target, p)
+		},
+		"dangling symlink": func(p string) { _ = os.Symlink(filepath.Join(t.TempDir(), "missing"), p) },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctrlPath := ControlFile(t.TempDir())
+			setup(ctrlPath)
+			if _, err := EnsureControl(stateDir, ctrlPath); err == nil {
+				t.Errorf("EnsureControl fell back to state.json for %s", name)
+			}
+			if _, err := LoadIdentity(stateDir, ctrlPath); err == nil {
+				t.Errorf("LoadIdentity fell back to state.json for %s", name)
+			}
+		})
+	}
+}
+
+// Concurrent root starts migrating an already-joined node race cleanly without corrupting or overwriting control.json.
+func TestEnsureControlConcurrentMigration(t *testing.T) {
+	raw, err := os.ReadFile("testdata/oldest-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	if err := os.WriteFile(File(stateDir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgDir := filepath.Join(t.TempDir(), "etc")
+	ctrlPath := ControlFile(cfgDir)
+
+	const workers = 24
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]*Control, workers)
+	errs := make([]error, workers)
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = EnsureControl(stateDir, ctrlPath)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: %v", i, errs[i])
+		}
+		if results[i].URL != "https://nodes.example.org" || results[i].Version != 1 {
+			t.Errorf("worker %d: unexpected control %+v", i, results[i])
+		}
+	}
+	if entries, _ := os.ReadDir(cfgDir); len(entries) != 1 {
+		t.Errorf("leftover files in config dir: %v", entries)
 	}
 }

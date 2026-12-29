@@ -90,7 +90,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "run/systemd/system.control/nodes-agent.service.d/50-MemoryMax.conf"), nil, 0o600)
 	_ = os.MkdirAll(s.RuntimeDir(), 0o700)
 	_ = os.WriteFile(filepath.Join(s.RuntimeDir(), "status.json"), nil, 0o600)
-	for _, dir := range []string{s.DockerStateDir(), s.DockerRuntimeDir()} {
+	for _, dir := range []string{s.DockerStateDir(), s.DockerRuntimeDir(), s.ConfigDir()} {
 		_ = os.MkdirAll(dir, 0o700)
 		_ = os.WriteFile(filepath.Join(dir, "x"), nil, 0o600)
 	}
@@ -248,12 +248,13 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
-			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent", "var/lib/nodes-agent-docker", "var/lib/nodes-agent-update"} {
+			for _, dir := range []string{"dev/net", "run/systemd/system", wants, "usr/local/bin", "var/lib/private/nodes-agent", "var/lib/nodes-agent-docker", "var/lib/nodes-agent-update", "etc/nodes-agent"} {
 				if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for _, file := range []string{"dev/net/tun", "etc/systemd/system/nodes-agent.service", "usr/local/bin/nodes-agent", "var/lib/private/nodes-agent/state.json",
+				"etc/nodes-agent/control.json",
 				"etc/systemd/system/nodes-agent-docker.service", "var/lib/nodes-agent-docker/sealing.key",
 				"usr/local/bin/nodes-agent.old", "usr/local/bin/nodes-agent.new", "usr/local/bin/nodes-agent.swap", "etc/systemd/system/nodes-agent.service.old", "etc/systemd/system/nodes-agent.service.new",
 				"etc/systemd/system/nodes-agent-docker.service.old", "etc/systemd/system/nodes-agent-docker.service.absent",
@@ -305,19 +306,20 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH", "NoNewPrivileges=yes", "DevicePolicy=closed", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
 		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "MemoryMax=128M", "Environment=GOMEMLIMIT=96MiB", "Restart=always", "RestartSec=2", "StartLimitIntervalSec=0",
 		"StateDirectory=nodes-agent-docker", "StateDirectoryMode=0700", "RuntimeDirectory=nodes-agent-docker", "RuntimeDirectoryMode=0700",
+		"ConfigurationDirectory=nodes-agent", "ConfigurationDirectoryMode=0700", "ReadWritePaths=/etc/nodes-agent",
 		"After=network.target docker.service nodes-agent.service", "ExecStart=/usr/local/bin/nodes-agent docker",
 	} {
 		if strings.Count(text, "\n"+line+"\n") != 1 {
 			t.Errorf("without %s", line)
 		}
 	}
-	for _, not := range []string{"\nDeviceAllow", "\nPrivateDevices", "\nAmbientCapabilities", "=+", "\nReadWritePaths", "\nUser="} {
+	for _, not := range []string{"\nDeviceAllow", "\nPrivateDevices", "\nAmbientCapabilities", "=+", "\nUser="} {
 		if strings.Contains(text, not) {
 			t.Errorf("with %q", not)
 		}
 	}
-	if strings.Count(text, "\nCapabilityBoundingSet") != 1 || strings.Count(text, "\nExec") != 1 {
-		t.Error("more capabilities, or another command")
+	if strings.Count(text, "\nCapabilityBoundingSet") != 1 || strings.Count(text, "\nExec") != 1 || strings.Count(text, "\nReadWritePaths") != 1 {
+		t.Error("more capabilities, another command, or another write path")
 	}
 	for _, unit := range []string{string(UnitFile()), text, string(UpdateUnitFile())} {
 		for _, bound := range []string{"Requires", "Requisite", "BindsTo", "PartOf", "Upholds", "Conflicts", "Wants=", "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf"} {
@@ -415,5 +417,55 @@ func TestAFailureOfTheSecondUnit(t *testing.T) {
 	}
 	if _, err := os.Stat(s.Binary()); err == nil {
 		t.Error("the program is left")
+	}
+}
+
+func TestBackupRestoresOrRemovesControlFile(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"run/systemd/system", "usr/local/bin"} {
+		_ = os.MkdirAll(filepath.Join(root, dir), 0o755)
+	}
+	program := filepath.Join(t.TempDir(), "nodes-agent")
+	_ = os.WriteFile(program, []byte("one"), 0o700)
+	s := Service{Root: root, Systemctl: func(...string) error { return nil }}
+	if err := s.Install(program); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: control.json did not exist before Backup (pre-migration node); restore removes any newly written one.
+	restore, err := s.Backup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.ConfigDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.ControlFile(), []byte(`{"version":1,"url":"https://nodes.new.example"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.ControlFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("control.json was not removed on restore: %v", err)
+	}
+
+	// Case 2: control.json existed before Backup; restore puts back the original bytes.
+	orig := `{"version":1,"url":"https://nodes.before.example"}`
+	if err := os.WriteFile(s.ControlFile(), []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err = s.Backup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.ControlFile(), []byte(`{"version":1,"url":"https://nodes.after.example"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(s.ControlFile()); err != nil || string(raw) != orig {
+		t.Errorf("control.json after restore: %q %v", raw, err)
 	}
 }

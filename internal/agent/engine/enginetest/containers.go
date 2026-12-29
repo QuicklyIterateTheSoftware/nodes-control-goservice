@@ -1,8 +1,10 @@
 package enginetest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -40,6 +42,9 @@ type HostConfig struct {
 	ShmSize            int64
 	CapDrop, CapAdd    []string
 	SecurityOpt        []string
+	Tmpfs              map[string]string // the options by the path
+	MaskedPaths        []string          // nil is Docker's own list
+	ReadonlyPaths      []string
 	ReadonlyRootfs     bool
 	LogConfig          engine.LogConfig
 }
@@ -67,7 +72,9 @@ type VolumeOptions struct {
 type Container struct {
 	ID, Name string
 	// Config is as it was created, with later changes of the memory. An empty field was not given.
-	Config       Config
+	Config Config
+	// Body is the request that made it, as it came.
+	Body         []byte
 	State        engine.State
 	RestartCount int
 }
@@ -77,6 +84,7 @@ type container struct {
 	created       time.Time
 	image         *image
 	config        Config
+	body          []byte
 	state         engine.State
 	restartCount  int
 	startedBefore bool
@@ -88,8 +96,13 @@ type container struct {
 	stopTakes     time.Duration
 	hold          chan struct{} // of the removal
 	holdUpdate    chan struct{} // of HoldUpdate
+	updating      chan struct{} // closed once the kernel has the last change of the limits
+	limit         int64         // the memory limit that the kernel has, 0 for none
 	usage, cache  int64
-	written       int64 // in its own layer
+	unwritten     int64         // of the cache
+	shared        int64         // of the usage: what is in tmpfs
+	holdStats     chan struct{} // of HoldStats
+	written       int64         // in its own layer
 	processes     [][]string
 	log           []entry
 	task          bool // of the swarm
@@ -213,6 +226,15 @@ func checkMemory(memory, swap int64) error {
 	return nil
 }
 
+// limitSwap is what Docker does on a kernel that cannot limit swap: it says so, and sets no limit. The lock is held.
+func (e *Engine) limitSwap(h *HostConfig) (warnings []string) {
+	if !e.noSwapLimit || h.Memory == 0 || h.MemorySwap == -1 {
+		return []string{}
+	}
+	h.MemorySwap = -1
+	return []string{"Your kernel does not support swap limit capabilities or the cgroup is not mounted. Memory limited without swap."}
+}
+
 func checkPolicy(p engine.RestartPolicy) error {
 	switch p.Name {
 	case "always", "unless-stopped", "no":
@@ -282,6 +304,17 @@ func (cfg *Config) check(version, daemon apiVersion) error {
 		}
 		targets[filepath.Clean(m.Target)] = true
 	}
+	for path := range h.Tmpfs {
+		switch {
+		case filepath.Clean(path) == "/":
+			return refuse(400, "invalid specification: destination can't be '/'")
+		case !filepath.IsAbs(path):
+			return refuse(400, "invalid mount path: '%s' mount path must be absolute", path)
+		case targets[filepath.Clean(path)]:
+			return refuse(400, "Duplicate mount point: %s", path)
+		}
+		targets[filepath.Clean(path)] = true
+	}
 	if err := checkPolicy(h.RestartPolicy); err != nil {
 		return err
 	}
@@ -323,6 +356,8 @@ func checkSecurity(options []string) error {
 
 func (e *Engine) createContainer(c call) error {
 	var cfg Config
+	var body bytes.Buffer
+	c.r.Body = io.NopCloser(io.TeeReader(c.r.Body, &body))
 	if err := readBody(c.r, &cfg); err != nil {
 		return err
 	}
@@ -359,7 +394,8 @@ func (e *Engine) createContainer(c call) error {
 	if err := checkSecurity(cfg.HostConfig.SecurityOpt); err != nil {
 		return err
 	}
-	one := &container{id: id, name: name, created: e.now().UTC(), image: im, config: cfg}
+	warnings := e.limitSwap(&cfg.HostConfig)
+	one := &container{id: id, name: name, created: e.now().UTC(), image: im, config: cfg, body: body.Bytes()}
 	covered := map[string]bool{}
 	for i, m := range cfg.HostConfig.Mounts {
 		covered[filepath.Clean(m.Target)] = true
@@ -382,7 +418,7 @@ func (e *Engine) createContainer(c call) error {
 	}
 	e.containers[id] = one
 	e.tell(one, "create")
-	answer(c.w, 201, map[string]any{"Id": id, "Warnings": []string{}})
+	answer(c.w, 201, map[string]any{"Id": id, "Warnings": warnings})
 	return nil
 }
 
@@ -440,6 +476,7 @@ func (e *Engine) inspectContainer(c call, name string) error {
 			"Env": slices.Concat(cfg.Env, []string{"PATH=/usr/bin:/bin"}), "WorkingDir": cfg.WorkingDir, "StopTimeout": cfg.StopTimeout, "Tty": one.tty},
 		"HostConfig": map[string]any{"Memory": h.Memory, "MemorySwap": h.MemorySwap, "NetworkMode": one.networkMode(), "RestartPolicy": policy, "Mounts": h.Mounts,
 			"Devices": h.Devices, "GroupAdd": h.GroupAdd, "Init": h.Init, "ShmSize": h.ShmSize, "CapAdd": h.CapAdd, "CapDrop": h.CapDrop, "SecurityOpt": h.SecurityOpt,
+			"Tmpfs": h.Tmpfs, "MaskedPaths": h.MaskedPaths, "ReadonlyPaths": h.ReadonlyPaths,
 			"LogConfig": map[string]any{"Type": "json-file", "Config": map[string]string{}}},
 		"NetworkSettings": map[string]any{"Networks": map[string]any{one.networkMode(): map[string]any{"NetworkID": ""}}},
 	}
@@ -533,6 +570,7 @@ func (e *Engine) run(c *container) error {
 	}
 	c.runs++
 	c.startedBefore, c.manual = true, false
+	c.limit = h.Memory
 	c.state = engine.State{Running: true, StartedAt: at, FinishedAt: c.state.FinishedAt}
 	if c.image.HealthCheck {
 		c.state.Health = "starting"
@@ -696,18 +734,54 @@ func (e *Engine) updateContainer(c call, name string) error {
 	if body.RestartPolicy.Name != "" {
 		h.RestartPolicy = body.RestartPolicy
 	}
-	if hold := one.holdUpdate; hold != nil {
-		one.holdUpdate = nil
+	warnings := e.limitSwap(h)
+	// The kernel gets one change after the other, also those of a caller that is gone.
+	hold, before, done, run := one.holdUpdate, one.updating, make(chan struct{}), one.runs
+	one.holdUpdate, one.updating = nil, done
+	kernel := func() { // the lock is held
+		if one.runs == run && one.state.Running && !one.state.Restarting && body.Memory != 0 {
+			one.limit = body.Memory
+			if one.usage-(one.cache-one.unwritten) > one.limit { // what the kernel cannot take back
+				one.state.OOMKilled = true
+				e.tell(one, "oom")
+				e.end(one, 137, true)
+			}
+		}
+		e.tell(one, "update")
+		close(done)
+	}
+	if hold != nil || before != nil && !closed(before) {
+		go func() {
+			if before != nil {
+				<-before
+			}
+			if hold != nil {
+				<-hold
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			kernel()
+		}()
 		e.mu.Unlock()
 		select {
-		case <-hold:
+		case <-done:
 		case <-c.r.Context().Done():
 		}
 		e.mu.Lock()
+	} else {
+		kernel()
 	}
-	e.tell(one, "update")
-	answer(c.w, 200, map[string]any{"Warnings": nil})
+	answer(c.w, 200, map[string]any{"Warnings": warnings})
 	return nil
+}
+
+func closed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 func (e *Engine) removeContainer(c call, name string) error {
@@ -773,16 +847,25 @@ func (e *Engine) getStats(c call, name string) error {
 		e.mu.Unlock()
 		return err
 	}
+	if hold := one.holdStats; hold != nil {
+		one.holdStats = nil
+		e.mu.Unlock()
+		select {
+		case <-hold:
+		case <-c.r.Context().Done():
+		}
+		e.mu.Lock()
+	}
 	doc := map[string]any{"id": one.id, "name": "/" + one.name, "os_type": "linux", "read": "0001-01-01T00:00:00Z", "preread": "0001-01-01T00:00:00Z",
 		"cpu_stats": map[string]any{"cpu_usage": map[string]any{"total_usage": 0}}, "memory_stats": map[string]any{}, "pids_stats": map[string]any{}}
 	if one.state.Running && !one.state.Restarting {
-		limit := one.config.HostConfig.Memory
+		limit := one.limit
 		if limit == 0 {
 			limit = 64 << 30
 		}
 		doc["read"] = stamp(e.now())
 		doc["memory_stats"] = map[string]any{"usage": one.usage, "limit": limit,
-			"stats": map[string]int64{"anon": one.usage - one.cache, "file": one.cache, "active_file": 0, "inactive_file": one.cache}}
+			"stats": map[string]int64{"anon": one.usage - one.cache - one.shared, "file": one.cache + one.shared, "shmem": one.shared, "inactive_anon": one.usage - one.cache, "active_file": 0, "inactive_file": one.cache, "file_dirty": one.unwritten, "file_writeback": 0}}
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)

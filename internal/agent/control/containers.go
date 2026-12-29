@@ -48,6 +48,8 @@ type ContainersReport struct {
 	Swarm *ReportedSwarm `json:"swarm"`
 	// Directories says that this agent can mount directories of the machine. One from before does not send it, and gets no container with any.
 	Directories bool `json:"directories"`
+	// Abilities are what this agent can do with containers beyond its first versions. The control service gives it no container that needs another one.
+	Abilities []string `json:"abilities,omitempty"`
 	// Subnets are always there in what this agent sends, before the first look with nils. One from before does not send them.
 	Subnets *ReportedSubnets `json:"subnets,omitempty"`
 	// Cleanup is always there in what this agent sends, too.
@@ -55,6 +57,9 @@ type ContainersReport struct {
 	// Mirror is nil until somebody has looked, and from an agent of before.
 	Mirror *ReportedMirror `json:"mirror,omitempty"`
 }
+
+// ContainerAbilities are those of this agent. Abilities are those for services.
+func ContainerAbilities() []string { return []string{"tmpfs", "swap", "process-sandbox"} }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
 // only keeps in memory.
