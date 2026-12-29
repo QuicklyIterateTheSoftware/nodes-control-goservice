@@ -203,6 +203,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		return all.free(room, "") + min(used, all.others(room))
 	}
 	asked, by := int64(r.MemoryMb)*mib, takers{node: named}
+	candidates := known
 	if named != "" {
 		room := roomOf(rooms, named)
 		if waitsFor(room, need) { // whatever else there is now, it can be waited for
@@ -212,6 +213,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 			return none, nodeUnfit(room.TargetName, why)
 		}
 		rooms = []store.ListRoomsRow{room}
+		candidates = rooms
 	} else {
 		if len(known) > 0 && !slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return lacks(room, need) == "" }) {
 			return none, nodeUnfit(known[0].TargetName, lacks(known[0], need)+", and no other node can take it either")
@@ -228,7 +230,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 		by = takersOf(known, rooms, need, asked)
 	}
-	refuse := func(err error) error { return w.maintained(ctx, err, heldBack(known, need, asked), who, now) }
+	refuse := func(err error) error { return w.maintained(ctx, err, heldBack(candidates, need, asked), who, now) }
 	if len(rooms) == 0 {
 		return none, refuse(noSpace(r.MemoryMb, 0, 0, by, ""))
 	}

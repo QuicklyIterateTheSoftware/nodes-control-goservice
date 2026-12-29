@@ -1529,7 +1529,7 @@ A machine that is only switched off needs none: it is away, and gets nothing (se
 | `GET`, `POST` `.../maintenance/schedules` `{"days": ["SAT", "SUN"], "start": "22:00", "end": "06:00", "zone": "Europe/Berlin", "reason": "backups", "containers": "keep"}` | the recurring ones, and another one |
 | `DELETE .../maintenance/schedules/<id>` | removes one. It ends when it holds |
 
-The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
+The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits:system`. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
 
 **When it holds.**
 

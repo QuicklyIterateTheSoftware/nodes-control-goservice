@@ -188,6 +188,11 @@ func TestANodeInMaintenanceGetsNothingNew(t *testing.T) {
 		t.Errorf("%q, want %q", p.Message, want)
 	}
 	refusedNow(t, e, releases, "PUT", path(11), request(9000, nil), "no-space, needs 9000") // which it never has
+	onBeta := map[string]any{"node": "beta"}
+	p = refusedNow(t, e, releases, "PUT", path(11), request(500, onBeta), "no-space, needs 500")
+	if len(p.Maintenance) != 0 || strings.Contains(p.Message, "alpha") {
+		t.Errorf("named beta refusal leaked alpha maintenance: message=%q maintenance=%+v", p.Message, p.Maintenance)
+	}
 	refusedNow(t, e, releases, "PUT", path(11), request(500, onAlpha), "no-space, needs 500, alpha until 10:00")
 	refusedNow(t, e, releases, "PUT", path(11), request(500, map[string]any{"node": "alpha", "devices": []any{"/dev/kvm"}}), "node-unfit, needs -")
 	refusedNow(t, e, releases, "POST", path(2)+"/start", nil, "no-space, needs 1000, alpha until 10:00")
@@ -613,7 +618,9 @@ func TestTheWindowsOfANode(t *testing.T) {
 		e.Must(t, role, "GET", path, nil, nil)
 		e.Must(t, role, "GET", path+"/schedules", nil, nil)
 	}
-	for _, role := range []string{"qits:admin", "qits:admin-agent", "qits:desk-admin"} {
+	for _, role := range []string{"qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:system"} {
+		e.Must(t, role, "PUT", path, window, nil)
+		e.Must(t, role, "DELETE", path, nil, nil)
 		e.Must(t, role, "PUT", path, window, nil)
 		var added struct{ ID string }
 		e.Must(t, role, "POST", path+"/schedules", schedule, &added)
