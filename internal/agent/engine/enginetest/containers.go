@@ -558,6 +558,9 @@ func (e *Engine) run(c *container) error {
 		if v == nil {
 			return refuse(404, "get %s: no such volume", m.Source)
 		}
+		if err := e.mountDirectory(v, c); err != nil {
+			return err
+		}
 		if sub := m.sub(); sub != "" && !v.has(sub) {
 			at := "/var/lib/docker/volumes/" + v.name + "/_data"
 			return refuse(404, "cannot access path %s/%s: lstat %s/%s: no such file or directory", at, sub, at, sub)

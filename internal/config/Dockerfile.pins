@@ -1,4 +1,4 @@
 # Not built. qits-maintenance finds image pins only as literal defaults of an ARG in files named Dockerfile*, and bumps them.
 # config.go embeds this file. MIRROR_NODE is the mirror that the agents of nodes-control run, on the nodes that were switched to them
 # (docs/contract.md, section 23). The runner of qits-system has the same line in its own repository, for the other nodes.
-ARG MIRROR_NODE=registry.qits.${QITS_DOMAIN}/qits/qits-mirror-node-go:2026.1228.194349
+ARG MIRROR_NODE=registry.qits.${QITS_DOMAIN}/qits/qits-mirror-node-go:2026.1229.23520

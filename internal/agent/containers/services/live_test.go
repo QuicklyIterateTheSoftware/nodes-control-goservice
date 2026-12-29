@@ -57,7 +57,8 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		live.UpdatedAt == nil || written(t, live.Ports[0]) != `{"published":443,"target":8443,"protocol":"tcp","mode":"host"}` || *live.Ports[1].Published < 30000 || live.Ports[1].Protocol != "udp" {
 		t.Errorf("%s", written(t, live))
 	}
-	if all := written(t, w.whole()); strings.Contains(all, "hush") || strings.Contains(all, "PASSWORD") {
+	// The names of the volumes of the machine are told on purpose, beside the swarm, once they have been read.
+	if all := written(t, w.whole().Swarm); strings.Contains(all, "hush") || strings.Contains(all, "PASSWORD") {
 		t.Errorf("it says more than it may: %s", all)
 	}
 
@@ -81,6 +82,7 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		t.Errorf("%s", w.show())
 	}
 	w.d.Break("app:2")
+	release := w.d.HoldTasks("dev-one") // else the rollback may come before anybody looks
 	w.next(one, control.OperationDeploy, func(_ *control.WantedService, d *control.ServiceDefinition) {
 		d.Image, d.Labels = "app:2", map[string]string{hostclaim: "second.example"}
 	})
@@ -88,6 +90,7 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		l := w.report(one).Live
 		return l != nil && l.Labels[hostclaim] == "second.example" && l.Image == "app:2"
 	})
+	release()
 	w.gets(one, control.OutcomeRolledBack, 2)
 	if l := w.report(one).Live; l == nil || l.Labels[hostclaim] != "first.example" || l.Image != "app:1" {
 		t.Errorf("after the rollback: %s", w.show())

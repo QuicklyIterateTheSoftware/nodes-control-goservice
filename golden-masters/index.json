@@ -321,6 +321,28 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "a-node-that-was-removed-asked-by-its-agent/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -793,6 +815,22 @@
           },
           "status": 404,
           "file": "no-such-target-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1645,6 +1683,22 @@
           },
           "status": 409,
           "file": "nodes-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "nodes-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2588,6 +2642,19 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -3421,6 +3488,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -3966,6 +4049,22 @@
           },
           "body": {
             "part": "git"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
           },
           "status": 403,
           "file": null,
@@ -4573,6 +4672,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/everything",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putAllotmentsState",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/allotments",
@@ -5109,6 +5224,28 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "no build",
+            "proven": true,
+            "failed": null
+          },
+          "status": 400,
+          "file": "nodes-asked-by-the-agent-of-one-with-wrong-values/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -5233,6 +5370,30 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "nodes-asked-by-the-agent-of-one-whose-clock-is-ten-minutes-slow/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -5345,6 +5506,28 @@
           },
           "status": 401,
           "file": "nodes-asked-by-the-agent-of-one-with-a-token-that-was-used/putAgentResources.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 401,
+          "file": "nodes-asked-by-the-agent-of-one-with-a-token-that-was-used/askOwnAgentUpdate.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -5472,6 +5655,31 @@
             "Retry-After": "5"
           },
           "file": "nodes-asked-too-often-by-the-agent-of-one/putAgentResources.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "proven": true,
+            "failed": null
+          },
+          "status": 429,
+          "responseHeaders": {
+            "Retry-After": "5"
+          },
+          "file": "nodes-asked-too-often-by-the-agent-of-one/askOwnAgentUpdate.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -6098,6 +6306,107 @@
       ]
     },
     {
+      "name": "a new release of the agent, asked by the updater of a node",
+      "slug": "a-new-release-of-the-agent-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "a-new-release-of-the-agent-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.offeredAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new release of the agent that another node installs first, asked by the updater of a node",
+      "slug": "a-new-release-of-the-agent-that-another-node-installs-first-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "a-new-release-of-the-agent-that-another-node-installs-first-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the newest agent, asked by the updater of a node",
+      "slug": "the-newest-agent-asked-by-the-updater-of-a-node",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "askOwnAgentUpdate",
+          "method": "POST",
+          "path": "/nodes/api/agent/update",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "platform": "linux-amd64",
+            "installed": "{installed}",
+            "proven": true,
+            "failed": null
+          },
+          "status": 200,
+          "file": "the-newest-agent-asked-by-the-updater-of-a-node/askOwnAgentUpdate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "an update of the agents that has stopped, asked by an admin",
       "slug": "an-update-of-the-agents-that-has-stopped-asked-by-an-admin",
       "params": {
@@ -6121,9 +6430,12 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt",
               "$.stoppedBy.since"
             ],
-            "strings": [],
+            "strings": [
+              "$.summary"
+            ],
             "listFilteredTo": null
           }
         },
@@ -6141,7 +6453,8 @@
               "$.nodes[*].node.id"
             ],
             "instants": [
-              "$.nodes[*].askedAt"
+              "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -6174,7 +6487,8 @@
               "$.nodes[*].node.id"
             ],
             "instants": [
-              "$.nodes[*].askedAt"
+              "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -23387,6 +23701,28 @@
           },
           "status": 200,
           "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [
               "$.node.id"

@@ -2,6 +2,8 @@ package nodes_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +52,109 @@ func TestKeepSynced(t *testing.T) {
 	e.System.Set(system.Target{ID: testkit.ID(1), Name: "three"})
 	e.System.Fail(nil)
 	eventually(t, "it does not try again after a failure", named("three"))
+}
+
+type logEntry struct {
+	Level string `json:"level"`
+	Msg   string `json:"msg"`
+}
+
+func logEntries(t *testing.T, raw string) []logEntry {
+	t.Helper()
+	var out []logEntry
+	for line := range strings.SplitSeq(raw, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry logEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("bad log line %q: %v", line, err)
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func TestKeepSyncedGrace(t *testing.T) {
+	const (
+		infoMsg = "the targets cannot be read; the nodes keep their names"
+		warnMsg = "the targets have not been readable from qits-system; check qits-system health — the nodes keep their names until it answers"
+	)
+	e := testkit.Start(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	count := func(level, msg string) int {
+		n := 0
+		for _, entry := range logEntries(t, e.Log.String()) {
+			if entry.Level == level && entry.Msg == msg {
+				n++
+			}
+		}
+		return n
+	}
+	warnCount := func() int {
+		n := 0
+		for _, entry := range logEntries(t, e.Log.String()) {
+			if entry.Level == "WARN" && (entry.Msg == infoMsg || entry.Msg == warnMsg) {
+				n++
+			}
+		}
+		return n
+	}
+	named := func(name string) func() bool {
+		return func() bool { _, err := e.Nodes.Get(t.Context(), name); return err == nil }
+	}
+
+	// Failure shorter than 90s logs INFO and no WARN.
+	e.System.Fail(context.DeadlineExceeded)
+	go func() { defer close(stopped); e.Nodes.KeepSynced(ctx, time.Hour, 10*time.Millisecond) }()
+	eventually(t, "first sync failure logs INFO", func() bool { return count("INFO", infoMsg) >= 1 })
+
+	infoAtStart := count("INFO", infoMsg)
+	e.Clock.Add(89 * time.Second)
+	eventually(t, "retries before 90s keep logging INFO", func() bool { return count("INFO", infoMsg) >= infoAtStart+2 })
+	if got := warnCount(); got != 0 {
+		t.Fatalf("warned before 90s grace elapsed: %d", got)
+	}
+
+	// At 90s, KeepSynced logs WARN once with the actionable message and does not repeat it while still failing.
+	e.Clock.Add(time.Second)
+	eventually(t, "failure at 90s logs WARN", func() bool { return count("WARN", warnMsg) == 1 })
+
+	e.Clock.Add(30 * time.Second)
+	e.Nodes.Poke()
+	time.Sleep(50 * time.Millisecond)
+	if got := count("WARN", warnMsg); got != 1 {
+		t.Fatalf("expected 1 WARN for one outage, got %d", got)
+	}
+	if got := warnCount(); got != 1 {
+		t.Fatalf("unexpected extra WARN entries: %d", got)
+	}
+
+	// Recovery resets the grace timer so a subsequent outage starts at INFO again.
+	e.System.Set(system.Target{ID: testkit.ID(1), Name: "recovered"})
+	e.System.Fail(nil)
+	e.Nodes.Poke()
+	eventually(t, "sync recovers", named("recovered"))
+	// A second successful sync proves KeepSynced finished the first recovery and reset its failure state.
+	e.System.Set(system.Target{ID: testkit.ID(1), Name: "recovered-two"})
+	e.Nodes.Poke()
+	eventually(t, "second sync after recovery", named("recovered-two"))
+
+	infoBeforeSecond := count("INFO", infoMsg)
+	e.System.Fail(context.DeadlineExceeded)
+	e.Nodes.Poke()
+	eventually(t, "new outage after recovery logs INFO", func() bool { return count("INFO", infoMsg) > infoBeforeSecond })
+	if got := count("WARN", warnMsg); got != 1 {
+		t.Fatalf("second outage warned before grace elapsed: %d", got)
+	}
+
+	// A prolonged second outage warns once again at 90s.
+	e.Clock.Add(90 * time.Second)
+	eventually(t, "second outage logs WARN at 90s", func() bool { return count("WARN", warnMsg) == 2 })
+
+	stop()
+	<-stopped
 }
 
 // During a deployment two tasks run: a change of the other one arrives here too.

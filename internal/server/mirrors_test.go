@@ -174,6 +174,87 @@ func TestASwitchAndTheWayBack(t *testing.T) {
 	tend(t, e)
 }
 
+// An agent that returns asks for its list before it reports: until then nobody knows how the mirror is (nodes-96).
+func TestAReturningAgentDoesNotMakeAnOldReportCount(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.mirrors(t, "runner", "serves", nil)
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
+	tend(t, e, "dyn-node-mirror-1")
+	alpha.mirrors(t, "agent", "serves", map[string]any{"client": "dyn-node-mirror-1"})
+	alpha.public, alpha.private, _ = box.GenerateKey(strings.NewReader(strings.Repeat("another", 32)))
+	alpha.report(t)
+	tend(t, e, "dyn-node-mirror-1", "dyn-node-mirror-2")
+	alpha.mirrors(t, "agent", "serves", map[string]any{"client": "dyn-node-mirror-2"})
+
+	e.Clock.Add(40 * time.Second)
+	alpha.take(t)
+	e.Clock.Add(40 * time.Second) // the call is fresh, and the report is not
+	if m := mirrorOf(t, e, "alpha"); m.Serves || m.Reported.State != "serves" || e.Clock.Now().Sub(*m.LastCallAt) != 40*time.Second {
+		t.Errorf("an old report counts: %+v", m)
+	}
+	tend(t, e, "dyn-node-mirror-1", "dyn-node-mirror-2") // the mirror before may be back
+	alpha.report(t)                                      // the same once more
+	if m := mirrorOf(t, e, "alpha"); !m.Serves {
+		t.Errorf("a new report does not count: %+v", m)
+	}
+	tend(t, e, "dyn-node-mirror-2")
+}
+
+func TestAResetIsTakenBack(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	path := mirrorPath("alpha") + "/resets"
+	e.Refused(t, 409, "no-mirror", testkit.Admin, "DELETE", path+"/git", nil)
+	alpha.mirrors(t, "runner", "serves", nil)
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
+	done := func(git int) {
+		alpha.mirrors(t, "agent", "serves", map[string]any{"resets": map[string]any{"git": git, "packages": 0, "images": 0}})
+	}
+	is := func(what string, git, packages int) {
+		t.Helper()
+		m, w := mirrorOf(t, e, "alpha").Resets, alpha.take(t).Mirror.Resets
+		if m.Git != git || m.Packages != packages || int(w.Git) != git || int(w.Packages) != packages {
+			t.Errorf("%s: %+v, and the agent gets %+v", what, m, w)
+		}
+	}
+	reset := func(part string) { e.Must(t, testkit.Admin, "POST", path, map[string]any{"part": part}, nil) }
+	back := func(part string) { e.Must(t, testkit.Admin, "DELETE", path+"/"+part, nil, nil) }
+	done(0)
+	reset("git")
+	done(1)
+	reset("git")
+	reset("git")
+	reset("packages")
+	is("three resets", 3, 1)
+	before := alpha.take(t).Revision
+	back("git")
+	is("that of git is taken back, and the one that is done stays", 1, 1)
+	revision := alpha.take(t).Revision
+	if revision <= before {
+		t.Error("the agent is not told")
+	}
+	back("git")
+	back("images")
+	if alpha.take(t).Revision != revision {
+		t.Error("nothing was open, and the agent is told something")
+	}
+	done(2) // it was at it already
+	reset("git")
+	is("a new one after that", 3, 1)
+
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "DELETE", path+"/everything", nil)
+	for _, who := range []string{"qits:agent", "qits:desk"} {
+		if status, _, _ := e.Call(t, who, "DELETE", path+"/git", nil); status != 403 {
+			t.Errorf("%s got %d", who, status)
+		}
+	}
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "runner"}, nil)
+	is("a switch to the runner takes back all", 2, 0)
+}
+
 func TestAClientEndsWithItsNode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha", "beta")

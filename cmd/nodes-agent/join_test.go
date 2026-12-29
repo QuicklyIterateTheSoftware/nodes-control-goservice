@@ -29,6 +29,9 @@ func TestMain(m *testing.M) {
 		os.Exit(run([]string{"join", "--url", "https://nodes.example.org"}, os.Stdin, os.Stdout, os.Stderr,
 			service.Service{Root: root, Systemctl: func(...string) error { return nil }}))
 	}
+	if root := os.Getenv(atStart); root != "" { // the program itself, as systemd calls it before the network
+		os.Exit(run([]string{"update", "--install"}, nil, os.Stdout, os.Stderr, service.Service{Root: root}))
+	}
 	look = quiet
 	testkit.Main(m)
 }

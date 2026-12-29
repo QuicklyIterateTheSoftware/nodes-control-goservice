@@ -209,6 +209,47 @@ func (e *AgentPinReason) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// AgentUpdater: runner: the runner of qits-system. agent: the agent's own updater, a process
+// beside it.
+type AgentUpdater struct{ isAgentUpdater string }
+
+// The values of AgentUpdater. There are no others: the zero AgentUpdater is no value, and is not written.
+var (
+	AgentUpdaterRunner = AgentUpdater{"runner"}
+	AgentUpdaterAgent  = AgentUpdater{"agent"}
+)
+
+// ParseAgentUpdater is the AgentUpdater that s names, or an *apicall.EnumError.
+func ParseAgentUpdater(s string) (AgentUpdater, error) {
+	switch s {
+	case "runner":
+		return AgentUpdaterRunner, nil
+	case "agent":
+		return AgentUpdaterAgent, nil
+	}
+	return AgentUpdater{}, &apicall.EnumError{Enum: "AgentUpdater", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentUpdater.
+func (e AgentUpdater) String() string { return e.isAgentUpdater }
+
+// IsZero reports whether e is no value.
+func (e AgentUpdater) IsZero() bool { return e == AgentUpdater{} }
+
+// MarshalText refuses the zero AgentUpdater.
+func (e AgentUpdater) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentUpdater"}
+	}
+	return []byte(e.isAgentUpdater), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentUpdater) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentUpdater(string(text))
+	return err
+}
+
 // AgentUpdate is the document's schema.
 type AgentUpdate struct {
 	State AgentUpdateState `json:"state"`
@@ -218,8 +259,8 @@ type AgentUpdate struct {
 	Build *string `json:"build"`
 	// With install: the SHA-256 of the program at /join/nodes-agent/{platform}.
 	Sha256 *string `json:"sha256"`
-	// With install: names this offer. A runner that failed with it does not try again, until
-	// there is another offer.
+	// With install: names this offer. Whoever failed with it does not try again, until there is
+	// another offer.
 	OfferedAt *time.Time `json:"offeredAt"`
 	// With install: the node's agent called here lately. So when the new one does not
 	// (confirmed), although the runner reaches this service, it is put back.
@@ -238,6 +279,18 @@ type AgentUpdateAsk struct {
 	// The runner is on the platform's own machine. It is the last one to update.
 	PlatformHost bool `json:"platformHost"`
 	// The offer that the runner could not carry out, as long as it has no other
+	Failed *AgentUpdateFailure `json:"failed"`
+}
+
+// OwnAgentUpdateAsk is the document's schema.
+type OwnAgentUpdateAsk struct {
+	Platform AgentPlatform `json:"platform"`
+	// The build that the installed program names, or its SHA-256 when it names none.
+	Installed string `json:"installed"`
+	// The installed program has proven itself on this node, and no update is going on. Without it
+	// nothing is offered, and the next node waits on.
+	Proven bool `json:"proven"`
+	// The offer that the updater could not carry out, as long as it has no other
 	Failed *AgentUpdateFailure `json:"failed"`
 }
 
@@ -261,6 +314,9 @@ type AgentRollout struct {
 	StoppedBy *AgentRolloutStop `json:"stoppedBy"`
 	// Every node that has joined, in the order in which they update
 	Nodes []AgentRolloutNode `json:"nodes"`
+	// The state of the whole in words, for people: with the release and its build, and why it has
+	// stopped.
+	Summary string `json:"summary"`
 }
 
 // AgentRolloutNode is the document's schema.
@@ -269,17 +325,24 @@ type AgentRolloutNode struct {
 	State AgentRolloutNodeState `json:"state"`
 	// What its agent last reported.
 	AgentVersion *string `json:"agentVersion"`
-	// The build that its runner last found there.
+	// The build that the one in updatedBy last found there.
 	Installed *string `json:"installed"`
-	// When its runner last asked; null when it never did.
+	// When the one in updatedBy last asked; null when there is none.
 	AskedAt *time.Time `json:"askedAt"`
+	// Who updates the agent of this node now. Only that one gets offers, and none while it does
+	// not ask. null: neither has begun to.
+	UpdatedBy *AgentUpdater `json:"updatedBy"`
+	// When the agent's own updater last asked, also while the runner updates the node. It asks
+	// every 5 minutes, except during an update. null: never.
+	UpdaterAskedAt *time.Time `json:"updaterAskedAt"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a
 // later release, which it keeps when the service was put back. waiting: its turn comes.
 // installing: it was told to install it. skipped: so it was, and an admin let the others go
-// on; it comes after them. unknown: its runner has not asked in the last 15 minutes, so
-// nobody waits for it.
+// on; it comes after them. The computer of a person is also skipped when its update failed or
+// did not end. unknown: its updater has not asked in the last 15 minutes, so nobody waits for
+// it.
 type AgentRolloutNodeState struct{ isAgentRolloutNodeState string }
 
 // The values of AgentRolloutNodeState. There are no others: the zero AgentRolloutNodeState is no value, and is not written.
@@ -334,10 +397,10 @@ type AgentRolloutRetry struct {
 	Skip *bool `json:"skip,omitempty"`
 }
 
-// AgentRolloutState: current: no node whose runner asks is to be updated, except skipped
-// ones. running: they update, one after the other. stopped: one has failed, and all others
-// wait. unavailable: the service has not found the agent that was built with it, so it offers
-// none.
+// AgentRolloutState: current: no node whose updater asks is to be updated, except skipped
+// ones and the computers of people. running: they update, one after the other. stopped: one
+// has failed, and all others wait. unavailable: the service has not found the agent that was
+// built with it, so it offers none.
 type AgentRolloutState struct{ isAgentRolloutState string }
 
 // The values of AgentRolloutState. There are no others: the zero AgentRolloutState is no value, and is not written.
@@ -390,7 +453,7 @@ type AgentRolloutStop struct {
 	Since   time.Time `json:"since"`
 	Version string    `json:"version"`
 	Build   string    `json:"build"`
-	// The build that its runner last found there.
+	// The build that its updater last found there.
 	Installed string `json:"installed"`
 	// What went wrong, for people.
 	Reason string `json:"reason"`
@@ -2629,9 +2692,10 @@ type NodeMirror struct {
 	Version *string `json:"version"`
 	// The last switch. Null: never.
 	SwitchedAt *time.Time `json:"switchedAt"`
-	// How often each part was to be emptied by the agent. reported.resets is what is done.
+	// How often each part was to be emptied by the agent. reported.resets is what is done: a
+	// reset waits or goes on while that is less.
 	Resets MirrorResets `json:"resets"`
-	// All parts are ready, and the agent said so within the last minute.
+	// All parts are ready, and the agent said so in a report of the last minute.
 	Serves bool `json:"serves"`
 	// When the agent for Docker of the node last called.
 	LastCallAt *time.Time `json:"lastCallAt"`
@@ -7451,6 +7515,61 @@ func ResetNodeMirror409(body Problem) ResetNodeMirrorAnswer {
 	return ResetNodeMirrorAnswer{apicall.JSON(409, body)}
 }
 
+// OpDeleteMirrorReset is the operation deleteMirrorReset.
+var OpDeleteMirrorReset = apicall.Operation{ID: "deleteMirrorReset", Pattern: "DELETE /nodes/api/nodes/{node}/mirror/resets/{part}"}
+
+// DeleteMirrorResetCall is a call of deleteMirrorReset.
+type DeleteMirrorResetCall struct{ isDeleteMirrorResetCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteMirrorResetCall) Node() string { return c.isDeleteMirrorResetCall.Text("path", "node") }
+
+// Part is the path parameter part. The part that is not to be emptied: git, packages or
+// images.
+func (c DeleteMirrorResetCall) Part() (MirrorPart, error) {
+	return apicall.Required(c.isDeleteMirrorResetCall, "path", "part", ParseMirrorPart)
+}
+
+// DeleteMirrorResetAnswer is an answer of deleteMirrorReset. Only the functions below make one.
+type DeleteMirrorResetAnswer struct{ isDeleteMirrorResetAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteMirrorResetAnswer) With(name, value string) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{a.isDeleteMirrorResetAnswer.With(name, value)}
+}
+
+// DeleteMirrorReset200 answers 200. The node with its mirror, without an open reset of the
+// part
+func DeleteMirrorReset200(body NodeMirror) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteMirrorReset400 answers 400. invalid-request: there is no such part
+func DeleteMirrorReset400(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(400, body)}
+}
+
+// DeleteMirrorReset401 answers 401. Not signed in
+func DeleteMirrorReset401() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(401)}
+}
+
+// DeleteMirrorReset403 answers 403. The caller has none of the roles
+func DeleteMirrorReset403() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(403)}
+}
+
+// DeleteMirrorReset404 answers 404. unknown-node: no such target
+func DeleteMirrorReset404(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteMirrorReset409 answers 409. no-mirror: the agent of the node says nothing of its
+// mirror, so nobody knows which resets are done
+func DeleteMirrorReset409(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
 var OpPutSwarmSubnet = apicall.Operation{ID: "putSwarmSubnet", Pattern: "PUT /nodes/api/nodes/{node}/swarm-subnet"}
 
@@ -9167,6 +9286,55 @@ func PutAgentReport429(body Problem) PutAgentReportAnswer {
 	return PutAgentReportAnswer{apicall.JSON(429, body)}
 }
 
+// OpAskOwnAgentUpdate is the operation askOwnAgentUpdate.
+var OpAskOwnAgentUpdate = apicall.Operation{ID: "askOwnAgentUpdate", Pattern: "POST /nodes/api/agent/update"}
+
+// AskOwnAgentUpdateCall is a call of askOwnAgentUpdate.
+type AskOwnAgentUpdateCall struct{ isAskOwnAgentUpdateCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c AskOwnAgentUpdateCall) NodesAgentToken() string {
+	return c.isAskOwnAgentUpdateCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c AskOwnAgentUpdateCall) Body(limit int64) (OwnAgentUpdateAsk, error) {
+	return apicall.Body[OwnAgentUpdateAsk](c.isAskOwnAgentUpdateCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c AskOwnAgentUpdateCall) ContentType() string { return c.isAskOwnAgentUpdateCall.ContentType() }
+
+// AskOwnAgentUpdateAnswer is an answer of askOwnAgentUpdate. Only the functions below make one.
+type AskOwnAgentUpdateAnswer struct{ isAskOwnAgentUpdateAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a AskOwnAgentUpdateAnswer) With(name, value string) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{a.isAskOwnAgentUpdateAnswer.With(name, value)}
+}
+
+// AskOwnAgentUpdate200 answers 200. What to do
+func AskOwnAgentUpdate200(body AgentUpdate) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(200, body)}
+}
+
+// AskOwnAgentUpdate400 answers 400. invalid-request: the message says what is wrong
+func AskOwnAgentUpdate400(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(400, body)}
+}
+
+// AskOwnAgentUpdate401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func AskOwnAgentUpdate401(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(401, body)}
+}
+
+// AskOwnAgentUpdate429 answers 429. rate-limited: too many calls, try again after Retry-After
+func AskOwnAgentUpdate429(body Problem) AskOwnAgentUpdateAnswer {
+	return AskOwnAgentUpdateAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentResources is the operation putAgentResources.
 var OpPutAgentResources = apicall.Operation{ID: "putAgentResources", Pattern: "PUT /nodes/api/agent/resources"}
 
@@ -9732,6 +9900,9 @@ type NodesEndpoints interface {
 	// ResetNodeMirror answers POST /nodes/api/nodes/{node}/mirror/resets.
 	// Empty a part of the mirror of a node
 	ResetNodeMirror(ctx context.Context, call ResetNodeMirrorCall) (ResetNodeMirrorAnswer, error)
+	// DeleteMirrorReset answers DELETE /nodes/api/nodes/{node}/mirror/resets/{part}.
+	// Take back a reset of the mirror of a node
+	DeleteMirrorReset(ctx context.Context, call DeleteMirrorResetCall) (DeleteMirrorResetAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -9868,6 +10039,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpResetNodeMirror.Pattern, gate(OpResetNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ResetNodeMirror(ctx, ResetNodeMirrorCall{c})
 		return a.isResetNodeMirrorAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteMirrorReset.Pattern, gate(OpDeleteMirrorReset, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteMirrorReset(ctx, DeleteMirrorResetCall{c})
+		return a.isDeleteMirrorResetAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})
@@ -10286,6 +10461,9 @@ type AgentsEndpoints interface {
 	// PutAgentReport answers PUT /nodes/api/agent/report.
 	// What an agent says of its machine and of its ways to the peers
 	PutAgentReport(ctx context.Context, call PutAgentReportCall) (PutAgentReportAnswer, error)
+	// AskOwnAgentUpdate answers POST /nodes/api/agent/update.
+	// What the updater of a node's agent is to do about the program there
+	AskOwnAgentUpdate(ctx context.Context, call AskOwnAgentUpdateCall) (AskOwnAgentUpdateAnswer, error)
 	// PutAgentResources answers PUT /nodes/api/agent/resources.
 	// What an agent measured of its machine
 	PutAgentResources(ctx context.Context, call PutAgentResourcesCall) (PutAgentResourcesAnswer, error)
@@ -10319,6 +10497,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentReport.Pattern, gate(OpPutAgentReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentReport(ctx, PutAgentReportCall{c})
 		return a.isPutAgentReportAnswer, err
+	}, options...)))
+	mux.Handle(OpAskOwnAgentUpdate.Pattern, gate(OpAskOwnAgentUpdate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.AskOwnAgentUpdate(ctx, AskOwnAgentUpdateCall{c})
+		return a.isAskOwnAgentUpdateAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentResources.Pattern, gate(OpPutAgentResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentResources(ctx, PutAgentResourcesCall{c})

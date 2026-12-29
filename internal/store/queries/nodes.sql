@@ -185,15 +185,28 @@ ON CONFLICT DO NOTHING;
 SELECT * FROM agent_update;
 
 -- name: PutAgentUpdate :exec
-INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, offered_build, offered_version, offered_at, problem, silent, skipped_at,
+  updater, other_asked_at, alone_since, own_offered_at, failed_build, failed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = excluded.installed, platform_host = excluded.platform_host,
   wanted_build = excluded.wanted_build, wanted_at = excluded.wanted_at, offered_build = excluded.offered_build,
   offered_version = excluded.offered_version, offered_at = excluded.offered_at,
-  problem = excluded.problem, silent = excluded.silent, skipped_at = excluded.skipped_at;
+  problem = excluded.problem, silent = excluded.silent, skipped_at = excluded.skipped_at,
+  updater = excluded.updater, other_asked_at = excluded.other_asked_at, alone_since = excluded.alone_since, own_offered_at = excluded.own_offered_at,
+  failed_build = excluded.failed_build, failed_at = excluded.failed_at;
 
 -- name: DeleteAgentUpdate :exec
 DELETE FROM agent_update WHERE node_id = $1;
+
+-- name: ListUpdaterQuestions :many
+SELECT * FROM agent_updater_question;
+
+-- name: PutUpdaterQuestion :exec
+INSERT INTO agent_updater_question (node_id, asked_at) VALUES ($1, $2)
+ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at;
+
+-- name: DeleteUpdaterQuestion :exec
+DELETE FROM agent_updater_question WHERE node_id = $1;
 
 -- name: PutUntold :exec
 INSERT INTO untold (node_id, change, hurry) VALUES ($1, $2, $3)

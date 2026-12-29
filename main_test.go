@@ -6,19 +6,23 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -191,6 +195,18 @@ func TestTheBuildOfTheAgentIsInTheImage(t *testing.T) {
 	}
 }
 
+// A new patch version of Go changes the agent, and so restarts it on every node. That happens by a commit, never by itself.
+func TestTheCompilerOfTheAgentIsPinned(t *testing.T) {
+	dockerfile, err := os.ReadFile("docker/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^ARG GO_IMAGE=\S+/golang:\d+\.\d+\.\d+$`).Match(dockerfile) || strings.Count(string(dockerfile), "golang:") != 1 ||
+		!strings.Contains(string(dockerfile), "\nFROM ${GO_IMAGE} AS build\n") {
+		t.Error("docker/Dockerfile does not build with one patch version of Go")
+	}
+}
+
 func TestStartAnswersOneOnAFailedStart(t *testing.T) {
 	serviceEnv(t, "postgres://unused", "http://127.0.0.1:1/idp")
 	t.Setenv("QITS_NODES_SYNC_EVERY", "bogus")
@@ -281,6 +297,16 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 	t.Setenv(tlscert.EnvCertFile, cert)
 	t.Setenv(tlscert.EnvKeyFile, key)
 	t.Setenv(tlscert.EnvServedHosts, servedHost)
+	store := storeOfAgents(t)
+	defer store.Close()
+	t.Setenv("QITS_NODES_ARTIFACTS_URL", store.URL)
+	t.Setenv("QITS_NODES_AGENT_UPDATES", "agent")
+	was := agentBuild
+	defer func() { agentBuild = was }()
+	agentBuild = filepath.Join(t.TempDir(), "agent-build")
+	if err := os.WriteFile(agentBuild, []byte(testkit.Build("its own")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -446,6 +472,32 @@ func theCycleOfAnAgent(t *testing.T, client *http.Client, base, dsn, person stri
 	if list.Self.ID != testkit.ID(2) || node.Report == nil || node.Report.Port != 27812 {
 		t.Errorf("list %+v, node %+v", list, node)
 	}
+
+	// Its updater gets the agent that belongs to this service, and not the newer one, whose deployment may be held.
+	var update struct{ State, Version string }
+	for end := time.Now().Add(20 * time.Second); update.State != "install" && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		step("POST", "/nodes/api/agent/update", "", map[string]any{"platform": "linux-amd64", "installed": testkit.Build("an old one"), "proven": true, "failed": nil}, &update)
+	}
+	if update.State != "install" || update.Version != "2027.101.1" {
+		t.Errorf("%+v", update)
+	}
+}
+
+// storeOfAgents has the agent of the service, and a newer one.
+func storeOfAgents(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		list := []any{}
+		for _, one := range [][2]string{{"2027.102.1", "a newer one"}, {"2027.101.1", "its own"}} {
+			content := one[0] + " nodes-agent-build:" + testkit.Build(one[1])
+			if strings.HasSuffix(r.URL.Path, "/"+one[0]) {
+				_, _ = io.WriteString(w, content)
+				return
+			}
+			list = append(list, map[string]any{"version": one[0], "digest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(content)))})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"versions": list})
+	}))
 }
 
 func TestWhatStandsInFront(t *testing.T) {

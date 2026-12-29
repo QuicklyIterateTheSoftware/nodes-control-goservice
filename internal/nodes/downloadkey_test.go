@@ -194,4 +194,20 @@ func TestTheIssuerKeyStays(t *testing.T) {
 			t.Error("the issuer key is in the log")
 		}
 	}
+	const keyMsg = "a new key signs the download keys: those of join tokens from before do not work any more"
+	var sawInfo, sawWarn bool
+	for _, entry := range logEntries(t, e.Log.String()) {
+		if entry.Msg != keyMsg {
+			continue
+		}
+		switch entry.Level {
+		case "INFO":
+			sawInfo = true
+		case "WARN":
+			sawWarn = true
+		}
+	}
+	if !sawInfo || sawWarn {
+		t.Errorf("new download key log: sawInfo=%v sawWarn=%v", sawInfo, sawWarn)
+	}
 }

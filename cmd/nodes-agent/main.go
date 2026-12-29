@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/update"
 )
 
 // version is set by the build of a release: -ldflags "-X main.version=2026.1224.93000".
@@ -51,7 +52,7 @@ const usage = `nodes-agent makes this machine a node of the network.
   nodes-agent install
         puts this version of the program in the place of the one that runs.
   nodes-agent uninstall
-        removes both services, their keys and the program. Containers stay as they are.
+        removes the services, their keys and the program. Containers stay as they are.
   nodes-agent run
         is what the service does. In a container it is the only command: it joins by itself with
         NODES_AGENT_URL and NODES_AGENT_TOKEN_FILE (or NODES_AGENT_TOKEN), keeps its state in
@@ -59,11 +60,18 @@ const usage = `nodes-agent makes this machine a node of the network.
   nodes-agent docker
         is what the second service does: it runs the containers that the control service gives to this node, with the Docker
         of the machine. The network does not need it.
+  nodes-agent update
+        is what the third service does: it installs the version of the agent that the control service offers, watches it, and puts the
+        old one back when that does not work. To switch it off: sudo systemctl disable --now nodes-agent-update
+        With --check it only asks the control service once, and with --install it installs that service where it is missing or does not work.
+        With --try it shows that it could do all that, and changes nothing. An older version asks a new one for it.
   nodes-agent version
   nodes-agent unit
         prints the systemd unit of this version, for the runner of qits-system, which updates the agent.
   nodes-agent unit docker
         prints the unit of the second service.
+  nodes-agent unit update
+        prints the unit of the third service.
 `
 
 func main() {
@@ -85,10 +93,17 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		flags.StringVar(&audience, "audience", "", "")
 		flags.StringVar(&tokenFile, "token-file", "", "")
 	}
+	var installing, checking, trying bool
+	if command == "update" {
+		flags.BoolVar(&installing, "install", false, "")
+		flags.BoolVar(&checking, "check", false, "")
+		flags.BoolVar(&trying, "try", false, "")
+	}
 	err := flags.Parse(args)
 	second := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "docker"
+	third := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "update"
 	useOff := command == "use" && flags.NArg() == 1 && flags.Arg(0) == "off"
-	if err != nil || flags.NArg() > 0 && !second && !useOff || command == "use" && !useOff {
+	if err != nil || flags.NArg() > 0 && !second && !third && !useOff || installing && checking || trying && (installing || checking) || command == "use" && !useOff {
 		if err == nil {
 			fmt.Fprint(errs, usage)
 		}
@@ -107,6 +122,17 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	ctx, stop := caught()
 	defer stop()
 	switch command {
+	case "update":
+		switch {
+		case installing:
+			err = installUpdater(ctx, s, starting)
+		case checking:
+			err = update.Check(ctx, updateOptions(errs, s))
+		case trying:
+			err = update.Try(ctx, updateOptions(errs, s))
+		default:
+			err = update.Run(ctx, updateOptions(errs, s))
+		}
 	case "docker":
 		err = startDocker(ctx, slog.New(slog.NewTextHandler(errs, nil)), s)
 	case "run":
@@ -132,11 +158,14 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	case "install":
 		err = install(ctx, out, s)
 	case "uninstall":
-		err = uninstall(out, s)
+		err = uninstall(ctx, out, s)
 	case "unit":
 		unit := service.UnitFile()
 		if second {
 			unit = service.DockerUnitFile()
+		}
+		if third {
+			unit = service.UpdateUnitFile()
 		}
 		_, err = out.Write(unit)
 	case "version":
@@ -206,7 +235,17 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 	// From the stop on, whatever fails has to bring the old agent back.
 	stopped := false
 	restore := s.Restart
+	var unlock func()
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
 	before := func() error {
+		var err error
+		if unlock, err = s.Lock(ctx, busy); err != nil { // the updates of the agent are at it, and nothing has changed yet
+			return err
+		}
 		stopped = true
 		if err := s.Stop(); err != nil {
 			return err
@@ -249,6 +288,8 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 		}
 		return fmt.Errorf("%w\nThis machine is no node, and everything was taken off again. %s", err, used)
 	}
+	unlock()
+	sayUpdates(out, s)
 	err = verdict(ctx, since, out, s)
 	if ctx.Err() == nil {
 		compare.tell(out, s)
@@ -395,6 +436,11 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := s.Lock(ctx, busy)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	fmt.Fprintf(out, "Installing version %s; connections pause for some seconds.\n", version)
 	var restore func() error
 	if s.Installed() {
@@ -412,11 +458,24 @@ func install(ctx context.Context, out io.Writer, s service.Service) error {
 		}
 		return restored(err, restore)
 	}
+	unlock() // the third service may go on
+	sayUpdates(out, s)
 	return verdict(ctx, since, out, s)
 }
 
-func uninstall(out io.Writer, s service.Service) error {
+func uninstall(ctx context.Context, out io.Writer, s service.Service) error {
 	docker := s.DockerInstalled()
+	// The third service has to end before the lock is taken: it can have it.
+	if err := s.StopUpdater(); err != nil {
+		return err
+	}
+	if there(s.Binary()) {
+		unlock, err := s.Lock(ctx, busy)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	if err := s.Uninstall(); err != nil {
 		return err
 	}

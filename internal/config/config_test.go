@@ -21,7 +21,7 @@ func TestDefaults(t *testing.T) {
 	want := Config{
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
 		SystemURL: "https://system.qits.example.test/system", IdpURL: "https://idp.qits.example.test/idp", StoreURL: "https://registry.qits.example.test/artifacts",
-		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: true, UnusedImagesFor: 24 * time.Hour,
+		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: true, OwnUpdates: true, UnusedImagesFor: 24 * time.Hour,
 	}
 	if c != want {
 		t.Fatalf("got %+v", c)
@@ -64,6 +64,20 @@ func TestTheCleanup(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_UNUSED_IMAGES_FOR") {
 			t.Errorf("%s: %v", wrong, err)
 		}
+	}
+}
+
+func TestWhoUpdatesTheAgents(t *testing.T) {
+	required(t)
+	for value, own := range map[string]bool{"": true, "runner": false, "agent": true} {
+		t.Setenv("QITS_NODES_AGENT_UPDATES", value)
+		if c, err := Load(); err != nil || c.OwnUpdates != own {
+			t.Errorf("%q: %+v, %v", value, c, err)
+		}
+	}
+	t.Setenv("QITS_NODES_AGENT_UPDATES", "both")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_AGENT_UPDATES") {
+		t.Error(err)
 	}
 }
 

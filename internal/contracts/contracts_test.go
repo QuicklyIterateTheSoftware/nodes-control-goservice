@@ -70,10 +70,10 @@ const (
 // platform is the service as it is deployed, behind its gate, and what a state can put in its place.
 type platform struct {
 	*testkit.Env
-	// closed is a deployment without a public host. hasty waits for no answer about logs.
-	usual, busy, broken, closed, hasty *url.URL
-	now                                atomic.Pointer[url.URL]
-	usedToken                          atomic.Value
+	// closed is a deployment without a public host. hasty waits for no answer about logs. In itself the agents update themselves.
+	usual, busy, broken, closed, hasty, itself *url.URL
+	now                                        atomic.Pointer[url.URL]
+	usedToken                                  atomic.Value
 	// leave ends what a state has left running.
 	leave func()
 }
@@ -101,6 +101,10 @@ func start(t *testing.T) (*platform, string) {
 	p.hasty = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		LogWait: 10 * time.Millisecond,
+	}), nil))
+	p.itself = at(p.Serve(t, nodes.New(&nodes.Nodes{
+		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		OwnUpdates: true,
 	}), nil))
 	p.Outside.None = true
 	p.closed = at(p.Serve(t, p.Nodes, nil))
@@ -209,11 +213,32 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	stopped := func() {
 		network()
 		ask(1, testkit.AgentVersion, nil)
+		// The runners update the agents here, and the updater of laptop asks all the same.
+		e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
+			nil, e.Agent(t, testkit.ID(2), "laptop")...)
 		e.Store.Release(newer)
 		offer := ask(2, testkit.AgentVersion, nil)
 		ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
 	}
+	// itself is what the updater of laptop says of its machine. platform is there too, and has the agent of before.
+	itself := func(installed, offered string) map[string]any {
+		network()
+		e.now.Store(e.itself)
+		for node, name := range map[int]string{1: "platform", 2: "laptop"} {
+			askItself(t, e, node, name)
+		}
+		e.Store.Release(offered)
+		return map[string]any{"agentToken": agent, "installed": testkit.Build(installed)}
+	}
 	out := map[string]func() map[string]any{
+		// platform is a gateway in all of them, so laptop comes first, except where that has to install it too.
+		"a new release of the agent, asked by the updater of a node": func() map[string]any { return itself(testkit.AgentVersion, newer) },
+		"a new release of the agent that another node installs first, asked by the updater of a node": func() map[string]any {
+			out := itself(testkit.AgentVersion, newer)
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/public-addresses", `{"addresses":[]}`, nil)
+			return out
+		},
+		"the newest agent, asked by the updater of a node": func() map[string]any { return itself(testkit.AgentVersion, testkit.AgentVersion) },
 		"a new release of the agent, asked by the runner of a node": func() map[string]any {
 			network()
 			ask(1, testkit.AgentVersion, nil)
@@ -222,8 +247,10 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"a new release of the agent that another node installs first, asked by the runner of a node": func() map[string]any {
 			e.Sync(t, "platform", "laptop")
-			e.Join(t, "platform", "platform")
-			e.Join(t, "laptop", "laptop")
+			for i, name := range []string{"platform", "laptop"} {
+				e.Join(t, name, name)
+				e.Report(t, testkit.ID(i+1), name, 27812, nil)
+			}
 			e.Store.Release(newer)
 			ask(1, testkit.AgentVersion, nil)
 			return asks(testkit.AgentVersion)
@@ -474,6 +501,16 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, cleanupStates(t, laptop))
 	maps.Copy(out, mirrorStates(t, laptop))
 	return out
+}
+
+// askItself is a question of the updater of a node with the agent of before.
+func askItself(t *testing.T, e *platform, node int, name string) {
+	t.Helper()
+	usual := e.URL
+	e.URL = e.itself.String()
+	defer func() { e.URL = usual }()
+	e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
+		nil, e.Agent(t, testkit.ID(node), name)...)
 }
 
 func setUp(env *platform) func(*testing.T, string) map[string]any {
@@ -735,24 +772,25 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		DSN:   pgtest.DSN(t),
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
-			"network":            entitydocs.Domain("getAgentPeers", "join"),
-			"node":               entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listMirrors", "getNodeMirror"),
-			"reported_address":   view,
-			"path":               entitydocs.Domain("listNodePaths"),
-			"direct_connection":  entitydocs.Domain("listDirectConnections", "putDirectConnection"),
-			"suggestion":         entitydocs.Domain("listSuggestions"),
-			"announcement":       entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
-			"untold":             entitydocs.Technical("which nodes changed since the last NodesChanged, until the next one"),
-			"test":               entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
-			"public_address":     view,
-			"allowed_port":       view,
-			"node_resources":     entitydocs.Domain("listNodeResources"),
-			"agent_update":       entitydocs.Domain("getAgentRollout"),
-			"agent_token":        entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
-			"service_key":        entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
-			"join_token":         entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
-			"download_key":       entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
-			"ended_download_key": entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
+			"network":                entitydocs.Domain("getAgentPeers", "join"),
+			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listMirrors", "getNodeMirror"),
+			"reported_address":       view,
+			"path":                   entitydocs.Domain("listNodePaths"),
+			"direct_connection":      entitydocs.Domain("listDirectConnections", "putDirectConnection"),
+			"suggestion":             entitydocs.Domain("listSuggestions"),
+			"announcement":           entitydocs.Technical("when a suggestion was announced, for a day: a link that comes and goes is told once"),
+			"untold":                 entitydocs.Technical("which nodes changed since the last NodesChanged, until the next one"),
+			"test":                   entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
+			"public_address":         view,
+			"allowed_port":           view,
+			"node_resources":         entitydocs.Domain("listNodeResources"),
+			"agent_update":           entitydocs.Domain("getAgentRollout"),
+			"agent_updater_question": entitydocs.Domain("getAgentRollout"),
+			"agent_token":            entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
+			"service_key":            entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
+			"join_token":             entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"download_key":           entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
+			"ended_download_key":     entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
 
 			"workload": entitydocs.Technical("the lock and the revision of the wanted lists; an agent sees the revision that its own list last changed at"),
 			// Answers have the names of secrets only. sealed and sealed_for go to the node's agent, salt and request_mac nowhere, and

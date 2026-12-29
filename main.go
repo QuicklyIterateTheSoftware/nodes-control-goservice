@@ -25,12 +25,12 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
+	"qits.wohlben.eu/public-ingress-golib"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-integrations-golib/publicclaim"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
@@ -130,6 +130,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 		OrphanVolumesFor: cfg.OrphanVolumesFor,
 		RemoveUnused:     cfg.RemoveUnused,
+		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
 
 		MirrorVersion: config.MirrorVersion(),
@@ -168,6 +169,11 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	} else {
 		log.Info("this service offers the agent that was built with it, and no other", "build", own)
 	}
+	if cfg.OwnUpdates {
+		log.Info("the agents update themselves")
+	} else {
+		log.Info("the runners of qits-system update the agents")
+	}
 	agents := &programs.Programs{Own: own, Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
 	go agents.Keep(ctx, 5*time.Minute)
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
@@ -189,7 +195,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
-	outside := server.NewOutside(os.Getenv(publicclaim.EnvEndpointHost), os.Getenv(publicclaim.EnvEndpointPort))
+	outside := server.NewOutside(os.Getenv(publicingress.EnvEndpointHost), os.Getenv(publicingress.EnvEndpointPort))
 	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Outside: outside, Probes: &probes, Log: log, Environment: cfg.Environment}
 	handler := ingress.Wrap(server.New(deps), ingressOptions(cfg, holder, validator, tokens, log))
 

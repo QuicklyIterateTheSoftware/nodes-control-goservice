@@ -28,6 +28,7 @@ var OpenPaths = []string{
 	"/nodes/api/agent/peers",
 	"/nodes/api/agent/report",
 	"/nodes/api/agent/resources",
+	"/nodes/api/agent/update",
 }
 
 // OpenPrefixes are the calls of the agents about containers and services, most of which have an id in their path. They and all below them

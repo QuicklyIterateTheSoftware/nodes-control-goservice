@@ -476,6 +476,24 @@
         }
       ]
     },
+    "nodes mirrors cancel-reset": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--part"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes mirrors list": {},
     "nodes mirrors reset": {
       "args": [

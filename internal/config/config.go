@@ -28,6 +28,8 @@ type Config struct {
 	OrphanVolumesFor time.Duration
 	// RemoveUnused has the agents remove what is unused, and not only report it: QITS_NODES_CLEANUP is remove, the default, and not report
 	RemoveUnused bool
+	// OwnUpdates has the agents update themselves: QITS_NODES_AGENT_UPDATES is agent, the default, and not runner
+	OwnUpdates bool
 	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
 	UnusedImagesFor time.Duration
 }
@@ -83,6 +85,13 @@ func Load() (Config, error) {
 		c.RemoveUnused = cleanup == "remove"
 	default:
 		return Config{}, fmt.Errorf("QITS_NODES_CLEANUP: want report or remove")
+	}
+	// The way back to the runners is the revert of the release that made agent the default. It changes nothing of the agent (nodes-17).
+	switch updates := text("QITS_NODES_AGENT_UPDATES", "agent"); updates {
+	case "runner", "agent":
+		c.OwnUpdates = updates == "agent"
+	default:
+		return Config{}, fmt.Errorf("QITS_NODES_AGENT_UPDATES: want runner or agent")
 	}
 	if c.UnusedImagesFor, err = time.ParseDuration(text("QITS_NODES_UNUSED_IMAGES_FOR", "24h")); err != nil ||
 		c.UnusedImagesFor < time.Minute || c.UnusedImagesFor%time.Second != 0 {

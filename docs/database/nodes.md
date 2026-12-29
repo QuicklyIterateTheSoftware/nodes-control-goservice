@@ -14,17 +14,28 @@ erDiagram
   %% agent_update: qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdate (service)
   agent_update {
     uuid node_id PK, FK "not null"
+    timestamptz alone_since
     timestamptz asked_at "not null"
+    timestamptz failed_at
+    text failed_build
     text installed "not null"
     timestamptz offered_at
     text offered_build
     text offered_version
+    timestamptz other_asked_at
+    timestamptz own_offered_at
     boolean platform_host "not null"
     text problem
     boolean silent "not null"
     timestamptz skipped_at
+    text updater "not null"
     timestamptz wanted_at "not null"
     text wanted_build "not null"
+  }
+  %% agent_updater_question: qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdaterQuestion (service)
+  agent_updater_question {
+    uuid node_id PK, FK "not null"
+    timestamptz asked_at "not null"
   }
   %% allotment: qits.wohlben.eu/nodes-control-goservice/internal/store.Allotment (service)
   allotment {
@@ -639,6 +650,7 @@ erDiagram
   }
   agent_token }o--|| node : "node_id"
   agent_update }o--|| node : "node_id"
+  agent_updater_question }o--|| node : "node_id"
   allotment }o--|| node : "node_id"
   allowed_port }o--|| node : "node_id"
   announcement }o--|| node : "one_id"
