@@ -44,6 +44,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   `qits nodes memory`. It stays when the node is removed.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
+- **Tmpfs, swap and the process sandbox** (contract, sections 14.9 and 14.11) are only given to agents that report the ability for them (`needsOf` in `placement.go`, `Abilities` in
+  `internal/agent/control`). `docs/trials/fields-trial.sh` shows them with a real Docker, in a virtual machine: run it before a release that changes how the agent makes containers.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.

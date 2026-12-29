@@ -142,6 +142,7 @@ erDiagram
   %% docker_agent: qits.wohlben.eu/nodes-control-goservice/internal/store.DockerAgent (service)
   docker_agent {
     uuid node_id PK, FK "not null"
+    text[] abilities "not null"
     text agent_version
     bigint applied_revision "not null"
     text architecture
