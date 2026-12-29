@@ -27,13 +27,33 @@ func (n *Nodes) Poke() {
 	}
 }
 
+// syncWarnAfter is how long Sync has to fail before KeepSynced warns: brief outages during a restart of
+// qits-system stay at INFO.
+const syncWarnAfter = 90 * time.Second
+
 // KeepSynced syncs at once, on every Poke and every interval, until ctx ends. After a failure it tries
 // again sooner.
 func (n *Nodes) KeepSynced(ctx context.Context, interval, retry time.Duration) {
+	var failingSince time.Time
+	var warned bool
 	for {
 		pause := interval
-		if err := n.Sync(ctx); err != nil && ctx.Err() == nil {
-			n.Log.WarnContext(ctx, "the targets cannot be read; the nodes keep their names", "error", err)
+		err := n.Sync(ctx)
+		switch {
+		case err == nil:
+			failingSince, warned = time.Time{}, false
+		case ctx.Err() == nil:
+			now := n.now()
+			if failingSince.IsZero() {
+				failingSince = now
+			}
+			switch {
+			case now.Sub(failingSince) < syncWarnAfter:
+				n.Log.InfoContext(ctx, "the targets cannot be read; the nodes keep their names", "error", err)
+			case !warned:
+				n.Log.WarnContext(ctx, "the targets have not been readable from qits-system; check qits-system health — the nodes keep their names until it answers", "error", err)
+				warned = true
+			}
 			pause = min(retry, interval)
 		}
 		select {
