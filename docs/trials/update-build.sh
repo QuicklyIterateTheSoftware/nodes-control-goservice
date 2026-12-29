@@ -134,6 +134,7 @@ cp "$repo/docs/trials/guest/boot.sh" "$dir/seed/"
 for p in $seeds; do cp "$dir/programs/$p" "$dir/seed/"; done
 [ -z "${SCRIPT:-}" ] || cp "$SCRIPT" "$dir/seed/runner.sh" # AgentScript of qits-system-runner-godaemon
 git -C "$repo" describe --always --dirty --abbrev=12 --exclude "*" > "$dir/programs/commit" || exit 2 # results.tsv says it
+git -C "$repo" log -1 --format=%s > "$dir/programs/what"
 
 machine() { # <disk> <seed>: only for the preparation; the trial starts its own
   LD_LIBRARY_PATH=$libraries timeout 1100 "$qemu/usr/bin/qemu-system-x86_64" -L "$qemu/usr/share/qemu" -L "$qemu/usr/share/seabios" \

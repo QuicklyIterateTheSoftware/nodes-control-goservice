@@ -171,6 +171,7 @@ eval "systemd-run -q --wait --pipe $p /bin/bash /run/trial/in.sh" 2>&1 | cut -c1
 	if strings.Contains(did, "FAILS") || strings.Count(did, "ok: ") != 8 {
 		r.t.Fatal("not all of it is allowed")
 	}
+	r.say("PROOF: all eight commands were tried in the sandbox of the unit")
 	if out := r.must(`journalctl --no-pager -b -u nodes-agent-update | grep -iE 'denied|not permitted|read-only' || true`); out != "" {
 		r.t.Fatalf("the updater was refused something: %s", out)
 	}

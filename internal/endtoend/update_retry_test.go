@@ -620,7 +620,7 @@ func uninstallLoop(r *trial) {
 
 // gapSystemctl stands before the systemctl of one uninstall (GAP and PATH) and holds it up once, until a start has come into the gap, at most 40 s:
 //   - lock: after the first end of the helper and before the uninstall asks for the lock, until a new helper has the lock;
-//   - network: with the lock, just before the network is ended, until the network has begun once from its first line to its last.
+//   - network: with the lock, just before the network is ended, until the network, and not a helper, has begun once from its first line to its last.
 //
 // It notes in the journal when the gap was open, so that one clock says it of the gap and of the starts, and who had the lock. It is not in /run, which is mounted noexec: there the uninstall passes over it without a word.
 const gapSystemctl = `rm -f /run/trial/gap; mkdir -p /usr/local/lib/trial; cat > /usr/local/lib/trial/systemctl <<'S'
@@ -658,7 +658,8 @@ chmod +x /usr/local/lib/trial/systemctl
 var journalLine = regexp.MustCompile(`^\[\s*([0-9.]+)\] \S+ (.*)$`)
 
 // triedInGap says what was tried in the gap of gapSystemctl, when, and what became of it. It is false when no start fell into the gap by the journal of systemd.
-// In the gap "network" that of the network does, and the helper that it would bring is refused: that is told as REFUSED IN THE GAP, and is no pass by itself.
+// In the gap "network" it is the network that starts there, NOT the helper: the lock of the uninstall keeps the helper out, on purpose, and that is the
+// protection itself. So these rounds show that a start of the network in the gap leaves nothing; they do not show a helper that starts there.
 func (r *trial) triedInGap(what, gap string) bool {
 	r.t.Helper()
 	is := map[string]string{}
@@ -737,7 +738,7 @@ func (r *trial) triedInGap(what, gap string) bool {
 	if late > 0 {
 		r.t.Errorf("%s: %d HELPERS BEGAN though the uninstall had the lock", what, late)
 	}
-	r.say("PROOF: %s: REFUSED IN THE GAP (a helper; the start of the network itself fell into it): the network began %.2f s after the gap opened, its start line ended before %.2f s, and the uninstall (PID %s) had the lock all the time: %d helpers came of it; the network was stopped %.2f s after the gap; the start line: %s",
+	r.say("PROOF: %s: in the gap the NETWORK started, not the helper, which the lock keeps out on purpose: the network began %.2f s after the gap opened, its start line ended before %.2f s, and the uninstall (PID %s) had the lock all the time: %d helpers came of it; the network was stopped %.2f s after the gap; the start line: %s",
 		what, begins-opened, begun-opened, is["uninstall"], late, networkEnd-closed, is["line"])
 	return true
 }

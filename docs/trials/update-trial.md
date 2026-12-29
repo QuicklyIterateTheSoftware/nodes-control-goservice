@@ -56,7 +56,6 @@ The `real-*` cases use the door of the control service itself; all others play i
 |---|---|---|
 | `PASSED` | the agent did the right thing, and there is a proof | nothing |
 | `RED` | the agent did not do what the case demands | read the log: it is a fault of the agent until the log shows otherwise |
-| `REFUSED` | nothing was left or ran, but the agent refused a start that the case forced into a gap (`uninstall-loop`, rounds 12 and 13): "refused in the gap" | no pass by itself: read the times in the log, and let whoever approves the release decide |
 | `BROKEN` | nothing is said of the agent: the machine did not start, the moment did not come, the time was over, or the proof is missing | run the case again; if it stays so, mend the case |
 
 ## Which cases for which change
