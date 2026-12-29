@@ -280,6 +280,15 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments", map[string]any{"state": "on"}, nil)
 			return params(admin, "node", "laptop", "service", "dev-qits-release")
 		},
+		"a node in maintenance" + byAdmin: func() map[string]any {
+			running()
+			var added struct{ ID string }
+			d := e.Env
+			d.Must(t, testkit.Admin, "POST", "/nodes/api/nodes/laptop/maintenance/schedules",
+				map[string]any{"days": []any{"SUN"}, "start": "03:00", "end": "05:00", "zone": "Europe/Berlin", "reason": "backups"}, &added)
+			d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/maintenance", map[string]any{"until": "4h", "reason": "kernel upgrade", "containers": "stop"}, nil)
+			return params(admin, "node", "laptop", "other", otherID, "schedule", added.ID)
+		},
 		"a running container" + byAdmin: func() map[string]any {
 			running()
 			return params(admin, "node", "laptop", "volume", "work")

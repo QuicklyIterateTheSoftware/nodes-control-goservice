@@ -85,7 +85,7 @@ func isMaintained(t *testing.T, e *testkit.Env, node, want string) maintained {
 	return out
 }
 
-func tend(t *testing.T, e *testkit.Env) {
+func tendWindows(t *testing.T, e *testkit.Env) {
 	t.Helper()
 	if err := e.Nodes.TendMaintenance(t.Context()); err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestANodeInMaintenanceGetsNothingNew(t *testing.T) {
 	e.Must(t, releases, "POST", path(2)+"/start", nil, nil)
 	has(e, t, releases, cid(11), request(1500, onAlpha))
 	isMaintained(t, e, "alpha", "-, running 1 2 11, stopped")
-	tend(t, e)
+	tendWindows(t, e)
 	if n := count(t, e, "maintenance_window"); n != 0 {
 		t.Error("the window that has passed is still there")
 	}
@@ -290,7 +290,7 @@ func TestAMaintenanceStopsAndStartsTheContainers(t *testing.T) {
 	if now = maintain(t, e, "alpha", map[string]any{"until": "1h"}); now.String() != "08:00 to 10:00 keep, running, stopped 1 6 7" {
 		t.Error(now)
 	}
-	tend(t, e)
+	tendWindows(t, e)
 	if c := view(t, e, cid(1)); c.Generation != 1 || c.Wanted != "stopped" {
 		t.Errorf("%+v", c)
 	}
@@ -310,7 +310,7 @@ func TestAMaintenanceStopsAndStartsTheContainers(t *testing.T) {
 		t.Errorf("%d stops are left", n)
 	}
 	endMaintenance(t, e, "alpha")
-	tend(t, e)
+	tendWindows(t, e)
 	if c := view(t, e, cid(1)); c.Generation != 2 {
 		t.Errorf("it was started twice: %+v", c)
 	}
@@ -328,7 +328,7 @@ func TestTheMemoryOfWhatAMaintenanceHasStoppedIsKept(t *testing.T) {
 	refusedNow(t, e, releases, "PUT", containersPath+"/"+cid(2), request(3000, nil), "no-space, needs 3000")
 	later(t, e, time.Hour, map[*machine]int{alpha: 8000})
 	refusedNow(t, e, releases, "PUT", containersPath+"/"+cid(2), request(3000, nil), "no-space, needs 3000")
-	tend(t, e)
+	tendWindows(t, e)
 	if c := view(t, e, cid(1)); c.Wanted != "running" || c.Generation != 2 {
 		t.Errorf("%+v", c)
 	}
@@ -353,7 +353,7 @@ func TestTwoWindowsThatOverlap(t *testing.T) {
 	is := func(by time.Duration, want string) {
 		t.Helper()
 		later(t, e, by, node)
-		tend(t, e)
+		tendWindows(t, e)
 		isMaintained(t, e, "alpha", want)
 		alpha.runs(t)
 	}
@@ -431,16 +431,16 @@ func TestAWindowWhileTheServiceIsDown(t *testing.T) {
 	alpha.runs(t)
 	maintain(t, e, "alpha", map[string]any{"startsAt": "1h", "until": "2h", "containers": "stop"})
 	later(t, e, 90*time.Minute, node)
-	tend(t, e) // it is back in the middle of it
+	tendWindows(t, e) // it is back in the middle of it
 	isMaintained(t, e, "alpha", "09:00 to 11:00 stop, running, stopped 1")
 	alpha.runs(t)
 	later(t, e, 10*time.Hour, node)
-	tend(t, e) // and long after it
+	tendWindows(t, e) // and long after it
 	isMaintained(t, e, "alpha", "-, running 1, stopped")
 	alpha.runs(t)
 	maintain(t, e, "alpha", map[string]any{"startsAt": "1h", "until": "1h", "containers": "stop"})
 	later(t, e, 5*time.Hour, node)
-	tend(t, e)
+	tendWindows(t, e)
 	if c := view(t, e, cid(1)); c.Generation != 2 {
 		t.Errorf("a window that nobody has seen has started it again: %+v", c)
 	}

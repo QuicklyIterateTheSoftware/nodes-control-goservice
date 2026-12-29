@@ -45,6 +45,7 @@ type liveRow struct {
 	}
 	Target          string
 	FreeMemoryMb    *int64
+	Maintenance     *struct{ Until *time.Time }
 	AllotmentsApply bool
 	Services        []allotment
 	Running         *int

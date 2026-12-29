@@ -87,6 +87,8 @@ type Container struct {
 	// MemoryWaits is why the limit is still larger than MemoryMb. Nil: nothing waits. It is no fault, and Problem has the same text
 	// then: the limit goes down once that kills nothing in the container, and InForce tells when. A raise does not wait for it.
 	MemoryWaits *Waits `json:"memoryWaits"`
+	// StoppedByMaintenance: a maintenance of its node has stopped it, and it starts again by itself when that ends, with the next Generation.
+	StoppedByMaintenance bool `json:"stoppedByMaintenance"`
 }
 
 // Waits is a lower limit that is not set yet.
@@ -123,6 +125,18 @@ type Node struct {
 	// nodes-65.
 	AllotmentsApply bool            `json:"allotmentsApply"`
 	Services        []ServiceMemory `json:"services"`
+	// Maintenance is there while the node is in maintenance: it takes nothing new, and FreeMemoryMb is nil. The row that comes without it says
+	// that the node takes work again. Always nil from a nodes-control from before nodes-19.
+	Maintenance *Maintenance `json:"maintenance"`
+}
+
+// Maintenance is the maintenance of a node that holds now.
+type Maintenance struct {
+	Since time.Time `json:"since"`
+	// Until is when it ends by itself, which somebody can change. Nil: when somebody ends it.
+	Until      *time.Time `json:"until"`
+	Reason     *string    `json:"reason"`     // for people
+	Containers string     `json:"containers"` // keep or stop: what becomes of those that run there
 }
 
 // NewContainerMb is the largest new container that a service can get on the node now, a job or a permanent one. service is the
@@ -176,6 +190,17 @@ type Refusal struct {
 	// FreeMemoryNeededMb is there with CodeNoSpace, unless the allotment of the service or the turn of another one is the reason.
 	// No free memory helps then: ask again when Node.NewContainerMb is enough on a node that Counts, and after two minutes to keep a turn.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb"`
+	// Maintenance is there with CodeNoSpace when the maintenance of these nodes is a reason, the first to end first. There is nothing else to
+	// do than without it: such a node has no FreeMemoryMb until its maintenance ends, so MayFit says when. It is there to tell people, and to know
+	// that it takes long.
+	Maintenance []NodeInMaintenance `json:"maintenance"`
+}
+
+// NodeInMaintenance is a node that could have taken what was refused but for its maintenance.
+type NodeInMaintenance struct {
+	Node   NodeRef    `json:"node"`
+	Until  *time.Time `json:"until"`  // when it ends by itself. Nil: when somebody ends it
+	Reason *string    `json:"reason"` // for people
 }
 
 const (
