@@ -1,0 +1,24 @@
+opened 1045.88
+uninstall 7710
+before
+run rw,nosuid,nodev,noexec,relatime,size=73284k,mode=755,inode64
+helper 7746
+after 7746
+line { path=/usr/local/bin/nodes-agent ; argv[]=/usr/local/bin/nodes-agent update --install ; ignore_errors=yes ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+closed 1051.46
+
+[ 1045.550000] vm systemd[1]: Stopping nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e15254427376
+[ 1045.580000] vm systemd[1]: nodes-agent-update-install.service: Deactivated successfully.
+[ 1045.590000] vm systemd[1]: Stopped nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e152544273763
+[ 1046.050000] vm trial-gap[7736]: opened
+[ 1046.590000] vm systemd[1]: Started nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e152544273763
+[ 1047.830000] vm systemd[1]: Started nodes-agent.service - Agent of the qits nodes network.
+[ 1050.820000] vm systemd[1]: nodes-agent.service: Main process exited, code=exited, status=3/NOTIMPLEMENTED
+[ 1050.820000] vm systemd[1]: nodes-agent.service: Failed with result 'exit-code'.
+[ 1051.540000] vm trial-gap[7824]: closed
+[ 1056.120000] vm systemd[1]: Starting nodes-agent.service - Agent of the qits nodes network...
+[ 1060.280000] vm systemd[1]: nodes-agent.service: Deactivated successfully.
+[ 1060.290000] vm systemd[1]: Stopped nodes-agent.service - Agent of the qits nodes network.
+[ 1063.750000] vm systemd[1]: Stopping nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e15254427376
+[ 1063.790000] vm systemd[1]: nodes-agent-update-install.service: Deactivated successfully.
+[ 1063.800000] vm systemd[1]: Stopped nodes-agent-update-install.service - Install nodes-agent updater (8116bf55c3c32474e84d41c52860bd6927d329451ad0dd31494e152544273763

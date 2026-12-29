@@ -350,6 +350,8 @@ from the control service, makes the machine's Docker look like it, and reports w
   its notes are in `cleanup.state` (contract, section 20).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
   only while no release step runs, and takes one back that does not serve. Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.
+- **It reports what it manages of the platform** (`internal/agent/containers/managed`, contract section 24.1): the platform's images, volumes, Swarm configs and Swarm secret names (never values, and nothing foreign), served at `GET /nodes/api/nodes/{node}/{images,volumes,configs,secrets}` (`qits nodes images|volumes|configs|secrets`).
+- **It carries interactive terminals** (`internal/agent/containers/terminals`, contract section 24.2): shells in running platform containers (`EXEC`) and machine load views (`GLANCES`) for browser operators, streamed over the agent's existing outbound HTTP/2 connection so relayed nodes need no public address and no extra TCP connection. Platform services (`qits:system`) cannot open, attach to, or close a terminal.
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.
 - **`uninstall`** removes the service, its state and that key. The containers run on, a relay too: `docker rm -f $(docker ps -aq --filter label=qits.nodes.relay)`.
@@ -385,9 +387,11 @@ to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDAT
 - **Its rights:** root, with `/usr/local/bin`, `/etc/systemd/system` and its own directory to write to, systemd's socket, and one capability, to read the files of the others.
 - **Not** in the container of `docker/agent.Dockerfile`, and not where SELinux lets systemd start nothing from `/var/lib`.
 - **Its tests** end it at each write, renaming and command and start it anew (`internal/agent/update/cut_test.go`), on a machine that is only pretended.
+  `docs/trials/update-trial.sh` shows it on a real systemd and Docker, in a virtual machine: run it before a release that changes the updater, its start line or a unit of the agent. It takes hours.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 [docs/shared-networks.md](docs/shared-networks.md) is the design of the shared networks, with the trials on the first machines.
+[docs/trials/update-trial.md](docs/trials/update-trial.md) says how to run the trials of the updates, which cases a change needs, and how to read them.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which installs the three systemd services, says whether the node works, and compares the machine before and

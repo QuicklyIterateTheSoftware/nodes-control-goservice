@@ -1,0 +1,65 @@
+# What update-trial.sh runs without a case, in this order, those beside each other first:
+#   the case (#2 is the same once more), its limit in minutes, the minutes it is expected to take, with 2 for the machine to start and join,
+#   beside: other machines may run with it; alone: no other one may, as its result depends on the time that the machine gets (docs/trials/update-trial.md says why),
+#   ends: a RED of it ends the round at once. Every other red is noted, and the round goes on.
+crash-loop-fails 30 11 beside ends
+retry-disable-in 25 6 beside ends
+crash-loop-fails-in 30 8 beside ends
+crash-loop-fails-in-ok 30 10 beside
+crash-loop-killed 30 8 beside
+crash-loop-killed-ok 30 8 beside
+crash-loop-after 30 8 beside
+crash-loop-slow-calls 30 9 beside
+crash-loop-slow-stop 30 9 beside
+crash-loop-slow-stop-10 30 7 beside
+crash-loop-person 30 7 beside
+crash-loop 25 4 beside
+good 35 10 beside
+bad-ends 35 9 beside
+uninstall-loop 50 25 beside
+uninstall-loop#2 50 25 beside
+uninstall-loop#3 50 25 beside
+live-and-back 50 22 beside
+service-away 50 20 beside
+crash-keeper 30 6 beside
+before-crash-loop 25 4 beside
+retry-uninstall 25 6 beside
+retry-uninstall-in 25 6 beside
+retry-disable 25 5 beside
+retry-replaced 25 4 beside
+retry-stop 40 10 beside
+retry-update 25 4 beside
+start-restarts 30 8 beside
+start-run 25 6 beside
+before-run 25 5 beside
+live-bad 35 12 beside
+start-boot 30 7 beside
+start-boot-first 25 5 beside
+start-boot-hangs 30 6 beside
+start-boot-trial 35 9 beside
+start-boot-dead 25 5 beside
+start-boot-run 30 8 beside
+updater-off 35 9 beside
+disabled-in-proof 25 6 beside
+crash-keeper#2 30 6 beside
+crash-keeper-slow 40 9 alone
+before-crash-keeper-slow 40 8 alone
+retry-cut 30 4 alone
+retry-cut-in 30 4 alone
+slow-boot-cpu 45 14 alone
+slow-boot-cpu-dead 45 14 alone
+cut-repair-copied 25 5 alone
+cut-repair-copied-slow 45 14 alone
+before-slow-cpu 45 16 alone
+slow-restart 30 8 alone
+slow-boot 35 10 alone
+lock-boot 30 8 alone
+lock-proof 40 12 alone
+lock-boot-long 35 12 alone
+cut-copied 30 6 alone
+cut-kept 40 10 alone
+start-boot-busy 35 8 alone
+start-boot-nocard 30 7 alone
+cut-exchanged 40 10 alone
+cut-back-begun 40 10 alone
+crash-keeper-slow#2 40 9 alone

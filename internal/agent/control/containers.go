@@ -56,10 +56,12 @@ type ContainersReport struct {
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
 	// Mirror is nil until somebody has looked, and from an agent of before.
 	Mirror *ReportedMirror `json:"mirror,omitempty"`
+	// Managed is nil until somebody has looked, and from an agent of before nodes-20.
+	Managed *ReportedManaged `json:"managed,omitempty"`
 }
 
 // ContainerAbilities are those of this agent. Abilities are those for services.
-func ContainerAbilities() []string { return []string{"tmpfs", "swap", "process-sandbox"} }
+func ContainerAbilities() []string { return []string{"tmpfs", "swap", "process-sandbox", "terminal"} }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
 // only keeps in memory.

@@ -57,6 +57,8 @@ type WantedList struct {
 	Cleanup *WantedCleanup `json:"cleanup,omitempty"`
 	// Mirror is nil for a node that was never switched, and from a service of before.
 	Mirror *WantedMirror `json:"mirror,omitempty"`
+	// Terminals are the interactive sessions waiting for the agent stream. Left out when none.
+	Terminals []WantedTerminal `json:"-"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -193,6 +195,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Compare    json.RawMessage    `json:"comparisons"`
 		Cleanup    json.RawMessage    `json:"cleanup"`
 		Mirror     json.RawMessage    `json:"mirror"`
+		Terminals  json.RawMessage    `json:"terminals"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -204,7 +207,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
 	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror),
-		Comparisons: serviceQuestions(doc.Compare)}
+		Comparisons: serviceQuestions(doc.Compare), Terminals: parseTerminals(doc.Terminals)}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}

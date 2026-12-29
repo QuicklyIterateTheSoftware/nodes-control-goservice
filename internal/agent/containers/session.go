@@ -47,7 +47,7 @@ func loadWanted(dir, node string) (*control.WantedList, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	l.Logs, l.Comparisons = nil, nil
+	l.Logs, l.Comparisons, l.Terminals = nil, nil, nil
 	return l, string(etag), nil
 }
 
@@ -87,8 +87,8 @@ func (s *session) follow(ctx context.Context) {
 		if err := statefile.Write(wantedFile(p.o.StateDir), []byte(etag+"\n"), raw); err != nil {
 			p.o.Log.Error("the list of containers cannot be saved; after a restart the last one counts", "error", err)
 		}
-		questions, comparisons := l.Logs, l.Comparisons
-		l.Logs, l.Comparisons = nil, nil
+		questions, comparisons, terms := l.Logs, l.Comparisons, l.Terminals
+		l.Logs, l.Comparisons, l.Terminals = nil, nil, nil
 		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "services", len(l.Services), "removals", len(l.Removals))
 		if l.Revision < p.revision {
 			// The service has an older database, or an empty one. Until it knows what is here, it gives a container that is
@@ -109,6 +109,12 @@ func (s *session) follow(ctx context.Context) {
 			seen[q.ID] = true
 			if !before[q.ID] {
 				s.wg.Go(func() { s.compare(ctx, q) })
+			}
+		}
+		for _, t := range terms {
+			seen[t.ID] = true
+			if !before[t.ID] {
+				s.wg.Go(func() { s.serveTerminal(ctx, t) })
 			}
 		}
 		if same {
@@ -317,6 +323,14 @@ func (s *session) compare(ctx context.Context, q control.ServiceQuestion) {
 		a = control.ServiceComparison{Problem: &problem}
 		s.send(ctx, "comparison of the service "+q.Service.Name, func() error { return s.c.PutComparison(ctx, q.ID, a) })
 	}
+}
+
+func (s *session) serveTerminal(ctx context.Context, w control.WantedTerminal) {
+	ts, ok := s.p.loop.(TerminalServer)
+	if !ok {
+		return
+	}
+	ts.ServeTerminal(ctx, s.c, s.p.OpenLogin, w)
 }
 
 // send puts an answer until it has arrived or nobody waits for it any more. tooLarge: the control service never takes it.

@@ -604,6 +604,38 @@
           "cardinality": "list"
         },
         {
+          "operationId": "listNodeConfigs",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/configs",
+          "dto": "NodeConfigList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "dto": "NodeImageList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeSecrets",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/secrets",
+          "dto": "NodeSecretList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeVolumes",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/volumes",
+          "dto": "NodeVolumeList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listNodes",
           "method": "GET",
           "path": "/nodes/api/nodes",
@@ -643,6 +675,49 @@
           "method": "GET",
           "path": "/nodes/api/cleanups",
           "dto": "CleanupOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeManaged",
+      "table": "node_managed",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listNodeConfigs",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/configs",
+          "dto": "NodeConfigList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "dto": "NodeImageList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeSecrets",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/secrets",
+          "dto": "NodeSecretList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodeVolumes",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/volumes",
+          "dto": "NodeVolumeList",
           "kind": "schema",
           "cardinality": "single"
         }
