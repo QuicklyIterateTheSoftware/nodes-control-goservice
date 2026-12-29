@@ -155,7 +155,7 @@ func (r *Runner) resize(ctx context.Context, it *item, s *situation, d *engine.D
 			return res
 		}
 	}
-	warnings, err := r.docker.UpdateMemory(ctx, d.ID, want, want)
+	warnings, err := r.docker.UpdateMemory(ctx, d.ID, want, withSwap(s.want))
 	if engine.IsNoContainer(err) {
 		return result{more: true}
 	}

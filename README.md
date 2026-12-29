@@ -24,10 +24,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   without one.
 - **Agents report** their machine's addresses, their port and the way to each peer (`internal/nodes/report.go`).
   A node shows the last report.
-- **Agents measure** their machine's memory, processors and file systems, and send them every 15 s
+- **Agents measure** their machine's memory, processors, load and file systems, and send them every 15 s
   (`internal/nodes/resources.go`). `GET /nodes/api/resources` has the last values of each node, `current` up to 60 s,
   then `out-of-date`, or `missing`. Only the newest are kept, in the table `node_resources`, and they tell nobody
-  anything: no `NodesChanged`. A removal and a join delete them.
+  anything: no `NodesChanged`. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
+  is of the machine, of the container that the node is, or of that container's host. Placement does not read it.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
   that the called node does not report, and replace or delete such a connection.
@@ -46,8 +47,13 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
     On a node that also runs services of the platform it is never less than 3 GiB. ubuntu-16gb-fsn1-1 sets aside about 4 GiB, so that about 6 GiB stay free for containers.
   - The memory that qits-system reserves on a target (9 GiB there) includes what the services use. It is another number: do not make the two equal.
+- **Allotments** (`allotment.go`, contract section 14.11): the percentage of the usable memory of a node that a service may use, set with `qits nodes allotments set`. A permanent container never takes its
+  service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
+  `--state off` goes back. Set every percentage first: a service without one gets nothing there. `memory_turn` keeps whose turn it is, and is written by refusals only.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
+- **Tmpfs, swap and the process sandbox** (contract, sections 14.9 and 14.12) are only given to agents that report the ability for them (`needsOf` in `placement.go`, `ContainerAbilities` in
+  `internal/agent/control`). `docs/trials/fields-trial.sh` shows them with a real Docker, in a virtual machine: run it before a release that changes how the agent makes containers.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.
@@ -402,7 +408,7 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 - `internal/agent`: the run. The tunnels start from the saved list and never depend on the service: a node that is
   refused keeps them, says so in its status and log, and asks again every minute.
 - `internal/agent/control`: the only code that calls the service.
-- `internal/agent/resources`: what it measures of the machine, from `/proc` and `statfs` only: memory and processors every
+- `internal/agent/resources`: what it measures of the machine, from Linux itself only: memory, processors and load every
   5 s, the file systems every 60 s, sent every 15 s in a call of its own, and shown by `nodes-agent status`. Nothing of it
   waits for the service. A file system that another mount covers inside the unit (`ProtectHome=yes` covers `/home`) is
   sent and shown as unmeasurable, and logged once.

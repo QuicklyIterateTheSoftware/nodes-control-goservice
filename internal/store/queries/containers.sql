@@ -47,20 +47,21 @@ UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at =
 
 -- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
-  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10,
+  agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10, abilities = sqlc.arg(abilities),
   memory_others_bytes = $11
 WHERE node_id = $1;
 
 -- name: ListRooms :many
 -- What decides whether a node can take a container.
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id;
 
 -- name: ListLoads :many
 -- What decides how much memory each container still takes.
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id;
 
 -- name: SumWanted :one

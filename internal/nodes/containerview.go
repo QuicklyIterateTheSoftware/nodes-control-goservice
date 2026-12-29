@@ -112,7 +112,7 @@ func (n *Nodes) viewContainer(c store.Container, d containersRead) (none apigen.
 	}
 	room := d.rooms[c.NodeID]
 	out := apigen.Container{
-		ID: c.ID, Consumer: c.Consumer, Reference: c.Reference, Node: apigen.NodeRef{ID: c.NodeID, Target: room.TargetName}, MemoryMb: c.MemoryMb,
+		ID: c.ID, Consumer: c.Consumer, Reference: c.Reference, Job: request.Job, Node: apigen.NodeRef{ID: c.NodeID, Target: room.TargetName}, MemoryMb: c.MemoryMb,
 		Generation: c.Generation, Image: request.Image, Environment: request.Environment, SecretNames: c.SecretNames, Volumes: []apigen.ContainerVolume{},
 		RequestedAt: c.RequestedAt, RequestedBy: c.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since,
 		StartedAt: nil, FinishedAt: nil, ExitCode: nil, OutOfMemory: false, Health: apigen.ContainerHealthNone, Problem: nil, Pull: nil,

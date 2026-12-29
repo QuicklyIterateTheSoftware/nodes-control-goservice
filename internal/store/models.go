@@ -30,6 +30,12 @@ type AgentUpdate struct {
 	SkippedAt      *time.Time
 }
 
+type Allotment struct {
+	NodeID  string
+	Service string
+	Percent int32
+}
+
 type AllowedPort struct {
 	NodeID   string
 	Protocol string
@@ -166,6 +172,7 @@ type DockerAgent struct {
 	SwarmBefore       *string
 	MemoryOthersBytes *int64
 	ServiceAbilities  []string
+	Abilities         []string
 }
 
 type DownloadKey struct {
@@ -199,6 +206,13 @@ type LogQuestion struct {
 	Lines       int32
 	AskedAt     time.Time
 	Answer      []byte
+}
+
+type MemoryTurn struct {
+	NodeID      string
+	ContainerID string
+	Service     string
+	AskedAt     time.Time
 }
 
 type MirrorClient struct {
@@ -237,6 +251,7 @@ type Node struct {
 	Proxy            bool
 	ProxyProblem     *string
 	UsableMemoryMb   *int32
+	AllotmentsApply  bool
 }
 
 type NodeCleanup struct {
@@ -267,6 +282,7 @@ type NodeResource struct {
 	CpuBusyPercent          *float64
 	FileSystems             []byte
 	UnmeasurableMountPoints []string
+	Load                    []byte
 }
 
 type NodeShare struct {

@@ -335,7 +335,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
-		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, Proxy: node.Proxy, Report: nil,
+		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, AllotmentsApply: node.AllotmentsApply, Proxy: node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
 	}
 	if node.NameProblem != nil {

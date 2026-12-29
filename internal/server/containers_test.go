@@ -65,7 +65,10 @@ type wanted struct {
 				ReadOnly                   bool
 				Subpath                    *string
 			}
-			Directories []wantedDirectory
+			Directories    []wantedDirectory
+			Tmpfs          []wantedTmpfs
+			SwapMb         int
+			ProcessSandbox bool
 		}
 		SecretNames       []string
 		Sealed, SealedFor *string
@@ -84,6 +87,11 @@ type wanted struct {
 		Sealed, SealedFor *string
 		Resets            struct{ Git, Packages, Images int }
 	}
+}
+
+type wantedTmpfs struct {
+	Path   string
+	SizeMb int
 }
 
 type wantedDirectory struct {
@@ -111,12 +119,13 @@ type machine struct {
 	containers []any
 	volumes    []any
 	docker     any
-	swarm      *member // nil for an agent from before nodes-14
-	old        bool    // its agent is from before directories
-	subnets    any     // nil for an agent from before nodes-12
-	cleanup    any     // nil for an agent from before nodes-16
-	mirror     any     // nil for an agent from before nodes-18
-	memory     any     // nil for an agent from before nodes-64
+	swarm      *member  // nil for an agent from before nodes-14
+	old        bool     // its agent is from before directories
+	abilities  []string // none for an agent from before nodes-70
+	subnets    any      // nil for an agent from before nodes-12
+	cleanup    any      // nil for an agent from before nodes-16
+	mirror     any      // nil for an agent from before nodes-18
+	memory     any      // nil for an agent from before nodes-64
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -159,6 +168,9 @@ func (m *machine) body() map[string]any {
 		"containers": m.containers, "volumes": m.volumes}
 	if !m.old {
 		out["directories"] = true
+	}
+	if m.abilities != nil {
+		out["abilities"] = m.abilities
 	}
 	if m.swarm != nil {
 		m.swarm.add(out, m.revision)

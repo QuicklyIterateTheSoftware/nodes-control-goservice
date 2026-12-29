@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,7 @@ import (
 type work struct {
 	*store.Queries
 	revision int64 // 0 before change
+	keep     bool  // what a refusal has written is kept: whose turn it is. Nothing else is written before one
 }
 
 // bump is the revision of this write.
@@ -42,8 +44,9 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 	if _, err := w.LockWorkload(ctx); err != nil {
 		return err
 	}
-	if err := do(w); err != nil {
-		return err
+	refused := do(w)
+	if as := new(Refusal); refused != nil && !(w.keep && errors.As(refused, &as)) {
+		return refused
 	}
 	if err := w.NoteWrite(ctx); err != nil {
 		return err
@@ -55,7 +58,7 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 		n.workload.tell()
 	}
 	n.tellLive()
-	return nil
+	return refused
 }
 
 // signedBy runs do in a transaction in which the node keeps the signer's key: a call of a signer from before a removal or a

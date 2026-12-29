@@ -27,7 +27,14 @@
 // 3952, and a node that has them may never have 6000.
 package containers
 
-import "time"
+import (
+	"slices"
+	"time"
+)
+
+// KeepTurn is how often to ask again for a container that was refused with no-space, also when the stream says nothing. A
+// service that does not ask for 3 minutes loses its turn, where services have allotments (section 14.11 of the contract).
+const KeepTurn = 2 * time.Minute
 
 // The states of a container. There can be more: treat an unknown one as one that does not run yet.
 const (
@@ -105,6 +112,49 @@ type Node struct {
 	Target string `json:"target"`
 	// FreeMemoryMb is nil while the node takes no container, as when it is away.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
+	// AllotmentsApply: the allotments of the node decide what a service gets there. False too from a nodes-control from before
+	// nodes-65.
+	AllotmentsApply bool            `json:"allotmentsApply"`
+	Services        []ServiceMemory `json:"services"`
+}
+
+// NewContainerMb is the largest new container that a service can get on the node now, a job or a permanent one. service is the
+// subject of its token. After no-space, ask again when it is enough. A job that runs can get FreeMemoryMb more instead.
+func (n Node) NewContainerMb(service string, job bool) int64 {
+	if n.FreeMemoryMb == nil {
+		return 0
+	}
+	if !n.AllotmentsApply {
+		return *n.FreeMemoryMb
+	}
+	at := slices.IndexFunc(n.Services, func(s ServiceMemory) bool { return s.Service == service })
+	if at < 0 {
+		return 0
+	}
+	mb := n.Services[at].NewPermanentMb
+	if job {
+		mb = n.Services[at].NewJobMb
+	}
+	if mb == nil {
+		return 0
+	}
+	return *mb
+}
+
+// ServiceMemory is what one service has of the memory of a node, in MiB. GET /nodes/api/allotments has the same rows.
+type ServiceMemory struct {
+	Node    NodeRef `json:"node"`
+	Service string  `json:"service"` // the subject of its token
+	Applies bool    `json:"applies"`
+	// Percent is its allotment, of the usable memory of the node. Nil: it has none.
+	Percent    *int   `json:"percent"`
+	AllottedMb *int64 `json:"allottedMb"`
+	UsedMb     int64  `json:"usedMb"` // the limits of its containers there
+	// The largest new container of each kind that it can get now. Nil while the node takes none.
+	NewPermanentMb *int64 `json:"newPermanentMb"`
+	NewJobMb       *int64 `json:"newJobMb"`
+	// Waits: it was refused for want of memory below its allotment, and it is its turn.
+	Waits bool `json:"waits"`
 }
 
 // Refusal is the body of an answer 409 to a request, a start or a change of memory.
@@ -113,12 +163,14 @@ type Refusal struct {
 	Message string `json:"message"`
 	// Node is the id of the only node that can take it, "" for any.
 	Node string `json:"node"`
-	// FreeMemoryNeededMb is there with CodeNoSpace.
+	// FreeMemoryNeededMb is there with CodeNoSpace, unless the allotment of the service or the turn of another one is the reason.
+	// No free memory helps then: ask again when Node.NewContainerMb is enough, and after two minutes to keep a turn.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb"`
 }
 
 const (
-	// CodeNoSpace: no node has the memory now. Wait until Refusal.MayFit, and make the same call again.
+	// CodeNoSpace: no node has the memory now. Wait until Refusal.MayFit, and make the same call again. Without FreeMemoryNeededMb it never
+	// says so: see there.
 	CodeNoSpace = "no-space"
 	// CodeTooLarge: the requests on the node are together too large. That has nothing to do with memory, and no news says when
 	// it is over.

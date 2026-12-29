@@ -55,7 +55,7 @@ func (e *Engine) Containers() []Container {
 }
 
 func (c *container) view() Container {
-	v := Container{ID: c.id, Name: c.name, Config: c.config, State: c.state, RestartCount: c.restartCount}
+	v := Container{ID: c.id, Name: c.name, Config: c.config, Body: c.body, State: c.state, RestartCount: c.restartCount}
 	v.State.Status = c.status()
 	v.Config.HostConfig.Mounts = slices.Clone(v.Config.HostConfig.Mounts)
 	return v
@@ -97,6 +97,12 @@ func (e *Engine) SetHealth(name, health string) {
 func (e *Engine) SetMemory(name string, usage, inactiveFile int64) {
 	e.t.Helper()
 	e.with(name, func(c *container) { c.usage, c.cache = usage, inactiveFile })
+}
+
+// SetTmpfs is how much of what it uses is in tmpfs. As in the kernel, the group counts that as "file", and not among the pages of files that it can drop.
+func (e *Engine) SetTmpfs(name string, bytes int64) {
+	e.t.Helper()
+	e.with(name, func(c *container) { c.shared = bytes })
 }
 
 // SetUnwritten is how much of its file cache is not on disk yet.

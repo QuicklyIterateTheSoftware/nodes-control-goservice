@@ -4096,6 +4096,357 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "getAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: getAgentContainers (with tmpfs, swap and the process sandbox)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a builder of images, asked by the agent of its node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "consumer": "qits-release",
+                "generation": 1,
+                "id": "00000000-0000-4000-8000-000000000001",
+                "memoryChange": 1,
+                "memoryMb": 4096,
+                "sealed": null,
+                "sealedFor": null,
+                "secretNames": [],
+                "spec": {
+                  "command": null,
+                  "devices": [],
+                  "directories": [],
+                  "dropCapabilities": true,
+                  "entrypoint": null,
+                  "environment": {},
+                  "groups": [],
+                  "image": "registry.example.org/tools:1",
+                  "imageBuilds": true,
+                  "init": true,
+                  "network": null,
+                  "noNewPrivileges": false,
+                  "processSandbox": true,
+                  "restart": {
+                    "maximumRetries": 0,
+                    "policy": "no"
+                  },
+                  "sharedMemoryMb": null,
+                  "sharedVolumes": [],
+                  "stopTimeoutSeconds": 10,
+                  "swapMb": 2048,
+                  "tmpfs": [
+                    {
+                      "path": "/go-tmp",
+                      "sizeMb": 2048
+                    }
+                  ],
+                  "user": "1001",
+                  "volumes": [],
+                  "workingDirectory": null
+                },
+                "wanted": "running"
+              }
+            ],
+            "logs": [],
+            "network": {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "name": "nodes-containers"
+            },
+            "removals": [],
+            "revision": 3,
+            "services": [],
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "ETag": [
+            "\"28f17d0ef6f8c2736f75eda369b76a52\""
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.containers[*].consumer": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.containers[*].memoryChange": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].memoryMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].spec.dropCapabilities": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.imageBuilds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.init": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.noNewPrivileges": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.processSandbox": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.restart.maximumRetries": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].spec.restart.policy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.stopTimeoutSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].spec.swapMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].spec.tmpfs": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.containers[*].spec.tmpfs[*].path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].spec.tmpfs[*].sizeMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.containers[*].spec.user": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[*].wanted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.network.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.network.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "putAgentContainerInspect"
           },
           "qits-trigger": {
@@ -8302,6 +8653,186 @@
           }
         },
         "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainers (with abilities)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a builder of images, asked by the agent of its node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "abilities": [
+              "tmpfs",
+              "swap",
+              "process-sandbox"
+            ],
+            "agentVersion": "2026.1224.93000",
+            "containers": [
+              {
+                "consumer": "qits-release",
+                "exitCode": null,
+                "finishedAt": null,
+                "generation": 1,
+                "health": "none",
+                "id": "00000000-0000-4000-8000-000000000001",
+                "image": "registry.example.org/tools:1",
+                "imageDigest": "registry.example.org/tools@sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "inspectHash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                "limitChange": 1,
+                "limitMb": 4096,
+                "memoryUsedBytes": 536870912,
+                "outOfMemory": false,
+                "problem": null,
+                "pull": null,
+                "startedAt": "2026-01-05T08:00:00Z",
+                "state": "running"
+              }
+            ],
+            "directories": true,
+            "docker": {
+              "architecture": "amd64",
+              "kvm": false,
+              "swarm": "worker",
+              "swarmNodeId": "l4p7t0p1k9m3c7r5b8n4d6f0g",
+              "version": "29.1"
+            },
+            "memory": {
+              "ownBytes": 536870912,
+              "usedBytes": 2962407424
+            },
+            "revision": 1,
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "swarm": null,
+            "taskContainers": [],
+            "volumeNames": [],
+            "volumes": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].id": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "inspect": [
+              "00000000-0000-4000-8000-000000000001"
+            ],
+            "inspectServices": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.inspect": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.inspect[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
@@ -14952,6 +15483,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15046,6 +15596,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15176,6 +15745,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15316,6 +15904,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15446,6 +16053,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,
@@ -15588,6 +16214,25 @@
                 "usedBytes": 6418432
               }
             ],
+            "load": {
+              "average": {
+                "cpus": 12,
+                "of": "host",
+                "oneMinute": 23.7
+              },
+              "busy": {
+                "cpus": 4,
+                "of": "host",
+                "percent": 17.3
+              },
+              "seconds": 30,
+              "waiting": {
+                "allIoPercent": 71.5,
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "of": "container"
+              }
+            },
             "memory": {
               "availableBytes": 5368709120,
               "totalBytes": 8331116544,

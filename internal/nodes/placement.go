@@ -3,7 +3,9 @@ package nodes
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
@@ -50,10 +52,43 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 }
 
 // needs is what a request asks of its node beside memory.
-type needs struct{ kvm, directories bool }
+type needs struct {
+	kvm, directories bool
+	abilities        []string
+	asker
+}
+
+// The abilities of an agent that a request can need. One without them would run the container, and leave out what it does not know.
+const (
+	abilityTmpfs   = "tmpfs"
+	abilitySwap    = "swap"
+	abilitySandbox = "process-sandbox"
+)
 
 func needsOf(r apigen.ContainerRequest) needs {
-	return needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
+	need := needs{kvm: slices.Contains(r.Devices, apigen.ContainerDeviceDevKvm), directories: len(r.Directories) > 0}
+	if len(r.Tmpfs) > 0 {
+		need.abilities = append(need.abilities, abilityTmpfs)
+	}
+	if r.SwapMb != nil && *r.SwapMb > 0 {
+		need.abilities = append(need.abilities, abilitySwap)
+	}
+	if is(r.ProcessSandbox) {
+		need.abilities = append(need.abilities, abilitySandbox)
+	}
+	return need
+}
+
+// tooOld is why the agent of a node cannot make a container as it was asked for, "" when it can.
+func tooOld(room store.ListRoomsRow, need needs) string {
+	if need.directories && !is(room.Directories) {
+		return noDirectories
+	}
+	missing := slices.DeleteFunc(slices.Clone(need.abilities), func(a string) bool { return slices.Contains(room.Abilities, a) })
+	if len(missing) > 0 {
+		return "its agent does not know " + strings.Join(missing, ", ") + " yet and needs an update"
+	}
+	return ""
 }
 
 const (
@@ -75,19 +110,21 @@ func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 		return "its agent has no key for secrets"
 	case need.kvm && !*room.Kvm:
 		return noKVM
-	case need.directories && !is(room.Directories):
-		return noDirectories
 	}
-	return ""
+	return tooOld(room, need)
 }
 
 // noSpace refuses for want of memory. why is what setBelow says, "" when no setting is the reason.
 // has is what the container has on its node already, in bytes, and node the only one that can take it, "" for any.
 func noSpace(memoryMb int32, most, has int64, node, why string) error {
-	out := refusal("no-space", "no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", memoryMb, max(most, 0)/mib, why)
 	needed := max(int64(memoryMb)-has/mib, 1) // to be compared with LiveNode.FreeMemoryMb, which counts nothing as free that somebody has
-	out.Node, out.FreeMemoryNeededMb = node, &needed
-	return out
+	return &Refusal{Code: codeNoSpace, Message: spaceMessage(memoryMb, most, why), Node: node, FreeMemoryNeededMb: &needed}
+}
+
+const codeNoSpace = "no-space"
+
+func spaceMessage(memoryMb int32, most int64, why string) string {
+	return fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", memoryMb, max(most, 0)/mib, why)
 }
 
 func nodeUnfit(name, why string) error {
@@ -106,7 +143,7 @@ func (w *work) situation(ctx context.Context) ([]store.ListRoomsRow, loads, erro
 // place is the node for a new container: the named one, or the one with the most free memory, the lowest id first. size is
 // how many bytes the request adds to the wanted list, and used what the container has already on its node: it may run there
 // while the database does not know it.
-func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
+func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
 		return none, err
@@ -121,13 +158,22 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 		}
 		rooms = []store.ListRoomsRow{room}
 	} else {
-		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool { return unfit(room, needsOf(r), now) != "" })
+		need := needsOf(r)
+		rooms = slices.DeleteFunc(rooms, func(room store.ListRoomsRow) bool {
+			return unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
+		})
+		able := slices.DeleteFunc(slices.Clone(rooms), func(room store.ListRoomsRow) bool { return tooOld(room, need) != "" })
+		if len(rooms) > 0 && len(able) == 0 { // to wait for memory would not help
+			return none, nodeUnfit(rooms[0].TargetName, tooOld(rooms[0], need)+", as do those of all other nodes that could take it")
+		}
+		rooms = able
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 	}
 	asked := int64(r.MemoryMb) * mib
 	if len(rooms) == 0 {
 		return none, noSpace(r.MemoryMb, 0, 0, named, "")
 	}
+	var short error
 	if most := free(rooms[0]); most < asked {
 		why := ""
 		for _, room := range rooms { // the first that would have had room without its setting
@@ -135,7 +181,10 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 				why = setBelow(room, free(room), asked)
 			}
 		}
-		return none, noSpace(r.MemoryMb, most, min(used, all.others(rooms[0])), named, why)
+		short = noSpace(r.MemoryMb, most, min(used, all.others(rooms[0])), named, why)
+	}
+	if rooms, err = w.share(ctx, rooms, all, who, free, r.MemoryMb, named, short, now); err != nil {
+		return none, err
 	}
 	for _, room := range rooms {
 		if free(room) < asked {
@@ -165,7 +214,7 @@ func (w *work) listFull(ctx context.Context, node, without string, size int) (bo
 }
 
 // stays checks that the node of a container can give it so much memory, and what else it needs. Nothing is asked of the node when
-// the container has as much already: then a change waits for a node that is away. Only its agent has to know directories in any case.
+// the container has as much already: then a change waits for a node that is away. Only its agent has to know what the request has in any case.
 func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, need needs, now time.Time) (room store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
@@ -176,20 +225,26 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if need.kvm && room.Kvm != nil && !*room.Kvm && !isAway(room, now) {
 		return room, nodeUnfit(room.TargetName, noKVM)
 	}
-	if need.directories && !is(room.Directories) {
-		return room, nodeUnfit(room.TargetName, noDirectories)
+	if why := tooOld(room, need); why != "" {
+		return room, nodeUnfit(room.TargetName, why)
 	}
-	if takes(own) && int64(memoryMb)*mib <= counted(own) {
+	anew, err := need.anew(room, c, takes(own))
+	if err != nil {
+		return room, err
+	}
+	if takes(own) && int64(memoryMb)*mib <= counted(own) && !anew {
 		return room, nil
 	}
 	if why := unfit(room, need, now); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
 	free, asked := all.free(room, c.ID), int64(memoryMb)*mib // what it has already counts as free for it
+	var short error
 	if free < asked {
-		return room, noSpace(memoryMb, free, free-all.free(room, ""), room.ID, setBelow(room, free, asked))
+		short = noSpace(memoryMb, free, free-all.free(room, ""), room.ID, setBelow(room, free, asked))
 	}
-	return room, nil
+	_, err = w.share(ctx, []store.ListRoomsRow{room}, all, need.asker, func(store.ListRoomsRow) int64 { return free }, memoryMb, room.ID, short, now)
+	return room, err
 }
 
 func roomOf(rooms []store.ListRoomsRow, id string) store.ListRoomsRow {

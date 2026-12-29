@@ -121,6 +121,10 @@ type AgentContainerReport struct {
 	// The agent can mount directories. Left out by an agent from before nodes-32, which gets no
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
+	// What the agent can do with containers beyond its first versions: tmpfs, swap,
+	// process-sandbox (docs/contract.md, section 14.12). Others are kept and mean nothing here.
+	// Left out by an agent from before nodes-70, which gets no container that needs one.
+	Abilities []string `json:"abilities,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
 	VolumeNames []string `json:"volumeNames,omitempty"`
@@ -583,6 +587,8 @@ type AgentReport struct {
 type AgentResources struct {
 	Memory MemoryUsage `json:"memory"`
 	Cpu    CpuUsage    `json:"cpu"`
+	// Null or left out: an agent from before nodes-71.
+	Load *MachineLoad `json:"load"`
 	// The writable file systems on block devices, each device once, by its shortest mount point.
 	// Each mount point once.
 	FileSystems []FileSystemUsage `json:"fileSystems"`
@@ -590,6 +596,59 @@ type AgentResources struct {
 	// where it runs, as systemd's ProtectHome does with /home. Each once, absolute, at most 4096
 	// bytes.
 	UnmeasurableMountPoints []string `json:"unmeasurableMountPoints"`
+}
+
+// AllotmentsState: on, or off.
+type AllotmentsState struct{ isAllotmentsState string }
+
+// The values of AllotmentsState. There are no others: the zero AllotmentsState is no value, and is not written.
+var (
+	AllotmentsStateOn  = AllotmentsState{"on"}
+	AllotmentsStateOff = AllotmentsState{"off"}
+)
+
+// ParseAllotmentsState is the AllotmentsState that s names, or an *apicall.EnumError.
+func ParseAllotmentsState(s string) (AllotmentsState, error) {
+	switch s {
+	case "on":
+		return AllotmentsStateOn, nil
+	case "off":
+		return AllotmentsStateOff, nil
+	}
+	return AllotmentsState{}, &apicall.EnumError{Enum: "AllotmentsState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AllotmentsState.
+func (e AllotmentsState) String() string { return e.isAllotmentsState }
+
+// IsZero reports whether e is no value.
+func (e AllotmentsState) IsZero() bool { return e == AllotmentsState{} }
+
+// MarshalText refuses the zero AllotmentsState.
+func (e AllotmentsState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AllotmentsState"}
+	}
+	return []byte(e.isAllotmentsState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AllotmentsState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAllotmentsState(string(text))
+	return err
+}
+
+// AllotmentsSwitch is the document's schema.
+type AllotmentsSwitch struct {
+	State AllotmentsState `json:"state"`
+}
+
+// AllotmentPercent: percent has to be there: without it the call is refused, so that a
+// forgotten one is never 0.
+type AllotmentPercent struct {
+	// The most that the service may use, in percent of the usable memory of the node. 0 leaves
+	// its jobs the memory that is free, and it gets no permanent container.
+	Percent *int32 `json:"percent,omitempty"`
 }
 
 // AllowedPort: A port that the other nodes may open on a node.
@@ -778,7 +837,9 @@ type Container struct {
 	Consumer string `json:"consumer"`
 	// What it is for the consumer, for people.
 	Reference *string `json:"reference"`
-	Node      NodeRef `json:"node"`
+	// True: it was requested as a job. Left out for a permanent one.
+	Job  *bool   `json:"job,omitempty"`
+	Node NodeRef `json:"node"`
 	// The most memory it may use, in MiB. There is no other limit.
 	MemoryMb int32 `json:"memoryMb"`
 	// Rises with each request that makes a new container in the place of the old one, and with
@@ -1037,8 +1098,13 @@ type ContainerRequest struct {
 	Consumer string `json:"consumer"`
 	// What it is for the consumer, for people. Printable characters.
 	Reference string `json:"reference,omitempty"`
-	// The most memory it may use, in MiB, swap included. The only limit there is.
+	// The most memory it may use, in MiB, with what is in its tmpfs and without swapMb. The only
+	// limit there is.
 	MemoryMb int32 `json:"memoryMb"`
+	// How much swap it may use beside memoryMb, in MiB. Left out or 0: none. It does not count as
+	// memory of the node, and a change of the memory keeps it. On a node without swap the
+	// container runs without any.
+	SwapMb *int32 `json:"swapMb,omitempty"`
 	// The node's target, by its name in qits-system or its id. Left out, the node with the most
 	// free memory is chosen, which is the default. A consumer may choose the node, for speed too,
 	// for example where its data is.
@@ -1070,14 +1136,24 @@ type ContainerRequest struct {
 	Init *bool `json:"init,omitempty"`
 	// The size of /dev/shm in MiB. Left out, it is Docker's 64.
 	SharedMemoryMb *int32 `json:"sharedMemoryMb,omitempty"`
+	// Directories in memory, empty at each start of the container. What is in them counts as
+	// memory of the container.
+	Tmpfs []ContainerTmpfs `json:"tmpfs,omitempty"`
 	// How long it may take to end by itself when it is stopped.
 	StopTimeoutSeconds *int32 `json:"stopTimeoutSeconds,omitempty"`
 	// Takes every Linux capability from it.
 	DropCapabilities *bool `json:"dropCapabilities,omitempty"`
 	NoNewPrivileges  *bool `json:"noNewPrivileges,omitempty"`
+	// It does a piece of work and ends, as the container of a release does. The memory of a job
+	// may go past the allotment of its service on the node while memory is free there. Left out
+	// or false, it is permanent, and never does (docs/contract.md, section 14.11).
+	Job *bool `json:"job,omitempty"`
 	// What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with
 	// dropCapabilities, and without noNewPrivileges.
 	ImageBuilds *bool `json:"imageBuilds,omitempty"`
+	// Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID
+	// namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows.
+	ProcessSandbox *bool `json:"processSandbox,omitempty"`
 	// Its own volumes. They stay for every later generation, and are orphans once the container
 	// is given up. The same name may be mounted several times.
 	Volumes []ContainerMount `json:"volumes,omitempty"`
@@ -1216,6 +1292,15 @@ func (e ContainerState) MarshalText() ([]byte, error) {
 func (e *ContainerState) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseContainerState(string(text))
 	return err
+}
+
+// ContainerTmpfs is the document's schema.
+type ContainerTmpfs struct {
+	// Where it is in the container: absolute, not /, not in /proc, /sys or /dev, and each path
+	// once, over volumes and directories too.
+	Path string `json:"path"`
+	// The most that fits in, in MiB. Not more than memoryMb.
+	SizeMb int32 `json:"sizeMb"`
 }
 
 // ContainerVolume is the document's schema.
@@ -1743,8 +1828,113 @@ type LiveNode struct {
 	Target string `json:"target"`
 	// What a new container can have there now, in MiB: by it a service that was refused for
 	// no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the
-	// refusal. Nothing is kept for anybody. Null: the node takes no container now.
+	// refusal. A refusal without that number is because of allotments: then the row of the
+	// service in services says it. Nothing is kept for anybody. Null: the node takes no container
+	// now.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
+	// The allotments of the node decide what a service gets there. A service without a row in
+	// services then gets nothing.
+	AllotmentsApply bool `json:"allotmentsApply"`
+	// Each service that has an allotment or a container there.
+	Services []ServiceMemory `json:"services"`
+}
+
+// LoadOf: Whose figure it is. machine: of the whole machine, which is no container.
+// container: of the container that the node is, such as an LXC, and nothing else on its host.
+// host: of the host of that container, with everything else that runs there. unknown: the
+// agent cannot tell, as the machine has no cgroup v2.
+type LoadOf struct{ isLoadOf string }
+
+// The values of LoadOf. There are no others: the zero LoadOf is no value, and is not written.
+var (
+	LoadOfMachine   = LoadOf{"machine"}
+	LoadOfContainer = LoadOf{"container"}
+	LoadOfHost      = LoadOf{"host"}
+	LoadOfUnknown   = LoadOf{"unknown"}
+)
+
+// ParseLoadOf is the LoadOf that s names, or an *apicall.EnumError.
+func ParseLoadOf(s string) (LoadOf, error) {
+	switch s {
+	case "machine":
+		return LoadOfMachine, nil
+	case "container":
+		return LoadOfContainer, nil
+	case "host":
+		return LoadOfHost, nil
+	case "unknown":
+		return LoadOfUnknown, nil
+	}
+	return LoadOf{}, &apicall.EnumError{Enum: "LoadOf", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero LoadOf.
+func (e LoadOf) String() string { return e.isLoadOf }
+
+// IsZero reports whether e is no value.
+func (e LoadOf) IsZero() bool { return e == LoadOf{} }
+
+// MarshalText refuses the zero LoadOf.
+func (e LoadOf) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "LoadOf"}
+	}
+	return []byte(e.isLoadOf), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *LoadOf) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseLoadOf(string(text))
+	return err
+}
+
+// MachineLoad: How much a machine has to do. It is for a service that chooses a node:
+// nodes-control itself places by memory only. It was measured with memory and cpu, at most
+// about 5 s before receivedAt. What the machine cannot tell is null, never 0.
+type MachineLoad struct {
+	// Over how many seconds up to now busy and waiting are averaged: about 30, less right after
+	// the agent started. Null: it has just started, and both are null.
+	Seconds *int32 `json:"seconds"`
+	// Linux's load average. It counts what waits for a disk like what waits for a processor: high
+	// beside a low busy.percent, it is most likely a disk. Null: not known.
+	Average *MachineLoadAverage `json:"average"`
+	// How busy the processors were. Null: not known.
+	Busy *MachineLoadBusy `json:"busy"`
+	// How long work had to wait (the kernel's pressure stall information). Null: the kernel does
+	// not count it, or the agent has just started.
+	Waiting *MachineLoadWaiting `json:"waiting"`
+}
+
+// MachineLoadAverage is the document's schema.
+type MachineLoadAverage struct {
+	// The load average of the last minute.
+	OneMinute float64 `json:"oneMinute"`
+	// The processors that this load is spread over. From this number on, as much runs or waits as
+	// there are processors. In a container it can be more than cpu.cores. Null: not known.
+	Cpus *int32 `json:"cpus"`
+	Of   LoadOf `json:"of"`
+}
+
+// MachineLoadBusy is the document's schema.
+type MachineLoadBusy struct {
+	// The busy share of the time of these processors, with one decimal. Waiting for a disk is not
+	// busy.
+	Percent float64 `json:"percent"`
+	// How many processors it is of: those that the node may use.
+	Cpus int32  `json:"cpus"`
+	Of   LoadOf `json:"of"`
+}
+
+// MachineLoadWaiting: Shares of the time, each with one decimal.
+type MachineLoadWaiting struct {
+	// In which something waited for a processor. Null: not known.
+	CpuPercent *float64 `json:"cpuPercent"`
+	// In which something waited for a disk. Null: not known.
+	IoPercent *float64 `json:"ioPercent"`
+	// In which everything that had work waited for a disk, so nothing went on. It is a part of
+	// ioPercent. Null: not known.
+	AllIoPercent *float64 `json:"allIoPercent"`
+	Of           LoadOf   `json:"of"`
 }
 
 // LocalNetwork is the document's schema.
@@ -1954,6 +2144,9 @@ type Node struct {
 	// The memory of the machine in MiB that containers may use, as an admin set it. Null: no
 	// setting. listNodeResources has what that comes to.
 	UsableMemoryMb *int32 `json:"usableMemoryMb"`
+	// The allotments of the services decide what they get there. False: they are only shown.
+	// listAllotments has them.
+	AllotmentsApply bool `json:"allotmentsApply"`
 	// The proxy for the programs of this machine is switched on (docs/contract.md, section 22).
 	Proxy bool `json:"proxy"`
 	// Null until its agent has reported.
@@ -2391,6 +2584,8 @@ type NodeResources struct {
 	// How the memory is given to containers. Null while missing.
 	ContainerMemory *MemoryForContainers `json:"containerMemory"`
 	Cpu             *CpuUsage            `json:"cpu"`
+	// How much the machine has to do. Null while missing, and from an agent before nodes-71.
+	Load *MachineLoad `json:"load"`
 	// Empty while missing.
 	FileSystems []FileSystemUsage `json:"fileSystems"`
 	// File systems that the agent could not measure, because another mount covers them where it
@@ -2807,7 +3002,9 @@ type Problem struct {
 	Node string `json:"node,omitempty"`
 	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any
 	// node when there is no node here, before the same call can succeed. Of a container that has
-	// memory already it is only what is more than that.
+	// memory already it is only what is more than that. Left out when the allotment of the
+	// service is the reason, or the turn of another one: then its row in listAllotments says when
+	// to ask again.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
@@ -3602,6 +3799,33 @@ type ServiceHealth struct {
 
 // ServiceInspect: Docker's inspect document, an object, with *** for each secret value.
 type ServiceInspect = json.RawMessage
+
+// ServiceMemory: What one service has of the memory of one node, and what it can get there
+// now. In MiB, by the memory limits of its containers.
+type ServiceMemory struct {
+	Node NodeRef `json:"node"`
+	// The subject of its token.
+	Service string `json:"service"`
+	// The allotments of this node decide what a service gets there. False: they are only shown.
+	Applies bool `json:"applies"`
+	// Its allotment, in percent of the usable memory of the node. Null: it has none, and only
+	// containers there.
+	Percent *int32 `json:"percent"`
+	// What that is. Null: without an allotment, or while the memory of the node was not measured.
+	AllottedMb *int64 `json:"allottedMb"`
+	// The memory limits of its containers there together, jobs included. It can be more than
+	// allottedMb.
+	UsedMb int64 `json:"usedMb"`
+	// The largest permanent container that it can get there now, or how much more memory one that
+	// runs can get. Null: the node takes no container now.
+	NewPermanentMb *int64 `json:"newPermanentMb"`
+	// The largest new job that it can get there now. A job that runs can get all the free memory
+	// instead. Null: the node takes no container now.
+	NewJobMb *int64 `json:"newJobMb"`
+	// It was refused there for want of memory, below its allotment, in the last 3 minutes:
+	// services that have used up theirs get no new container there meanwhile.
+	Waits bool `json:"waits"`
+}
 
 // ServiceNetwork: An overlay network. Without create it has to be there.
 type ServiceNetwork struct {
@@ -5063,6 +5287,12 @@ type WantedSpec struct {
 	Volumes            []WantedMount     `json:"volumes"`
 	SharedVolumes      []WantedMount     `json:"sharedVolumes"`
 	Directories        []WantedDirectory `json:"directories"`
+	// Left out: none.
+	Tmpfs []ContainerTmpfs `json:"tmpfs,omitempty"`
+	// The swap beside memoryMb. Left out: none.
+	SwapMb *int32 `json:"swapMb,omitempty"`
+	// Left out: false.
+	ProcessSandbox *bool `json:"processSandbox,omitempty"`
 }
 
 // OpJoin is the operation join.
@@ -5681,6 +5911,187 @@ func DeleteUsableMemory403() DeleteUsableMemoryAnswer {
 // DeleteUsableMemory404 answers 404. unknown-node: no target of that name or id is known
 func DeleteUsableMemory404(body Problem) DeleteUsableMemoryAnswer {
 	return DeleteUsableMemoryAnswer{apicall.JSON(404, body)}
+}
+
+// OpListAllotments is the operation listAllotments.
+var OpListAllotments = apicall.Operation{ID: "listAllotments", Pattern: "GET /nodes/api/allotments"}
+
+// ListAllotmentsCall is a call of listAllotments.
+type ListAllotmentsCall struct{ isListAllotmentsCall apicall.Call }
+
+// Node is the query parameter node. Only those of this node, by its target's name in
+// qits-system or its id.
+func (c ListAllotmentsCall) Node() string { return c.isListAllotmentsCall.Text("query", "node") }
+
+// HasNode reports whether the call has the parameter node, be it empty.
+func (c ListAllotmentsCall) HasNode() bool { return c.isListAllotmentsCall.Given("query", "node") }
+
+// Service is the query parameter service. Only those of this service, by the client that it
+// signs in as.
+func (c ListAllotmentsCall) Service() string { return c.isListAllotmentsCall.Text("query", "service") }
+
+// HasService reports whether the call has the parameter service, be it empty.
+func (c ListAllotmentsCall) HasService() bool {
+	return c.isListAllotmentsCall.Given("query", "service")
+}
+
+// ListAllotmentsAnswer is an answer of listAllotments. Only the functions below make one.
+type ListAllotmentsAnswer struct{ isListAllotmentsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListAllotmentsAnswer) With(name, value string) ListAllotmentsAnswer {
+	return ListAllotmentsAnswer{a.isListAllotmentsAnswer.With(name, value)}
+}
+
+// ListAllotments200 answers 200. The rows, by the name of the node and the service
+func ListAllotments200(body []ServiceMemory) ListAllotmentsAnswer {
+	return ListAllotmentsAnswer{apicall.JSON(200, body)}
+}
+
+// ListAllotments401 answers 401. Not signed in
+func ListAllotments401() ListAllotmentsAnswer { return ListAllotmentsAnswer{apicall.Empty(401)} }
+
+// ListAllotments403 answers 403. The caller has none of the roles
+func ListAllotments403() ListAllotmentsAnswer { return ListAllotmentsAnswer{apicall.Empty(403)} }
+
+// ListAllotments404 answers 404. unknown-node: no target of that name or id is known
+func ListAllotments404(body Problem) ListAllotmentsAnswer {
+	return ListAllotmentsAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutAllotmentsState is the operation putAllotmentsState.
+var OpPutAllotmentsState = apicall.Operation{ID: "putAllotmentsState", Pattern: "PUT /nodes/api/nodes/{node}/allotments"}
+
+// PutAllotmentsStateCall is a call of putAllotmentsState.
+type PutAllotmentsStateCall struct{ isPutAllotmentsStateCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutAllotmentsStateCall) Node() string { return c.isPutAllotmentsStateCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAllotmentsStateCall) Body(limit int64) (AllotmentsSwitch, error) {
+	return apicall.Body[AllotmentsSwitch](c.isPutAllotmentsStateCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAllotmentsStateCall) ContentType() string { return c.isPutAllotmentsStateCall.ContentType() }
+
+// PutAllotmentsStateAnswer is an answer of putAllotmentsState. Only the functions below make one.
+type PutAllotmentsStateAnswer struct{ isPutAllotmentsStateAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAllotmentsStateAnswer) With(name, value string) PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{a.isPutAllotmentsStateAnswer.With(name, value)}
+}
+
+// PutAllotmentsState200 answers 200. The node with its new setting
+func PutAllotmentsState200(body Node) PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.JSON(200, body)}
+}
+
+// PutAllotmentsState400 answers 400. invalid-request: the message says what is wrong
+func PutAllotmentsState400(body Problem) PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.JSON(400, body)}
+}
+
+// PutAllotmentsState401 answers 401. Not signed in
+func PutAllotmentsState401() PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.Empty(401)}
+}
+
+// PutAllotmentsState403 answers 403. The caller has none of the roles
+func PutAllotmentsState403() PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.Empty(403)}
+}
+
+// PutAllotmentsState404 answers 404. unknown-node: no target of that name or id is known
+func PutAllotmentsState404(body Problem) PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutAllotment is the operation putAllotment.
+var OpPutAllotment = apicall.Operation{ID: "putAllotment", Pattern: "PUT /nodes/api/nodes/{node}/allotments/{service}"}
+
+// PutAllotmentCall is a call of putAllotment.
+type PutAllotmentCall struct{ isPutAllotmentCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutAllotmentCall) Node() string { return c.isPutAllotmentCall.Text("path", "node") }
+
+// Service is the path parameter service. The service, by the client that it signs in as, for
+// example dev-qits-release: the subject of its token.
+func (c PutAllotmentCall) Service() string { return c.isPutAllotmentCall.Text("path", "service") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAllotmentCall) Body(limit int64) (AllotmentPercent, error) {
+	return apicall.Body[AllotmentPercent](c.isPutAllotmentCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAllotmentCall) ContentType() string { return c.isPutAllotmentCall.ContentType() }
+
+// PutAllotmentAnswer is an answer of putAllotment. Only the functions below make one.
+type PutAllotmentAnswer struct{ isPutAllotmentAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAllotmentAnswer) With(name, value string) PutAllotmentAnswer {
+	return PutAllotmentAnswer{a.isPutAllotmentAnswer.With(name, value)}
+}
+
+// PutAllotment200 answers 200. What the service has on the node now
+func PutAllotment200(body ServiceMemory) PutAllotmentAnswer {
+	return PutAllotmentAnswer{apicall.JSON(200, body)}
+}
+
+// PutAllotment400 answers 400. invalid-request: the message says what is wrong
+func PutAllotment400(body Problem) PutAllotmentAnswer {
+	return PutAllotmentAnswer{apicall.JSON(400, body)}
+}
+
+// PutAllotment401 answers 401. Not signed in
+func PutAllotment401() PutAllotmentAnswer { return PutAllotmentAnswer{apicall.Empty(401)} }
+
+// PutAllotment403 answers 403. The caller has none of the roles
+func PutAllotment403() PutAllotmentAnswer { return PutAllotmentAnswer{apicall.Empty(403)} }
+
+// PutAllotment404 answers 404. unknown-node: no target of that name or id is known
+func PutAllotment404(body Problem) PutAllotmentAnswer {
+	return PutAllotmentAnswer{apicall.JSON(404, body)}
+}
+
+// OpDeleteAllotment is the operation deleteAllotment.
+var OpDeleteAllotment = apicall.Operation{ID: "deleteAllotment", Pattern: "DELETE /nodes/api/nodes/{node}/allotments/{service}"}
+
+// DeleteAllotmentCall is a call of deleteAllotment.
+type DeleteAllotmentCall struct{ isDeleteAllotmentCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteAllotmentCall) Node() string { return c.isDeleteAllotmentCall.Text("path", "node") }
+
+// Service is the path parameter service. The service, by the client that it signs in as, for
+// example dev-qits-release: the subject of its token.
+func (c DeleteAllotmentCall) Service() string { return c.isDeleteAllotmentCall.Text("path", "service") }
+
+// DeleteAllotmentAnswer is an answer of deleteAllotment. Only the functions below make one.
+type DeleteAllotmentAnswer struct{ isDeleteAllotmentAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteAllotmentAnswer) With(name, value string) DeleteAllotmentAnswer {
+	return DeleteAllotmentAnswer{a.isDeleteAllotmentAnswer.With(name, value)}
+}
+
+// DeleteAllotment204 answers 204. It has none
+func DeleteAllotment204() DeleteAllotmentAnswer { return DeleteAllotmentAnswer{apicall.Empty(204)} }
+
+// DeleteAllotment401 answers 401. Not signed in
+func DeleteAllotment401() DeleteAllotmentAnswer { return DeleteAllotmentAnswer{apicall.Empty(401)} }
+
+// DeleteAllotment403 answers 403. The caller has none of the roles
+func DeleteAllotment403() DeleteAllotmentAnswer { return DeleteAllotmentAnswer{apicall.Empty(403)} }
+
+// DeleteAllotment404 answers 404. unknown-node: no target of that name or id is known
+func DeleteAllotment404(body Problem) DeleteAllotmentAnswer {
+	return DeleteAllotmentAnswer{apicall.JSON(404, body)}
 }
 
 // OpPutProxy is the operation putProxy.
@@ -8947,6 +9358,43 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListNodePaths.Pattern, gate(OpListNodePaths, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodePaths(ctx, ListNodePathsCall{c})
 		return a.isListNodePathsAnswer, err
+	}, options...)))
+}
+
+// AllotmentsEndpoints are the operations of the tag Allotments.
+type AllotmentsEndpoints interface {
+	// ListAllotments answers GET /nodes/api/allotments.
+	// How much memory of each node each service may use, and what it has
+	ListAllotments(ctx context.Context, call ListAllotmentsCall) (ListAllotmentsAnswer, error)
+	// PutAllotmentsState answers PUT /nodes/api/nodes/{node}/allotments.
+	// Say whether the allotments of a node decide what services get there
+	PutAllotmentsState(ctx context.Context, call PutAllotmentsStateCall) (PutAllotmentsStateAnswer, error)
+	// PutAllotment answers PUT /nodes/api/nodes/{node}/allotments/{service}.
+	// Say how much memory of a node a service may use
+	PutAllotment(ctx context.Context, call PutAllotmentCall) (PutAllotmentAnswer, error)
+	// DeleteAllotment answers DELETE /nodes/api/nodes/{node}/allotments/{service}.
+	// Take the allotment of a service on a node back
+	DeleteAllotment(ctx context.Context, call DeleteAllotmentCall) (DeleteAllotmentAnswer, error)
+}
+
+// RegisterAllotments registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterAllotments(mux apicall.Mux, h AllotmentsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListAllotments.Pattern, gate(OpListAllotments, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListAllotments(ctx, ListAllotmentsCall{c})
+		return a.isListAllotmentsAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAllotmentsState.Pattern, gate(OpPutAllotmentsState, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAllotmentsState(ctx, PutAllotmentsStateCall{c})
+		return a.isPutAllotmentsStateAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAllotment.Pattern, gate(OpPutAllotment, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAllotment(ctx, PutAllotmentCall{c})
+		return a.isPutAllotmentAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteAllotment.Pattern, gate(OpDeleteAllotment, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteAllotment(ctx, DeleteAllotmentCall{c})
+		return a.isDeleteAllotmentAnswer, err
 	}, options...)))
 }
 

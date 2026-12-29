@@ -161,6 +161,14 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 			}
 		}
 	}
+	// Left out without them, so the list of such a container is as it always was.
+	out.Spec.Tmpfs = r.Tmpfs
+	if r.SwapMb != nil && *r.SwapMb > 0 {
+		out.Spec.SwapMb = r.SwapMb
+	}
+	if is(r.ProcessSandbox) {
+		out.Spec.ProcessSandbox = r.ProcessSandbox
+	}
 	for _, d := range r.Directories {
 		out.Spec.Directories = append(out.Spec.Directories, apigen.WantedDirectory{Source: d.Source, Path: d.Path, ReadOnly: is(d.ReadOnly), Create: is(d.Create)})
 	}

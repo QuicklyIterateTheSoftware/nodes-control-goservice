@@ -198,3 +198,86 @@ func TestMoreAfterALostAnswer(t *testing.T) {
 	w.limitIs(6000, 3)
 	w.runsOn()
 }
+
+// swapping is large with 2048 MiB of swap beside its memory.
+func swapping(t *testing.T, usage, cache int64) *world {
+	t.Helper()
+	w := newWorld(t)
+	c := wanted(one, 1)
+	c.MemoryMb, c.MemoryChange, c.Spec.SwapMb = 6000, 1, 2048
+	c.Spec.Tmpfs = []control.Tmpfs{{Path: "/go-tmp", SizeMb: 2048}}
+	w.ask(c)
+	w.limitIs(6000, 1)
+	w.d.SetMemory(named(one), usage*testMiB, cache*testMiB)
+	w.rests()
+	return w
+}
+
+func (w *world) dockerHas(mb int64) {
+	w.t.Helper()
+	if h := w.container(one).Config.HostConfig; h.Memory != mb*testMiB || h.MemorySwap != (mb+2048)*testMiB {
+		w.t.Errorf("Docker has %d and %d MiB with the swap, not %d and %d", h.Memory/testMiB, h.MemorySwap/testMiB, mb, mb+2048)
+	}
+}
+
+// The allowance stays with a lower limit, one that waits first, and a higher one, and when all is sent again after a restart of the agent.
+func TestTheSwapStaysWithEachLimit(t *testing.T) {
+	w := swapping(t, 1000, 0)
+	w.limitTo(one, 512, 2) // the kernel could swap the rest out, and that is not counted on
+	w.waits("1000 MiB are in use that cannot be taken back, and 32 MiB more have to stay free")
+	w.rests()
+	w.dockerHas(6000)
+	w.runsOn()
+
+	w.d.SetMemory(named(one), 400*testMiB, 0)
+	w.later(shrinkSoon)
+	w.limitIs(512, 2)
+	w.dockerHas(512)
+	looks := w.looks()
+	w.limitTo(one, 7000, 3)
+	w.limitIs(7000, 3)
+	w.dockerHas(7000)
+	if w.looks() != looks {
+		t.Error("it looks before it gives more")
+	}
+
+	updates := w.updates()
+	w.stop()
+	w.start()
+	w.limitIs(7000, 3)
+	w.rests()
+	w.dockerHas(7000)
+	w.runsOn()
+	if n := w.updates() - updates; n != 1 {
+		t.Errorf("%d updates after a restart, not 1", n)
+	}
+
+	// A lower limit that comes while the agent is away waits as well.
+	w.stop()
+	w.d.SetMemory(named(one), 1000*testMiB, 0)
+	c := w.want[one]
+	c.MemoryMb, c.MemoryChange = 256, 4
+	w.want[one] = c
+	w.start()
+	w.waits("1000 MiB are in use")
+	w.rests()
+	w.dockerHas(7000)
+	w.runsOn()
+}
+
+// What is in a tmpfs is "file" to the kernel, and cannot be dropped as the pages of a file.
+func TestFilesInATmpfs(t *testing.T) {
+	w := swapping(t, 1300, 300)
+	w.d.SetTmpfs(named(one), 900*testMiB)
+	w.limitTo(one, 512, 2)
+	w.waits("1000 MiB are in use that cannot be taken back")
+	w.rests()
+	w.dockerHas(6000)
+	w.runsOn()
+	w.d.SetTmpfs(named(one), 0) // somebody deletes them
+	w.d.SetMemory(named(one), 400*testMiB, 300*testMiB)
+	w.later(shrinkSoon)
+	w.limitIs(512, 2)
+	w.dockerHas(512)
+	w.runsOn()
+}

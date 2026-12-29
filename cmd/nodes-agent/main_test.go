@@ -96,6 +96,16 @@ func TestTheStatus(t *testing.T) {
 		strings.Contains(out, "measured ") {
 		t.Error(out)
 	}
+	if strings.Contains(out, "load") {
+		t.Errorf("a load that nobody measured:\n%s", out)
+	}
+	seconds, cpus, wait := 30, 12, 41.7
+	st.Resources.Load = &control.Load{Seconds: &seconds, Average: &control.AverageLoad{OneMinute: 23.7, CPUs: &cpus, Of: control.OfHost},
+		Busy: &control.BusyLoad{Percent: 17, CPUs: 12, Of: control.OfMachine}, Waiting: &control.WaitingLoad{IOPercent: &wait, Of: control.OfContainer}}
+	if _, out = show(st); !strings.Contains(out, "load: 23.70 on 12 processors (of the host)\n") || !strings.Contains(out, "in the last 30 s: processors 17.0 % busy\n") ||
+		!strings.Contains(out, "waited for a processor - of the time, for a disk 41.7 %, all of it for a disk - (of the container)") {
+		t.Error(out)
+	}
 	st.Resources.CPU.BusyPercent, st.MeasuredAt = nil, time.Now().Add(-time.Minute)
 	if _, out = show(st); !strings.Contains(out, "how busy is known after the next sample") || !strings.Contains(out, "measured 1m0s ago") {
 		t.Error(out)

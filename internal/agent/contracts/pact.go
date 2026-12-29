@@ -368,6 +368,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		swarm    = "a switch to a swarm, asked by the agent of the node"
 		unused   = "a node with unused images, asked by its agent"
 		mirrored = "a node whose mirror its agent has, asked by its agent"
+		builder  = "a builder of images, asked by the agent of its node"
 		asked    = "a question about a definition, asked by the agent of the manager"
 	)
 	rows := []contracts.GoldenRow{
@@ -395,6 +396,42 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 					return fmt.Errorf("its directories are read as %+v", d)
 				}
 				return nil
+			},
+		},
+		{
+			State: builder, OperationID: "getAgentContainers", Variant: "(with tmpfs, swap and the process sandbox)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "services", "removals", "logs", "containers"},
+			Exact:    []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, op.Params["node"])
+				if err != nil {
+					return err
+				}
+				if len(l.Containers) != 1 {
+					return fmt.Errorf("read as %+v", l)
+				}
+				if s := l.Containers[0].Spec; !s.ProcessSandbox || s.SwapMb == 0 || len(s.Tmpfs) != 1 || s.Tmpfs[0].SizeMb == 0 {
+					return fmt.Errorf("the container is read as %+v", s)
+				}
+				return nil
+			},
+		},
+		{
+			State: builder, OperationID: "putAgentContainers", Variant: "(with abilities)", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				var body control.ContainersReport
+				if err := json.Unmarshal(op.Body, &body); err != nil {
+					return err
+				}
+				if !slices.Equal(body.Abilities, control.ContainerAbilities()) {
+					return fmt.Errorf("the recorded report has the abilities %q, and this agent says %q", body.Abilities, control.ContainerAbilities())
+				}
+				_, err := report(ctx, base, op)
+				return err
 			},
 		},
 		{

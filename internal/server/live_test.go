@@ -40,8 +40,10 @@ type liveRow struct {
 		CountedMb int
 		Reason    string
 	}
-	Target       string
-	FreeMemoryMb *int64
+	Target          string
+	FreeMemoryMb    *int64
+	AllotmentsApply bool
+	Services        []allotment
 }
 
 // stream is an open GET /nodes/api/live.

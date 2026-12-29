@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/qits-integrations-golib/docker"
@@ -35,7 +37,7 @@ func (r *Runner) specOf(w *control.WantedContainer, network string, secrets map[
 		Name: containerName(w.ID), Image: c.Image, Entrypoint: c.Entrypoint, Cmd: c.Command, User: c.User, WorkingDir: c.WorkingDirectory,
 		Labels: map[string]string{labelID: w.ID, labelGeneration: strconv.FormatInt(w.Generation, 10), labelConsumer: w.Consumer,
 			labelSecrets: strings.Join(w.SecretNames, ",")}, // also without any: what lacks the label is not of this agent
-		StopTimeout: c.StopTimeoutSeconds, Memory: bytesOf(w), MemorySwap: bytesOf(w), NetworkMode: c.Network, GroupAdd: slices.Clone(c.Groups),
+		StopTimeout: c.StopTimeoutSeconds, Memory: bytesOf(w), MemorySwap: withSwap(w), NetworkMode: c.Network, GroupAdd: slices.Clone(c.Groups),
 		Restart: engine.RestartPolicy{Name: c.Restart.Policy}, Init: &c.Init, ShmSize: c.SharedMemoryMb << 20,
 	}
 	if out.NetworkMode == "" {
@@ -62,6 +64,9 @@ func (r *Runner) specOf(w *control.WantedContainer, network string, secrets map[
 	for _, d := range c.Directories {
 		out.Mounts = append(out.Mounts, engine.Mount{Directory: d.Source, Target: d.Path, ReadOnly: d.ReadOnly, Create: d.Create})
 	}
+	for _, m := range c.Tmpfs {
+		out.Tmpfs = append(out.Tmpfs, engine.Tmpfs{Target: m.Path, Size: m.SizeMb << 20})
+	}
 	for _, path := range c.Devices {
 		if path == kvm {
 			group, ok := r.o.Device(path)
@@ -81,15 +86,16 @@ func (r *Runner) specOf(w *control.WantedContainer, network string, secrets map[
 		out.SecurityOpt = append(out.SecurityOpt, "no-new-privileges")
 	}
 	if c.ImageBuilds {
-		if err := allowBuilds(&out, apparmor); err != nil {
+		if err := allowBuilds(&out, apparmor, c.ProcessSandbox); err != nil {
 			return no, err
 		}
 	}
 	return out, nil
 }
 
-// allowBuilds is what rootless BuildKit needs, as the runner of the leases gives it.
-func allowBuilds(s *engine.Spec, apparmor bool) error {
+// allowBuilds is what rootless BuildKit needs, as the runner of the leases gives it. sandbox is for its process sandbox: each build step in a PID namespace
+// with a /proc of its own. The kernel lets nobody without rights on the machine mount one while a part of the /proc that they see is covered.
+func allowBuilds(s *engine.Spec, apparmor, sandbox bool) error {
 	user, _, _ := strings.Cut(s.User, ":")
 	uid, err := strconv.ParseUint(user, 10, 31)
 	if err != nil || uid == 0 {
@@ -97,9 +103,33 @@ func allowBuilds(s *engine.Spec, apparmor bool) error {
 	}
 	s.User = fmt.Sprintf("%d:%d", uid, uid)
 	s.CapAdd = []string{"SETGID", "SETUID"}
-	s.SecurityOpt = append(s.SecurityOpt, "seccomp="+docker.SeccompProfile)
+	profile := docker.SeccompProfile
+	if sandbox {
+		if profile, err = withPIDNamespaces(profile); err != nil {
+			return err
+		}
+		s.MaskedPaths, s.ReadonlyPaths = slices.Clone(maskedInSys), []string{}
+	}
+	s.SecurityOpt = append(s.SecurityOpt, "seccomp="+profile)
 	if apparmor {
 		s.SecurityOpt = append(s.SecurityOpt, "apparmor=unconfined")
 	}
 	return nil
+}
+
+// maskedInSys are those paths that Docker masks which are not in /proc. They stay masked in a container with the process sandbox.
+var maskedInSys = []string{"/sys/firmware", "/sys/devices/virtual/powercap"}
+
+// withPIDNamespaces lets clone and unshare make PID namespaces too, and changes nothing else of the profile: its rules for the two refuse the flags
+// CLONE_NEWPID and CLONE_NEWNET, and the new ones only the second. setns stays as it is, as only somebody who joins one of another needs it.
+func withPIDNamespaces(profile string) (string, error) {
+	for _, call := range []string{"clone", "unshare"} {
+		rule := `{"names":["` + call + `"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":%d,"valueTwo":0,"op":"SCMP_CMP_MASKED_EQ"}]`
+		before, after := fmt.Sprintf(rule, unix.CLONE_NEWPID|unix.CLONE_NEWNET), fmt.Sprintf(rule, unix.CLONE_NEWNET)
+		if strings.Count(profile, before) != 1 {
+			return "", fmt.Errorf("the seccomp profile for image builds has no rule for %s that can be widened for the process sandbox", call)
+		}
+		profile = strings.Replace(profile, before, after, 1)
+	}
+	return profile, nil
 }

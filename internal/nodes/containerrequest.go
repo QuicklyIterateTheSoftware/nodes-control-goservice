@@ -57,7 +57,7 @@ func validRequest(r apigen.ContainerRequest) error {
 	case r.Network == "host" || r.Network == "none" || r.Network == "container":
 		return Invalid("the network %s is not possible: it is no network of the node", r.Network)
 	}
-	for _, check := range []func(apigen.ContainerRequest) error{validMemoryMb, validUser, validVariables, validDevices, validRestart, validBuilds, validMounts} {
+	for _, check := range []func(apigen.ContainerRequest) error{validMemoryMb, validUser, validVariables, validDevices, validRestart, validBuilds, validMounts, validSwap} {
 		if err := check(r); err != nil {
 			return err
 		}
@@ -151,6 +151,9 @@ func validRestart(r apigen.ContainerRequest) error {
 // validBuilds refuses what would give a container for image builds more than a rootless BuildKit needs.
 func validBuilds(r apigen.ContainerRequest) error {
 	if !is(r.ImageBuilds) {
+		if is(r.ProcessSandbox) {
+			return Invalid("processSandbox is only for imageBuilds")
+		}
 		return nil
 	}
 	user, group, both := strings.Cut(r.User, ":")
@@ -168,9 +171,17 @@ func validBuilds(r apigen.ContainerRequest) error {
 	return nil
 }
 
+// validSwap leaves the rest to the node: whether it has any swap changes with time.
+func validSwap(r apigen.ContainerRequest) error {
+	if r.SwapMb != nil && (*r.SwapMb < 0 || *r.SwapMb > maxContainerMemory) {
+		return Invalid("swapMb is %d, not 0 to %d", *r.SwapMb, maxContainerMemory)
+	}
+	return nil
+}
+
 func validMounts(r apigen.ContainerRequest) error {
-	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts || len(r.Directories) > maxMounts {
-		return Invalid("volumes, sharedVolumes or directories has more than %d entries", maxMounts)
+	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts || len(r.Directories) > maxMounts || len(r.Tmpfs) > maxMounts {
+		return Invalid("volumes, sharedVolumes, directories or tmpfs has more than %d entries", maxMounts)
 	}
 	seen := map[string]bool{}
 	at := func(what, p string) error {
@@ -215,6 +226,23 @@ func validMounts(r apigen.ContainerRequest) error {
 		}
 		if err := at(what, d.Path); err != nil {
 			return err
+		}
+	}
+	for i, m := range r.Tmpfs {
+		what := fmt.Sprintf("tmpfs[%d]", i)
+		if err := at(what, m.Path); err != nil {
+			return err
+		}
+		if m.Path == "/dev/shm" {
+			return Invalid("the path of %s is /dev/shm, which is there already: sharedMemoryMb is its size", what)
+		}
+		for _, system := range []string{"/proc", "/sys", "/dev"} {
+			if m.Path == system || strings.HasPrefix(m.Path, system+"/") {
+				return Invalid("the path of %s is in %s, which the system fills itself", what, system)
+			}
+		}
+		if m.SizeMb < 1 || m.SizeMb > r.MemoryMb {
+			return Invalid("the sizeMb of %s is %d, not 1 to %d, the memoryMb: what is in it counts as memory of the container", what, m.SizeMb, r.MemoryMb)
 		}
 	}
 	return nil
