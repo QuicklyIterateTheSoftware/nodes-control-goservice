@@ -231,4 +231,23 @@ func TestTheNetworksThatTheCleanupKeeps(t *testing.T) {
 	if c := cleanupOf(t, e, "alpha"); len(c.Found) != 1 || c.Found[0].Kind != "network" || c.DueCount != 1 || c.DueBytes != 0 || len(c.Removals) != 1 || c.Removals[0].Kind != "network" || c.Removed != 1 {
 		t.Errorf("%+v", c)
 	}
+	// A control service from before knows no such kind, and must be able to come back: where it reads there is none (TestTheWayBack did that with its code).
+	if n := count(t, e, "cleanup_removal"); n != 0 || count(t, e, "cleanup_network_removal") != 1 {
+		t.Errorf("%d removals are where a control service from before reads them", n)
+	}
+	var found string
+	if err := e.Pool.QueryRow(t.Context(), "SELECT found::text FROM node_cleanup").Scan(&found); err != nil || found != "[]" {
+		t.Errorf("%s %v", found, err)
+	}
+	e.Quiet(t)
+	first := written(t, e)
+	alpha.report(t)
+	if again := written(t, e); again != first {
+		t.Errorf("%s was written again: %s", first, again)
+	}
+	e.Clock.Add(31 * 24 * time.Hour)
+	cleanUp(t, e)
+	if n := count(t, e, "cleanup_network_removal"); n != 0 {
+		t.Errorf("%d old ones are stored", n)
+	}
 }

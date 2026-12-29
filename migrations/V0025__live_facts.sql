@@ -11,6 +11,15 @@ ALTER TABLE swarm_node
 ALTER TABLE reported_service ADD COLUMN live json;
 ALTER TABLE unmanaged_service ADD COLUMN live json;
 
-ALTER TABLE cleanup_removal
-  DROP CONSTRAINT cleanup_removal_kind_check,
-  ADD CONSTRAINT cleanup_removal_kind_check CHECK (kind IN ('image', 'container', 'network'));
+-- The networks of the clean-up are beside the rest and not in it: a control service from before this, which can come back, answers 500 for a kind that it does not know.
+ALTER TABLE node_cleanup
+  ADD COLUMN networks jsonb;         -- those of found that are networks, in the order of the report. Null: none
+
+CREATE TABLE cleanup_network_removal (
+  node_id     uuid NOT NULL REFERENCES node (id) ON DELETE CASCADE,
+  id          uuid NOT NULL,        -- the agent makes it
+  name        text NOT NULL,
+  at          timestamptz NOT NULL, -- by the clock of the machine
+  problem     text,                 -- why it is still there. Null: it is removed
+  PRIMARY KEY (node_id, id)
+);

@@ -49,6 +49,14 @@ type Announcement struct {
 	AnnouncedAt time.Time
 }
 
+type CleanupNetworkRemoval struct {
+	NodeID  string
+	ID      string
+	Name    string
+	At      time.Time
+	Problem *string
+}
+
 type CleanupRemoval struct {
 	NodeID     string
 	ID         string
@@ -259,6 +267,7 @@ type NodeCleanup struct {
 	LookedAt *time.Time
 	Found    []byte
 	Others   []byte
+	Networks []byte
 }
 
 type NodeMirror struct {

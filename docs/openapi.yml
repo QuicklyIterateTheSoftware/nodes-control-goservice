@@ -1331,7 +1331,7 @@ components:
         lastRemovedAt: { type: [string, "null"], format: date-time, description: "When something was last removed. Null: nothing in the last 30 days." }
         found:
           type: array
-          description: "What the last report has, in its order: by state, name and id. At most 1000, those that take most space."
+          description: "What the last report has, in its order: by state, name and id, and the networks after the rest. At most 1000, those that take most space."
           items: { $ref: "#/components/schemas/CleanupThing" }
         removals:
           type: array

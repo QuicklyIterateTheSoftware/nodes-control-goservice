@@ -2527,8 +2527,8 @@ type NodeCleanupDetails struct {
 	Failed int32 `json:"failed"`
 	// When something was last removed. Null: nothing in the last 30 days.
 	LastRemovedAt *time.Time `json:"lastRemovedAt"`
-	// What the last report has, in its order: by state, name and id. At most 1000, those that
-	// take most space.
+	// What the last report has, in its order: by state, name and id, and the networks after the
+	// rest. At most 1000, those that take most space.
 	Found []CleanupThing `json:"found"`
 	// Those of the last 30 days, the newest first.
 	Removals []CleanupRemoval `json:"removals"`

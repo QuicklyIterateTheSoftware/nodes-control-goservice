@@ -1,8 +1,10 @@
 package nodes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
@@ -104,8 +106,21 @@ func (n *Nodes) takeCleanup(ctx context.Context, w *work, node string, c *apigen
 	}
 	to := store.PutNodeCleanupParams{NodeID: node, LookedAt: c.LookedAt}
 	var err error
-	if to.Found, err = json.Marshal(c.Found); err != nil {
+	found, networks := []apigen.CleanupThing{}, []apigen.CleanupThing{}
+	for _, f := range c.Found {
+		if f.Kind == apigen.CleanupKindNetwork {
+			networks = append(networks, f)
+		} else {
+			found = append(found, f)
+		}
+	}
+	if to.Found, err = json.Marshal(found); err != nil {
 		return err
+	}
+	if len(networks) > 0 {
+		if to.Networks, err = json.Marshal(networks); err != nil {
+			return err
+		}
 	}
 	if c.Others != nil {
 		if to.Others, err = json.Marshal(c.Others); err != nil {
@@ -119,7 +134,7 @@ func (n *Nodes) takeCleanup(ctx context.Context, w *work, node string, c *apigen
 		return nil
 	}
 	since, until := n.removalsSince(), n.now().Add(aheadMost)
-	rows, err := w.ListCleanupRemovalsOf(ctx, store.ListCleanupRemovalsOfParams{NodeID: node, Since: since})
+	rows, err := removalsOf(ctx, w.Queries, node, since)
 	if err != nil {
 		return err
 	}
@@ -130,14 +145,39 @@ func (n *Nodes) takeCleanup(ctx context.Context, w *work, node string, c *apigen
 	for _, r := range c.Removals {
 		row := store.CleanupRemoval{NodeID: node, ID: r.ID, Kind: r.Kind.String(), Name: r.Name, At: r.At.UTC().Truncate(time.Microsecond),
 			FreedBytes: r.FreedBytes, Problem: r.Problem}
+		if r.Kind == apigen.CleanupKindNetwork {
+			row.FreedBytes = nil // it is no memory of a disk
+		}
 		if was, known := before[r.ID]; row.At.Before(since) || row.At.After(until) || known && sameRemoval(was, row) {
 			continue
 		}
-		if err := w.PutCleanupRemoval(ctx, store.PutCleanupRemovalParams(row)); err != nil {
+		if r.Kind == apigen.CleanupKindNetwork {
+			err = w.PutCleanupNetworkRemoval(ctx, store.PutCleanupNetworkRemovalParams{NodeID: node, ID: row.ID, Name: row.Name, At: row.At, Problem: row.Problem})
+		} else {
+			err = w.PutCleanupRemoval(ctx, store.PutCleanupRemovalParams(row))
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// removalsOf are all removals of a node, the newest first. Those of networks are in a table of their own: see migration V0025.
+func removalsOf(ctx context.Context, q *store.Queries, node string, since time.Time) ([]store.CleanupRemoval, error) {
+	out, err := q.ListCleanupRemovalsOf(ctx, store.ListCleanupRemovalsOfParams{NodeID: node, Since: since})
+	if err != nil {
+		return nil, err
+	}
+	networks, err := q.ListCleanupNetworkRemovalsOf(ctx, store.ListCleanupNetworkRemovalsOfParams{NodeID: node, Since: since})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range networks {
+		out = append(out, store.CleanupRemoval{NodeID: r.NodeID, ID: r.ID, Kind: apigen.CleanupKindNetwork.String(), Name: r.Name, At: r.At, FreedBytes: nil, Problem: r.Problem})
+	}
+	slices.SortStableFunc(out, func(a, b store.CleanupRemoval) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
+	return out, nil
 }
 
 func sameRemoval(a, b store.CleanupRemoval) bool {
@@ -161,8 +201,20 @@ func (n *Nodes) readCleanups(ctx context.Context, q *store.Queries, node *string
 		out.last[row.NodeID] = row
 	}
 	sums, err := q.SumCleanupRemovals(ctx, store.SumCleanupRemovalsParams{Since: n.removalsSince(), NodeID: node})
+	if err != nil {
+		return out, err
+	}
 	for _, row := range sums {
 		out.sums[row.NodeID] = row
+	}
+	networks, err := q.SumCleanupNetworkRemovals(ctx, store.SumCleanupNetworkRemovalsParams{Since: n.removalsSince(), NodeID: node})
+	for _, row := range networks {
+		sum := out.sums[row.NodeID]
+		sum.NodeID, sum.Removed, sum.Failed = row.NodeID, sum.Removed+row.Removed, sum.Failed+row.Failed
+		if row.LastRemovedAt.After(sum.LastRemovedAt) {
+			sum.LastRemovedAt = row.LastRemovedAt
+		}
+		out.sums[row.NodeID] = sum
 	}
 	return out, err
 }
@@ -177,6 +229,13 @@ func (c cleanups) view(node store.Node) (out apigen.NodeCleanup, found []apigen.
 		out.LookedAt = row.LookedAt
 		if err := json.Unmarshal(row.Found, &found); err != nil {
 			return out, nil, err
+		}
+		if row.Networks != nil {
+			var networks []apigen.CleanupThing
+			if err := json.Unmarshal(row.Networks, &networks); err != nil {
+				return out, nil, err
+			}
+			found = append(found, networks...)
 		}
 		if row.Others != nil {
 			if err := json.Unmarshal(row.Others, &out.Others); err != nil {
@@ -239,7 +298,7 @@ func (n *Nodes) Cleanup(ctx context.Context, target string) (out apigen.NodeClea
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListCleanupRemovalsOf(ctx, store.ListCleanupRemovalsOfParams{NodeID: node.ID, Since: n.removalsSince()})
+		rows, err := removalsOf(ctx, q, node.ID, n.removalsSince())
 		if err != nil {
 			return err
 		}

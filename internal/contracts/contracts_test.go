@@ -786,6 +786,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"node_subnets":         entitydocs.Domain("listSubnets"),
 			"node_cleanup":         entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"cleanup_removal":      entitydocs.Domain("listCleanups", "getNodeCleanup"),
+			"cleanup_network_removal": entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"node_mirror":          entitydocs.Domain("listMirrors", "getNodeMirror", "listImagePins", "getAgentContainers"),
 			"mirror_client":        entitydocs.Domain("getAgentContainers"),
 			"swarm_switch":         entitydocs.Domain("listSubnets", "getAgentContainers"),
