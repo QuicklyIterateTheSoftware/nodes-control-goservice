@@ -11,3 +11,5 @@ exceptions:
     reason: answers a shell script, inside that subtree
   - route: GET /join/nodes-agent/{platform}
     reason: answers a program, inside that subtree
+  - route: POST /run
+    reason: no door of the service; the helper inside the virtual machine of docs/trials/update-trial.sh, which no image holds
