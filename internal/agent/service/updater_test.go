@@ -110,6 +110,165 @@ func TestInstallTheUpdater(t *testing.T) {
 	begin(nil)
 }
 
+func TestInstallUpdaterRespectsDisableDuringAndAfterTry(t *testing.T) {
+	t.Run("disabled_during_try_on_repair", func(t *testing.T) {
+		s, program, calls := updating(t)
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatal(err)
+		}
+		lived(t, s, tooOften)
+		_ = os.WriteFile(s.Keeper(), []byte("old-keeper"), 0o755)
+		_ = os.WriteFile(s.UnitPath(UpdateUnit), []byte("old-unit"), 0o644)
+		lifeBefore := content(s.LifeFile())
+		_ = os.WriteFile(program, []byte("new-agent"), 0o755)
+
+		ctl := s.Systemctl
+		*calls = nil
+		s.Systemctl = func(args ...string) error {
+			if err := ctl(args...); err != nil {
+				return err
+			}
+			if args[0] == "start" && args[1] == TrialUnit {
+				// Simulate `systemctl disable --now nodes-agent-update` while s.try() runs.
+				_ = os.Remove(s.updateLink())
+			}
+			return nil
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater returned error on disable during try: %v", err)
+		}
+		if s.UpdaterEnabled() {
+			t.Error("updater became enabled again")
+		}
+		if got := content(s.Keeper()); got != "old-keeper" {
+			t.Errorf("keeper was replaced during disable: got %q", got)
+		}
+		if got := content(s.UnitPath(UpdateUnit)); got != "old-unit" {
+			t.Errorf("unit file was overwritten during disable: got %q", got)
+		}
+		if got := content(s.LifeFile()); got != lifeBefore {
+			t.Errorf("life file changed during disable: got %q, want %q", got, lifeBefore)
+		}
+		if there(s.Staged()) || there(s.UnitPath(TrialUnit)) {
+			t.Error("staged binary or trial unit was left behind")
+		}
+		if !slices.Equal(*calls, trying) {
+			t.Errorf("systemctl calls = %q, want %q (must not restart or enable)", *calls, trying)
+		}
+	})
+
+	t.Run("masked_during_try_on_first_install", func(t *testing.T) {
+		s, program, calls := updating(t)
+		ctl := s.Systemctl
+		s.Systemctl = func(args ...string) error {
+			if err := ctl(args...); err != nil {
+				return err
+			}
+			if args[0] == "start" && args[1] == TrialUnit {
+				_ = os.Symlink("/dev/null", s.UnitPath(UpdateUnit))
+			}
+			return nil
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater returned error on mask during first-install try: %v", err)
+		}
+		if there(s.Keeper()) || there(s.updateLink()) {
+			t.Error("keeper or wants link was created despite mask during try")
+		}
+		if to, err := os.Readlink(s.UnitPath(UpdateUnit)); err != nil || to != "/dev/null" {
+			t.Errorf("mask symlink was disturbed: to=%q err=%v", to, err)
+		}
+		if !slices.Equal(*calls, trying) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, trying)
+		}
+	})
+
+	t.Run("disabled_between_post_try_and_restart_on_repair", func(t *testing.T) {
+		s, program, calls := updating(t)
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatal(err)
+		}
+		lived(t, s, tooOften)
+		_ = os.WriteFile(program, []byte("new-agent"), 0o755)
+
+		ctl := s.Systemctl
+		*calls = nil
+		s.Systemctl = func(args ...string) error {
+			if err := ctl(args...); err != nil {
+				return err
+			}
+			if args[0] == "restart" && slices.Contains(args, UpdateUnit) {
+				// Simulate `systemctl disable --now` racing right between Check #2 and restart.
+				_ = os.Remove(s.updateLink())
+			}
+			return nil
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater: %v", err)
+		}
+		if s.UpdaterEnabled() {
+			t.Error("updater is still enabled")
+		}
+		want := append(slices.Clone(installing), "stop "+UpdateUnit)
+		if !slices.Equal(*calls, want) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, want)
+		}
+		for _, c := range *calls {
+			if strings.HasPrefix(c, "enable ") {
+				t.Errorf("repair unexpectedly called systemctl enable: %q", *calls)
+			}
+		}
+	})
+
+	t.Run("disabled_between_post_try_and_restart_on_first_install", func(t *testing.T) {
+		s, program, calls := updating(t)
+		ctl := s.Systemctl
+		s.Systemctl = func(args ...string) error {
+			if err := ctl(args...); err != nil {
+				return err
+			}
+			if args[0] == "restart" && slices.Contains(args, UpdateUnit) {
+				_ = os.Remove(s.updateLink())
+			}
+			return nil
+		}
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater: %v", err)
+		}
+		if s.UpdaterEnabled() {
+			t.Error("updater is still enabled")
+		}
+		want := append(slices.Clone(installing), "stop "+UpdateUnit)
+		if !slices.Equal(*calls, want) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, want)
+		}
+	})
+
+	t.Run("repair_of_enabled_updater_does_not_call_enable_or_stop", func(t *testing.T) {
+		s, program, calls := updating(t)
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatal(err)
+		}
+		lived(t, s, tooOften)
+		_ = os.WriteFile(program, []byte("repaired"), 0o755)
+		*calls = nil
+
+		if err := s.InstallUpdater(program); err != nil {
+			t.Fatalf("InstallUpdater repair: %v", err)
+		}
+		if !s.UpdaterEnabled() || content(s.Keeper()) != "repaired" {
+			t.Errorf("enabled=%v keeper=%q", s.UpdaterEnabled(), content(s.Keeper()))
+		}
+		if !slices.Equal(*calls, installing) {
+			t.Errorf("systemctl calls = %q, want %q", *calls, installing)
+		}
+	})
+}
+
 func TestNeedsUpdater(t *testing.T) {
 	noSystemctl := func(t *testing.T, s *Service) {
 		t.Helper()

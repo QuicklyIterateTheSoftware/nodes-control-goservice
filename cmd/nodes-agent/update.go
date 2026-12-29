@@ -56,13 +56,17 @@ func runSystemctl(ctx context.Context, timeout time.Duration) func(args ...strin
 	}
 }
 
-func updaterInstallUnitArgs(program string) []string {
+func updaterInstallDescription(hash string) string {
+	return "Install nodes-agent updater (" + hash + ")"
+}
+
+func updaterInstallUnitArgs(program, hash string) []string {
 	return []string{
 		"--quiet",
 		"--no-block",
 		"--collect",
 		"--unit=" + service.UpdateInstallUnit,
-		"--description=Install the updater of the qits nodes agent",
+		"--description=" + updaterInstallDescription(hash),
 		"-p", "KillMode=mixed",
 		"-p", "TimeoutStopSec=30",
 		"-p", "Environment=GOMEMLIMIT=32MiB",
@@ -70,15 +74,32 @@ func updaterInstallUnitArgs(program string) []string {
 	}
 }
 
-func updaterInstallActive(ctx context.Context) bool {
-	cmd := exec.CommandContext(ctx, "systemctl", "is-active", service.UpdateInstallUnit)
+func systemctlOutput(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "systemctl", args...)
 	cmd.WaitDelay = time.Second
-	out, _ := cmd.Output()
-	switch strings.TrimSpace(string(out)) {
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func updaterInstallActive(ctx context.Context) bool {
+	out, _ := systemctlOutput(ctx, "is-active", service.UpdateInstallUnit)
+	switch out {
 	case "active", "activating", "reloading":
 		return true
 	}
 	return false
+}
+
+func updaterInstallUnitDescription(ctx context.Context) string {
+	out, err := systemctlOutput(ctx, "show", "-p", "Description", "--value", service.UpdateInstallUnit)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+func updaterInstallMatches(ctx context.Context, wantDesc string) bool {
+	return updaterInstallActive(ctx) && updaterInstallUnitDescription(ctx) == wantDesc
 }
 
 func launchUpdaterInstall(ctx context.Context, program string) error {
@@ -86,7 +107,12 @@ func launchUpdaterInstall(ctx context.Context, program string) error {
 	if err != nil {
 		return err
 	}
-	args := updaterInstallUnitArgs(program)
+	hash, err := service.FileSHA256(program)
+	if err != nil {
+		return err
+	}
+	wantDesc := updaterInstallDescription(hash)
+	args := updaterInstallUnitArgs(program, hash)
 	run := func() error {
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.WaitDelay = time.Second
@@ -101,7 +127,21 @@ func launchUpdaterInstall(ctx context.Context, program string) error {
 		return err
 	}
 	if updaterInstallActive(ctx) {
-		return nil
+		if ctx.Err() != nil {
+			return err
+		}
+		if updaterInstallUnitDescription(ctx) == wantDesc {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		stop := exec.CommandContext(ctx, "systemctl", "stop", service.UpdateInstallUnit)
+		stop.WaitDelay = time.Second
+		_ = stop.Run()
+	}
+	if ctx.Err() != nil {
+		return err
 	}
 	reset := exec.CommandContext(ctx, "systemctl", "reset-failed", service.UpdateInstallUnit)
 	reset.WaitDelay = time.Second
@@ -110,7 +150,7 @@ func launchUpdaterInstall(ctx context.Context, program string) error {
 		return err
 	}
 	if err2 := run(); err2 != nil {
-		if ctx.Err() == nil && updaterInstallActive(ctx) {
+		if ctx.Err() == nil && updaterInstallMatches(ctx, wantDesc) {
 			return nil
 		}
 		return err2
@@ -231,7 +271,7 @@ func installUpdaterRetry(ctx context.Context, errs io.Writer, s service.Service)
 			return false
 		}
 		now, err := os.Stat(s.Binary())
-		return err == nil && os.SameFile(initialBin, now)
+		return err == nil && os.SameFile(initialBin, now) && initialBin.Size() == now.Size() && initialBin.ModTime().Equal(now.ModTime())
 	}
 
 	attempt := func() (done bool, err error) {

@@ -208,14 +208,15 @@ func markUpdaterHealthy(t *testing.T, s service.Service) {
 }
 
 func TestInstallUpdaterFastPathAndHandoff(t *testing.T) {
-	// Verify systemd-run argument construction: fixed unit name and NO PartOf= so crash-loops never interrupt it.
-	args := updaterInstallUnitArgs("/usr/local/bin/nodes-agent")
+	// Verify systemd-run argument construction: fixed unit name, hash-tagged description, and NO PartOf= so crash-loops never interrupt it.
+	const testHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	args := updaterInstallUnitArgs("/usr/local/bin/nodes-agent", testHash)
 	wantArgs := []string{
 		"--quiet",
 		"--no-block",
 		"--collect",
 		"--unit=" + service.UpdateInstallUnit,
-		"--description=Install the updater of the qits nodes agent",
+		"--description=Install nodes-agent updater (" + testHash + ")",
 		"-p", "KillMode=mixed",
 		"-p", "TimeoutStopSec=30",
 		"-p", "Environment=GOMEMLIMIT=32MiB",
@@ -599,13 +600,21 @@ exit 0
 	if err != nil {
 		t.Fatalf("systemd-run was not invoked: %v", err)
 	}
+	selfPath, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selfHash, err := service.FileSHA256(selfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gotArgs := strings.Split(strings.TrimSpace(string(gotArgsRaw)), "\n")
 	for _, want := range []string{
 		"--quiet",
 		"--no-block",
 		"--collect",
 		"--unit=" + service.UpdateInstallUnit,
-		"--description=Install the updater of the qits nodes agent",
+		"--description=" + updaterInstallDescription(selfHash),
 		"KillMode=mixed",
 		"TimeoutStopSec=30",
 		"Environment=GOMEMLIMIT=32MiB",
@@ -663,8 +672,21 @@ exit 0
 }
 
 func TestLaunchUpdaterInstallHandlesExistingAndFailedUnits(t *testing.T) {
-	// Repeated starts while nodes-agent-update-install.service is active, activating, or reloading succeed
-	// without resetting, restarting, or spawning extra helpers.
+	fakeProgram := func(t *testing.T, body string) (path, hash string) {
+		t.Helper()
+		path = filepath.Join(t.TempDir(), "nodes-agent")
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := service.FileSHA256(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path, hash
+	}
+
+	// Repeated starts while nodes-agent-update-install.service is active, activating, or reloading for the SAME binary
+	// succeed without stopping, resetting, restarting, or spawning extra helpers.
 	for _, c := range []struct {
 		state string
 		exit  int
@@ -673,7 +695,9 @@ func TestLaunchUpdaterInstallHandlesExistingAndFailedUnits(t *testing.T) {
 		{"activating", 3},
 		{"reloading", 0},
 	} {
-		t.Run("already_"+c.state, func(t *testing.T) {
+		t.Run("already_"+c.state+"_same_hash", func(t *testing.T) {
+			program, hash := fakeProgram(t, "agent-v1")
+			wantDesc := updaterInstallDescription(hash)
 			bin, state := t.TempDir(), t.TempDir()
 			runLog := filepath.Join(state, "systemd-run.log")
 			ctlLog := filepath.Join(state, "systemctl.log")
@@ -689,8 +713,12 @@ if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
 	printf '%%s\n' %q
 	exit %d
 fi
+if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
+	printf '%%s\n' %q
+	exit 0
+fi
 exit 1
-`, ctlLog, service.UpdateInstallUnit, c.state, c.exit)
+`, ctlLog, service.UpdateInstallUnit, c.state, c.exit, service.UpdateInstallUnit, wantDesc)
 			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -699,22 +727,174 @@ exit 1
 			}
 			t.Setenv("PATH", bin)
 
-			if err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent"); err != nil {
-				t.Fatalf("expected nil when unit is %s, got %v", c.state, err)
+			if err := launchUpdaterInstall(t.Context(), program); err != nil {
+				t.Fatalf("expected nil when unit is %s for same program, got %v", c.state, err)
 			}
 			runs, _ := os.ReadFile(runLog)
 			if lines := strings.Split(strings.TrimSpace(string(runs)), "\n"); len(lines) != 1 {
 				t.Errorf("expected 1 systemd-run call, got %d:\n%s", len(lines), runs)
 			}
 			ctls, _ := os.ReadFile(ctlLog)
-			if got, want := strings.TrimSpace(string(ctls)), "is-active "+service.UpdateInstallUnit; got != want {
-				t.Errorf("systemctl calls = %q, want %q", got, want)
+			wantCtls := "is-active " + service.UpdateInstallUnit + "\nshow -p Description --value " + service.UpdateInstallUnit
+			if got := strings.TrimSpace(string(ctls)); got != wantCtls {
+				t.Errorf("systemctl calls = %q, want %q", got, wantCtls)
 			}
 		})
 	}
 
+	// Active helper belonging to an older/different binary (or legacy/empty Description) is stopped, reset,
+	// and replaced with a new helper tagged with the current binary's SHA-256.
+	_, oldHash := fakeProgram(t, "agent-old-bad")
+	for _, c := range []struct {
+		name    string
+		state   string
+		exit    int
+		oldDesc string
+	}{
+		{"different_hash_active", "active", 0, updaterInstallDescription(oldHash)},
+		{"different_hash_activating", "activating", 3, updaterInstallDescription(oldHash)},
+		{"different_hash_reloading", "reloading", 0, updaterInstallDescription(oldHash)},
+		{"legacy_description", "active", 0, "Install the updater of the qits nodes agent"},
+		{"empty_description", "active", 0, ""},
+	} {
+		t.Run("stale_helper_"+c.name, func(t *testing.T) {
+			program, newHash := fakeProgram(t, "agent-new-good")
+			wantDesc := updaterInstallDescription(newHash)
+			bin, state := t.TempDir(), t.TempDir()
+			runLog := filepath.Join(state, "systemd-run.log")
+			ctlLog := filepath.Join(state, "systemctl.log")
+			unitState := filepath.Join(state, "unit.state")
+			unitDesc := filepath.Join(state, "unit.desc")
+			if err := os.WriteFile(unitState, []byte(c.state+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(unitDesc, []byte(c.oldDesc+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			runScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+desc=""
+for arg in "$@"; do
+	case "$arg" in
+		--description=*) desc="${arg#--description=}" ;;
+	esac
+done
+read cur < %q 2>/dev/null || cur="inactive"
+if [ "$cur" != "inactive" ]; then
+	echo "Failed to start transient service unit: Unit %s was already loaded." >&2
+	exit 1
+fi
+printf 'active\n' > %q
+printf '%%s\n' "$desc" > %q
+exit 0
+`, runLog, unitState, service.UpdateInstallUnit, unitState, unitDesc)
+			ctlScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+read cur < %q 2>/dev/null || cur="inactive"
+if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
+	printf '%%s\n' "$cur"
+	[ "$cur" = "active" ] && exit 0
+	exit %d
+fi
+if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
+	IFS= read -r desc < %q 2>/dev/null || desc=""
+	printf '%%s\n' "$desc"
+	exit 0
+fi
+if [ "$1" = "stop" ] && [ "$2" = %q ]; then
+	printf 'inactive\n' > %q
+	printf '\n' > %q
+	exit 0
+fi
+if [ "$1" = "reset-failed" ] && [ "$2" = %q ]; then
+	exit 0
+fi
+exit 1
+`, ctlLog, unitState, service.UpdateInstallUnit, c.exit, service.UpdateInstallUnit, unitDesc, service.UpdateInstallUnit, unitState, unitDesc, service.UpdateInstallUnit)
+			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+
+			if err := launchUpdaterInstall(t.Context(), program); err != nil {
+				t.Fatalf("expected stale helper replacement to succeed, got %v", err)
+			}
+			runs, _ := os.ReadFile(runLog)
+			lines := strings.Split(strings.TrimSpace(string(runs)), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("expected 2 systemd-run calls (initial + replacement), got %d:\n%s", len(lines), runs)
+			}
+			if !strings.Contains(lines[1], "--description="+wantDesc) {
+				t.Errorf("replacement systemd-run call missing new description %q:\n%s", wantDesc, lines[1])
+			}
+			if gotDesc, _ := os.ReadFile(unitDesc); strings.TrimSpace(string(gotDesc)) != wantDesc {
+				t.Errorf("running unit description = %q, want %q", strings.TrimSpace(string(gotDesc)), wantDesc)
+			}
+			ctls, _ := os.ReadFile(ctlLog)
+			wantCtls := strings.Join([]string{
+				"is-active " + service.UpdateInstallUnit,
+				"show -p Description --value " + service.UpdateInstallUnit,
+				"stop " + service.UpdateInstallUnit,
+				"reset-failed " + service.UpdateInstallUnit,
+			}, "\n")
+			if got := strings.TrimSpace(string(ctls)); got != wantCtls {
+				t.Errorf("systemctl calls =\n%s\nwant:\n%s", got, wantCtls)
+			}
+		})
+	}
+
+	// Concurrent safety: if replacing a stale helper loses a race to another start of the SAME binary,
+	// the retry sees an active unit with the matching description and returns nil.
+	t.Run("stale_helper_retry_concurrent_same_hash_succeeds", func(t *testing.T) {
+		program, newHash := fakeProgram(t, "agent-new-good")
+		wantDesc := updaterInstallDescription(newHash)
+		bin, state := t.TempDir(), t.TempDir()
+		unitDesc := filepath.Join(state, "unit.desc")
+		if err := os.WriteFile(unitDesc, []byte(updaterInstallDescription(oldHash)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		runScript := fmt.Sprintf(`#!/bin/sh
+echo "Failed to start transient service unit: Unit %s was already loaded." >&2
+exit 1
+`, service.UpdateInstallUnit)
+		ctlScript := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
+	echo "active"
+	exit 0
+fi
+if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
+	IFS= read -r desc < %q 2>/dev/null || desc=""
+	printf '%%s\n' "$desc"
+	exit 0
+fi
+if [ "$1" = "stop" ] && [ "$2" = %q ]; then
+	# Simulate a concurrent start of the same new binary winning immediately after stop.
+	printf '%%s\n' %q > %q
+	exit 0
+fi
+exit 0
+`, service.UpdateInstallUnit, service.UpdateInstallUnit, unitDesc, service.UpdateInstallUnit, wantDesc, unitDesc)
+		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+
+		if err := launchUpdaterInstall(t.Context(), program); err != nil {
+			t.Fatalf("expected nil when concurrent same-hash helper won race, got %v", err)
+		}
+	})
+
 	// A unit stuck in failed state is cleared with reset-failed and systemd-run succeeds on retry.
 	t.Run("failed_unit_is_reset_and_retried", func(t *testing.T) {
+		program, _ := fakeProgram(t, "agent-v1")
 		bin, state := t.TempDir(), t.TempDir()
 		runLog := filepath.Join(state, "systemd-run.log")
 		ctlLog := filepath.Join(state, "systemctl.log")
@@ -755,7 +935,7 @@ exit 1
 		}
 		t.Setenv("PATH", bin)
 
-		if err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent"); err != nil {
+		if err := launchUpdaterInstall(t.Context(), program); err != nil {
 			t.Fatalf("expected recovery from failed state, got %v", err)
 		}
 		runs, _ := os.ReadFile(runLog)
@@ -771,6 +951,7 @@ exit 1
 
 	// An unrelated systemd-run failure (unit inactive) returns an error after one retry.
 	t.Run("unrelated_error_returns_error", func(t *testing.T) {
+		program, _ := fakeProgram(t, "agent-v1")
 		bin, state := t.TempDir(), t.TempDir()
 		runLog := filepath.Join(state, "systemd-run.log")
 
@@ -794,7 +975,7 @@ exit 1
 		}
 		t.Setenv("PATH", bin)
 
-		err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent")
+		err := launchUpdaterInstall(t.Context(), program)
 		if err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
 			t.Fatalf("expected bus error, got %v", err)
 		}
@@ -823,15 +1004,18 @@ exit 1
 
 		bin, state := t.TempDir(), t.TempDir()
 		unitState := filepath.Join(state, "unit.state")
+		unitDesc := filepath.Join(state, "unit.desc")
 		spawnCount := filepath.Join(state, "spawn.log")
 		releaseGate := filepath.Join(state, "release.gate")
 		retryLog := filepath.Join(state, "retry.log")
 		retryDone := filepath.Join(state, "retry.done")
 
 		systemdRunScript := fmt.Sprintf(`#!/bin/sh
+desc=""
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		-p) shift 2 ;;
+		--description=*) desc="${1#--description=}"; shift ;;
 		--*) shift ;;
 		*) break ;;
 	esac
@@ -842,16 +1026,22 @@ if [ "$cur" = "active" ]; then
 	exit 1
 fi
 printf 'active\n' > %q
+printf '%%s\n' "$desc" > %q
 printf 'spawn\n' >> %q
 ( "$@" </dev/null >%q 2>&1; code=$?; printf 'inactive\n' > %q; printf '%%s\n' "$code" > %q ) </dev/null >/dev/null 2>&1 &
 exit 0
-`, unitState, service.UpdateInstallUnit, unitState, spawnCount, retryLog, unitState, retryDone)
+`, unitState, service.UpdateInstallUnit, unitState, unitDesc, spawnCount, retryLog, unitState, retryDone)
 		systemctlScript := fmt.Sprintf(`#!/bin/sh
 if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
 	read cur < %q 2>/dev/null || cur="inactive"
 	printf '%%s\n' "$cur"
 	[ "$cur" = "active" ] && exit 0
 	exit 3
+fi
+if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
+	IFS= read -r desc < %q 2>/dev/null || desc=""
+	printf '%%s\n' "$desc"
+	exit 0
 fi
 if [ "$1" = "start" ] && [ "$2" = %q ]; then
 	if [ ! -e %q ]; then
@@ -860,7 +1050,7 @@ if [ "$1" = "start" ] && [ "$2" = %q ]; then
 	fi
 fi
 exit 0
-`, service.UpdateInstallUnit, unitState, service.TrialUnit, releaseGate, sleepBin)
+`, service.UpdateInstallUnit, unitState, service.UpdateInstallUnit, unitDesc, service.TrialUnit, releaseGate, sleepBin)
 		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(systemdRunScript), 0o755); err != nil {
 			t.Fatal(err)
 		}

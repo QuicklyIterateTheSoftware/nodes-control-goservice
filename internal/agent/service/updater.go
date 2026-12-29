@@ -197,6 +197,25 @@ func sum(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// FileSHA256 returns the lowercase hex SHA-256 digest of the file at path.
+func FileSHA256(path string) (string, error) { return sum(path) }
+
+// updaterBlocked reports whether a person has disabled or masked the third service.
+// When first is true, a missing unit file is expected and not blocked.
+func (s Service) updaterBlocked(first bool) (bool, error) {
+	info, err := os.Lstat(s.UnitPath(UpdateUnit))
+	if errors.Is(err, fs.ErrNotExist) {
+		return !first, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || !s.UpdaterEnabled() {
+		return true, nil
+	}
+	return false, nil
+}
+
 // Staged is where a program is before it becomes the keeper, and where its trial runs it.
 func (s Service) Staged() string { return filepath.Join(s.UpdateDir(), "new") }
 
@@ -315,12 +334,9 @@ func (s Service) NeedsUpdater(program string) (bool, error) {
 	if !s.systemdRuns() {
 		return false, errors.New("systemd does not run here")
 	}
-	path := s.UnitPath(UpdateUnit)
 	first := !s.UpdaterInstalled()
-	if !first {
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || !s.UpdaterEnabled() {
-			return false, err
-		}
+	if blocked, err := s.updaterBlocked(first); blocked || err != nil {
+		return false, err
 	}
 	proving, repair, err := s.checkProof(program)
 	if err != nil {
@@ -384,10 +400,8 @@ func (s Service) InstallUpdater(program string) error {
 	}
 	path := s.UnitPath(UpdateUnit)
 	first := !s.UpdaterInstalled()
-	if !first {
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || !s.UpdaterEnabled() {
-			return err
-		}
+	if blocked, err := s.updaterBlocked(first); blocked || err != nil {
+		return err
 	}
 	if proving, err := s.inProof(program); proving || err != nil {
 		return err
@@ -406,6 +420,9 @@ func (s Service) InstallUpdater(program string) error {
 	}
 	if err := s.try(); err != nil {
 		return fmt.Errorf("this program cannot update the agent here: %w", err)
+	}
+	if blocked, err := s.updaterBlocked(first); blocked || err != nil {
+		return err
 	}
 	if err := errors.Join(s.handOver(s.Staged()), gone(s.LifeFile())); err != nil {
 		return err
@@ -428,7 +445,12 @@ func (s Service) InstallUpdater(program string) error {
 	if err := s.systemctl("daemon-reload"); err != nil {
 		return err
 	}
-	return s.systemctl("restart", "--no-block", UpdateUnit)
+	err := s.systemctl("restart", "--no-block", UpdateUnit)
+	if blocked, _ := s.updaterBlocked(false); blocked {
+		_ = s.systemctl("stop", UpdateUnit)
+		return nil
+	}
+	return err
 }
 
 // stopUpdateInstall stops and clears the detached transient unit that installs or repairs the third service, ignoring errors when it is absent.
