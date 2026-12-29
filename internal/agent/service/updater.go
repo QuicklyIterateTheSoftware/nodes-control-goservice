@@ -23,6 +23,9 @@ import (
 // UpdateUnit is the third service, which updates the program of the other two (internal/agent/update). It runs a program of its own, the keeper.
 const UpdateUnit = "nodes-agent-update.service"
 
+// UpdateInstallUnit is the detached transient unit that installs or repairs the third service in the background.
+const UpdateInstallUnit = "nodes-agent-update-install.service"
+
 //go:embed nodes-agent-update.service
 var updateUnit []byte
 
@@ -258,43 +261,80 @@ func (s Service) try() error {
 	return err
 }
 
-// inProof reports whether program is the installed one and has not proven itself: the one before is still beside it, and neither that one nor the keeper is
-// the same. Then the updater is there to put the one before back, and program may not take its place. When the keeper is broken, it comes back from the one
-// before, which is a copy of it unless the journal names another sum, and goes on where it was.
-func (s Service) inProof(program string) (bool, error) {
+// checkProof reports whether program is the installed one and has not proven itself yet, without changing anything on disk or calling systemctl.
+// repair is true when proving is true and the keeper is damaged and can be restored from Back(s.Binary()).
+func (s Service) checkProof(program string) (proving, repair bool, err error) {
 	is, err := os.Stat(program)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	back := Back(s.Binary())
 	if now, err := os.Stat(s.Binary()); err != nil || !os.SameFile(is, now) || !there(back) {
-		return false, nil
+		return false, false, nil
 	}
 	before, err := sum(back)
 	if err != nil {
-		return true, err
+		return true, false, err
 	}
 	installed, err := sum(program)
 	if err != nil {
-		return true, err
+		return true, false, err
 	}
 	keeper, _ := sum(s.Keeper())
 	if installed == before || installed == keeper {
-		return false, nil
+		return false, false, nil
 	}
 	if _, ran := s.Lives(); ran || keeper == before {
-		return true, nil
+		return true, false, nil
 	}
 	var j struct {
 		Old string `json:"old"`
 	}
 	if raw, err := statefile.Read(s.Journal(), 1<<20); err == nil && json.Unmarshal(raw, &j) == nil && j.Old != "" && j.Old != before {
-		return true, nil // that copy is the damaged one
+		return true, false, nil // that copy is the damaged one
 	}
-	if err := replace(s.Keeper(), back, 0o755); err != nil {
+	return true, true, nil
+}
+
+// inProof reports whether program is the installed one and has not proven itself: the one before is still beside it, and neither that one nor the keeper is
+// the same. Then the updater is there to put the one before back, and program may not take its place. When the keeper is broken, it comes back from the one
+// before, which is a copy of it unless the journal names another sum, and goes on where it was.
+func (s Service) inProof(program string) (bool, error) {
+	proving, repair, err := s.checkProof(program)
+	if err != nil || !repair {
+		return proving, err
+	}
+	if err := replace(s.Keeper(), Back(s.Binary()), 0o755); err != nil {
 		return true, err
 	}
 	return true, s.systemctl("restart", "--no-block", UpdateUnit)
+}
+
+// NeedsUpdater reports whether InstallUpdater has work to do, without writing to the filesystem or calling systemctl.
+func (s Service) NeedsUpdater(program string) (bool, error) {
+	if !s.systemdRuns() {
+		return false, errors.New("systemd does not run here")
+	}
+	path := s.UnitPath(UpdateUnit)
+	first := !s.UpdaterInstalled()
+	if !first {
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || !s.UpdaterEnabled() {
+			return false, err
+		}
+	}
+	proving, repair, err := s.checkProof(program)
+	if err != nil {
+		return false, err
+	}
+	if proving {
+		return repair, nil
+	}
+	if !first {
+		if life, ran := s.Lives(); ran && life.Starts < tooOften {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // handOver leaves of the journal what program has to know as the next keeper: the last offer, and whether it has failed.
@@ -391,9 +431,19 @@ func (s Service) InstallUpdater(program string) error {
 	return s.systemctl("restart", "--no-block", UpdateUnit)
 }
 
-// StopUpdater ends the third service for good, before the other two are taken off: it would bring them back.
+// stopUpdateInstall stops and clears the detached transient unit that installs or repairs the third service, ignoring errors when it is absent.
+func (s Service) stopUpdateInstall() {
+	_ = s.systemctl("stop", UpdateInstallUnit)
+	_ = s.systemctl("reset-failed", UpdateInstallUnit)
+}
+
+// StopUpdater ends the third service and any background install helper for good, before the other two are taken off: they would bring them back.
 func (s Service) StopUpdater() error {
-	if !s.systemdRuns() || !s.UpdaterInstalled() {
+	if !s.systemdRuns() {
+		return nil
+	}
+	s.stopUpdateInstall()
+	if !s.UpdaterInstalled() {
 		return nil
 	}
 	return s.systemctl("disable", "--now", UpdateUnit)

@@ -110,6 +110,125 @@ func TestInstallTheUpdater(t *testing.T) {
 	begin(nil)
 }
 
+func TestNeedsUpdater(t *testing.T) {
+	noSystemctl := func(t *testing.T, s *Service) {
+		t.Helper()
+		s.Systemctl = func(args ...string) error {
+			t.Fatalf("NeedsUpdater called systemctl %q", args)
+			return nil
+		}
+	}
+
+	// Fresh machine: needs the updater, without writing anything or calling systemctl.
+	s, program, _ := updating(t)
+	noSystemctl(t, &s)
+	need, err := s.NeedsUpdater(program)
+	if err != nil || !need {
+		t.Fatalf("fresh: need=%v err=%v", need, err)
+	}
+	if there(s.UpdateDir()) || s.UpdaterInstalled() {
+		t.Fatal("NeedsUpdater wrote files on a fresh machine")
+	}
+
+	// Without systemd: reports the error without calling systemctl.
+	noSys := s
+	noSys.Root = t.TempDir()
+	if need, err := noSys.NeedsUpdater(program); err == nil || need {
+		t.Fatalf("without systemd: need=%v err=%v", need, err)
+	}
+
+	// Installed and healthy: does not need work.
+	s, program, _ = updating(t)
+	if err := s.InstallUpdater(program); err != nil {
+		t.Fatal(err)
+	}
+	lived(t, s, 1)
+	noSystemctl(t, &s)
+	if need, err := s.NeedsUpdater(program); err != nil || need {
+		t.Fatalf("healthy: need=%v err=%v", need, err)
+	}
+
+	// Disabled by a person: stays off even when broken.
+	_ = os.Remove(s.updateLink())
+	_ = os.WriteFile(s.Keeper(), []byte("broken"), 0o755)
+	if need, err := s.NeedsUpdater(program); err != nil || need {
+		t.Fatalf("disabled: need=%v err=%v", need, err)
+	}
+
+	// Masked by a person, with or without the wants link.
+	_ = os.Remove(s.UnitPath(UpdateUnit))
+	_ = os.Symlink("/dev/null", s.UnitPath(UpdateUnit))
+	if need, err := s.NeedsUpdater(program); err != nil || need {
+		t.Fatalf("masked without link: need=%v err=%v", need, err)
+	}
+	_ = os.Symlink("/etc/systemd/system/"+UpdateUnit, s.updateLink())
+	if need, err := s.NeedsUpdater(program); err != nil || need {
+		t.Fatalf("masked with link: need=%v err=%v", need, err)
+	}
+
+	// Broken updater conditions all require work.
+	for name, breaks := range map[string]func(Service){
+		"starts at tooOften":    func(s Service) { lived(t, s, tooOften) },
+		"missing life file":     func(s Service) { _ = os.Remove(s.LifeFile()) },
+		"corrupt life file":     func(s Service) { _ = os.WriteFile(s.LifeFile(), []byte("{"), 0o600) },
+		"changed keeper binary": func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("changed"), 0o755) },
+		"missing keeper binary": func(s Service) { _ = os.Remove(s.Keeper()) },
+		"changed unit file":     func(s Service) { _ = os.WriteFile(s.UnitPath(UpdateUnit), []byte("changed"), 0o644) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, program, _ := updating(t)
+			if err := s.InstallUpdater(program); err != nil {
+				t.Fatal(err)
+			}
+			lived(t, s, 0)
+			breaks(s)
+			noSystemctl(t, &s)
+			if need, err := s.NeedsUpdater(program); err != nil || !need {
+				t.Errorf("%s: need=%v err=%v", name, need, err)
+			}
+		})
+	}
+
+	// In-proof cases: healthy proof and mismatched old return false; damaged keeper returns true without mutating disk.
+	for name, c := range map[string]struct {
+		breaks func(Service)
+		want   bool
+	}{
+		"proof healthy":               {func(Service) {}, false},
+		"proof starts tooOften":       {func(s Service) { lived(t, s, tooOften) }, false},
+		"proof missing life file":     {func(s Service) { _ = os.Remove(s.LifeFile()) }, false},
+		"proof damaged keeper":        {func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("dead"), 0o755) }, true},
+		"proof damaged keeper & life": {func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("dead"), 0o755); _ = os.Remove(s.LifeFile()) }, true},
+		"proof mismatched old": {func(s Service) {
+			_ = os.WriteFile(Back(s.Binary()), []byte("damaged-copy"), 0o755)
+			_ = os.Remove(s.LifeFile())
+		}, false},
+		"proof over": {func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("two"), 0o755) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, program, _ := updating(t)
+			if err := s.InstallUpdater(program); err != nil {
+				t.Fatal(err)
+			}
+			lived(t, s, 0)
+			old, _ := sum(program)
+			_ = os.WriteFile(s.Journal(), []byte(`{"version":1,"step":"proof","old":"`+old+`"}`), 0o600)
+			_ = os.WriteFile(Back(program), []byte("one"), 0o755)
+			_ = os.WriteFile(program, []byte("two"), 0o755)
+			c.breaks(s)
+			keeperBefore := content(s.Keeper())
+			noSystemctl(t, &s)
+			need, err := s.NeedsUpdater(program)
+			if err != nil || need != c.want {
+				t.Errorf("%s: need=%v (want %v) err=%v", name, need, c.want, err)
+			}
+			if content(s.Keeper()) != keeperBefore {
+				t.Errorf("%s: NeedsUpdater modified keeper", name)
+			}
+		})
+	}
+}
+
 // However the updater is broken: whoever installs the next good agent mends it, and one that cannot do it changes nothing.
 func TestABrokenUpdaterIsReplaced(t *testing.T) {
 	for name, breaks := range map[string]func(Service){
@@ -445,10 +564,10 @@ func TestTheLockAfterAnUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	waited := make(chan func(), 1)
-	go func() {
+	go func(s Service) {
 		free, _ := s.Lock(context.Background(), 10*time.Second)
 		waited <- free
-	}()
+	}(s)
 	ctl := s.Systemctl
 	s.Systemctl = func(args ...string) error {
 		if !there(s.LockFile()) {
@@ -484,6 +603,60 @@ func TestUninstallEndsTheUpdaterFirst(t *testing.T) {
 	}
 	if err := s.Uninstall(); err == nil || !s.Installed() || !s.UpdaterInstalled() || !slices.Equal(*calls, []string{"disable --now nodes-agent-update.service"}) {
 		t.Errorf("%v, %q", err, *calls)
+	}
+}
+
+// Both StopUpdater and Uninstall stop and reset the detached updater install helper, ignoring not-loaded errors.
+func TestUninstallAndStopUpdaterStopInstallHelper(t *testing.T) {
+	// StopUpdater stops the helper even when UpdateUnit is not installed yet (e.g. during retry backoff) and ignores not-loaded errors.
+	s, program, calls := updating(t)
+	ctl := s.Systemctl
+	s.Systemctl = func(args ...string) error {
+		_ = ctl(args...)
+		if slices.Contains(args, UpdateInstallUnit) {
+			return errors.New("Unit " + UpdateInstallUnit + " not loaded")
+		}
+		return nil
+	}
+	if err := s.StopUpdater(); err != nil {
+		t.Fatalf("StopUpdater without UpdateUnit: %v", err)
+	}
+	wantStop := []string{"stop " + UpdateInstallUnit, "reset-failed " + UpdateInstallUnit}
+	if !slices.Equal(*calls, wantStop) {
+		t.Fatalf("StopUpdater without UpdateUnit calls = %q, want %q", *calls, wantStop)
+	}
+
+	// StopUpdater with UpdateUnit installed stops the helper first, then disables UpdateUnit.
+	if err := s.Install(program); err != nil {
+		t.Fatal(err)
+	}
+	*calls = nil
+	if err := s.StopUpdater(); err != nil {
+		t.Fatalf("StopUpdater with UpdateUnit: %v", err)
+	}
+	wantWithUnit := append(slices.Clone(wantStop), "disable --now "+UpdateUnit)
+	if !slices.Equal(*calls, wantWithUnit) {
+		t.Fatalf("StopUpdater with UpdateUnit calls = %q, want %q", *calls, wantWithUnit)
+	}
+
+	// Uninstall stops and resets the helper after Unit is stopped, and succeeds even when the helper unit is not loaded.
+	*calls = nil
+	if err := s.Uninstall(); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	stopIdx := slices.Index(*calls, "stop "+UpdateInstallUnit)
+	resetIdx := slices.Index(*calls, "reset-failed "+UpdateInstallUnit)
+	unitIdx := slices.Index(*calls, "disable --now "+Unit)
+	if unitIdx < 0 || stopIdx <= unitIdx || resetIdx <= stopIdx {
+		t.Fatalf("expected UpdateInstallUnit stop+reset after Unit disable, got %q", *calls)
+	}
+
+	// Without systemd running, StopUpdater makes zero systemctl calls.
+	noSys := s
+	noSys.Root = t.TempDir()
+	*calls = nil
+	if err := noSys.StopUpdater(); err != nil || len(*calls) != 0 {
+		t.Fatalf("StopUpdater without systemd: err=%v calls=%q", err, *calls)
 	}
 }
 

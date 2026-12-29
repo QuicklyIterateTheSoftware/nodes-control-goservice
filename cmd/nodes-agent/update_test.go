@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +24,11 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-const atStart = "NODES_AGENT_TEST_START"
+const (
+	atStart        = "NODES_AGENT_TEST_START"
+	atRetryTimeout = "NODES_AGENT_TEST_RETRY_TIMEOUT"
+	atRetryDelay   = "NODES_AGENT_TEST_RETRY_DELAY"
+)
 
 // joined is a machine that is a node, with all three services.
 func joined(t *testing.T) *place {
@@ -48,7 +55,18 @@ func TestTheCommandsOfTheUpdates(t *testing.T) {
 		code := run(args, nil, &out, &out, p.Service)
 		return code, out.String()
 	}
-	for _, args := range [][]string{{"update", "now"}, {"update", "--install", "--check"}, {"update", "--try", "--check"}, {"update", "--x"}, {"unit", "x"}} {
+	for _, args := range [][]string{
+		{"update", "now"},
+		{"update", "--install", "--check"},
+		{"update", "--try", "--check"},
+		{"update", "--retry"},
+		{"update", "--retry", "--check"},
+		{"update", "--retry", "--try"},
+		{"update", "--install", "--retry", "--check"},
+		{"update", "--install", "--retry", "--try"},
+		{"update", "--x"},
+		{"unit", "x"},
+	} {
 		if code, out := call(args...); code != 2 || !strings.Contains(out, "nodes-agent join --url") {
 			t.Errorf("%q: %d", args, code)
 		}
@@ -142,25 +160,757 @@ func TestTheStartOfTheNetworkIsNeverHeldUp(t *testing.T) {
 	}
 	unlock()
 
-	// The whole program, with a systemctl that hangs with a child of its own, and one that is not there.
-	for name, script := range map[string]string{"hangs": "#!/bin/sh\nsleep 60\n", "missing": ""} {
-		p, bin := newPlace(t), t.TempDir()
-		if script != "" {
-			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
+	// The whole program, with a systemctl or systemd-run that hangs with a child of its own, or is not there.
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hangScript := "#!/bin/sh\n" + sleepBin + " 60\n"
+	cases := map[string]map[string]string{
+		"systemctl hangs":   {"systemctl": hangScript},
+		"systemd-run hangs": {"systemd-run": hangScript},
+		"missing":           {},
+	}
+	for name, bins := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, bin := newPlace(t), t.TempDir()
+			for tool, script := range bins {
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		cmd := exec.Command(os.Args[0])
-		cmd.Env = append(os.Environ(), atStart+"="+p.Root, "PATH="+bin+":/usr/bin:/bin")
-		begin := time.Now()
-		out, err := cmd.CombinedOutput()
-		if took := time.Since(begin); took > starting+5*time.Second || err == nil {
-			t.Errorf("%s: %v after %s, %s", name, err, took, out)
-		}
-		if p.UpdaterInstalled() { // nobody has seen that it can run
-			t.Errorf("%s: it is installed", name)
+			cmd := exec.Command(os.Args[0])
+			cmd.Env = append(os.Environ(), atStart+"="+p.Root, "PATH="+bin)
+			begin := time.Now()
+			out, err := cmd.CombinedOutput()
+			if took := time.Since(begin); took > starting+5*time.Second || err == nil {
+				t.Errorf("%s: %v after %s, %s", name, err, took, out)
+			}
+			if p.UpdaterInstalled() { // nobody has seen that it can run
+				t.Errorf("%s: it is installed", name)
+			}
+		})
+	}
+}
+
+func markUpdaterHealthy(t *testing.T, s service.Service) {
+	t.Helper()
+	life, _ := s.Lives()
+	life.Starts = 1
+	raw, err := json.Marshal(life)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.LifeFile(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallUpdaterFastPathAndHandoff(t *testing.T) {
+	// Verify systemd-run argument construction: fixed unit name and NO PartOf= so crash-loops never interrupt it.
+	args := updaterInstallUnitArgs("/usr/local/bin/nodes-agent")
+	wantArgs := []string{
+		"--quiet",
+		"--no-block",
+		"--collect",
+		"--unit=" + service.UpdateInstallUnit,
+		"--description=Install the updater of the qits nodes agent",
+		"-p", "KillMode=mixed",
+		"-p", "TimeoutStopSec=30",
+		"-p", "Environment=GOMEMLIMIT=32MiB",
+		"/usr/local/bin/nodes-agent", "update", "--install", "--retry",
+	}
+	if !slices.Equal(args, wantArgs) {
+		t.Fatalf("updaterInstallUnitArgs = %q, want %q", args, wantArgs)
+	}
+	for _, arg := range args {
+		if strings.Contains(arg, "PartOf=") {
+			t.Fatalf("updaterInstallUnitArgs must not set PartOf=: %q", args)
 		}
 	}
+
+	// Fast path: healthy updater makes zero systemd-run and zero systemctl calls.
+	p := joined(t)
+	markUpdaterHealthy(t, p.Service)
+	p.calls = nil
+	var launched atomic.Int32
+	startUpdaterInstall = func(context.Context, string) error {
+		launched.Add(1)
+		return nil
+	}
+	t.Cleanup(func() { startUpdaterInstall = nil })
+	if err := installUpdater(t.Context(), p.Service, 10*time.Second); err != nil {
+		t.Fatalf("healthy fast path: %v", err)
+	}
+	if launched.Load() != 0 || len(p.calls) != 0 {
+		t.Fatalf("healthy fast path called launch=%d systemctl=%q", launched.Load(), p.calls)
+	}
+
+	// Missing/broken updater: hands off via startUpdaterInstall without holding s.Lock and without calling systemctl.
+	_ = os.Remove(p.UnitPath(service.UpdateUnit))
+	p.calls = nil
+	var lockFreeDuringLaunch bool
+	startUpdaterInstall = func(ctx context.Context, program string) error {
+		launched.Add(1)
+		if program == "" {
+			t.Error("empty program passed to startUpdaterInstall")
+		}
+		unlock, err := p.Lock(ctx, 0)
+		if err == nil {
+			lockFreeDuringLaunch = true
+			unlock()
+		}
+		return nil
+	}
+	if err := installUpdater(t.Context(), p.Service, 10*time.Second); err != nil {
+		t.Fatalf("handoff: %v", err)
+	}
+	if launched.Load() != 1 || !lockFreeDuringLaunch || len(p.calls) != 0 {
+		t.Fatalf("handoff: launched=%d lockFree=%v systemctl=%q", launched.Load(), lockFreeDuringLaunch, p.calls)
+	}
+
+	// Missing systemd-run (exec.ErrNotFound): falls back inline and installs the updater.
+	startUpdaterInstall = func(context.Context, string) error {
+		return exec.ErrNotFound
+	}
+	if err := installUpdater(t.Context(), p.Service, 10*time.Second); err != nil {
+		t.Fatalf("fallback: %v", err)
+	}
+	if !p.UpdaterEnabled() || len(p.calls) == 0 {
+		t.Fatalf("fallback did not install updater: enabled=%v calls=%q", p.UpdaterEnabled(), p.calls)
+	}
+
+	// Non-ErrNotFound systemd-run error: returned directly without running inline fallback.
+	_ = os.Remove(p.UnitPath(service.UpdateUnit))
+	p.calls = nil
+	startUpdaterInstall = func(context.Context, string) error {
+		return errors.New("dbus failed")
+	}
+	if err := installUpdater(t.Context(), p.Service, 10*time.Second); err == nil || !strings.Contains(err.Error(), "dbus failed") {
+		t.Fatalf("expected dbus error, got %v", err)
+	}
+	if len(p.calls) != 0 || p.UpdaterInstalled() {
+		t.Fatalf("unexpected inline fallback on non-ErrNotFound error: calls=%q installed=%v", p.calls, p.UpdaterInstalled())
+	}
+}
+
+func TestInstallUpdaterRetry(t *testing.T) {
+	origBackoff := retryBackoff
+	t.Cleanup(func() { retryBackoff = origBackoff })
+
+	t.Run("retries slow systemctl without holding lock during sleep", func(t *testing.T) {
+		p := joined(t)
+		_ = os.Remove(p.UnitPath(service.UpdateUnit))
+		_ = os.Remove(p.Keeper())
+		_ = os.Remove(p.LifeFile())
+
+		retryBackoff = []time.Duration{80 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}
+		var attempts atomic.Int32
+		sleeping := make(chan struct{}, 1)
+		s := p.Service
+		s.Systemctl = func(args ...string) error {
+			if args[0] == "start" && args[1] == service.TrialUnit {
+				n := attempts.Add(1)
+				if n == 1 {
+					select {
+					case sleeping <- struct{}{}:
+					default:
+					}
+					return fmt.Errorf("systemctl start %s: %w", service.TrialUnit, context.DeadlineExceeded)
+				}
+			}
+			return nil
+		}
+
+		// Verify lock is NOT held while installUpdaterRetry sleeps between attempts 1 and 2.
+		var lockAcquiredDuringSleep atomic.Bool
+		done := make(chan error, 1)
+		var logBuf bytes.Buffer
+		go func() {
+			done <- installUpdaterRetry(t.Context(), &logBuf, s)
+		}()
+
+		<-sleeping
+		// Give attempt 1 a brief moment to unwind defer unlock() and enter the 80ms sleep.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if unlock, err := p.Lock(t.Context(), 0); err == nil {
+				lockAcquiredDuringSleep.Store(true)
+				unlock()
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		if err := <-done; err != nil {
+			t.Fatalf("installUpdaterRetry: %v\nlog:\n%s", err, logBuf.String())
+		}
+		if !lockAcquiredDuringSleep.Load() {
+			t.Error("lock was held during retry sleep")
+		}
+		if attempts.Load() != 2 || !p.UpdaterEnabled() {
+			t.Errorf("attempts=%d enabled=%v", attempts.Load(), p.UpdaterEnabled())
+		}
+		logs := logBuf.String()
+		if !strings.Contains(logs, "level=INFO") || strings.Contains(logs, "level=WARN") {
+			t.Errorf("expected concise INFO retry log without WARN, got:\n%s", logs)
+		}
+	})
+
+	t.Run("stops cleanly on ctx cancellation", func(t *testing.T) {
+		p := joined(t)
+		_ = os.Remove(p.UnitPath(service.UpdateUnit))
+		retryBackoff = []time.Duration{10 * time.Second}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts atomic.Int32
+		s := p.Service
+		s.Systemctl = func(args ...string) error {
+			if args[0] == "start" {
+				attempts.Add(1)
+				time.AfterFunc(20*time.Millisecond, cancel)
+				return errors.New("slow")
+			}
+			return nil
+		}
+		begin := time.Now()
+		if err := installUpdaterRetry(ctx, io.Discard, s); err != nil {
+			t.Fatalf("expected clean nil on cancel, got %v", err)
+		}
+		if attempts.Load() != 1 || time.Since(begin) > 2*time.Second {
+			t.Errorf("attempts=%d took=%s", attempts.Load(), time.Since(begin))
+		}
+	})
+
+	t.Run("stops cleanly when uninstalled during sleep without recreating UpdateDir", func(t *testing.T) {
+		p := joined(t)
+		_ = os.Remove(p.UnitPath(service.UpdateUnit))
+		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+
+		var attempts atomic.Int32
+		s := p.Service
+		s.Systemctl = func(args ...string) error {
+			if args[0] == "start" {
+				if attempts.Add(1) == 1 {
+					// Simulate uninstall removing the unit and UpdateDir right after attempt 1 fails.
+					time.AfterFunc(10*time.Millisecond, func() {
+						_ = os.Remove(p.UnitPath(service.Unit))
+						_ = os.RemoveAll(p.UpdateDir())
+					})
+					return errors.New("slow")
+				}
+			}
+			return nil
+		}
+		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+			t.Fatalf("expected clean nil after uninstall, got %v", err)
+		}
+		if attempts.Load() != 1 {
+			t.Errorf("ran %d attempts after uninstall", attempts.Load())
+		}
+		if _, err := os.Stat(p.UpdateDir()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("recreated UpdateDir after uninstall: %v", err)
+		}
+	})
+
+	t.Run("stops cleanly when binary is replaced during sleep", func(t *testing.T) {
+		p := joined(t)
+		_ = os.Remove(p.UnitPath(service.UpdateUnit))
+		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+
+		var attempts atomic.Int32
+		s := p.Service
+		s.Systemctl = func(args ...string) error {
+			if args[0] == "start" {
+				if attempts.Add(1) == 1 {
+					// Atomically replace s.Binary() with a new inode, as an upgrade does.
+					time.AfterFunc(10*time.Millisecond, func() {
+						tmp := p.Binary() + ".next"
+						_ = os.WriteFile(tmp, []byte("newer-agent"), 0o755)
+						_ = os.Rename(tmp, p.Binary())
+					})
+					return errors.New("slow")
+				}
+			}
+			return nil
+		}
+		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+			t.Fatalf("expected clean nil after binary swap, got %v", err)
+		}
+		if attempts.Load() != 1 || p.UpdaterInstalled() {
+			t.Errorf("attempts=%d installed=%v", attempts.Load(), p.UpdaterInstalled())
+		}
+	})
+
+	t.Run("stops cleanly when updater is disabled or masked during sleep", func(t *testing.T) {
+		for _, mode := range []string{"disabled", "masked"} {
+			t.Run(mode, func(t *testing.T) {
+				p := joined(t)
+				if mode == "disabled" {
+					// Updater installed and enabled, but broken so it needs repair.
+					_ = os.WriteFile(p.Keeper(), []byte("broken"), 0o755)
+				} else {
+					// Updater missing altogether; person masks it during retry sleep.
+					_ = os.Remove(p.UnitPath(service.UpdateUnit))
+					_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
+				}
+				retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+
+				var attempts atomic.Int32
+				s := p.Service
+				s.Systemctl = func(args ...string) error {
+					if args[0] == "start" {
+						if attempts.Add(1) == 1 {
+							time.AfterFunc(10*time.Millisecond, func() {
+								if mode == "disabled" {
+									_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
+								} else {
+									_ = os.Symlink("/dev/null", p.UnitPath(service.UpdateUnit))
+								}
+							})
+							return errors.New("slow")
+						}
+					}
+					return nil
+				}
+				if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+					t.Fatalf("%s: expected clean nil, got %v", mode, err)
+				}
+				if attempts.Load() != 1 || p.UpdaterEnabled() {
+					t.Errorf("%s: attempts=%d enabled=%v", mode, attempts.Load(), p.UpdaterEnabled())
+				}
+			})
+		}
+	})
+
+	t.Run("returns error when retries are exhausted", func(t *testing.T) {
+		p := joined(t)
+		_ = os.Remove(p.UnitPath(service.UpdateUnit))
+		retryBackoff = []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}
+
+		var attempts atomic.Int32
+		s := p.Service
+		s.Systemctl = func(args ...string) error {
+			if args[0] == "start" {
+				attempts.Add(1)
+				return errors.New("still slow")
+			}
+			return nil
+		}
+		if err := installUpdaterRetry(t.Context(), io.Discard, s); err == nil {
+			t.Fatal("expected error after exhausted retries")
+		}
+		if attempts.Load() != 3 {
+			t.Errorf("attempts=%d, want 3", attempts.Load())
+		}
+	})
+}
+
+// End-to-end subprocess test: with a slow systemctl that times out on the first attempt,
+// `nodes-agent update --install` hands off immediately via `systemd-run --no-block --collect`
+// (so the network start is not delayed) while the detached `--install --retry` process retries
+// and installs & starts the updater without a new start of the network.
+func TestSlowSystemctlInstallsUpdaterWithoutDelayingNetwork(t *testing.T) {
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := joined(t)
+	for _, path := range []string{
+		p.UnitPath(service.UpdateUnit),
+		filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit),
+		p.Keeper(),
+		p.LifeFile(),
+	} {
+		_ = os.Remove(path)
+	}
+
+	bin := t.TempDir()
+	state := t.TempDir()
+	systemdRunArgs := filepath.Join(state, "systemd-run.args")
+	systemctlLog := filepath.Join(state, "systemctl.log")
+	slowMarker := filepath.Join(state, "slow.once")
+	retryLog := filepath.Join(state, "retry.log")
+	retryDone := filepath.Join(state, "retry.done")
+
+	// Fake systemd-run: validates flags and spawns the command detached, returning immediately.
+	systemdRunScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$@" > %q
+has_no_block=0
+has_collect=0
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--no-block) has_no_block=1; shift ;;
+		--collect) has_collect=1; shift ;;
+		-p) shift 2 ;;
+		--*) shift ;;
+		*) break ;;
+	esac
+done
+if [ "$has_no_block" -ne 1 ] || [ "$has_collect" -ne 1 ]; then
+	echo "missing --no-block or --collect" >&2
+	exit 2
+fi
+( "$@" </dev/null >%q 2>&1; printf '%%s\n' "$?" > %q ) </dev/null >/dev/null 2>&1 &
+exit 0
+`, systemdRunArgs, retryLog, retryDone)
+	if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(systemdRunScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake slow systemctl: hangs past the retry per-call timeout on the first trial start, then succeeds on retry.
+	systemctlScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+if [ "$1" = "start" ] && [ "$2" = %q ]; then
+	if [ ! -e %q ]; then
+		: > %q
+		%s 5
+		exit 0
+	fi
+fi
+exit 0
+`, systemctlLog, service.TrialUnit, slowMarker, slowMarker, sleepBin)
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(systemctlScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(),
+		atStart+"="+p.Root,
+		atRetryTimeout+"=400ms",
+		atRetryDelay+"=50ms",
+		"PATH="+bin,
+	)
+	begin := time.Now()
+	out, err := cmd.CombinedOutput()
+	took := time.Since(begin)
+	if err != nil {
+		t.Fatalf("update --install failed after %s: %v\n%s", took, err, out)
+	}
+	// AC 2: `update --install` returns promptly without waiting for the slow systemctl.
+	if took > 3*time.Second {
+		t.Errorf("update --install delayed network start: took %s", took)
+	}
+
+	// Verify systemd-run was invoked with the expected transient unit properties.
+	gotArgsRaw, err := os.ReadFile(systemdRunArgs)
+	if err != nil {
+		t.Fatalf("systemd-run was not invoked: %v", err)
+	}
+	gotArgs := strings.Split(strings.TrimSpace(string(gotArgsRaw)), "\n")
+	for _, want := range []string{
+		"--quiet",
+		"--no-block",
+		"--collect",
+		"--unit=" + service.UpdateInstallUnit,
+		"--description=Install the updater of the qits nodes agent",
+		"KillMode=mixed",
+		"TimeoutStopSec=30",
+		"Environment=GOMEMLIMIT=32MiB",
+		"update",
+		"--install",
+		"--retry",
+	} {
+		if !slices.Contains(gotArgs, want) {
+			t.Errorf("systemd-run args missing %q: %q", want, gotArgs)
+		}
+	}
+	for _, arg := range gotArgs {
+		if strings.Contains(arg, "PartOf=") {
+			t.Errorf("systemd-run args must not set PartOf=: %q", gotArgs)
+		}
+	}
+
+	// AC 1 & AC 3: Without restarting the network, wait for the detached retry process to succeed.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(retryDone); err == nil {
+			if code := strings.TrimSpace(string(raw)); code != "0" {
+				logs, _ := os.ReadFile(retryLog)
+				t.Fatalf("detached retry exited %s\nlog:\n%s", code, logs)
+			}
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if _, err := os.Stat(retryDone); err != nil {
+		logs, _ := os.ReadFile(retryLog)
+		ctl, _ := os.ReadFile(systemctlLog)
+		t.Fatalf("detached retry did not finish in time\nretry log:\n%s\nsystemctl log:\n%s", logs, ctl)
+	}
+
+	if !p.UpdaterEnabled() {
+		t.Error("updater is not installed and enabled after background retry")
+	}
+	if _, err := os.Stat(p.Keeper()); err != nil {
+		t.Errorf("keeper missing after background retry: %v", err)
+	}
+	ctlLogRaw, _ := os.ReadFile(systemctlLog)
+	ctlLog := string(ctlLogRaw)
+	if strings.Count(ctlLog, "start "+service.TrialUnit) < 2 {
+		t.Errorf("expected at least 2 trial start attempts (1 slow timeout + 1 retry), got:\n%s", ctlLog)
+	}
+	if !strings.Contains(ctlLog, "restart --no-block "+service.UpdateUnit) {
+		t.Errorf("updater was never started, systemctl log:\n%s", ctlLog)
+	}
+	retryLogsRaw, _ := os.ReadFile(retryLog)
+	retryLogs := string(retryLogsRaw)
+	if !strings.Contains(retryLogs, "level=INFO") || strings.Contains(retryLogs, "level=WARN") {
+		t.Errorf("expected INFO retry log without WARN, got:\n%s", retryLogs)
+	}
+}
+
+func TestLaunchUpdaterInstallHandlesExistingAndFailedUnits(t *testing.T) {
+	// Repeated starts while nodes-agent-update-install.service is active, activating, or reloading succeed
+	// without resetting, restarting, or spawning extra helpers.
+	for _, c := range []struct {
+		state string
+		exit  int
+	}{
+		{"active", 0},
+		{"activating", 3},
+		{"reloading", 0},
+	} {
+		t.Run("already_"+c.state, func(t *testing.T) {
+			bin, state := t.TempDir(), t.TempDir()
+			runLog := filepath.Join(state, "systemd-run.log")
+			ctlLog := filepath.Join(state, "systemctl.log")
+
+			runScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+echo "Failed to start transient service unit: Unit %s was already loaded." >&2
+exit 1
+`, runLog, service.UpdateInstallUnit)
+			ctlScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
+	printf '%%s\n' %q
+	exit %d
+fi
+exit 1
+`, ctlLog, service.UpdateInstallUnit, c.state, c.exit)
+			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+
+			if err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent"); err != nil {
+				t.Fatalf("expected nil when unit is %s, got %v", c.state, err)
+			}
+			runs, _ := os.ReadFile(runLog)
+			if lines := strings.Split(strings.TrimSpace(string(runs)), "\n"); len(lines) != 1 {
+				t.Errorf("expected 1 systemd-run call, got %d:\n%s", len(lines), runs)
+			}
+			ctls, _ := os.ReadFile(ctlLog)
+			if got, want := strings.TrimSpace(string(ctls)), "is-active "+service.UpdateInstallUnit; got != want {
+				t.Errorf("systemctl calls = %q, want %q", got, want)
+			}
+		})
+	}
+
+	// A unit stuck in failed state is cleared with reset-failed and systemd-run succeeds on retry.
+	t.Run("failed_unit_is_reset_and_retried", func(t *testing.T) {
+		bin, state := t.TempDir(), t.TempDir()
+		runLog := filepath.Join(state, "systemd-run.log")
+		ctlLog := filepath.Join(state, "systemctl.log")
+		unitState := filepath.Join(state, "unit.state")
+		if err := os.WriteFile(unitState, []byte("failed\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		runScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+read cur < %q 2>/dev/null || cur=""
+if [ "$cur" = "failed" ]; then
+	echo "Failed to start transient service unit: Unit %s was already loaded." >&2
+	exit 1
+fi
+printf 'active\n' > %q
+exit 0
+`, runLog, unitState, service.UpdateInstallUnit, unitState)
+		ctlScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+read cur < %q 2>/dev/null || cur="inactive"
+if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
+	printf '%%s\n' "$cur"
+	[ "$cur" = "active" ] && exit 0
+	exit 3
+fi
+if [ "$1" = "reset-failed" ] && [ "$2" = %q ]; then
+	printf 'inactive\n' > %q
+	exit 0
+fi
+exit 1
+`, ctlLog, unitState, service.UpdateInstallUnit, service.UpdateInstallUnit, unitState)
+		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+
+		if err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent"); err != nil {
+			t.Fatalf("expected recovery from failed state, got %v", err)
+		}
+		runs, _ := os.ReadFile(runLog)
+		if lines := strings.Split(strings.TrimSpace(string(runs)), "\n"); len(lines) != 2 {
+			t.Errorf("expected 2 systemd-run calls (initial + retry), got %d:\n%s", len(lines), runs)
+		}
+		ctls, _ := os.ReadFile(ctlLog)
+		wantCtls := "is-active " + service.UpdateInstallUnit + "\nreset-failed " + service.UpdateInstallUnit
+		if got := strings.TrimSpace(string(ctls)); got != wantCtls {
+			t.Errorf("systemctl calls = %q, want %q", got, wantCtls)
+		}
+	})
+
+	// An unrelated systemd-run failure (unit inactive) returns an error after one retry.
+	t.Run("unrelated_error_returns_error", func(t *testing.T) {
+		bin, state := t.TempDir(), t.TempDir()
+		runLog := filepath.Join(state, "systemd-run.log")
+
+		runScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+echo "Failed to connect to bus" >&2
+exit 1
+`, runLog)
+		ctlScript := `#!/bin/sh
+if [ "$1" = "is-active" ]; then
+	echo "inactive"
+	exit 3
+fi
+exit 1
+`
+		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+
+		err := launchUpdaterInstall(t.Context(), "/usr/local/bin/nodes-agent")
+		if err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
+			t.Fatalf("expected bus error, got %v", err)
+		}
+		runs, _ := os.ReadFile(runLog)
+		if lines := strings.Split(strings.TrimSpace(string(runs)), "\n"); len(lines) != 2 {
+			t.Errorf("expected 2 systemd-run calls, got %d:\n%s", len(lines), runs)
+		}
+	})
+
+	// Crash-loop simulation: repeated `update --install` invocations while the helper is sleeping in retry backoff
+	// never interrupt it and never pile up extra helper processes; the single helper finishes installing the updater.
+	t.Run("crash_loop_restarts_do_not_interrupt_or_pile_up_helpers", func(t *testing.T) {
+		sleepBin, err := exec.LookPath("sleep")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := joined(t)
+		for _, path := range []string{
+			p.UnitPath(service.UpdateUnit),
+			filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit),
+			p.Keeper(),
+			p.LifeFile(),
+		} {
+			_ = os.Remove(path)
+		}
+
+		bin, state := t.TempDir(), t.TempDir()
+		unitState := filepath.Join(state, "unit.state")
+		spawnCount := filepath.Join(state, "spawn.log")
+		releaseGate := filepath.Join(state, "release.gate")
+		retryLog := filepath.Join(state, "retry.log")
+		retryDone := filepath.Join(state, "retry.done")
+
+		systemdRunScript := fmt.Sprintf(`#!/bin/sh
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-p) shift 2 ;;
+		--*) shift ;;
+		*) break ;;
+	esac
+done
+read cur < %q 2>/dev/null || cur=""
+if [ "$cur" = "active" ]; then
+	echo "Unit %s already exists." >&2
+	exit 1
+fi
+printf 'active\n' > %q
+printf 'spawn\n' >> %q
+( "$@" </dev/null >%q 2>&1; code=$?; printf 'inactive\n' > %q; printf '%%s\n' "$code" > %q ) </dev/null >/dev/null 2>&1 &
+exit 0
+`, unitState, service.UpdateInstallUnit, unitState, spawnCount, retryLog, unitState, retryDone)
+		systemctlScript := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
+	read cur < %q 2>/dev/null || cur="inactive"
+	printf '%%s\n' "$cur"
+	[ "$cur" = "active" ] && exit 0
+	exit 3
+fi
+if [ "$1" = "start" ] && [ "$2" = %q ]; then
+	if [ ! -e %q ]; then
+		%s 5
+		exit 0
+	fi
+fi
+exit 0
+`, service.UpdateInstallUnit, unitState, service.TrialUnit, releaseGate, sleepBin)
+		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(systemdRunScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(systemctlScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		env := append(os.Environ(),
+			atStart+"="+p.Root,
+			atRetryTimeout+"=200ms",
+			atRetryDelay+"=1500ms",
+			"PATH="+bin,
+		)
+		// Fire 5 back-to-back `update --install` invocations (simulating rapid crash-loop restarts while helper runs/sleeps).
+		for i := range 5 {
+			cmd := exec.Command(os.Args[0])
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("start #%d failed: %v\n%s", i+1, err, out)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		// Release the slow trial gate so the single running helper completes on its next retry.
+		if err := os.WriteFile(releaseGate, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(retryDone); err == nil {
+				if code := strings.TrimSpace(string(raw)); code != "0" {
+					logs, _ := os.ReadFile(retryLog)
+					t.Fatalf("helper exited %s\nlog:\n%s", code, logs)
+				}
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if _, err := os.Stat(retryDone); err != nil {
+			logs, _ := os.ReadFile(retryLog)
+			t.Fatalf("helper did not finish in time\nlog:\n%s", logs)
+		}
+		spawns, _ := os.ReadFile(spawnCount)
+		if n := len(strings.Split(strings.TrimSpace(string(spawns)), "\n")); n != 1 {
+			t.Errorf("expected exactly 1 helper spawn across 5 crash-loop starts, got %d", n)
+		}
+		if !p.UpdaterEnabled() {
+			t.Error("updater was not installed and enabled after crash-loop starts")
+		}
+	})
 }
 
 // door is a control service with the door of the updates, in front of nothing.
