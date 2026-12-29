@@ -639,3 +639,90 @@ func TestATaskThatIsReadyCountsOnItsMachine(t *testing.T) {
 	hasServices(t, e, "alpha", theDeployer, 0, 0, 0)
 	hasServices(t, e, "beta", theDeployer, 100, 100, 0)
 }
+
+// A restart after a failed update runs what was there before it, not the number of tasks of the definition that failed.
+func TestARestartAfterAFailedUpdate(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	one := onMachine("t", 1, "m1")
+	step(t, e, alpha, 1, 201, 1000, 1)
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 100, 4, map[string]any{"deployment": "d2"}))
+	alpha.says(t, tasked(cid(1), "one", 2, "running", "rolled-back", one))
+	alpha.limitInDocker(t, map[string]int{cid(1): 1000})
+	asked(t, e, theDeployer, "POST", cid(1)+"/restart", 200, nil)
+	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0)
+	alpha.says(t, tasked(cid(1), "one", 3, "running", "healthy", one))
+	alpha.limitInDocker(t, map[string]int{cid(1): 1000})
+	hasServices(t, e, "alpha", theDeployer, 1000, 1000, 0)
+	four := of("one", 1000, 4, map[string]any{"deployment": "d4"})
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
+	step(t, e, alpha, 4, 200, 100, 1) // the restart is kept with this
+	allot(t, e, "alpha", theDeployer, 10)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), four, "4000 MiB")
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d5"}))
+}
+
+func TestTheFirstLimitIsOnlyFreeOnce(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	switched(t, e, "alpha", "off")
+	step(t, e, alpha, 1, 201, 0, 1)
+	switched(t, e, "alpha", "on")
+	step(t, e, alpha, 2, 200, 100, 1)
+	step(t, e, alpha, 3, 200, 0, 1)
+	tooMuch(t, e, theDeployer, "PUT", cid(1), of("one", 9000, 1, map[string]any{"deployment": "d4"}), "9000 MiB")
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 100, 1, map[string]any{"deployment": "d4"}))
+}
+
+// A task from before nodes-75 ran for a while: what it saw healthy has no size. The last definition says more than an older result.
+func TestAnOldResultIsNotWhatRanLast(t *testing.T) {
+	e, alpha := deployed(t, 100)
+	step(t, e, alpha, 1, 201, 1000, 3)
+	step(t, e, alpha, 2, 200, 100, 1)
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 50, 1, map[string]any{"deployment": "d3"}))
+	hasServices(t, e, "alpha", theDeployer, 100, 100, 0)
+	e.Exec(t, "UPDATE service_result SET ran_replicas = NULL, ran_memory_bytes = NULL WHERE generation = 2")
+	hasServices(t, e, "alpha", theDeployer, 100, 100, 0)
+}
+
+// The comparison says no when the request would be refused.
+func TestTheComparisonOfANameThatIsNotFree(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)
+	alpha.swarm.abilities = []any{"compare"}
+	alpha.swarm.unmanaged = []any{map[string]any{"name": "taken", "application": "env:taken", "image": "taken:1"}}
+	step(t, e, alpha, 1, 201, 1000, 1)
+	room := func(query string, body map[string]any) bool {
+		t.Helper()
+		c := alpha.asksAs(t, theDeployer, query, body, func(serviceQuestion) map[string]any {
+			return map[string]any{"found": false, "changes": []any{}, "replacesTasks": false, "problems": []any{}, "problem": nil}
+		})
+		return c.Room != nil && c.Room.Free
+	}
+
+	// A takeover without a result has no name yet. No name is not that one.
+	asked(t, e, theDeployer, "POST", cid(2)+"/takeover", 201, map[string]any{"consumer": "tests", "swarm": "alpha", "application": "env:taken"})
+	two := onMachine("t2", 1, "m1")
+	alpha.says(t, tasked(cid(1), "one", 1, "running", "healthy", onMachine("t1", 1, "m1")), tasked(cid(2), "taken", 1, "running", "pending", two))
+	alpha.limitInDocker(t, map[string]int{cid(2): 600})
+	hasServices(t, e, "alpha", theDeployer, 1600, 1600, 0)
+	three := of("three", 500, 1, nil)
+	tooMuch(t, e, theDeployer, "PUT", cid(3), three, "500 MiB")
+	for _, query := range []string{"", "?replaces=", "?replaces=,other,"} {
+		if room(query, three) {
+			t.Errorf("%q: free", query)
+		}
+	}
+
+	// One that is being removed gives nothing to the next one of its name, but its memory is free by then.
+	asked(t, e, theDeployer, "DELETE", cid(1), 202, nil)
+	hasServices(t, e, "alpha", theDeployer, 1600, 1600, 0)
+	if !room("", of("one", 1400, 1, nil)) {
+		t.Error("its own memory is in the way")
+	}
+	allot(t, e, "alpha", theDeployer, 20) // 800, of which the takeover has 600
+	again := of("one", 1000, 1, nil)
+	if room("", again) {
+		t.Error("it has what the one before had")
+	}
+	alpha.says(t, tasked(cid(2), "taken", 1, "running", "pending", two))
+	tooMuch(t, e, theDeployer, "PUT", cid(4), again, "1000 MiB")
+}

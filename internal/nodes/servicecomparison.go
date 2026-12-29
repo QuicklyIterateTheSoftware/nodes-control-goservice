@@ -106,13 +106,17 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, rep
 
 // roomFor is what serviceRoom would say to a request for this definition once the services that it replaces are gone. known is the service here with its name.
 func (n *Nodes) roomFor(ctx context.Context, w *work, known *string, r askedService, replaces []string) (*apigen.ServiceRoom, error) {
-	r.replaces = replaces
-	if !slices.Contains(replaces, r.name) { // else it comes with an id of its own, and has nothing of the other one
+	r.replaces = slices.DeleteFunc(slices.Clone(replaces), func(name string) bool { return name == "" }) // a takeover that is not done has no name either
+	if !slices.Contains(r.replaces, r.name) {                                                            // else it comes with an id of its own, and has nothing of the other one
 		id, owner, err := w.whoHas(ctx, known, r.swarm, r.name)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrServiceEnded): // that one goes before the name is free
+			r.replaces = append(r.replaces, r.name)
+		case err != nil:
 			return nil, err
+		default:
+			r.id, r.owner = id, or(owner, r.owner)
 		}
-		r.id, r.owner = id, or(owner, r.owner)
 	}
 	no, err := n.serviceRoom(ctx, w, r)
 	switch {
@@ -124,10 +128,13 @@ func (n *Nodes) roomFor(ctx context.Context, w *work, known *string, r askedServ
 	return &apigen.ServiceRoom{Free: false, Code: &no.Code, Message: &no.Message, Node: &no.Node}, nil
 }
 
-// whoHas is the service with a name in a swarm: one that is known here, or an orphan, else "".
+// whoHas is the service with a name in a swarm: one that is known here, or an orphan, else "". ErrServiceEnded is of one that is being removed.
 func (w *work) whoHas(ctx context.Context, known *string, swarm, name string) (id string, owner *string, _ error) {
 	if known != nil {
 		s, err := w.GetService(ctx, *known)
+		if err == nil && ended(s) {
+			err = ErrServiceEnded
+		}
 		return s.ID, s.Owner, err
 	}
 	reported, err := w.ListReportedServices(ctx, nil)
@@ -138,12 +145,8 @@ func (w *work) whoHas(ctx context.Context, known *string, swarm, name string) (i
 	if i < 0 {
 		return "", nil, nil
 	}
-	if _, err := w.leftOf(ctx, reported[i].ID); errors.Is(err, ErrServiceEnded) {
-		return "", nil, nil // it is being removed
-	} else if err != nil {
-		return "", nil, err
-	}
-	return reported[i].ID, nil, nil
+	_, err = w.leftOf(ctx, reported[i].ID)
+	return reported[i].ID, nil, err
 }
 
 // whoCompares is the acting manager of a swarm, when its agent can be asked now.

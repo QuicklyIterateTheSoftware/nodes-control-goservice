@@ -1946,7 +1946,7 @@ somebody changes with Docker by hand stays until the next generation.
   - **Ask before you remove something that the new service replaces,** and name that in the query: `POST /nodes/api/services/comparison?replaces=dev-example-old,qits_example`. These are names in Docker of services of the same
     swarm, with commas between them and no spaces. Their memory is left out of the count. A name that nobody has, or whose service counts for nobody, such as one started by hand with Docker, changes nothing, so it can always be named.
     An older version ignores the query.
-  - No id is needed. A service that has the `name` here, or an orphan with it, is taken to be the one that is requested, with what it may always have. **When it is to go and a new one with another id takes its name, put the name into
+  - No id is needed. A service that has the `name` here, or an orphan with it, is taken to be the one that is requested, with what it may always have. One that is being removed counts as named in `replaces`. **When it is to go and a new one with another id takes its name, put the name into
     `replaces` as well:** the new one has nothing of the old one.
   - It is for the service that asks, by its token, or for the one that the service is of already. For a person who asks about a new one it is always free, as for the request itself.
   - Nothing is reserved. Between the answer and the request somebody else of the same allotment can take the room, and what is removed counts until its tasks are gone. `update-running`, `name-taken` and the like are not in it.
@@ -2020,8 +2020,10 @@ So a service is not refused because little is free on the machine either, as bef
   - its last accepted definition, also when that failed;
   - **what it once ran healthy with.** So an older version can be put back with a `PUT`, and a service that was scaled to 0 comes back. This holds for the last 20 generations, which are those with a result
     (section 16.2); each definition, restart and scale is one. The version before (section 16.8) counts longer than that. Generations that ended before this service knew this rule are not known, only the version before is.
-  So a lower allotment, or none, holds up no release and no repair. What comes back can take the service past its allotment: then `usedMb` is more than `allottedMb`.
-- **The first limit** of a service that has none now may be any. After it, what the service had without a limit only lets it go back to no limit.
+  So a lower allotment, or none, holds up no release and no repair. 
+  **So the use can stay above the allotment for good.** What comes back is let in whatever the others have, also a size from the time when the allotments of the node were off, and also when several services come
+  back from 0 one after the other. Nothing brings the use down again by itself. **The sign of it is `usedMb` above `allottedMb`** in the row of the service: give it more, or make its services smaller.
+- **The first limit** of a service may be any, as long as it has none now and, as far as its history is kept, never ran with one. After that, a time without a limit only lets it go back to no limit.
 - **An orphan that is requested again** with its id may be as large as it is in Docker.
 - **Refused with `no-space`:** what is more than that, when one of the machines where the tasks can start has no room for its share. Swarm chooses among them, and this service cannot tell it where the memory is.
   `node` is that machine. There is no `freeMemoryNeededMb`: no free memory helps. The request works once the allotment is larger, or the services and containers of the same service take less.

@@ -202,7 +202,7 @@ func (p swarmPlaces) load(r store.ListServiceLoadsRow) (out serviceLoad, _ error
 	}
 	add(runs, most)
 	if isPending(r) {
-		tasks := or(r.Replicas, 0)
+		tasks := tasksOf(r)
 		add(size{tasks, limitOf(r)}, int64(tasks))
 	}
 	return out, nil
@@ -238,12 +238,21 @@ func limitBefore(r store.ListServiceLoadsRow) int64 {
 		return *r.DockerMemoryBytes // it failed or was rolled back: Docker says what is there
 	case r.RanMemoryBytes != nil:
 		return *r.RanMemoryBytes
-	case r.HasBefore:
-		return int64(r.BeforeMemoryMb) * mib
 	case r.DockerMemoryBytes != nil:
 		return *r.DockerMemoryBytes
 	}
 	return int64(r.MemoryMb) * mib
+}
+
+// tasksOf is how many tasks a service is to have. After a definition that failed there are as many as before it, and a restart leaves that as it is.
+func tasksOf(r store.ListServiceLoadsRow) int32 {
+	switch {
+	case !r.Defined, r.SpecHealthy, r.Operation == apigen.ServiceOperationScale.String(), isPending(r) && r.Defines:
+		return or(r.Replicas, 0)
+	case inSwarm(r):
+		return or(r.DockerReplicas, 0)
+	}
+	return or(r.RanReplicas, or(r.Replicas, 0))
 }
 
 // running is what is there of a service, without what is only requested. One that is missing though it ran keeps its place, as it is made again.
@@ -256,14 +265,14 @@ func running(r store.ListServiceLoadsRow) size {
 	case isPending(r) && !r.SpecHealthy && r.RanReplicas != nil:
 		return size{*r.RanReplicas, bytes} // Docker has the number of the new version
 	case !isPending(r) && (r.SpecHealthy || !inSwarm(r) && ran(r)):
-		return size{or(r.Replicas, 0), bytes}
+		return size{tasksOf(r), bytes}
 	case !inSwarm(r):
 		return size{0, bytes}
 	}
 	return size{or(r.DockerReplicas, 0), bytes}
 }
 
-// hasNoLimit reports whether a service has none now. Then its first one may be any. A definition that failed is not the present one: what ran before is.
+// hasNoLimit reports whether a service has none now. A definition that failed is not the present one: what ran before is.
 func hasNoLimit(r store.ListServiceLoadsRow) bool {
 	switch {
 	case r.SpecHealthy, isPending(r) && r.Defines:
@@ -273,9 +282,10 @@ func hasNoLimit(r store.ListServiceLoadsRow) bool {
 }
 
 // had are the sizes that a service may always have again: what it runs with, what was accepted last, also when that failed, and what it ran healthy with before.
-func (w *work) had(ctx context.Context, r store.ListServiceLoadsRow) (out []size, _ error) {
+// noLimit: it has no memory limit and never ran with one, so that its first one may be any.
+func (w *work) had(ctx context.Context, r store.ListServiceLoadsRow) (out []size, noLimit bool, _ error) {
 	if r.Wanted != apigen.ServiceWantedRunning.String() || !inSwarm(r) && !isPending(r) && !ran(r) {
-		return nil, nil
+		return nil, hasNoLimit(r), nil
 	}
 	defined := int64(r.MemoryMb) * mib
 	if r.Defined {
@@ -288,10 +298,12 @@ func (w *work) had(ctx context.Context, r store.ListServiceLoadsRow) (out []size
 		out = append(out, running(r))
 	}
 	before, err := w.ListWhatRan(ctx, r.ID)
+	noLimit = hasNoLimit(r)
 	for _, v := range before {
 		out = append(out, size{v.Replicas, v.MemoryBytes})
+		noLimit = noLimit && v.MemoryBytes == 0
 	}
-	return out, err
+	return out, noLimit, err
 }
 
 // ofServices is what the swarm services of a service take on a node, without one of them, and how many of them have no limit.
@@ -362,10 +374,9 @@ func (n *Nodes) serviceRoom(ctx context.Context, w *work, r askedService) (*Refu
 		if now, known = l, true; r.asIs {
 			r.size.bytes = limitOf(row)
 		}
-		if may, err = w.had(ctx, row); err != nil {
+		if may, noLimit, err = w.had(ctx, row); err != nil {
 			return nil, err
 		}
-		noLimit = hasNoLimit(row)
 	}
 	if !known && r.id != "" {
 		if may, noLimit, err = w.orphanHas(ctx, r.id); err != nil {

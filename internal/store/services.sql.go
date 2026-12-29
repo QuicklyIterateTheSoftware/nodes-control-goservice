@@ -589,14 +589,17 @@ func (q *Queries) KeepServiceVersionSecrets(ctx context.Context, id string) erro
 }
 
 const keepWhatRan = `-- name: KeepWhatRan :exec
-UPDATE service_result res SET ran_replicas = s.replicas, ran_memory_bytes = coalesce(greatest(
-    CASE WHEN s.spec_healthy THEN (s.spec->>'memoryMb')::bigint * 1048576 END,
-    (SELECT i.memory_bytes FROM service_inspect i JOIN reported_service r ON r.swarm_id = i.swarm_id AND r.id = i.id
-     WHERE i.swarm_id = s.swarm_id AND i.id = s.id AND (NOT s.spec_healthy OR i.memory_of = r.inspect_hash))), 0)
-FROM service s WHERE s.id = $1 AND res.service_id = s.id AND res.generation = s.generation AND res.outcome = 'healthy'
+UPDATE service_result res SET ran_replicas = x.replicas, ran_memory_bytes = x.bytes
+FROM (SELECT s.id, s.generation, CASE WHEN s.spec IS NOT NULL AND NOT s.spec_healthy AND s.operation = 'restart' THEN r.replicas ELSE s.replicas END AS replicas,
+    CASE WHEN s.spec_healthy THEN greatest(coalesce((s.spec->>'memoryMb')::bigint * 1048576, 0), CASE WHEN i.memory_of = r.inspect_hash THEN i.memory_bytes END)
+      WHEN s.spec IS NULL OR i.memory_of = r.inspect_hash THEN i.memory_bytes END AS bytes
+  FROM service s LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
+  WHERE s.id = $1) x
+WHERE res.service_id = x.id AND res.generation = x.generation AND res.outcome = 'healthy' AND x.replicas IS NOT NULL AND x.bytes IS NOT NULL
 `
 
-// Before the next generation of a service: what the present one ran with, if it got healthy. A definition that never did is not what a restart or a scale after it runs.
+// Before the next generation of a service: what the present one ran with, if it got healthy. A restart or a scale after a definition that never did runs what Docker has, and only the scale
+// has a number of tasks of its own. Nothing is kept while that is not known.
 func (q *Queries) KeepWhatRan(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, keepWhatRan, id)
 	return err
@@ -905,17 +908,19 @@ func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([
 }
 
 const listServiceLoads = `-- name: ListServiceLoads :many
-SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
+SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.operation, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
   (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
   coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
   (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
-  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, ran.ran_replicas, ran.ran_memory_bytes,
+  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce(ran.ran_replicas, CASE WHEN b.service_id IS NOT NULL THEN b.replicas END) AS ran_replicas,
+  coalesce(ran.ran_memory_bytes, CASE WHEN b.service_id IS NOT NULL THEN coalesce((b.spec->>'memoryMb')::bigint * 1048576, 0) END) AS ran_memory_bytes,
   r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes,
   coalesce(i.memory_of = r.inspect_hash, false)::boolean AS docker_fresh
 FROM service s
 LEFT JOIN service_result res ON res.service_id = s.id AND res.generation = s.generation
-LEFT JOIN service_result ran ON ran.service_id = s.id AND ran.generation = (SELECT max(x.generation) FROM service_result x WHERE x.service_id = s.id AND x.ran_replicas IS NOT NULL)
 LEFT JOIN service_version b ON b.service_id = s.id AND b.generation = (SELECT max(v.generation) FROM service_version v WHERE v.service_id = s.id)
+LEFT JOIN service_result ran ON ran.service_id = s.id AND ran.generation = (SELECT max(x.generation) FROM service_result x WHERE x.service_id = s.id AND x.ran_replicas IS NOT NULL)
+  AND ran.generation >= coalesce(b.generation, 0)
 LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id
 LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
 ORDER BY s.id
@@ -927,6 +932,7 @@ type ListServiceLoadsRow struct {
 	Name              *string
 	Owner             *string
 	Wanted            string
+	Operation         string
 	Replicas          *int32
 	AskedReplicas     *int32
 	VolumeNames       []string
@@ -939,7 +945,6 @@ type ListServiceLoadsRow struct {
 	HasData           bool
 	Taken             bool
 	HasBefore         bool
-	BeforeMemoryMb    int32
 	RanReplicas       *int32
 	RanMemoryBytes    *int64
 	State             *string
@@ -950,8 +955,8 @@ type ListServiceLoadsRow struct {
 	DockerFresh       bool
 }
 
-// What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back, and ran the memory of the last generation before this one that got healthy.
-// docker_fresh: the memory is of the document that Docker has now.
+// What decides how much memory each service takes, and where (nodes-75). ran is the last generation before this one that got healthy: by its result, and by the definition that would be put back
+// when the result is older than that, as a version of this service from before nodes-75 writes none. docker_fresh: the memory is of the document that Docker has now.
 func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, error) {
 	rows, err := q.db.Query(ctx, listServiceLoads)
 	if err != nil {
@@ -967,6 +972,7 @@ func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, 
 			&i.Name,
 			&i.Owner,
 			&i.Wanted,
+			&i.Operation,
 			&i.Replicas,
 			&i.AskedReplicas,
 			&i.VolumeNames,
@@ -979,7 +985,6 @@ func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, 
 			&i.HasData,
 			&i.Taken,
 			&i.HasBefore,
-			&i.BeforeMemoryMb,
 			&i.RanReplicas,
 			&i.RanMemoryBytes,
 			&i.State,
