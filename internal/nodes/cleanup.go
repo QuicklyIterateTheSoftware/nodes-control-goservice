@@ -163,7 +163,7 @@ func (n *Nodes) takeCleanup(ctx context.Context, w *work, node string, c *apigen
 	return nil
 }
 
-// removalsOf are all removals of a node, the newest first. Those of networks are in a table of their own: see migration V0026.
+// removalsOf are all removals of a node, the newest first. Those of networks are in a table of their own: see migration V0027.
 func removalsOf(ctx context.Context, q *store.Queries, node string, since time.Time) ([]store.CleanupRemoval, error) {
 	out, err := q.ListCleanupRemovalsOf(ctx, store.ListCleanupRemovalsOfParams{NodeID: node, Since: since})
 	if err != nil {
