@@ -407,12 +407,18 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   that agent in `/work/agent-build`, the same mark that is in the program. It looks for it in qits-artifacts at its start and
   every 5 minutes, takes the newest release with it, and has the programs in memory.
   - **So a release whose deployment is held or fails rolls out no agent,** and a machine that joins meanwhile gets the agent
-    of the service that runs. `qits release-request hold-deploy` holds back both.
+    of the service that runs. `qits release-request hold-deploy` holds back both. Not so for a revert while the service is
+    put back: see "When the service is put back" below.
   - **A release that changes the agent also deploys the service.** The image has no version in it, so a release that changes
     neither gives the same image, and qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of
     the service.
   - **When the service is put back, no agent is changed:** those of the later release stay. To take an agent back,
     release its revert. So an agent has to work with the service before it.
+    - **Before a rollback,** look at `qits nodes update show`: not while a node is at `installing`. A service from before
+      2026.1229.25310 ends the watch of a runner over a new agent, and a bad one stays.
+    - **While it is put back,** publish a revert only when the nodes may change: it reaches them although its deployment is
+      held. To get the later agent back after that, release the later version anew.
+    - The reasons are in the [contract](docs/contract.md), section 12, "The limits of a rollback".
   - **When the store has no program with this build,** the service offers nothing, answers a join with `503`, and says so
     in one WARN; `qits nodes update show` says `unavailable`. It goes on by itself when the program is there. qits-artifacts
     keeps only the two newest releases, so this can happen after a restart behind two later releases. What is in memory stays.
