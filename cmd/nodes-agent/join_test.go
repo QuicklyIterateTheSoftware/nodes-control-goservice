@@ -30,7 +30,17 @@ func TestMain(m *testing.M) {
 			service.Service{Root: root, Systemctl: func(...string) error { return nil }}))
 	}
 	if root := os.Getenv(atStart); root != "" { // the program itself, as systemd calls it before the network
-		os.Exit(run([]string{"update", "--install"}, nil, os.Stdout, os.Stderr, service.Service{Root: root}))
+		if d, err := time.ParseDuration(os.Getenv(atRetryTimeout)); err == nil && d > 0 {
+			retryCallTimeout = d
+		}
+		if d, err := time.ParseDuration(os.Getenv(atRetryDelay)); err == nil && d > 0 {
+			retryBackoff = []time.Duration{d, d, d}
+		}
+		args := os.Args[1:]
+		if len(args) == 0 {
+			args = []string{"update", "--install"}
+		}
+		os.Exit(run(args, nil, os.Stdout, os.Stderr, service.Service{Root: root}))
 	}
 	look = quiet
 	testkit.Main(m)
