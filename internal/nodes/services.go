@@ -134,7 +134,7 @@ func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRe
 		if err != nil && !created {
 			return err
 		}
-		if err := n.request(ctx, w, id, s, created, r, by); err != nil {
+		if err := n.request(ctx, w, id, s, created, r, by, service); err != nil {
 			return err
 		}
 		if err := w.owned(ctx, id, service); err != nil {
@@ -146,7 +146,7 @@ func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRe
 	return out, created && err == nil, err
 }
 
-func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceRequest, by string) error {
+func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceRequest, by, service string) error {
 	if !created && ended(s) {
 		return ErrServiceEnded
 	}
@@ -186,6 +186,13 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 			return nil
 		}
 	}
+	d := define(r, swarm.ID, node)
+	// It is looked at before anything changes, and said last: whoever waits for a result has to hear that.
+	no, err := n.serviceRoom(ctx, w, askedService{id: id, owner: or(s.Owner, service), swarm: swarm.ID, name: r.Name, bytes: int64(or(r.MemoryMb, 0)) * mib, asIs: false, tasks: *r.Replicas,
+		hasData: len(d.Volumes)+len(d.Binds) > 0, node: node, volumes: volumesOf(d)})
+	if err != nil {
+		return err
+	}
 	if created {
 		if s, err = n.firstRequest(ctx, w, id, swarm.ID, r, by); err != nil {
 			return err
@@ -193,7 +200,10 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 	} else if err := n.next(ctx, w, &s, apigen.ServiceOperationDeploy, r.Deployment, by); err != nil {
 		return err
 	}
-	return n.define(ctx, w, s, r, define(r, swarm.ID, node))
+	if no != nil {
+		return no
+	}
+	return n.define(ctx, w, s, r, d)
 }
 
 // memberOf is the id in a swarm of a node that a request names.
@@ -410,8 +420,15 @@ func (n *Nodes) PutServiceReplicas(ctx context.Context, id string, replicas *int
 		if s.Replicas != nil && *s.Replicas == *replicas && (deployment == "" || again(s, apigen.ServiceOperationScale, deployment)) {
 			return nil
 		}
+		no, err := n.scaleRoom(ctx, w, s, *replicas)
+		if err != nil {
+			return err
+		}
 		if err := n.next(ctx, w, &s, apigen.ServiceOperationScale, deployment, by); err != nil {
 			return err
+		}
+		if no != nil {
+			return no
 		}
 		return w.SetServiceReplicas(ctx, store.SetServiceReplicasParams{ID: s.ID, Replicas: *replicas})
 	})

@@ -478,10 +478,12 @@ type Service struct {
 }
 
 type ServiceInspect struct {
-	SwarmID  string
-	ID       string
-	Hash     string
-	Document []byte
+	SwarmID     string
+	ID          string
+	Hash        string
+	Document    []byte
+	MemoryBytes *int64
+	MemoryOf    *string
 }
 
 type ServiceKey struct {

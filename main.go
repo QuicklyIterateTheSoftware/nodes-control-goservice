@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -132,6 +133,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		RemoveUnused:     cfg.RemoveUnused,
 		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
+		Core:             nodes.CoreServices{Owner: cfg.Deployer(), Names: strings.Split(cfg.CoreServices, ",")},
 
 		MirrorVersion: config.MirrorVersion(),
 		MirrorClients: &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)},

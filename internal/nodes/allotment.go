@@ -48,8 +48,7 @@ func (a *asker) anew(room store.ListRoomsRow, c store.Container, taking bool) (b
 	return !same || is(was.Job) && !a.job, nil
 }
 
-// ofService is what the containers of a service on a node take together, without one of them. The swarm services of nodes-75 are to be
-// added here, as permanent ones.
+// ofService is what the containers of a service on a node take together, without one of them.
 func (l loads) ofService(node, service, without string) (sum int64) {
 	for _, c := range l {
 		if c.NodeID == node && c.ID != without && c.Owner != nil && *c.Owner == service && takes(c) {
@@ -65,9 +64,20 @@ type nodeService struct{ node, service string }
 type allotments struct {
 	percent map[nodeService]int32
 	turns   []store.MemoryTurn // the ones that still count
+	swarm   []serviceLoad      // the swarm services, which count beside the containers
 }
 
-func readAllotments(ctx context.Context, q *store.Queries, now time.Time) (out allotments, _ error) {
+func readAllotments(ctx context.Context, q *store.Queries, now time.Time) (allotments, error) {
+	out, err := readPercents(ctx, q, now)
+	if err != nil {
+		return out, err
+	}
+	out.swarm, err = readServiceLoads(ctx, q)
+	return out, err
+}
+
+// readPercents leaves out what the swarm services take.
+func readPercents(ctx context.Context, q *store.Queries, now time.Time) (out allotments, _ error) {
 	rows, err := q.ListAllotments(ctx)
 	if err != nil {
 		return out, err
@@ -80,6 +90,12 @@ func readAllotments(ctx context.Context, q *store.Queries, now time.Time) (out a
 	return out, err
 }
 
+// used is what a service has of a node, without one of its containers and one of its swarm services. Their ids are chosen by whoever requests them, so one id can be of both.
+func (s allotments) used(node string, all loads, service, container, swarmService string) int64 {
+	services, _ := s.ofServices(node, service, swarmService)
+	return all.ofService(node, service, container) + services
+}
+
 // allotted is what a service may use of a node whose memory was measured.
 func (s allotments) allotted(room store.ListRoomsRow, service string) (bytes int64, has bool) {
 	percent, has := s.percent[nodeService{room.ID, service}]
@@ -88,7 +104,7 @@ func (s allotments) allotted(room store.ListRoomsRow, service string) (bytes int
 
 func (s allotments) below(room store.ListRoomsRow, all loads, service string) bool {
 	allotted, _ := s.allotted(room, service)
-	return all.ofService(room.ID, service, "") < allotted
+	return s.used(room.ID, all, service, "", "") < allotted
 }
 
 // waiting is a service whose turn it is on a node, other than this one, or "".
@@ -112,9 +128,12 @@ func (s allotments) left(room store.ListRoomsRow, all loads, who asker) (int64, 
 	}
 	percent := s.percent[nodeService{room.ID, who.service}]
 	if !who.job {
-		used := all.ofService(room.ID, who.service, who.container)
-		return max(allotted-used, 0), fmt.Sprintf("Its allotment on the node %s is the reason: %d %%, which is %d MiB, and its other containers have %d MiB of it",
-			room.TargetName, percent, allotted/mib, used/mib)
+		used, others := s.used(room.ID, all, who.service, who.container, ""), "containers"
+		if services, _ := s.ofServices(room.ID, who.service, ""); services > 0 {
+			others = "containers and services"
+		}
+		return max(allotted-used, 0), fmt.Sprintf("Its allotment on the node %s is the reason: %d %%, which is %d MiB, and its other %s have %d MiB of it",
+			room.TargetName, percent, allotted/mib, others, used/mib)
 	}
 	if !s.below(room, all, who.service) {
 		if other := s.waiting(room, all, who.service); other != "" {
@@ -178,7 +197,7 @@ func (w *work) share(ctx context.Context, rooms []store.ListRoomsRow, all loads,
 	return nil, short
 }
 
-// services are the rows of a node: each service with an allotment or a container there, by name.
+// services are the rows of a node: each service with an allotment, a container or a swarm service there, by name.
 func (s allotments) services(room store.ListRoomsRow, all loads, now time.Time) []apigen.ServiceMemory {
 	names := map[string]bool{}
 	for key := range s.percent {
@@ -191,6 +210,11 @@ func (s allotments) services(room store.ListRoomsRow, all loads, now time.Time) 
 			names[*c.Owner] = true
 		}
 	}
+	for _, l := range s.swarm {
+		if l.owner != "" && l.tasks[room.ID] > 0 {
+			names[l.owner] = true
+		}
+	}
 	out := []apigen.ServiceMemory{}
 	for name := range names {
 		out = append(out, s.service(room, all, name, now))
@@ -200,8 +224,9 @@ func (s allotments) services(room store.ListRoomsRow, all loads, now time.Time) 
 }
 
 func (s allotments) service(room store.ListRoomsRow, all loads, name string, now time.Time) apigen.ServiceMemory {
+	services, unlimited := s.ofServices(room.ID, name, "")
 	out := apigen.ServiceMemory{Node: apigen.NodeRef{ID: room.ID, Target: room.TargetName}, Service: name, Applies: room.AllotmentsApply,
-		Percent: nil, AllottedMb: nil, UsedMb: all.ofService(room.ID, name, "") / mib, NewPermanentMb: nil, NewJobMb: nil, Waits: false}
+		Percent: nil, AllottedMb: nil, UsedMb: s.used(room.ID, all, name, "", "") / mib, ServicesMb: services / mib, ServicesWithoutLimit: unlimited, NewPermanentMb: nil, NewJobMb: nil, Waits: false}
 	if percent, has := s.percent[nodeService{room.ID, name}]; has {
 		out.Percent = &percent
 	}

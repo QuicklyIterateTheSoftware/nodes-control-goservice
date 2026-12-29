@@ -22,6 +22,7 @@ func TestDefaults(t *testing.T) {
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
 		SystemURL: "https://system.qits.example.test/system", IdpURL: "https://idp.qits.example.test/idp", StoreURL: "https://registry.qits.example.test/artifacts",
 		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: true, OwnUpdates: true, UnusedImagesFor: 24 * time.Hour,
+		CoreServices: "dev-qits-gateway,dev-qits-idp-goservice,dev-qits-dns,dev-qits-oci-postgresql-private,dev-qits-deployments-goservice,dev-nodes-control",
 	}
 	if c != want {
 		t.Fatalf("got %+v", c)
@@ -62,6 +63,21 @@ func TestTheCleanup(t *testing.T) {
 	for _, wrong := range []string{"59s", "0", "-24h", "1m0.5s", "1d"} {
 		t.Setenv("QITS_NODES_UNUSED_IMAGES_FOR", wrong)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_UNUSED_IMAGES_FOR") {
+			t.Errorf("%s: %v", wrong, err)
+		}
+	}
+}
+
+func TestTheCoreServices(t *testing.T) {
+	required(t)
+	t.Setenv("QITS_NODES_CORE_SERVICES", "dev-one,dev-two")
+	c, err := Load()
+	if err != nil || c.CoreServices != "dev-one,dev-two" || c.Deployer() != "dev-qits-deployments-goservice" {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	for _, wrong := range []string{"dev-one, dev-two", "dev-one,", "*"} {
+		t.Setenv("QITS_NODES_CORE_SERVICES", wrong)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_NODES_CORE_SERVICES") {
 			t.Errorf("%s: %v", wrong, err)
 		}
 	}

@@ -1437,7 +1437,7 @@ percentages of a node may add up to more than 100.
   Once they are on for any node, a target that is new has them on from the start: a machine that joins gets no work until somebody says whose.
 - **A service** is the subject of its token, for example `dev-qits-release`, not the word `consumer`. A container counts for the service that requested it, also when a person starts it or requests it anew.
   What a person requests counts for no service, only against the memory of the node.
-- **What counts** is the memory limits of its containers there, as in section 14.3. While a lower limit waits, the larger one counts.
+- **What counts** is the memory limits of its containers there, as in section 14.3, and of its swarm services (section 16.10), which are permanent. While a lower limit waits, the larger one counts.
 - **A service without an allotment** gets nothing there. With 0 % it gets no permanent container either, but its jobs get what is free.
 
 | | A permanent container | A job (`"job": true` in the request) |
@@ -1469,12 +1469,15 @@ node ws-proof is the reason: 55 %, which is 22528 MiB, and its other containers 
 
 ```json
 { "node": {"id": "<node>", "target": "ws-proof"}, "service": "dev-qits-workspaces-goservice", "applies": true, "percent": 55, "allottedMb": 22528,
-  "usedMb": 21504, "newPermanentMb": 1024, "newJobMb": 15000, "waits": false }
+  "usedMb": 21504, "newPermanentMb": 1024, "newJobMb": 15000, "waits": false, "servicesMb": 0, "servicesWithoutLimit": 0 }
 ```
+
+- **`servicesMb`** is the part of `usedMb` that is of its swarm services. **A new swarm service, or a larger one, can get `allottedMb - usedMb`**, not `newPermanentMb`: what is free on the node is not asked for it.
+  `servicesWithoutLimit` is how many of them there have no memory limit. They count as 0.
 
 - **`newPermanentMb` and `newJobMb`** are the largest container of each kind that it can get there now. After a refusal without `freeMemoryNeededMb`, ask again when that is enough on a node that counts (`node` and `nodes` of the refusal, section 14.10): for a new container or
   a start the whole limit, and for more memory of a permanent container that runs only what is more than it has: it gets up to `newPermanentMb` more. For a job that runs: up to `freeMemoryMb` more. Both numbers are `null` while the node takes no container.
-- **Without a row** a service has neither an allotment nor a container there. Then it gets nothing where `allotmentsApply`, and `freeMemoryMb` elsewhere.
+- **Without a row** a service has neither an allotment nor a container nor a swarm service there. Then it gets nothing where `allotmentsApply`, and `freeMemoryMb` elsewhere.
 - While `applies` is `false`, both numbers are the free memory. `allottedMb` and `usedMb` then show what the allotment would do.
 
 | Call, for the admin roles | What it does |
@@ -1802,6 +1805,8 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 | `409` | `name-taken`, `name-fixed` | another service here has the name in this swarm; the name or the swarm of a service cannot change. Also `name-fixed`: its takeover failed, so it has no name |
 | `409` | `too-large` | the definitions of the services in this swarm are together larger than 12 MiB |
 | `409` | `swarm-away` | only for a request with secrets, when no manager of the swarm ever reported a key for them |
+| `409` | `no-space` | the allotment of the service that requests it has no room for it: section 16.10 |
+| `409` | `no-memory-limit` | the service has no `memoryMb` and needs one there: section 16.10. To wait does not help |
 | `409` | `ended` | the service is being removed or handed back. After a removal take a new id |
 
 `400` is also the answer when `node` is known and not in the swarm. `DELETE` and `handback` answer `202` while the manager has not confirmed it, and `204` when
@@ -1872,7 +1877,7 @@ no manager had heard of the service yet: it is unknown at once then.
 
 Swarm places the tasks. **A service with a volume or a bind mount stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
 or the one where it runs, or `node` of the request, or the only one that has all its volumes, or, when no node has one, the acting manager's. When several have
-them and nothing decides, it fails and says so. There is no check of the memory.
+them and nothing decides, it fails and says so. Swarm does not look at the memory. What the allotments of the nodes say to it is in section 16.10.
 
 **When a service disappears** that was `healthy` in its last definition, the agent creates it again. One whose last definition failed stays `gone`. What
 somebody changes with Docker by hand stays until the next generation.
@@ -1961,6 +1966,60 @@ The agents are updated one after the other. `abilities` in `GET /nodes/api/swarm
 | `existing-secret` | a secret file without content works when the secret is there. When it is not, the version fails too, with another `reason` |
 
 A rollback needs no ability. An older agent can have removed a Docker secret of the version before: it is made again from the content that is kept sealed.
+
+### 16.10 Their memory
+
+The tasks of a swarm service are permanent, and count against the allotment (section 14.11) of the service that it is of: of the subject that first defined it or took it over, as in the live stream. For the
+services of the platform that is `dev-qits-deployments-goservice`. One that only people have requested or taken over counts for nobody and is never refused for memory, as with containers.
+
+**They count for the allotment and for nothing else.** `freeMemoryMb`, `containerMemory` and the place of a container are as before: what the tasks use is measured there, in `othersBytes`, and their limits would count it twice.
+So a service is not refused because little is free on the machine either, as before.
+
+**What counts, and where.** Each task counts with the whole `memoryMb` of its service, on the node on which it is:
+
+| Case | What counts |
+|---|---|
+| Accepted, and Swarm has not chosen a machine | from the answer on, where it can start: the machine of its data, as section 16.4 says, else **each** machine of the swarm that is `ready` and `active`, until Swarm has chosen one |
+| Several replicas | each one. Of those without a machine, each machine that can take them counts its even share, rounded up: 1 of 3 on each of three, 2 of 4 on each of two |
+| An update, also with the new copy first | the two copies of one task count once on a machine. On two machines each has one |
+| An update with another `memoryMb` | the larger one until the new version is `healthy`: Swarm may put the one before back |
+| Rolled back or failed | what Docker has: the limit in its inspect document, and its number of tasks |
+| Missing in Swarm | one that ran before keeps its memory, as it is made again. A new one whose first version failed and that Swarm does not have takes none |
+| 0 replicas | nothing, once the tasks are gone |
+| Being removed or handed back | its tasks, until they are gone or it is handed back |
+| Taken over, not defined yet | its tasks, with the limit that Docker has. Until its inspect document is here it is one without a limit |
+| Global, which can only be taken over | one task on each machine that has one |
+| No limit | 0, and it is in `servicesWithoutLimit` |
+| Its node or its swarm is away | as it was reported last |
+| Not taken over, as those that qits-deployments runs with Docker itself, and orphans | nothing: like all else on the machine they are only measured |
+| On a machine of the swarm that is no node here | nothing |
+
+**What is refused.** Only a request for a definition and one for more replicas, and only on a node whose allotments are switched on. **While none is, nothing is refused for memory.** Nothing that runs is ever stopped or made smaller.
+
+- **Never refused:** a definition with at most as much `memoryMb` and as many replicas as count now, as the last accepted definition has (also when it failed), or as the version before had; a restart; less memory; fewer replicas; a rollback (section 16.8); a takeover; the
+  first limit of a service that had none. So a lower allotment, or none, holds up no release and no repair. A service that was scaled to 0 has no memory any more, and more than 0 is asked for anew.
+- **Refused with `no-space`:** what is more than that, when one of the machines where the tasks can start has no room for its share. Swarm chooses among them, and this service cannot tell it where the memory is.
+  `node` is that machine. There is no `freeMemoryNeededMb`: no free memory helps. The request works once the allotment is larger, or the services and containers of the same service take less.
+- **Refused with `no-memory-limit`:** a new service without `memoryMb`, a definition that takes the limit away, and more replicas of one without a limit.
+- `update-running`, `name-taken` and the other answers come first. A refused request changes nothing, so the version before runs on. The same request again is answered as ever, whatever is left.
+- A comparison (section 16.7) does not look at the memory.
+
+```
+no space available: 512 MiB were asked for on the node ubuntu, for 1 of the tasks of dev-example, and the most that dev-qits-deployments-goservice can have there for it is 300 MiB.
+Its allotment there is the reason: 60 %, which is 8000 MiB, and its other containers and services have 7700 MiB of it
+no space available: 512 MiB were asked for on the node ubuntu, for 1 of the tasks of dev-example, and the most that dev-qits-deployments-goservice can have there for it is 0 MiB.
+The service has no allotment on that node
+the service dev-example has no memory limit, and needs one on the node ubuntu, where the allotments decide what dev-qits-deployments-goservice gets: set memoryMb
+```
+
+**A core service is never refused for memory,** neither with `no-space` nor with `no-memory-limit`, whatever it asks for, also when it is new. It counts as every other. These are the gateway, qits-idp, qits-dns, the Postgres, qits-deployments and
+this service: without them nobody could repair anything. A service is one when both are true:
+
+- **its name in Docker** is in the setting `QITS_NODES_CORE_SERVICES` of this service. By default these are `qits-gateway`, `qits-idp-goservice`, `qits-dns`, `qits-oci-postgresql-private`, `qits-deployments-goservice` and `nodes-control`, each
+  with the environment before it, as `dev-qits-dns`. When one of them gets another name, change the setting first;
+- **it is of `<environment>-qits-deployments-goservice`**, by the token. So another service that uses such a name, in another swarm too, gains nothing. No request can say that a service is a core one.
+
+**Before the allotments of a node with swarm services are switched on,** give the service that they are of a percentage there, and read `usedMb` of its row: with less than that, no service there can grow and no new one comes.
 
 ## 17. Swarm services: what the agent calls
 

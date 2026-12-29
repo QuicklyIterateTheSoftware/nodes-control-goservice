@@ -49,7 +49,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   - The memory that qits-system reserves on a target (9 GiB there) includes what the services use. It is another number: do not make the two equal.
 - **Allotments** (`allotment.go`, contract section 14.11): the percentage of the usable memory of a node that a service may use, set with `qits nodes allotments set`. A permanent container never takes its
   service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
-  `--state off` goes back. Set every percentage first: a service without one gets nothing there. `memory_turn` keeps whose turn it is, and is written by refusals only.
+  `--state off` goes back. Set every percentage first: a service without one gets nothing there. Swarm services count too, for the service that defined them or took them over
+  (`servicememory.go`, contract section 16.10), usually qits-deployments; its core services are never refused. `memory_turn` keeps whose turn it is, and is written by refusals only.
 - **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`.
   While one holds, the node gets nothing new. That is worked out from the clock with each placement (`maintain`), and nothing has to run for it. `TendMaintenance`, every second, only stops and starts
   the containers where a window says so, and tells of it. It can be late or done twice. Swarm services are not touched.
@@ -179,6 +180,7 @@ token.
 | `QITS_NODES_CLEANUP` | `remove`: the agents report what is unused, and remove it for ever once it is due. `report`: they only report it. This turns the removing off without a release: store it as a setting of the application in qits-deployments and redeploy. Empty is the default, and with another value the service does not start |
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long (contract, section 20.2). Whole seconds in Go's form, at least `1m`; with another value the service does not start |
 | `QITS_NODES_AGENT_UPDATES` | `agent`: the agents update themselves, and the runners wait; a node whose updater does not ask stays with its runner (contract, section 12.2). `runner`: the runners of qits-system get the offers of a new agent. The way back to `runner` is the revert of the release that made `agent` the default; it changes nothing of the agent. With another value the service does not start |
+| `QITS_NODES_CORE_SERVICES` | `<environment>-qits-gateway`, `-qits-idp-goservice`, `-qits-dns`, `-qits-oci-postgresql-private`, `-qits-deployments-goservice` and `<environment>-nodes-control`: the names in Docker of the swarm services that no allotment holds up (contract, section 16.10), with commas and no spaces between them. It replaces the whole list. Change it before one of them is renamed. With another form the service does not start |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
 `QITS_PUBLIC_ENDPOINT_HOST` and `QITS_PUBLIC_ENDPOINT_PORT` come from the deployer with `endpoints.yml`; without them

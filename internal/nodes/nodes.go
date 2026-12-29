@@ -119,6 +119,8 @@ type Nodes struct {
 	UnusedImagesFor time.Duration
 	// OwnUpdates has the agents update themselves (nodes-17). Else the runners of qits-system do it, and the updaters of the agents are told to wait.
 	OwnUpdates bool
+	// Core are the swarm services that no allotment holds up (nodes-75).
+	Core CoreServices
 	// Personal says that a node is the computer of a person (qits-5485). nil is of a network without any.
 	Personal func(store.Node) bool
 	// LogWait is how long a question about logs waits for its answer. 0 is 20 s.

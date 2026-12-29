@@ -649,10 +649,10 @@ func (q *Queries) ListManagers(ctx context.Context, swarm *string) ([]ListManage
 
 const listMissingServiceInspects = `-- name: ListMissingServiceInspects :many
 SELECT r.id FROM reported_service r JOIN swarm s ON s.id = r.swarm_id LEFT JOIN service_inspect i ON i.swarm_id = r.swarm_id AND i.id = r.id
-WHERE s.acting_node = $1 AND r.inspect_hash IS NOT NULL AND r.inspect_hash IS DISTINCT FROM i.hash ORDER BY r.id
+WHERE s.acting_node = $1 AND r.inspect_hash IS NOT NULL AND (r.inspect_hash IS DISTINCT FROM i.hash OR i.memory_of IS DISTINCT FROM i.hash) ORDER BY r.id
 `
 
-// Of the swarm that the node acts for.
+// Of the swarm that the node acts for. One whose memory limit was never read counts as missing.
 func (q *Queries) ListMissingServiceInspects(ctx context.Context, actingNode *string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listMissingServiceInspects, actingNode)
 	if err != nil {
@@ -858,6 +858,88 @@ func (q *Queries) ListReportedServicesOf(ctx context.Context, swarmID string) ([
 			&i.FirstSeenAt,
 			&i.ContentHash,
 			&i.Live,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceLoads = `-- name: ListServiceLoads :many
+SELECT s.id, s.swarm_id, s.owner, s.wanted, s.replicas, s.volume_names, s.spec_healthy, res.outcome,
+  (s.spec IS NOT NULL)::boolean AS defined, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb, coalesce(s.spec->>'node', '')::text AS node,
+  coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+  (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
+  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce((b.spec->>'memoryMb')::integer, 0)::integer AS before_memory_mb, b.replicas AS before_replicas,
+  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes
+FROM service s
+LEFT JOIN service_result res ON res.service_id = s.id AND res.generation = s.generation
+LEFT JOIN service_version b ON b.service_id = s.id AND b.generation = (SELECT max(v.generation) FROM service_version v WHERE v.service_id = s.id)
+LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id
+LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
+ORDER BY s.id
+`
+
+type ListServiceLoadsRow struct {
+	ID                string
+	SwarmID           string
+	Owner             *string
+	Wanted            string
+	Replicas          *int32
+	VolumeNames       []string
+	SpecHealthy       bool
+	Outcome           *string
+	Defined           bool
+	MemoryMb          int32
+	Node              string
+	HasData           bool
+	Taken             bool
+	HasBefore         bool
+	BeforeMemoryMb    int32
+	BeforeReplicas    *int32
+	State             *string
+	DockerReplicas    *int32
+	Tasks             []byte
+	IsGlobal          bool
+	DockerMemoryBytes *int64
+}
+
+// What decides how much memory each service takes, and where (nodes-75). before is the definition that would be put back.
+func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceLoads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServiceLoadsRow
+	for rows.Next() {
+		var i ListServiceLoadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SwarmID,
+			&i.Owner,
+			&i.Wanted,
+			&i.Replicas,
+			&i.VolumeNames,
+			&i.SpecHealthy,
+			&i.Outcome,
+			&i.Defined,
+			&i.MemoryMb,
+			&i.Node,
+			&i.HasData,
+			&i.Taken,
+			&i.HasBefore,
+			&i.BeforeMemoryMb,
+			&i.BeforeReplicas,
+			&i.State,
+			&i.DockerReplicas,
+			&i.Tasks,
+			&i.IsGlobal,
+			&i.DockerMemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1353,17 +1435,18 @@ func (q *Queries) PutReportedService(ctx context.Context, arg PutReportedService
 }
 
 const putServiceInspect = `-- name: PutServiceInspect :execrows
-INSERT INTO service_inspect (swarm_id, id, hash, document)
-SELECT r.swarm_id, r.id, $3::text, $4::bytea FROM reported_service r JOIN swarm s ON s.id = r.swarm_id
+INSERT INTO service_inspect (swarm_id, id, hash, document, memory_bytes, memory_of)
+SELECT r.swarm_id, r.id, $3::text, $4::bytea, $5::bigint, $3::text FROM reported_service r JOIN swarm s ON s.id = r.swarm_id
 WHERE s.acting_node = $1 AND r.id = $2
-ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = excluded.document
+ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = excluded.document, memory_bytes = excluded.memory_bytes, memory_of = excluded.memory_of
 `
 
 type PutServiceInspectParams struct {
-	ActingNode *string
-	ID         string
-	Hash       string
-	Document   []byte
+	ActingNode  *string
+	ID          string
+	Hash        string
+	Document    []byte
+	MemoryBytes *int64
 }
 
 func (q *Queries) PutServiceInspect(ctx context.Context, arg PutServiceInspectParams) (int64, error) {
@@ -1372,6 +1455,7 @@ func (q *Queries) PutServiceInspect(ctx context.Context, arg PutServiceInspectPa
 		arg.ID,
 		arg.Hash,
 		arg.Document,
+		arg.MemoryBytes,
 	)
 	if err != nil {
 		return 0, err
