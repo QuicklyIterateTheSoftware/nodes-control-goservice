@@ -341,7 +341,7 @@ func (r *trial) boot() {
 		return err == nil
 	})
 	r.say("the machine runs after %d s", int(time.Since(since).Seconds()))
-	r.must("systemctl is-active trial-watch || /usr/bin/systemd-run -q --unit=trial-watch /seed/guest watch /root/watch.txt")
+	r.must(watch)
 }
 
 // console is what the machine has said there since that place.

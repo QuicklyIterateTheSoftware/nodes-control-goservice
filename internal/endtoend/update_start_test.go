@@ -87,6 +87,9 @@ var ways = map[string]way{
 	"run-missing":     {noUpdater + "mv /usr/bin/systemd-run /usr/bin/systemd-run.not\n", "mv /usr/bin/systemd-run.not /usr/bin/systemd-run\n"},
 }
 
+// watch starts the watcher of the trial, when it does not run. A case can have put a systemd-run in front that hangs, or have moved the real one away.
+const watch = `systemctl is-active trial-watch || { run=/usr/bin/systemd-run; [ -e $run ] || run=$run.not; $run -q --unit=trial-watch /seed/guest watch /root/watch.txt; }`
+
 // held says how long the last start of the network took: from the first command of its unit to the running program.
 const held = `/usr/bin/systemctl show nodes-agent -p ActiveState -p SubState -p NRestarts -p InactiveExitTimestampMonotonic -p ActiveEnterTimestampMonotonic | tr '\n' ' '`
 
@@ -227,7 +230,7 @@ systemctl daemon-reload; systemctl enable -q trial-tell; systemctl mask -q syste
 		return err == nil
 	})
 	r.must("rm /etc/systemd/system/trial-tell.service; systemctl unmask -q systemd-networkd-wait-online; systemctl daemon-reload")
-	r.must("systemctl is-active trial-watch || /usr/bin/systemd-run -q --unit=trial-watch /seed/guest watch /root/watch.txt")
+	r.must(watch)
 	r.settles(r.inside, 4*time.Minute)
 }
 
