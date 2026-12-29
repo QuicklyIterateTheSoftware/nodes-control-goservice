@@ -311,7 +311,8 @@ var errNoPart = Invalid("part is missing: git, packages or images")
 
 // ResetMirror has the agent of a node empty a part of its mirror.
 func (n *Nodes) ResetMirror(ctx context.Context, target string, part apigen.MirrorPart, by string) (apigen.NodeMirror, error) {
-	if partOf(&apigen.MirrorResets{}, part) == nil {
+	var none apigen.MirrorResets
+	if partOf(&none, part) == nil {
 		return apigen.NodeMirror{}, errNoPart
 	}
 	return n.changeMirror(ctx, target, func(w *work, node store.Node, m store.NodeMirror) error {
@@ -335,7 +336,8 @@ func (n *Nodes) ResetMirror(ctx context.Context, target string, part apigen.Mirr
 
 // TakeBackMirrorReset has the agent of a node not empty a part that it has not emptied yet. Without such a reset it changes nothing.
 func (n *Nodes) TakeBackMirrorReset(ctx context.Context, target string, part apigen.MirrorPart, by string) (apigen.NodeMirror, error) {
-	if partOf(&apigen.MirrorResets{}, part) == nil {
+	var none apigen.MirrorResets
+	if partOf(&none, part) == nil {
 		return apigen.NodeMirror{}, errNoPart
 	}
 	return n.changeMirror(ctx, target, func(w *work, node store.Node, m store.NodeMirror) error {
