@@ -16140,6 +16140,1110 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (agent-refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node that was removed, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "agent-refused",
+            "message": "no joined node has signed this: the node was removed or replaced, or the token is wrong"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (clock-skew)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one whose clock is ten minutes slow",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-ten-minutes-ago"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-ten-minutes-ago"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "clock-skew",
+            "message": "the token is expired or not valid yet: sign with the time of serverTime",
+            "serverTime": "2026-01-01T00:00:00Z"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.serverTime": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (current)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "the newest agent, asked by the updater of a node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.installed": {
+              "expression": "${installed}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.installed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "state": "current"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (install)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a new release of the agent, asked by the updater of a node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.installed": {
+              "expression": "${installed}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.installed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "build": "0ddc168365351843108c01fd0d22800366b9c51c6ebd1e86edfcf10203b70614",
+            "offeredAt": "2026-01-01T00:00:00Z",
+            "sha256": "29c0220fbdfa77953ed91a37e374750bcad3afedd79ae53c916f6098d1fefe89",
+            "state": "install",
+            "version": "2026.1225.1"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.build": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.offeredAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.sha256": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (invalid-request)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one with wrong values",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "no build",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "invalid-request",
+            "message": "installed is not 64 hexadecimal digits"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 400
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (rate-limited)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked too often by the agent of one",
+          "params": {
+            "agentToken": "contract-agent-of-laptop"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "rate-limited",
+            "message": "too many calls: try again later"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Retry-After": [
+            "5"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "Retry-After": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 429
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (token-replayed)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by the agent of one with a token that was used",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-used"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "0000000000000000000000000000000000000000000000000000000000000000",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-used"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "token-replayed",
+            "message": "the token was used already: sign a new one for each call"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "askOwnAgentUpdate"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: askOwnAgentUpdate (wait)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a new release of the agent that another node installs first, asked by the updater of a node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "failed": null,
+            "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28",
+            "platform": "linux-amd64",
+            "proven": true
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.installed": {
+              "expression": "${installed}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.installed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/agent/update"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "reason": "it is the turn of platform",
+            "state": "wait"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentProgram"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: getAgentProgram",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a release of the agent",
+          "params": {
+            "platform": "linux-amd64"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/join/nodes-agent/${platform}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/join/nodes-agent/linux-amd64"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentProgram"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: getAgentProgram",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a release of the agent, downloaded too often",
+          "params": {
+            "platform": "linux-amd64"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/join/nodes-agent/${platform}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/join/nodes-agent/linux-amd64"
+      },
+      "response": {
+        "status": 429
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentProgram"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent update"
+          }
+        }
+      },
+      "description": "nodes-agent update: getAgentProgram",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no release of the agent",
+          "params": {
+            "platform": "linux-amd64"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/join/nodes-agent/${platform}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/join/nodes-agent/linux-amd64"
+      },
+      "response": {
+        "status": 503
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {

@@ -867,8 +867,9 @@ the last change, and a reader that reads again after each event ends with the pr
 
 ## 12. Updates of the agent
 
-An agent never updates by itself. The runner of qits-system, which is on every target, does it. It never installs an agent
-where there is none, and never starts one that somebody stopped.
+Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**
+(section 12.1). Only the control service hands out offers, and to one of the two. Neither installs an agent where there is none, or
+starts one that somebody stopped. Until 12.1 this section is about the runner. The order and the stop are the same for both, and 12.2 says who gets the offers.
 
 **The build.** A release names itself in `nodes-agent version`, and what it was made of in the text
 `nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
@@ -881,7 +882,8 @@ has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` 
 
 **After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
-with a later release, whose number is higher and whose agent is the earlier one.
+with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
+gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
 
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 
@@ -904,12 +906,13 @@ does not answer the runner, nothing is put back for that reason.
 
 **The proof.** The runner tells of the new build (`installed`) only when systemd has not restarted the new agent within 90
 seconds of its start (`NRestarts`). Otherwise it puts the old program back together with its unit. So the watchdog of the
-agent, which ends one that hangs after 30 seconds, counts as well. While the runner swaps the files,
+agent, which ends one that hangs after 30 seconds, counts as well, but only while the node has routes to a shared network. While the runner swaps the files,
 `/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
 
 **The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
-to install holds up all others until its agent has reported the new version. Nobody waits for a node whose runner has
-not asked for 15 minutes, unless it was told to install.
+to install holds up all others until its agent has reported the new version, also one before it that was away until then. Nobody waits for a node whose runner has
+not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may
+have the agent of a later release, which stays.
 
 **The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
 goes on as below, and not by a report of the agent: when the old program could not be put back, the new one may start again
@@ -937,6 +940,98 @@ back to how it was.
 
 **The state stays.** An old program that is put back finds the state file of the new one. So each release writes a state
 that the oldest supported release reads (`internal/agent/oldstate_test.go`).
+
+### 12.1 The agent's own updater
+
+`nodes-agent-update.service` runs `nodes-agent update` from a file of its own, the **keeper**: a copy of the last program that has proven
+itself (`internal/agent/update`). The start of the network process installs it where it is missing or does not work. It is there from the first release that has it, and does
+nothing until the control service offers it something: that service's first release with this door leaves the offers to the runner, and a small release
+of its own switches to the updaters.
+
+**The question.** Every 5 minutes, signed as in 4.1: `POST /nodes/api/agent/update`
+
+```json
+{ "platform": "linux-amd64", "installed": "<build>", "proven": true,
+  "failed": { "offeredAt": "2026-12-29T09:00:00Z", "reason": "it had no contact with the control service within 3 minutes; the old one was put back, and works" } }
+```
+
+The answer has the fields that the runner gets. The updater reads `state`, `reason` and, with `install`, `version`, `build`, `sha256` and
+`offeredAt`, which must all be there. The program comes from `GET /join/nodes-agent/<platform>`, over the same connection.
+
+- `failed` is told again with each question until there is an offer with another `offeredAt`. The same offer is not tried again after it.
+- Any other `state`, a refusal or an answer that cannot be read changes nothing. After a 404, another refusal or such an answer the pauses grow to 30 minutes.
+- It asks nothing during an update, which takes up to 7 minutes, and not while the agent is stopped, or while a program that somebody else installed has not
+  proven itself.
+- `proven` is `true` when no update is going on and the installed program is the keeper: only then `installed` is a build that stays.
+- A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
+  service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
+- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. That can take
+  longer than 15 minutes. So the service calls it failed after 15 minutes without a question, or after an hour with them.
+
+**The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
+both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
+What did not work before is not asked for. A process that ends by itself is acted on at once. Otherwise the old version comes back,
+**without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed. While systemd has not started the network process yet, as at a slow start of the machine, the time does not begin: nobody has
+stopped it.
+
+**A late Docker.** systemd starts the process for containers only after Docker. While that start still waits (`Job` of its unit), the updater takes no offer, as nobody could say later whether
+that process had worked. After half an hour it takes the offer all the same, and does not ask for that process: a Docker that never comes holds up no update. A unit that is not there, disabled or masked waits
+for nothing. When the machine starts during a proof, the network alone has to work within the 3 minutes, and the process for containers gets 3 minutes of its own from its start, for which the updater waits half an hour as well.
+After 15 minutes without a question the service shows the update as failed, until the next question.
+
+**The trial of the new updater** comes last, before the new program is kept. systemd runs it once from `/var/lib/nodes-agent-update/new` as `update --try`, in
+`nodes-agent-update-trial.service`: that is the unit that the new program prints, without its `After=` and `Before=`, as `Type=oneshot` with at most 30 seconds. It does all that a
+round does except to ask, and changes nothing. When it fails three times, the old version comes back, and the offer has failed. A program whose trial fails writes why into `/var/lib/nodes-agent-update/trial`,
+in one line, for the reason that people see; without that file the reason is what `systemctl` says. When the trial could not be started, or the new program could not be copied, as without space on the disk, the old version comes
+back too, but that is not the fault of the new one: the offer is tried again, and only the third time is told as failed.
+
+**An updater that does not work is replaced** by `join`, by `install` and at each start of the network process, with the program that does this. That program has to pass the same trial
+first; else nothing changes. An updater works when `/var/lib/nodes-agent-update/life.json` names the SHA-256 of its program (`keeper`) and of its unit (`unit`) as they are now, and has fewer than 5 `starts`: those since it
+last ran for an hour, or ended because it had to. The updater writes that file at its start. One that works is left alone, and one that is disabled or masked, too, whatever its state.
+**The address of the control service** is in `/etc/nodes-agent/control.json`, which the updater only reads. On a node from before that file the start of the network process writes it, before the trial.
+The one that comes takes the last offer over from the journal, and that it has failed: so that offer is not installed once more.
+
+**During a proof the new version cannot replace the updater**, which is there to put the old one back. The start of the network process runs with the installed program, so it leaves the updater alone while
+`/usr/local/bin/nodes-agent.back` is there and neither that file nor the keeper is the installed program. `install` with the installed program does the same. Only another program that a person installs may replace an updater that does not work.
+**When the updater itself fails during a proof:** systemd starts it again and again, and it goes on from its journal; after three cuts it puts the old version back. When its program is damaged or gone, the next start of the network process
+copies it from `nodes-agent.back`, which is the same program, and it goes on. (Where `old` in the journal names another SHA-256, that copy is the damaged one, and nothing is copied.) Until then the new version runs without a proof. Not mended by itself: a damaged unit, one that somebody has removed, or a new version that does not even
+get to its start line at the same time. Then a person has to `install` a good one.
+
+**The lock** is an flock on `/var/lib/nodes-agent-update/lock`, for everybody who changes the programs or the units: the updater, `join`, `install` and `uninstall`. Old and new programs share it, so it
+never moves. The file and its directory belong to root alone (`0600`, `0700`), as whoever can open a file can lock it. It is not in `/run`: the updater sees that read-only. It ends with
+its holder. `uninstall` removes it last, so whoever gets it looks whether the file is still that one. Nobody waits longer than two minutes. **Putting the old version back waits one minute, once, and then goes
+on without the lock.**
+
+**What an old keeper needs of every new program**, and so never changes: `version`, `unit`, `unit docker`, `unit update`, `update --check` with exit code 0, `update --try` as above with exit code 0, exit code 2 for a command that is not known, the build
+mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`. And what every new program needs of an old
+updater: the place of the lock, and `life.json`.
+
+### 12.2 Who gets the offers
+
+`QITS_NODES_AGENT_UPDATES` says who is to update the agents: `runner`, the default, or `agent`. For each node the service notes which of the two does it
+now, and **only that one gets offers**. The other one gets `wait` (the runner `current`, when it has the newest build). It changes hands
+
+- with a question of the one that does it now, when the other one is wanted. Whoever asks is at no update, and is told to wait in the same moment. A runner
+  that waits for the report of the new agent keeps it until then. An updater gets it only when it has asked within 15 minutes, so a node without one stays with its runner;
+- with a question of the other one, when it is wanted and no offer is open. A runner that has installed its last offer and has asked within 15 minutes is waited
+  for: it may not know yet that the new agent has reported;
+- when only the other one has asked for an hour without a pause of 15 minutes, as when somebody has switched the updater off. No update takes that long.
+
+An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
+new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing until the switch.
+
+- `platformHost` is only ever said by the runner, and stays when the updater takes over.
+- Without a release to offer the updater gets `wait`, not `503`: after a refusal it would ask only every 30 minutes.
+- A node whose agent is there and whose updater has not asked is waited for 35 minutes, for the same reason.
+- When the build changes while an updater may be at the one before, no other node begins until it has asked again, for 15 minutes at most.
+  When its machine was off meanwhile, these 15 minutes begin with the first question after that, whoever of the two asks.
+
+**The computers of people** come after all nodes that are present, and wait while one of them updates or has stopped the update. They wait for no other
+computer, and nobody waits for them. A failure there is shown as `skipped`, never as `stoppedBy`, and says nothing of the state of the whole. The same build is
+offered there again after 24 hours, also when the service has offered another one meanwhile.
+
+**The answers to an old updater.** A computer can have been off for a year, and has no runner. So this call, its answer and the download keep
+working for the oldest agent that has an updater (`internal/server/oldestupdater_test.go`, `cmd/nodes-agent/oldestupdater_test.go`).
 
 ## 13. The way to the control service through another node
 

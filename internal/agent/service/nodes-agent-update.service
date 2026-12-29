@@ -1,0 +1,52 @@
+[Unit]
+Description=Updates of the agent of the qits nodes network
+# In no order with the other two: it starts them while it is being stopped itself, and systemd would hold such a start back until it has ended.
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# The last program that has proven itself, and not the one that it may have to replace. It ends when that is another one, and starts again as that.
+ExecStart=/var/lib/nodes-agent-update/nodes-agent update
+Restart=always
+RestartSec=5
+# A stop is told to the program only, not to a systemctl that it runs: it brings an exchange of files to its end first.
+KillMode=mixed
+TimeoutStopSec=150
+
+# Whoever writes units and restarts them is as good as root, so this is root. The one right beyond that: to read the state and the status of the
+# others, whose user is another one.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+DevicePolicy=closed
+
+MemoryMax=128M
+Environment=GOMEMLIMIT=32MiB GOMAXPROCS=1
+
+StateDirectory=nodes-agent-update
+StateDirectoryMode=0700
+UMask=0077
+
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /etc/systemd/system
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -235,6 +235,19 @@ func TestWhoIsNotThereIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+// The node with the offer asks again, as after an update that was cut off, and one before it is back meanwhile: only one of them waits for the other.
+func TestTheNodeWithTheOfferGoesFirst(t *testing.T) {
+	m := fleet(t)
+	m.Clock.Add(16 * time.Minute)
+	m.Store.Release(next)
+	m.reports("nas", before)
+	m.wants("nas", "install", "")
+	m.reports("laptop", before)
+	m.wants("laptop", "wait", "nas was told")
+	m.updates("nas")
+	m.updates("laptop")
+}
+
 func TestGatewaysUpdateAfterTheRest(t *testing.T) {
 	m := fleet(t)
 	m.Gateway(t, "laptop")

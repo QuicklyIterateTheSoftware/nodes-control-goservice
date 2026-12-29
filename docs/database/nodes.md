@@ -14,15 +14,21 @@ erDiagram
   %% agent_update: qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdate (service)
   agent_update {
     uuid node_id PK, FK "not null"
+    timestamptz alone_since
     timestamptz asked_at "not null"
+    timestamptz failed_at
+    text failed_build
     text installed "not null"
     timestamptz offered_at
     text offered_build
     text offered_version
+    timestamptz other_asked_at
+    timestamptz own_offered_at
     boolean platform_host "not null"
     text problem
     boolean silent "not null"
     timestamptz skipped_at
+    text updater "not null"
     timestamptz wanted_at "not null"
     text wanted_build "not null"
   }

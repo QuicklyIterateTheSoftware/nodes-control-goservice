@@ -127,7 +127,9 @@ func TestARollbackOfTheServiceChangesNoAgent(t *testing.T) {
 	m.wants("platform", "current", "")
 	m.wants("nas", "current", "") // before the runner there has changed anything
 	m.installed["nas"] = testkit.Build(next)
-	m.wants("nas", "wait", "later release") // and after it, before the new agent has reported
+	if u := m.wants("nas", "current", ""); u.Confirmed { // and after it, before the new agent has reported
+		t.Errorf("%+v", u)
+	}
 	m.reports("nas", next)
 	m.wants("nas", "wait", "later release")
 	m.shows("current: laptop current, nas current, platform current")
@@ -158,6 +160,52 @@ func TestARollbackOfTheServiceChangesNoAgent(t *testing.T) {
 	}
 }
 
+// The service is put back while a node proves the new agent, which has no contact. Whoever installed it goes on to watch it, and puts the old one back.
+func TestARollbackOfTheServiceEndsNoWatch(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		m := fleet(t)
+		m.Nodes.OwnUpdates = own
+		ask := m.ask
+		if own {
+			ask = m.own
+			for _, name := range []string{"laptop", "nas", "platform"} {
+				m.own(name)
+			}
+		}
+		both := published{{next, next}, {before, before}}
+		m.deploy(next, both)
+		u := m.says(ask("laptop"), "install", "")
+		m.installed["laptop"] = testkit.Build(next)
+		if !own {
+			m.wants("laptop", "current", "")
+		}
+		m.deploy(before, both)
+		for range 3 {
+			if own {
+				m.says(m.check("laptop"), "wait", "not proven itself") // it asks this only whether there is an answer
+			} else if u := m.wants("laptop", "current", ""); u.Confirmed {
+				t.Fatal("the runner ends its watch")
+			}
+			m.Clock.Add(time.Minute)
+		}
+		if s := m.rollout().states(); !own && strings.Contains(s, "laptop current") { // an updater tells of the new one only when it is proven
+			t.Error(s)
+		}
+		m.installed["laptop"] = testkit.Build(before)
+		m.reports("laptop", before)
+		m.failed["laptop"] = map[string]any{"offeredAt": u.OfferedAt, "reason": "the new agent did not reach the control service"}
+		m.says(ask("laptop"), "current", "")
+		m.shows("current: laptop current, nas current, platform current")
+
+		// The later service knows of the failure when it is back.
+		m.deploy(next, both)
+		m.says(ask("nas"), "wait", "laptop was told")
+		if r := m.rollout(); r.StoppedBy == nil || !strings.Contains(r.StoppedBy.Reason, "did not reach") {
+			t.Errorf("own %t: %s", own, r.states())
+		}
+	}
+}
+
 // A person installs the agent of the later release by hand: with the line of the service that is put back afterwards.
 func TestALaterAgentThatNobodyWasToldToInstallStays(t *testing.T) {
 	m := fleet(t)
@@ -176,6 +224,24 @@ func TestALaterAgentThatNobodyWasToldToInstallStays(t *testing.T) {
 	m.wants("nas", "wait", "later release")
 	m.wants("platform", "current", "")
 	m.shows("current: laptop current, nas current, platform current")
+}
+
+// A node that has joined anew may have the agent of a later release too. Nothing is known of it until it reports, which takes seconds.
+func TestANodeThatHasJoinedReportsBeforeItUpdates(t *testing.T) {
+	m := fleet(t)
+	m.deploy(before, published{{next, next}, {before, before}})
+	m.Join(t, "laptop", "laptop")
+	m.installed["laptop"] = testkit.Build(next)
+	m.wants("laptop", "wait", "has not reported since")
+	m.reports("laptop", next)
+	m.wants("laptop", "wait", "later release")
+
+	// One that never reports is not left without an update.
+	m.Join(t, "nas", "nas")
+	m.installed["nas"] = testkit.Build("2026.1201.1")
+	m.wants("nas", "wait", "has not reported since")
+	m.Clock.Add(16 * time.Minute)
+	m.wants("nas", "install", "")
 }
 
 // The program that failed stops the update until another service is there, and not until a release of its revert is published.

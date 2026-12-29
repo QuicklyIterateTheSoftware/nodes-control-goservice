@@ -28,6 +28,12 @@ type AgentUpdate struct {
 	Problem        *string
 	Silent         bool
 	SkippedAt      *time.Time
+	Updater        string
+	OtherAskedAt   *time.Time
+	AloneSince     *time.Time
+	OwnOfferedAt   *time.Time
+	FailedBuild    *string
+	FailedAt       *time.Time
 }
 
 type Allotment struct {

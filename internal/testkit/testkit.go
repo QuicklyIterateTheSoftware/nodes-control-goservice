@@ -771,3 +771,6 @@ func (i *Idp) mint(t testing.TB, sub string, more jwt.MapClaims, roles ...string
 	}
 	return s
 }
+
+// AgentKey is the key that the agent on the machine name signs with.
+func AgentKey(name string) ed25519.PrivateKey { return signer(name) }
