@@ -877,13 +877,26 @@ change the agent, so nothing restarts for one. A program without that text count
 
 **Which release.** The control service offers the agent that was built with it, in the newest release that has it, and no
 other. So a later release changes no agent before its own control service runs: not while its deployment is held, and not
-when it fails. "The new build" below is that of the running service. When it cannot find this agent in the store, or
+when it fails. The one exception is a revert after a rollback of the control service, see below. "The new build" below is that of the running service. When it cannot find this agent in the store, or
 has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` says `unavailable`.
 
 **After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
 with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
 gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
+
+**The limits of a rollback of the control service** (nodes-78). Read them before you roll it back, and before you release while it is rolled back:
+
+- **A held release can then reach the nodes.** The service knows the build of its own agent, but not which release it is itself. So it also offers a later
+  release with that same build, as a revert is, although the deployment of that release is held, and also when it was published before the rollback. The nodes with
+  the later agent then get the earlier one, one after the other. **Until the nodes may change, publish no revert.**
+- **What heals it: release the later version anew.** To start its service again is not enough: the revert has the higher number, so the nodes that got it keep the
+  earlier agent and show `current`. The new release has a higher number still, and reaches all nodes once a service with its agent runs.
+- **The release that is put back to must itself know what to say to a runner that still waits for the report:** 2026.1229.25310 or later. One before it answers `wait`, which
+  ends the watch: a new agent that has no contact stays, and shows `current`. **So do not roll back while `qits nodes update show` has a node at `installing`.** The agent's own
+  updater (12.1) does not ask the service whether to put an agent back.
+- **A service that does not find its own agent in the store answers the runner `503`,** as after a rollback by several releases, when the store has only later ones. Until the runner gets
+  an answer again, it puts back no agent for missing contact. One that does not stay up it still puts back.
 
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 

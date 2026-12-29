@@ -70,7 +70,7 @@ func TestInstallAndUninstall(t *testing.T) {
 	}
 	if want := []string{"daemon-reload", "enable nodes-agent.service", "restart nodes-agent.service",
 		"daemon-reload", "enable nodes-agent-docker.service", "restart nodes-agent-docker.service",
-		"daemon-reload", "start nodes-agent-update-trial.service", "daemon-reload", "restart --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
+		"stop nodes-agent-update-trial.service", "daemon-reload", "start nodes-agent-update-trial.service", "daemon-reload", "restart --no-block nodes-agent-update.service"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 	if info, err := os.Stat(s.Binary()); err != nil || info.Mode().Perm() != 0o755 {
@@ -243,6 +243,7 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 		want []string
 	}{
 		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent-update.service", "revert nodes-agent-update.service", "disable --now nodes-agent.service", "revert nodes-agent.service",
+			"stop nodes-agent-update-install.service", "reset-failed nodes-agent-update-install.service",
 			"disable --now nodes-agent-docker.service", "revert nodes-agent-docker.service", "daemon-reload"}},
 		{"systemd is off, as in a WSL2", "run/systemd", nil},
 	} {
