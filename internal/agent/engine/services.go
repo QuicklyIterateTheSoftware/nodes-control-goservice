@@ -108,6 +108,21 @@ func (d ServiceDocument) WithLabels(labels map[string]string) (ServiceDocument, 
 	return d.with(labels, "Labels")
 }
 
+// WithUpdatesOf takes the way of updating and of rolling back from another specification. It is no part of a task, so an update with nothing else in it replaces none.
+func (d ServiceDocument) WithUpdatesOf(other ServiceDocument) (ServiceDocument, error) {
+	for _, name := range []string{"UpdateConfig", "RollbackConfig"} {
+		config := other.at(name)
+		if len(config) == 0 {
+			continue
+		}
+		var err error
+		if d, err = d.with(config, name); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
 // Replicas is how many tasks are wanted; false when the service has none of its own, as a global one.
 func (d ServiceDocument) Replicas() (uint64, bool) {
 	raw := d.at("Mode", "Replicated")
@@ -257,12 +272,12 @@ type ServiceMount struct {
 	ReadOnly       bool
 }
 
-// HealthCheck decides when a task is running, and when it has failed. Numbers that are 0 are the image's or Docker's: 30 s, 30 s, 0 s, 3.
+// HealthCheck decides when a task is running, and when it has failed. Numbers that are 0 are the image's or Docker's: 30 s, 30 s, 0 s, 5 s, 3.
 type HealthCheck struct {
 	// Test is CMD-SHELL and a command, CMD and its arguments, or NONE.
-	Test                           []string
-	Interval, Timeout, StartPeriod time.Duration
-	Retries                        int
+	Test                                          []string
+	Interval, Timeout, StartPeriod, StartInterval time.Duration
+	Retries                                       int
 }
 
 // ServiceSecret is a secret as a file below /run/secrets.
@@ -360,7 +375,9 @@ type healthBody struct {
 	Interval    nanoseconds `json:",omitempty"`
 	Timeout     nanoseconds `json:",omitempty"`
 	StartPeriod nanoseconds `json:",omitempty"`
-	Retries     int         `json:",omitempty"`
+	// StartInterval is the pause between the checks in the StartPeriod.
+	StartInterval nanoseconds `json:",omitempty"`
+	Retries       int         `json:",omitempty"`
 }
 
 type dnsBody struct{ Nameservers []string }
@@ -427,7 +444,7 @@ func (s ServiceSpec) Document() (ServiceDocument, error) {
 		c.Mounts = append(c.Mounts, mountBody{Type: m.Type, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 	}
 	if h := s.Health; h != nil {
-		c.Healthcheck = &healthBody{Test: h.Test, Interval: h.Interval, Timeout: h.Timeout, StartPeriod: h.StartPeriod, Retries: h.Retries}
+		c.Healthcheck = &healthBody{Test: h.Test, Interval: h.Interval, Timeout: h.Timeout, StartPeriod: h.StartPeriod, StartInterval: h.StartInterval, Retries: h.Retries}
 	}
 	if len(s.DNS) > 0 {
 		c.DNSConfig = &dnsBody{Nameservers: s.DNS}

@@ -54,13 +54,14 @@ WHERE node_id = $1;
 -- name: ListRooms :many
 -- What decides whether a node can take a container.
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
+  node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id
 ORDER BY node.id;
 
 -- name: ListLoads :many
 -- What decides how much memory each container still takes.
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id;
 
 -- name: SumWanted :one
@@ -150,6 +151,12 @@ ON CONFLICT (node_id, id) DO UPDATE SET generation = excluded.generation, consum
   exit_code = excluded.exit_code, out_of_memory = excluded.out_of_memory, image_digest = excluded.image_digest,
   memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash,
   limit_mb = excluded.limit_mb, limit_change = excluded.limit_change;
+
+-- name: HoldLimit :exec
+-- The wanted limit before has not come into force, and still can: until its node says more the larger of the two may be there. 0 is the
+-- number of no change. A node that never said a limit has none to hold.
+UPDATE reported_container SET limit_mb = greatest(limit_mb, sqlc.arg(before)::integer), limit_change = 0
+WHERE node_id = $1 AND id = $2 AND limit_mb IS NOT NULL AND coalesce(limit_change, 0) < sqlc.arg(change)::bigint;
 
 -- name: DeleteReportedContainers :exec
 DELETE FROM reported_container WHERE node_id = $1 AND id <> ALL(sqlc.arg(keep)::uuid[]);

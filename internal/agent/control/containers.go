@@ -58,8 +58,8 @@ type ContainersReport struct {
 	Mirror *ReportedMirror `json:"mirror,omitempty"`
 }
 
-// Abilities are those of this agent.
-func Abilities() []string { return []string{"tmpfs", "swap", "process-sandbox"} }
+// ContainerAbilities are those of this agent. Abilities are those for services.
+func ContainerAbilities() []string { return []string{"tmpfs", "swap", "process-sandbox"} }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
 // only keeps in memory.

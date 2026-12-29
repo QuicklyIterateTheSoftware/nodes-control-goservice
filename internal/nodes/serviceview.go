@@ -18,6 +18,7 @@ type servicesRead struct {
 	services   []store.Service
 	reported   map[string]store.ReportedService // by service, only from its own swarm
 	results    map[string]store.ServiceResult   // of the present generation, by service
+	versions   []store.ServiceVersion           // the newest of each service first
 	managers   []store.ListManagersRow
 	machines   []store.ListSwarmNodesRow
 	reportedAt map[string]*time.Time // by swarm: the last report of the acting manager
@@ -48,6 +49,9 @@ func readServices(ctx context.Context, q *store.Queries, id *string) (out servic
 	}
 	for _, r := range results {
 		out.results[r.ServiceID] = r
+	}
+	if out.versions, err = q.ListServiceVersions(ctx, id); err != nil {
+		return out, err
 	}
 	if out.managers, err = q.ListManagers(ctx, nil); err != nil {
 		return out, err
@@ -113,10 +117,13 @@ func (n *Nodes) viewService(s store.Service, d servicesRead) (none apigen.Servic
 	}
 	out := apigen.Service{ID: s.ID, Consumer: s.Consumer, Swarm: s.SwarmID, Name: s.Name, Application: s.Application, Generation: s.Generation, Image: nil,
 		Replicas: s.Replicas, Running: nil, MemoryMb: nil, Environment: map[string]string{}, SecretNames: s.SecretNames, RequestedAt: s.RequestedAt,
-		RequestedBy: s.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since, Problem: nil, Update: nil, Result: nil, ReportedAt: nil,
+		RequestedBy: s.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since, Problem: nil, Update: nil, Result: nil, VersionBefore: nil, ReportedAt: nil,
 		Tasks: nil, Inspect: nil}
 	if definition != nil {
 		out.Image, out.MemoryMb, out.Environment = &definition.Image, definition.MemoryMb, definition.Environment
+	}
+	if out.VersionBefore, err = viewVersion(versionBefore(d.versions, s.ID)); err != nil {
+		return none, err
 	}
 	if r, ok := d.reported[s.ID]; ok && r.Generation >= s.Generation {
 		out.Running, out.Problem, out.ReportedAt = &r.Running, r.Problem, d.reportedAt[s.SwarmID]
@@ -158,7 +165,8 @@ func (d servicesRead) viewResult(swarm string, r store.ServiceResult) (none apig
 		return none, err
 	}
 	out := apigen.ServiceResult{Generation: r.Generation, Operation: operation, Deployment: r.Deployment, Outcome: outcome, Kept: r.Kept, Reason: r.Reason,
-		Problem: r.Problem, FailedTasks: []apigen.ServiceFailedTask{}, ImageDigest: r.ImageDigest, RequestedAt: r.RequestedAt, RequestedBy: r.RequestedBy, At: r.At}
+		Problem: r.Problem, FailedTasks: []apigen.ServiceFailedTask{}, ImageDigest: r.ImageDigest, RequestedAt: r.RequestedAt, RequestedBy: r.RequestedBy, At: r.At, HealthySince: r.HealthySince,
+		ImageLocal: r.ImageLocal, ReturnsTo: r.ReturnsTo}
 	for _, t := range failed {
 		out.FailedTasks = append(out.FailedTasks, apigen.ServiceFailedTask{ID: t.ID, Node: d.taskNode(swarm, t.NodeID), State: t.State, Error: t.Error,
 			ExitCode: t.ExitCode, Log: t.Log})

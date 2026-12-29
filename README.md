@@ -24,10 +24,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   without one.
 - **Agents report** their machine's addresses, their port and the way to each peer (`internal/nodes/report.go`).
   A node shows the last report.
-- **Agents measure** their machine's memory, processors and file systems, and send them every 15 s
+- **Agents measure** their machine's memory, processors, load and file systems, and send them every 15 s
   (`internal/nodes/resources.go`). `GET /nodes/api/resources` has the last values of each node, `current` up to 60 s,
   then `out-of-date`, or `missing`. Only the newest are kept, in the table `node_resources`, and they tell nobody
-  anything: no `NodesChanged`. A removal and a join delete them.
+  anything: no `NodesChanged`. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
+  is of the machine, of the container that the node is, or of that container's host. Placement does not read it.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
   that the called node does not report, and replace or delete such a connection.
@@ -36,15 +37,22 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   works out the tests and the open suggestions again.
 - **Containers** (`internal/nodes/containers.go`, contract section 14): a consumer requests one under an id of its own, and it gets the
   fit node with the most free memory (`placement.go`), or `no-space`. What is free is worked out in `memory.go`: the usable memory of the node, less the limits of all containers there, less what everything else
-  on the machine uses. It never moves. Each node has a wanted list
+  on the machine uses. A limit that goes down counts with the larger value until the node says that the lower one is in force (`heldlimit.go`), as the agent lowers it only once
+  that kills nothing (`internal/agent/containers/runner/shrink.go`). It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit that may change a container or the free memory of a node wakes one read, and the open
   streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
+  - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
+    On a node that also runs services of the platform it is never less than 3 GiB. ubuntu-16gb-fsn1-1 sets aside about 4 GiB, so that about 6 GiB stay free for containers.
+  - The memory that qits-system reserves on a target (9 GiB there) includes what the services use. It is another number: do not make the two equal.
+- **Allotments** (`allotment.go`, contract section 14.11): the percentage of the usable memory of a node that a service may use, set with `qits nodes allotments set`. A permanent container never takes its
+  service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
+  `--state off` goes back. Set every percentage first: a service without one gets nothing there. `memory_turn` keeps whose turn it is, and is written by refusals only.
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
-- **Tmpfs, swap and the process sandbox** (contract, sections 14.9 and 14.11) are only given to agents that report the ability for them (`needsOf` in `placement.go`, `Abilities` in
+- **Tmpfs, swap and the process sandbox** (contract, sections 14.9 and 14.12) are only given to agents that report the ability for them (`needsOf` in `placement.go`, `ContainerAbilities` in
   `internal/agent/control`). `docs/trials/fields-trial.sh` shows them with a real Docker, in a virtual machine: run it before a release that changes how the agent makes containers.
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
@@ -57,7 +65,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   release of the mirror, which qits-maintenance raises. Each such mirror gets a client of its own at qits-idp (`internal/idp`).
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
-  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. The agent of
+  service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. It can also ask what a definition would change, which changes nothing,
+  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task. The agent of
   one manager per swarm, the acting manager, carries it out.
 - **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and
@@ -399,7 +408,7 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 - `internal/agent`: the run. The tunnels start from the saved list and never depend on the service: a node that is
   refused keeps them, says so in its status and log, and asks again every minute.
 - `internal/agent/control`: the only code that calls the service.
-- `internal/agent/resources`: what it measures of the machine, from `/proc` and `statfs` only: memory and processors every
+- `internal/agent/resources`: what it measures of the machine, from Linux itself only: memory, processors and load every
   5 s, the file systems every 60 s, sent every 15 s in a call of its own, and shown by `nodes-agent status`. Nothing of it
   waits for the service. A file system that another mount covers inside the unit (`ProtectHome=yes` covers `/home`) is
   sent and shown as unmeasurable, and logged once.

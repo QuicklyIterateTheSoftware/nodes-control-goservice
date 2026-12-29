@@ -99,6 +99,83 @@
       ],
       "stdin": "json"
     },
+    "nodes allotments clear": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--service"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes allotments list": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--service"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "nodes allotments set": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--percent"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--service"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes allotments switch": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes cleanups list": {},
     "nodes cleanups show": {
       "args": [
@@ -462,6 +539,23 @@
       ]
     },
     "nodes services results": {
+      "args": [
+        {
+          "names": [
+            "--deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes services roll-back": {
       "args": [
         {
           "names": [

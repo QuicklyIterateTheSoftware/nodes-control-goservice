@@ -178,6 +178,14 @@ func TestTheCallsAboutContainers(t *testing.T) {
 		got.path != "/nodes/api/agent/container-logs/q" || got.body != `{"lines":[{"at":"2026-01-02T03:04:05.000000006Z","stream":"stdout","text":"a"}],"nextCursor":"x","problem":null}` {
 		t.Errorf("%v %+v", err, got)
 	}
+	if err := c.PutComparison(ctx, "q", control.ServiceComparison{Found: true, Changes: []control.ServiceChange{{Field: "image", Change: "changed"}}}); err != nil ||
+		got.path != "/nodes/api/agent/service-comparisons/q" ||
+		got.body != `{"found":true,"changes":[{"field":"image","name":null,"change":"changed","replacesTasks":false}],"replacesTasks":false,"problems":[],"problem":null}` {
+		t.Errorf("%v %+v", err, got)
+	}
+	if err := c.PutComparison(ctx, "q", control.ServiceComparison{Problems: []string{strings.Repeat("x", control.MaxComparison)}}); !errors.Is(err, control.ErrTooLarge) {
+		t.Error(err)
+	}
 	if err := c.PutLogs(ctx, "q", control.LogAnswer{Lines: []control.LogLine{{Text: strings.Repeat("x", control.MaxLogAnswer)}}}); !errors.Is(err, control.ErrTooLarge) {
 		t.Error(err)
 	}

@@ -3,6 +3,7 @@ package nodes
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ func isAway(room store.ListRoomsRow, now time.Time) bool {
 type needs struct {
 	kvm, directories bool
 	abilities        []string
+	asker
 }
 
 // The abilities of an agent that a request can need. One without them would run the container, and leave out what it does not know.
@@ -113,8 +115,16 @@ func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 }
 
 // noSpace refuses for want of memory. why is what setBelow says, "" when no setting is the reason.
-func noSpace(memoryMb int32, most int64, why string) error {
-	return refusal("no-space", "no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", memoryMb, max(most, 0)/mib, why)
+// has is what the container has on its node already, in bytes, and node the only one that can take it, "" for any.
+func noSpace(memoryMb int32, most, has int64, node, why string) error {
+	needed := max(int64(memoryMb)-has/mib, 1) // to be compared with LiveNode.FreeMemoryMb, which counts nothing as free that somebody has
+	return &Refusal{Code: codeNoSpace, Message: spaceMessage(memoryMb, most, why), Node: node, FreeMemoryNeededMb: &needed}
+}
+
+const codeNoSpace = "no-space"
+
+func spaceMessage(memoryMb int32, most int64, why string) string {
+	return fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB%s", memoryMb, max(most, 0)/mib, why)
 }
 
 func nodeUnfit(name, why string) error {
@@ -133,7 +143,7 @@ func (w *work) situation(ctx context.Context) ([]store.ListRoomsRow, loads, erro
 // place is the node for a new container: the named one, or the one with the most free memory, the lowest id first. size is
 // how many bytes the request adds to the wanted list, and used what the container has already on its node: it may run there
 // while the database does not know it.
-func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
+func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, named string, size int, used int64, now time.Time) (none store.ListRoomsRow, _ error) {
 	rooms, all, err := w.situation(ctx)
 	if err != nil {
 		return none, err
@@ -161,8 +171,9 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 	}
 	asked := int64(r.MemoryMb) * mib
 	if len(rooms) == 0 {
-		return none, noSpace(r.MemoryMb, 0, "")
+		return none, noSpace(r.MemoryMb, 0, 0, named, "")
 	}
+	var short error
 	if most := free(rooms[0]); most < asked {
 		why := ""
 		for _, room := range rooms { // the first that would have had room without its setting
@@ -170,7 +181,10 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 				why = setBelow(room, free(room), asked)
 			}
 		}
-		return none, noSpace(r.MemoryMb, most, why)
+		short = noSpace(r.MemoryMb, most, min(used, all.others(rooms[0])), named, why)
+	}
+	if rooms, err = w.share(ctx, rooms, all, who, free, r.MemoryMb, named, short, now); err != nil {
+		return none, err
 	}
 	for _, room := range rooms {
 		if free(room) < asked {
@@ -187,7 +201,8 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, named strin
 	return none, errListFull
 }
 
-var errListFull = refusal("no-space", "no space available: the requests on the node are together larger than its agent reads")
+// errListFull has the code of the same refusal for services, and not that of the memory: whoever gets that waits for memory.
+var errListFull = refusal("too-large", "the requests for containers on the node are together larger than its agent reads: make this one smaller, or give containers up there")
 
 // listFull reports whether size more bytes are too many for the wanted list of a node.
 func (w *work) listFull(ctx context.Context, node, without string, size int) (bool, error) {
@@ -213,17 +228,23 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 	if why := tooOld(room, need); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
-	if takes(own) && memoryMb <= c.MemoryMb {
+	anew, err := need.anew(room, c, takes(own))
+	if err != nil {
+		return room, err
+	}
+	if takes(own) && int64(memoryMb)*mib <= counted(own) && !anew {
 		return room, nil
 	}
 	if why := unfit(room, need, now); why != "" {
 		return room, nodeUnfit(room.TargetName, why)
 	}
 	free, asked := all.free(room, c.ID), int64(memoryMb)*mib // what it has already counts as free for it
+	var short error
 	if free < asked {
-		return room, noSpace(memoryMb, free, setBelow(room, free, asked))
+		short = noSpace(memoryMb, free, free-all.free(room, ""), room.ID, setBelow(room, free, asked))
 	}
-	return room, nil
+	_, err = w.share(ctx, []store.ListRoomsRow{room}, all, need.asker, func(store.ListRoomsRow) int64 { return free }, memoryMb, room.ID, short, now)
+	return room, err
 }
 
 func roomOf(rooms []store.ListRoomsRow, id string) store.ListRoomsRow {

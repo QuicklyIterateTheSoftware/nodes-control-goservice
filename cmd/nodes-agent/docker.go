@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/cleanup"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers/mirror"
@@ -28,11 +29,16 @@ func startDocker(ctx context.Context, log *slog.Logger, s service.Service) error
 }
 
 func dockerOptions(log *slog.Logger, s service.Service) containers.Options {
+	controlFile := s.ControlFile()
+	if dir := os.Getenv("CONFIGURATION_DIRECTORY"); dir != "" {
+		controlFile = agent.ControlFile(dir)
+	}
 	return containers.Options{
 		StateDir:      cmp.Or(os.Getenv("STATE_DIRECTORY"), s.DockerStateDir()),
 		RuntimeDir:    cmp.Or(os.Getenv("RUNTIME_DIRECTORY"), s.DockerRuntimeDir()),
 		AgentStateDir: s.StateDir(), AgentRuntimeDir: s.RuntimeDir(),
-		Version: version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{}), relays.New(relays.Options{}), cleanup.New(cleanup.Options{}), mirror.New(mirror.Options{})),
+		ControlFile: controlFile,
+		Version:     version, Log: log, HTTP: client, Loop: containers.Join(runner.New(runner.Options{}), services.New(services.Options{}), subnets.New(subnets.Options{}), relays.New(relays.Options{}), cleanup.New(cleanup.Options{}), mirror.New(mirror.Options{})),
 	}
 }
 

@@ -2,12 +2,15 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/netip"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Ignoring is what a comparison of two specifications leaves out.
@@ -18,6 +21,9 @@ type Ignoring struct {
 	Image bool
 	// Placement leaves out where the tasks may run: Swarm lets a task run on whose node fits the new one, with the old template.
 	Placement bool
+	// Health is the health check of the image, its zero value when it has none; nil when that is not known. Docker takes the image's number where a service says none or 0,
+	// and its own default where the image has none either. When that is known, a number that is written out and one that comes out the same are no difference.
+	Health *HealthCheck
 }
 
 // SameTasks says whether two specifications ask for the same tasks: SameTemplate for their templates, and the same ports. The ports count because Swarm
@@ -42,7 +48,9 @@ func SameTasks(a, b ServiceDocument, but Ignoring) bool {
 //   - 0, false and "" in the fields where Docker itself leaves them out: limits, the numbers of the health check, TTY, ReadOnly, User and others;
 //   - Env in another order, as long as the values of one name keep theirs; Mounts, Secrets, Configs, Networks, their Aliases, Placement.Constraints, Groups,
 //     CapabilityAdd, CapabilityDrop and Ulimits in another order; "a==b" and "a == b" in a constraint; NET_ADMIN and CAP_NET_ADMIN;
-//   - a mount's Consistency, which Docker drops.
+//   - a mount's Consistency, which Docker drops;
+//   - with Ignoring.Health, a number of the health check that is left out, and the one that Docker takes then;
+//   - with Ignoring.Image, the platforms of the image in the Placement, which the docker command writes down when it asks the registry.
 //
 // Everything else counts as it is written. The order counts for Command, Args, the DNS servers, Hosts and the test of the health check. The targets of networks
 // and secrets are compared as given: a service that Docker shows has the IDs of its networks, so the other side needs IDs too, not names.
@@ -94,6 +102,21 @@ func compact(v any) any {
 		return v
 	}
 	return v
+}
+
+// numbers are what Docker takes for the numbers that a service leaves out, as they are written. Of an image that is not known they are 0.
+func (h *HealthCheck) numbers() map[string]any {
+	out := map[string]any{"Interval": zero, "Timeout": zero, "StartPeriod": zero, "StartInterval": zero, "Retries": zero}
+	if h == nil {
+		return out
+	}
+	write := func(n int64) any { return json.Number(strconv.FormatInt(n, 10)) }
+	for name, d := range map[string]time.Duration{"Interval": cmp.Or(h.Interval, 30*time.Second), "Timeout": cmp.Or(h.Timeout, 30*time.Second), "StartPeriod": h.StartPeriod,
+		"StartInterval": cmp.Or(h.StartInterval, 5*time.Second)} {
+		out[name] = write(int64(d))
+	}
+	out["Retries"] = write(int64(cmp.Or(h.Retries, 3)))
+	return out
 }
 
 type object = map[string]any
@@ -152,12 +175,13 @@ func template(v any, but Ignoring) any {
 	}
 	without(c, "OomScoreAdj", zero)
 	without(c, "StopGracePeriod", json.Number("10000000000"))
-	for _, name := range []string{"Interval", "Timeout", "StartPeriod", "StartInterval", "Retries"} {
-		without(of(c, "Healthcheck"), name, zero)
+	for name, number := range but.Health.numbers() {
+		without(of(c, "Healthcheck"), name, zero, number)
 	}
 	without(of(c, "Privileges"), "NoNewPrivileges", false)
 	if but.Image {
 		delete(c, "Image")
+		delete(of(root, "Placement"), "Platforms")
 	}
 	if but.Placement {
 		delete(root, "Placement")

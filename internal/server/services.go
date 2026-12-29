@@ -9,6 +9,7 @@ import (
 const (
 	maxService        = 512 << 10
 	maxServiceInspect = 512 << 10
+	maxComparison     = 1 << 20
 )
 
 func (d Deps) ListServices(ctx context.Context, call apigen.ListServicesCall) (apigen.ListServicesAnswer, error) {
@@ -157,4 +158,54 @@ func (d Deps) PutAgentServiceInspect(ctx context.Context, call apigen.PutAgentSe
 			401: withTime(d, apigen.PutAgentServiceInspect401), 404: apigen.PutAgentServiceInspect404, 429: later(apigen.PutAgentServiceInspect429)})
 	}
 	return apigen.PutAgentServiceInspect204(), nil
+}
+
+func (d Deps) CompareService(ctx context.Context, call apigen.CompareServiceCall) (apigen.CompareServiceAnswer, error) {
+	body, err := call.Body(maxService)
+	var c apigen.ServiceComparison
+	if err != nil {
+		err = unreadableContainer(err)
+	} else {
+		c, err = d.Nodes.CompareService(ctx, body)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.CompareServiceAnswer]{400: apigen.CompareService400, 404: apigen.CompareService404, 409: apigen.CompareService409,
+			503: apigen.CompareService503, 504: apigen.CompareService504})
+	}
+	return apigen.CompareService200(c), nil
+}
+
+func (d Deps) RollBackService(ctx context.Context, call apigen.RollBackServiceCall) (apigen.RollBackServiceAnswer, error) {
+	body, err := call.Body(maxBody)
+	var s apigen.Service
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		deployment := ""
+		if body != nil {
+			deployment = body.Deployment
+		}
+		s, err = d.Nodes.RollBackService(ctx, call.Service(), deployment, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.RollBackServiceAnswer]{400: apigen.RollBackService400, 404: apigen.RollBackService404, 409: apigen.RollBackService409})
+	}
+	return apigen.RollBackService200(s), nil
+}
+
+func (d Deps) PutAgentServiceComparison(ctx context.Context, call apigen.PutAgentServiceComparisonCall) (apigen.PutAgentServiceComparisonAnswer, error) {
+	agent, err := d.dockerAgent(ctx, call.NodesAgentToken())
+	if err == nil {
+		var body apigen.ReportedComparison
+		if body, err = call.Body(maxComparison); err != nil {
+			err = unreadableContainer(err)
+		} else {
+			err = d.Nodes.AnswerComparison(ctx, agent, call.Question(), body)
+		}
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAgentServiceComparisonAnswer]{400: apigen.PutAgentServiceComparison400,
+			401: withTime(d, apigen.PutAgentServiceComparison401), 404: apigen.PutAgentServiceComparison404, 429: later(apigen.PutAgentServiceComparison429)})
+	}
+	return apigen.PutAgentServiceComparison204(), nil
 }

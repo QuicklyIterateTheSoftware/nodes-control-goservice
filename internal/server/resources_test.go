@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,11 +33,22 @@ type nodeResources struct {
 		Cores       int
 		BusyPercent *float64
 	}
+	Load        any
 	FileSystems []struct {
 		MountPoint                           string
 		SizeBytes, UsedBytes, AvailableBytes int64
 	}
 	UnmeasurableMountPoints []string
+}
+
+// load is of an LXC whose work waits for its disk.
+func load() map[string]any {
+	return map[string]any{
+		"seconds": 30.0,
+		"average": map[string]any{"oneMinute": 23.7, "cpus": 12.0, "of": "host"},
+		"busy":    map[string]any{"percent": 17.0, "cpus": 12.0, "of": "host"},
+		"waiting": map[string]any{"cpuPercent": 1.2, "ioPercent": 93.4, "allIoPercent": 71.0, "of": "container"},
+	}
 }
 
 func readResources(t *testing.T, e *testkit.Env) map[string]nodeResources {
@@ -148,6 +160,31 @@ func TestResourcesAreNoChange(t *testing.T) {
 	}
 }
 
+// The load comes back as it was sent, null stays null, and an agent of before, which sends none, takes the last one away.
+func TestTheLoadOfANode(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+	e.Join(t, "laptop", "laptop")
+	unknown := map[string]any{"seconds": nil, "average": nil, "busy": nil, "waiting": nil}
+	some := load()
+	some["average"].(map[string]any)["cpus"], some["waiting"].(map[string]any)["allIoPercent"] = nil, nil
+	for name, sent := range map[string]any{"all": load(), "nothing is known": unknown, "some is not known": some, "null": nil} {
+		body := resources("/")
+		body["load"] = sent
+		putResources(t, e, 1, "laptop", body)
+		if got := readResources(t, e)["laptop"]; got.State != "current" || !reflect.DeepEqual(got.Load, sent) {
+			t.Errorf("%s: %v, want %v", name, got.Load, sent)
+		}
+	}
+	body := resources("/")
+	body["load"] = load()
+	putResources(t, e, 1, "laptop", body)
+	putResources(t, e, 1, "laptop", resources("/"))
+	if got := readResources(t, e)["laptop"]; got.State != "current" || got.Load != nil {
+		t.Errorf("of an agent of before: %v", got.Load)
+	}
+}
+
 func TestResourcesThatAreWrong(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "laptop")
@@ -157,7 +194,31 @@ func TestResourcesThatAreWrong(t *testing.T) {
 	for i := range 65 {
 		many = append(many, "/m"+strings.Repeat("x", i))
 	}
+	loaded := func(part, field string, value any) func(map[string]any) {
+		return func(b map[string]any) {
+			l := load()
+			if b["load"] = l; part == "" {
+				l[field] = value
+			} else if value == "missing" {
+				delete(l[part].(map[string]any), field)
+			} else {
+				l[part].(map[string]any)[field] = value
+			}
+		}
+	}
 	for name, change := range map[string]func(map[string]any){
+		"no time":            loaded("", "seconds", 0),
+		"a negative load":    loaded("average", "oneMinute", -0.1),
+		"a load of no cpu":   loaded("average", "cpus", 0),
+		"a load of nobody":   loaded("average", "of", "missing"),
+		"busy of no cpu":     loaded("busy", "cpus", 0),
+		"too busy":           loaded("busy", "percent", 101),
+		"busy of another":    loaded("busy", "of", "windows"),
+		"busy of nobody":     loaded("busy", "of", "missing"),
+		"waits too long":     loaded("waiting", "ioPercent", 100.1),
+		"waits below 0":      loaded("waiting", "cpuPercent", -1),
+		"all waits too long": loaded("waiting", "allIoPercent", 101),
+		"waiting of nobody":  loaded("waiting", "of", "missing"),
 		"negative memory":    func(b map[string]any) { b["memory"].(map[string]any)["usedBytes"] = -1 },
 		"no core":            func(b map[string]any) { b["cpu"] = map[string]any{"cores": 0, "busyPercent": nil} },
 		"no cpu":             func(b map[string]any) { delete(b, "cpu") },

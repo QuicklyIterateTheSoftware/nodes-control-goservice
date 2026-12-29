@@ -134,10 +134,14 @@ func home(raw string) string {
 // audience is whom the agent's tokens are for: nodes-control.<domain>, while the service is reached at
 // nodes.<domain>, the project's own host.
 func (s *State) audience() string {
-	if s.Audience != "" {
-		return s.Audience
+	return audienceOf(s.URL, s.Audience)
+}
+
+func audienceOf(rawURL, explicit string) string {
+	if explicit != "" {
+		return explicit
 	}
-	u, _ := url.Parse(s.URL)
+	u, _ := url.Parse(rawURL)
 	if domain, ok := strings.CutPrefix(u.Hostname(), "nodes."); ok {
 		return "nodes-control." + domain
 	}

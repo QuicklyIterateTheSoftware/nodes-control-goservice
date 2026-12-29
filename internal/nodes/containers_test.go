@@ -14,30 +14,38 @@ import (
 
 func TestWhatAContainerTakes(t *testing.T) {
 	const mib = 1 << 20
+	limit := func(mb int32) *int32 { return &mb }
 	for _, c := range []struct {
+		limit               *int32
 		name, wanted, state string // "" is not reported
 		generation          int64  // the reported one; the entry's is 2
 		used                int64
 		want                int64
 	}{
-		{"nobody took it yet", "running", "", 0, -1, 100},
-		{"running, not measured", "running", "running", 2, -1, 100},
-		{"running", "running", "running", 2, 30, 100},
-		{"over its limit", "running", "running", 2, 130, 100},
-		{"being pulled", "running", "pulling", 2, -1, 100},
-		{"ended", "running", "exited", 2, -1, 0},
-		{"failed", "running", "failed", 2, -1, 0},
-		{"disappeared", "running", "gone", 2, -1, 0},
-		{"an older one ended", "running", "exited", 1, -1, 100},
-		{"an older one runs", "running", "running", 1, 40, 100},
-		{"to stop, and running", "stopped", "running", 2, 40, 100},
-		{"to stop, stopping", "stopped", "stopping", 2, 40, 100},
-		{"stopped", "stopped", "stopped", 2, -1, 0},
-		{"stopped before it was made", "stopped", "", 0, -1, 0},
-		{"ending", "ended", "running", 2, 10, 100},
-		{"ended for good", "ended", "", 0, -1, 0},
+		{nil, "nobody took it yet", "running", "", 0, -1, 100},
+		{nil, "running, not measured", "running", "running", 2, -1, 100},
+		{nil, "running", "running", "running", 2, 30, 100},
+		{nil, "over its limit", "running", "running", 2, 130, 100},
+		{nil, "being pulled", "running", "pulling", 2, -1, 100},
+		{nil, "ended", "running", "exited", 2, -1, 0},
+		{nil, "failed", "running", "failed", 2, -1, 0},
+		{nil, "disappeared", "running", "gone", 2, -1, 0},
+		{nil, "an older one ended", "running", "exited", 1, -1, 100},
+		{nil, "an older one runs", "running", "running", 1, 40, 100},
+		{nil, "to stop, and running", "stopped", "running", 2, 40, 100},
+		{nil, "to stop, stopping", "stopped", "stopping", 2, 40, 100},
+		{nil, "stopped", "stopped", "stopped", 2, -1, 0},
+		{nil, "stopped before it was made", "stopped", "", 0, -1, 0},
+		{nil, "ending", "ended", "running", 2, 10, 100},
+		{nil, "ended for good", "ended", "", 0, -1, 0},
+		{limit(300), "a larger limit is still there", "running", "running", 2, 30, 300},
+		{limit(100), "the lower one is in force", "running", "running", 2, 30, 100},
+		{limit(50), "a raise that is not in force", "running", "running", 2, 30, 100},
+		{limit(300), "a larger older one runs", "running", "running", 1, 30, 300},
+		{limit(300), "to stop, with a larger limit", "stopped", "running", 2, 30, 300},
+		{limit(300), "a larger one that ended", "running", "exited", 2, 30, 0},
 	} {
-		row := store.ListLoadsRow{ID: "c", NodeID: "n", MemoryMb: 100, Generation: 2, Wanted: c.wanted}
+		row := store.ListLoadsRow{ID: "c", NodeID: "n", MemoryMb: 100, Generation: 2, Wanted: c.wanted, LimitMb: c.limit}
 		if c.state != "" {
 			row.State, row.ReportedGeneration = &c.state, &c.generation
 		}
@@ -176,7 +184,6 @@ func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
 		"bind":            func(r *apigen.ServiceRequest) { r.Binds = []apigen.ServiceBind{{Source: secret, Path: "/x"}} },
 		"secret's name":   file(func(f *apigen.ServiceSecretFile) { f.Secret = secret + "\n" }),
 		"path out":        file(func(f *apigen.ServiceSecretFile) { f.Path = "../" + secret }),
-		"no content":      file(func(f *apigen.ServiceSecretFile) { f.Content = "" }),
 		"secret's label":  file(func(f *apigen.ServiceSecretFile) { f.Labels = map[string]string{"a=" + secret: "x"} }),
 		"dot":             func(r *apigen.ServiceRequest) { r.Name = "a.b" },
 		"dash at the end": func(r *apigen.ServiceRequest) { r.Name = "a-" },

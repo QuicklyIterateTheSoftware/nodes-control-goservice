@@ -124,8 +124,10 @@ type Options struct {
 	StateDir, RuntimeDir string
 	// AgentStateDir and AgentRuntimeDir are those of the VPN agent, which are only read.
 	AgentStateDir, AgentRuntimeDir string
-	Version                        string
-	Log                            *slog.Logger
+	// ControlFile is the root-only file with the control service's address and audience.
+	ControlFile string
+	Version     string
+	Log         *slog.Logger
 
 	// Loop makes the loop; nil makes one that knows no Docker.
 	Loop func(p *Process) (Loop, error)
@@ -212,18 +214,21 @@ func (p *Process) serve(ctx context.Context) {
 	same := func(a, b stamp) bool {
 		return a.size == b.size && a.at.Equal(b.at) && (a.file == nil) == (b.file == nil) && (a.file == nil || os.SameFile(a.file, b.file))
 	}
-	var seen stamp
+	stampOf := func(path string) stamp {
+		if f, err := os.Lstat(path); err == nil {
+			return stamp{f.Size(), f.ModTime(), f}
+		}
+		return stamp{}
+	}
+	var seenState, seenControl stamp
 	var is *agent.Identity
 	stop := func() {}
 	defer func() { stop() }()
 	trouble := ""
 	for first := true; ; {
-		now := stamp{}
-		if f, err := os.Lstat(agent.File(p.o.AgentStateDir)); err == nil {
-			now = stamp{f.Size(), f.ModTime(), f}
-		}
-		if first || !same(seen, now) {
-			id, err := agent.LoadIdentity(p.o.AgentStateDir)
+		nowState, nowControl := stampOf(agent.File(p.o.AgentStateDir)), stampOf(p.o.ControlFile)
+		if first || !same(seenState, nowState) || !same(seenControl, nowControl) {
+			id, err := agent.LoadIdentity(p.o.AgentStateDir, p.o.ControlFile)
 			what := ""
 			switch {
 			case err == nil && is.Same(id):
@@ -246,7 +251,7 @@ func (p *Process) serve(ctx context.Context) {
 			}
 			trouble = what
 			if err == nil || errors.Is(err, agent.ErrNotJoined) {
-				seen, first = now, false
+				seenState, seenControl, first = nowState, stampOf(p.o.ControlFile), false
 			}
 		}
 		if !agent.Wait(ctx, lookAtState) {

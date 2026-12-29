@@ -32,6 +32,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Allotment",
+      "table": "allotment",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "dto": "ServiceMemory",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AllowedPort",
       "table": "allowed_port",
       "marking": "domain",
@@ -420,6 +439,16 @@
       "table": "log_question",
       "marking": "technical",
       "reason": "a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MemoryTurn",
+      "table": "memory_turn",
+      "marking": "technical",
+      "reason": "the containers that a service below its allotment was refused for want of memory, for 3 minutes; listAllotments shows that the service waits",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],
@@ -975,6 +1004,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceQuestion",
+      "table": "service_question",
+      "marking": "technical",
+      "reason": "a definition that somebody waits to have compared, for seconds, with its secrets sealed for the agent that compares it",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceResult",
       "table": "service_result",
       "marking": "domain",
@@ -1014,6 +1053,43 @@
       "table": "service_secret",
       "marking": "technical",
       "reason": "the secrets of a definition, sealed once for each manager: only that manager's agent gets its box, and opens it",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceVersion",
+      "table": "service_version",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getService",
+          "method": "GET",
+          "path": "/nodes/api/services/{service}",
+          "dto": "Service",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listServices",
+          "method": "GET",
+          "path": "/nodes/api/services",
+          "dto": "Service",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceVersionSecret",
+      "table": "service_version_secret",
+      "marking": "technical",
+      "reason": "the secrets of the version before, sealed as in service_secret: only an agent opens them, after a rollback",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

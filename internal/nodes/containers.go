@@ -88,6 +88,9 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 	if !ok {
 		return out, false, Invalid("the id of a container is a UUID, which the caller chooses")
 	}
+	if !is(r.Job) {
+		r.Job = nil // the same request
+	}
 	if err := validRequest(r); err != nil {
 		return out, false, err
 	}
@@ -136,7 +139,7 @@ func (n *Nodes) create(ctx context.Context, w *work, id string, r apigen.Contain
 	if err != nil {
 		return err
 	}
-	room, err := w.place(ctx, r, named, len(spec)+sizeOfSecrets(r), was.used, n.now())
+	room, err := w.place(ctx, r, askerOf(id, service, r), named, len(spec)+sizeOfSecrets(r), was.used, n.now())
 	if err != nil {
 		return err
 	}
@@ -227,7 +230,13 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if same && onItsWay(own) && (r.MemoryMb == c.MemoryMb || r.MemoryMb == c.RequestedMemoryMb) {
 		return nil
 	}
-	room, err := w.stays(ctx, c, r.MemoryMb, needsOf(r), n.now())
+	owner := c.Owner // which stays when a person requests it anew
+	if service != "" {
+		owner = &service
+	}
+	need := needsOf(r)
+	need.asker = askerOf(c.ID, deref(owner), r)
+	room, err := w.stays(ctx, c, r.MemoryMb, need, n.now())
 	if err != nil {
 		return err
 	}
@@ -252,9 +261,8 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if err != nil {
 		return err
 	}
-	owner := c.Owner // which stays when a person requests it anew
-	if service != "" {
-		owner = &service
+	if err := w.holdLimit(ctx, c, r.MemoryMb); err != nil {
+		return err
 	}
 	n.Log.InfoContext(ctx, "a container is requested anew", "container", c.ID, "node", c.NodeID, "consumer", r.Consumer, "memoryMb", r.MemoryMb,
 		"generation", c.Generation+1, "by", by)
@@ -341,7 +349,9 @@ func (n *Nodes) StartContainer(ctx context.Context, id, by string) (apigen.Conta
 		if err != nil {
 			return err
 		}
-		room, err := w.stays(ctx, c, c.MemoryMb, needsOf(r), n.now())
+		need := needsOf(r)
+		need.asker = askerOf(c.ID, deref(c.Owner), r)
+		room, err := w.stays(ctx, c, c.MemoryMb, need, n.now())
 		if err != nil {
 			return err
 		}
@@ -389,7 +399,11 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 			return err
 		}
 		if takes(own) {
-			if _, err := w.stays(ctx, c, memoryMb, needs{}, n.now()); err != nil {
+			r, err := requestOf(c)
+			if err != nil {
+				return err
+			}
+			if _, err := w.stays(ctx, c, memoryMb, needs{asker: askerOf(c.ID, deref(c.Owner), r)}, n.now()); err != nil {
 				return err
 			}
 		}
@@ -397,6 +411,9 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 			return err
 		}
 		n.Log.InfoContext(ctx, "the memory of a container is changed", "container", c.ID, "node", c.NodeID, "memoryMb", memoryMb, "before", c.MemoryMb, "by", by)
+		if err := w.holdLimit(ctx, c, memoryMb); err != nil {
+			return err
+		}
 		return w.SetContainerMemory(ctx, store.SetContainerMemoryParams{ID: c.ID, MemoryMb: memoryMb})
 	})
 }

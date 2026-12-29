@@ -421,6 +421,10 @@ func (l *Loop) settle(ctx context.Context, s *situation, outcome, reason, proble
 	if problem = clip(l.redactor(s).Text(problem)); problem != "" {
 		r.Problem = &problem
 	}
+	r.ImageLocal = s.note.Local
+	if outcome == control.OutcomeHealthy {
+		r.HealthySince = healthySince(s)
+	}
 	if s.note.Digest != "" {
 		digest := s.note.Digest
 		r.ImageDigest = &digest

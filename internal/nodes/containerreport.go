@@ -273,6 +273,10 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 	for _, row := range rows {
 		before[row.ID] = row
 	}
+	numbers, err := w.numbersOfHeld(ctx, node, rows)
+	if err != nil {
+		return err
+	}
 	keep := []string{}
 	for _, c := range reported {
 		keep = append(keep, c.ID)
@@ -287,6 +291,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		}
 		if was, ok := before[c.ID]; ok {
 			row.FirstSeenAt = was.FirstSeenAt
+			keepLimit(was, &row, numbers[c.ID])
 			if was.State == row.State && was.Generation == row.Generation {
 				row.StateSince = was.StateSince
 			}

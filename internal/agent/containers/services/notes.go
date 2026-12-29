@@ -37,6 +37,8 @@ type note struct {
 	Digest  string `json:"digest,omitempty"`
 	// Deployed is the digest of the last image that was sent.
 	Deployed string `json:"deployed,omitempty"`
+	// Local: the registry did not give the image, and the one that is here was taken. Nil until there is one.
+	Local *bool `json:"local,omitempty"`
 
 	// Sending: right after this was written, Docker was asked. Before is how the service was then. Without Accepted nobody knows whether Docker heard it.
 	Sending  bool   `json:"sending,omitempty"`

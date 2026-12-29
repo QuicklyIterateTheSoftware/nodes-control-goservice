@@ -84,6 +84,9 @@ func TestInAContainer(t *testing.T) {
 		numbers, _ := filepath.Glob("/go-tmp/proc/[0-9]*")
 		say("pid", os.Getpid())
 		say("processes", len(numbers))
+	case "hold": // files in the tmpfs, for the look before a lower limit
+		say("held", word(os.WriteFile("/go-tmp/held", make([]byte, 12<<20), 0o600)))
+		time.Sleep(time.Hour)
 	case "wait":
 		time.Sleep(time.Hour)
 	}
@@ -201,8 +204,8 @@ func TestARealDocker(t *testing.T) {
 		t.Error("root can write them without the sandbox too")
 	}
 
-	swapping := func(c *control.WantedContainer) { c.Spec.SwapMb = 128 }
-	expect(finds("memory", swapping, nil), map[string]string{"exit": "0", "used": strconv.Itoa(110 << 20)})
+	allowed := func(c *control.WantedContainer) { c.Spec.SwapMb = 128 }
+	expect(finds("memory", allowed, nil), map[string]string{"exit": "0", "used": strconv.Itoa(110 << 20)})
 	expect(finds("memory", nil, nil), map[string]string{"exit": "137"})
 
 	limits := func(id string) string {
@@ -219,11 +222,11 @@ func TestARealDocker(t *testing.T) {
 		}
 		return strings.Join(out, "+")
 	}
-	id := start("wait", swapping, nil)
+	id := start("wait", allowed, nil)
 	for _, mb := range []int64{64, 200, 48} {
 		c := wanted(one, 1)
 		c.MemoryMb = mb
-		swapping(&c)
+		allowed(&c)
 		if warnings, err := d.UpdateMemory(t.Context(), id, bytesOf(&c), withSwap(&c)); err != nil || len(warnings) > 0 {
 			t.Errorf("%d MiB: %v %q", mb, err, warnings)
 		}
@@ -235,7 +238,28 @@ func TestARealDocker(t *testing.T) {
 		}
 	}
 
+	measured := func(probe string) (held int64) {
+		t.Helper()
+		id := start(probe, withTmpfs, nil)
+		for range 60 {
+			time.Sleep(time.Second)
+			st, err := d.Stats(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held = st.MemoryHeld; probe == "wait" || strings.Contains(command(nil, "docker", "logs", id), "held=ok") {
+				break
+			}
+		}
+		return held
+	}
+	empty, full := measured("wait"), measured("hold")
+	t.Logf("held without and with 12 MiB in the tmpfs: %d and %d", empty, full)
+	if full < 12<<20 || full < empty+8<<20 {
+		t.Error("what is in a tmpfs does not count as held")
+	}
+
 	command(nil, "swapoff", swap)
-	expect(finds("tmpfs", func(c *control.WantedContainer) { withTmpfs(c); swapping(c) }, nil), map[string]string{"exit": "0"})
-	expect(finds("memory", swapping, nil), map[string]string{"exit": "137"})
+	expect(finds("tmpfs", func(c *control.WantedContainer) { withTmpfs(c); allowed(c) }, nil), map[string]string{"exit": "0"})
+	expect(finds("memory", allowed, nil), map[string]string{"exit": "137"})
 }

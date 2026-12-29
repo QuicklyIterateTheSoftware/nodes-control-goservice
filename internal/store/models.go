@@ -30,6 +30,12 @@ type AgentUpdate struct {
 	SkippedAt      *time.Time
 }
 
+type Allotment struct {
+	NodeID  string
+	Service string
+	Percent int32
+}
+
 type AllowedPort struct {
 	NodeID   string
 	Protocol string
@@ -165,6 +171,7 @@ type DockerAgent struct {
 	Directories       bool
 	SwarmBefore       *string
 	MemoryOthersBytes *int64
+	ServiceAbilities  []string
 	Abilities         []string
 }
 
@@ -199,6 +206,13 @@ type LogQuestion struct {
 	Lines       int32
 	AskedAt     time.Time
 	Answer      []byte
+}
+
+type MemoryTurn struct {
+	NodeID      string
+	ContainerID string
+	Service     string
+	AskedAt     time.Time
 }
 
 type MirrorClient struct {
@@ -237,6 +251,7 @@ type Node struct {
 	Proxy            bool
 	ProxyProblem     *string
 	UsableMemoryMb   *int32
+	AllotmentsApply  bool
 }
 
 type NodeCleanup struct {
@@ -267,6 +282,7 @@ type NodeResource struct {
 	CpuBusyPercent          *float64
 	FileSystems             []byte
 	UnmeasurableMountPoints []string
+	Load                    []byte
 }
 
 type NodeShare struct {
@@ -420,20 +436,31 @@ type ServiceKey struct {
 	CreatedAt time.Time
 }
 
+type ServiceQuestion struct {
+	ID      string
+	NodeID  string
+	Service []byte
+	AskedAt time.Time
+	Answer  []byte
+}
+
 type ServiceResult struct {
-	ServiceID   string
-	Generation  int64
-	Operation   string
-	Deployment  *string
-	Outcome     string
-	Kept        bool
-	Reason      *string
-	Problem     *string
-	FailedTasks []byte
-	ImageDigest *string
-	RequestedAt time.Time
-	RequestedBy string
-	At          *time.Time
+	ServiceID    string
+	Generation   int64
+	Operation    string
+	Deployment   *string
+	Outcome      string
+	Kept         bool
+	Reason       *string
+	Problem      *string
+	FailedTasks  []byte
+	ImageDigest  *string
+	RequestedAt  time.Time
+	RequestedBy  string
+	At           *time.Time
+	HealthySince *time.Time
+	ImageLocal   *bool
+	ReturnsTo    *int64
 }
 
 type ServiceSecret struct {
@@ -441,6 +468,29 @@ type ServiceSecret struct {
 	NodeID    string
 	Sealed    []byte
 	SealedFor string
+}
+
+type ServiceVersion struct {
+	ServiceID     string
+	Generation    int64
+	Spec          []byte
+	Consumer      string
+	Replicas      int32
+	VolumeNames   []string
+	SecretNames   []string
+	AskedSwarm    string
+	AskedNode     string
+	AskedReplicas int32
+	Salt          []byte
+	RequestMac    []byte
+}
+
+type ServiceVersionSecret struct {
+	ServiceID  string
+	Generation int64
+	NodeID     string
+	Sealed     []byte
+	SealedFor  string
 }
 
 type ShareUse struct {

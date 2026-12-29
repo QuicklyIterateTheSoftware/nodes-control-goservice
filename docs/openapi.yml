@@ -27,6 +27,12 @@ x-qits-action-groups:
     notes:
     - "Reading and the logs are open to qits:agent and qits:desk. Start, stop and give-up need qits:admin, qits:admin-agent or qits:desk-admin."
     - "A container is requested by its consumer, with an id that the consumer chooses, so there is no command to make one."
+  nodes allotments:
+    summary: "How much memory of each node each service may use, in percent of the usable memory of the node, and what it uses."
+    notes:
+    - "A service is the client that it signs in as, for example dev-qits-release: `qits service-clients list` has the names."
+    - "The allotments of a node decide nothing until they are switched on there. Until then they are only shown."
+    - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
   nodes orphans:
     summary: "Containers, volumes and swarm services on the nodes that nobody has a place for."
   nodes cleanups:
@@ -108,7 +114,7 @@ components:
         abilities:
           type: array
           maxItems: 100
-          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.11). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
           items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
@@ -337,6 +343,11 @@ components:
       properties:
         memory: { $ref: "#/components/schemas/MemoryUsage" }
         cpu: { $ref: "#/components/schemas/CpuUsage" }
+        load:
+          description: "Null or left out: an agent from before nodes-71."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoad"
+          - type: "null"
         fileSystems:
           type: array
           maxItems: 64
@@ -347,6 +358,20 @@ components:
           maxItems: 64
           description: "Mount points of such file systems that the agent cannot measure: another mount covers them where it runs, as systemd's ProtectHome does with /home. Each once, absolute, at most 4096 bytes."
           items: { type: string }
+    AllotmentsState:
+      type: string
+      description: "on, or off."
+      enum: ["on", "off"]
+    AllotmentsSwitch:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/AllotmentsState" }
+    AllotmentPercent:
+      type: object
+      description: "percent has to be there: without it the call is refused, so that a forgotten one is never 0."
+      properties:
+        percent: { type: integer, format: int32, minimum: 0, maximum: 100, description: "The most that the service may use, in percent of the usable memory of the node. 0 leaves its jobs the memory that is free, and it gets no permanent container." }
     AllowedPort:
       type: object
       required: [protocol, port]
@@ -422,12 +447,13 @@ components:
         sizeBytes: { type: integer, format: int64, minimum: 0, description: "The sum of their sizes. Layers that several share count for each." }
     Container:
       type: object
-      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt, memoryChange, memoryInForce]
+      required: [id, consumer, reference, node, memoryMb, generation, image, environment, secretNames, volumes, requestedAt, requestedBy, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, pull, imageDigest, memoryUsedBytes, reportedAt, memoryChange, memoryInForce, memoryWaits]
       description: "A placement with one container in it. What the agent reports counts only for the present generation: until then those fields are null."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
         consumer: { type: string, description: "Who requested it." }
         reference: { type: [string, "null"], description: "What it is for the consumer, for people." }
+        job: { type: boolean, description: "True: it was requested as a job. Left out for a permanent one." }
         node: { $ref: "#/components/schemas/NodeRef" }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB. There is no other limit." }
         generation: { type: integer, format: int64, minimum: 1, description: "Rises with each request that makes a new container in the place of the old one, and with each start." }
@@ -459,7 +485,7 @@ components:
         exitCode: { type: [integer, "null"], format: int32 }
         outOfMemory: { type: boolean, description: "It ended because it needed more than memoryMb." }
         health: { $ref: "#/components/schemas/ContainerHealth" }
-        problem: { type: [string, "null"], description: "Why it failed, for people." }
+        problem: { type: [string, "null"], description: "Why it failed, for people. Of one that runs: what does not go on, which is no fault while memoryWaits is there." }
         pull:
           description: "How far the pull of the image is, while pulling."
           oneOf:
@@ -473,6 +499,11 @@ components:
           description: "The limit that Docker holds the container to now. Null: it does not run, or that is not known, as with an agent from before nodes-68."
           oneOf:
           - $ref: "#/components/schemas/MemoryInForce"
+          - type: "null"
+        memoryWaits:
+          description: "Why the limit is still a larger one than memoryMb: it goes down only once that kills nothing in the container. Null: nothing waits."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryWaits"
           - type: "null"
         inspect:
           x-qits-raw: true
@@ -601,6 +632,7 @@ components:
         stopTimeoutSeconds: { type: integer, format: int32, minimum: 0, maximum: 300, default: 10, description: "How long it may take to end by itself when it is stopped." }
         dropCapabilities: { type: boolean, description: "Takes every Linux capability from it." }
         noNewPrivileges: { type: boolean }
+        job: { type: boolean, description: "It does a piece of work and ends, as the container of a release does. The memory of a job may go past the allotment of its service on the node while memory is free there. Left out or false, it is permanent, and never does (docs/contract.md, section 14.11)." }
         imageBuilds: { type: boolean, description: "What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with dropCapabilities, and without noNewPrivileges." }
         processSandbox: { type: boolean, description: "Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows." }
         volumes:
@@ -726,13 +758,14 @@ components:
     DefinedSecretFile:
       type: object
       required: [secret, path, mode, uid, gid, labels]
-      description: "Its content is in sealed."
+      description: "Its content is in sealed, but for one that is existing."
       properties:
         secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
         path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
         mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
         uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
         gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
+        existing: { type: boolean, description: "The request had no content, so the secret has to be there. Left out: it had one." }
         labels: { type: object, additionalProperties: { type: string }, description: "Of the Docker secret, when the agent makes it. At most 1000." }
     DefinedUpdate:
       type: object
@@ -936,7 +969,7 @@ components:
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
     LiveContainer:
       type: object
-      required: [id, consumer, reference, node, generation, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, imageDigest, memoryMb, memoryChange, memoryInForce]
+      required: [id, consumer, reference, node, generation, wanted, state, lastState, stateSince, startedAt, finishedAt, exitCode, outOfMemory, health, problem, imageDigest, memoryMb, memoryChange, memoryInForce, memoryWaits]
       description: "The row of a frame of the kind container: what a consumer waits for. Each field is that of Container, and getContainer has the rest."
       properties:
         id: { type: string }
@@ -964,14 +997,72 @@ components:
           oneOf:
           - $ref: "#/components/schemas/MemoryInForce"
           - type: "null"
+        memoryWaits:
+          description: "Why the limit is still a larger one than memoryMb: it goes down only once that kills nothing in the container. Null: nothing waits."
+          oneOf:
+          - $ref: "#/components/schemas/MemoryWaits"
+          - type: "null"
     LiveNode:
       type: object
-      required: [id, target, freeMemoryMb]
+      required: [id, target, freeMemoryMb, allotmentsApply, services]
       description: "The row of a frame of the kind node."
       properties:
         id: { type: string }
         target: { type: string, description: "The target's name in qits-system." }
-        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again. Nothing is kept for anybody. Null: the node takes no container now." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. A refusal without that number is because of allotments: then the row of the service in services says it. Nothing is kept for anybody. Null: the node takes no container now." }
+        allotmentsApply: { type: boolean, description: "The allotments of the node decide what a service gets there. A service without a row in services then gets nothing." }
+        services:
+          type: array
+          description: "Each service that has an allotment or a container there."
+          items: { $ref: "#/components/schemas/ServiceMemory" }
+    LoadOf:
+      type: string
+      enum: [machine, container, host, unknown]
+      description: "Whose figure it is. machine: of the whole machine, which is no container. container: of the container that the node is, such as an LXC, and nothing else on its host. host: of the host of that container, with everything else that runs there. unknown: the agent cannot tell, as the machine has no cgroup v2."
+    MachineLoad:
+      type: object
+      required: [seconds, average, busy, waiting]
+      description: "How much a machine has to do. It is for a service that chooses a node: nodes-control itself places by memory only. It was measured with memory and cpu, at most about 5 s before receivedAt. What the machine cannot tell is null, never 0."
+      properties:
+        seconds: { type: [integer, "null"], format: int32, minimum: 1, maximum: 3600, description: "Over how many seconds up to now busy and waiting are averaged: about 30, less right after the agent started. Null: it has just started, and both are null." }
+        average:
+          description: "Linux's load average. It counts what waits for a disk like what waits for a processor: high beside a low busy.percent, it is most likely a disk. Null: not known."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadAverage"
+          - type: "null"
+        busy:
+          description: "How busy the processors were. Null: not known."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadBusy"
+          - type: "null"
+        waiting:
+          description: "How long work had to wait (the kernel's pressure stall information). Null: the kernel does not count it, or the agent has just started."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoadWaiting"
+          - type: "null"
+    MachineLoadAverage:
+      type: object
+      required: [oneMinute, cpus, of]
+      properties:
+        oneMinute: { type: number, minimum: 0, description: "The load average of the last minute." }
+        cpus: { type: [integer, "null"], format: int32, minimum: 1, description: "The processors that this load is spread over. From this number on, as much runs or waits as there are processors. In a container it can be more than cpu.cores. Null: not known." }
+        of: { $ref: "#/components/schemas/LoadOf" }
+    MachineLoadBusy:
+      type: object
+      required: [percent, cpus, of]
+      properties:
+        percent: { type: number, minimum: 0, maximum: 100, description: "The busy share of the time of these processors, with one decimal. Waiting for a disk is not busy." }
+        cpus: { type: integer, format: int32, minimum: 1, description: "How many processors it is of: those that the node may use." }
+        of: { $ref: "#/components/schemas/LoadOf" }
+    MachineLoadWaiting:
+      type: object
+      required: [cpuPercent, ioPercent, allIoPercent, of]
+      description: "Shares of the time, each with one decimal."
+      properties:
+        cpuPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which something waited for a processor. Null: not known." }
+        ioPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which something waited for a disk. Null: not known." }
+        allIoPercent: { type: [number, "null"], minimum: 0, maximum: 100, description: "In which everything that had work waited for a disk, so nothing went on. It is a part of ioPercent. Null: not known." }
+        of: { $ref: "#/components/schemas/LoadOf" }
     LocalNetwork:
       type: object
       required: [interface, subnet]
@@ -1016,6 +1107,13 @@ components:
         totalBytes: { type: integer, format: int64, minimum: 0 }
         availableBytes: { type: integer, format: int64, minimum: 0 }
         usedBytes: { type: integer, format: int64, minimum: 0 }
+    MemoryWaits:
+      type: object
+      required: [countedMb, reason]
+      description: "A lower memory limit of a container that is not set yet. The agent looks again every 15 s, and more memory is given at once meanwhile."
+      properties:
+        countedMb: { type: integer, format: int32, minimum: 1, description: "The larger limit, in MiB, which counts for the free memory of the node until then." }
+        reason: { type: string, description: "For people, one sentence. It is also in problem." }
     Name:
       type: object
       required: [name, exposure, target]
@@ -1061,7 +1159,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, proxy, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, proxy, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -1084,6 +1182,7 @@ components:
           items: { $ref: "#/components/schemas/AllowedPort" }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
         usableMemoryMb: { type: [integer, "null"], format: int32, minimum: 1, description: "The memory of the machine in MiB that containers may use, as an admin set it. Null: no setting. listNodeResources has what that comes to." }
+        allotmentsApply: { type: boolean, description: "The allotments of the services decide what they get there. False: they are only shown. listAllotments has them." }
         proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
@@ -1276,7 +1375,7 @@ components:
           - type: "null"
     NodeResources:
       type: object
-      required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, fileSystems, unmeasurableMountPoints]
+      required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, load, fileSystems, unmeasurableMountPoints]
       description: What the agent of a node last measured of its machine.
       properties:
         nodeId: { type: string, format: uuid, description: The id of its target. }
@@ -1296,6 +1395,11 @@ components:
         cpu:
           oneOf:
           - $ref: "#/components/schemas/CpuUsage"
+          - type: "null"
+        load:
+          description: "How much the machine has to do. Null while missing, and from an agent before nodes-71."
+          oneOf:
+          - $ref: "#/components/schemas/MachineLoad"
           - type: "null"
         fileSystems:
           type: array
@@ -1480,6 +1584,8 @@ components:
       properties:
         code: { type: string, description: "What went wrong, for programs." }
         message: { type: string, description: The same for people. }
+        node: { type: string, description: "With no-space, the id of the only node that can take it. Left out when any node can." }
+        freeMemoryNeededMb: { type: integer, format: int64, minimum: 1, description: "With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any node when there is no node here, before the same call can succeed. Of a container that has memory already it is only what is more than that. Left out when the allotment of the service is the reason, or the turn of another one: then its row in listAllotments says when to ask again." }
         serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
         conflicts:
           type: array
@@ -1600,6 +1706,22 @@ components:
       type: string
       enum: [pulling, starting, running, restarting, stopping, stopped, exited, failed, gone]
       description: "As in ContainerState."
+    ReportedComparison:
+      type: object
+      required: [found, changes, replacesTasks, problems, problem]
+      properties:
+        found: { type: boolean }
+        changes:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/ServiceChange" }
+        replacesTasks: { type: boolean }
+        problems:
+          type: array
+          maxItems: 1000
+          description: "The service keeps the first 1000 characters of each, in one line."
+          items: { type: string }
+        problem: { type: [string, "null"], description: "Why there is no comparison. The rest means nothing then. The service keeps the first 1000 characters, in one line." }
     ReportedFailedTask:
       type: object
       required: [id, nodeId, state, error, exitCode, log]
@@ -1678,6 +1800,8 @@ components:
           items: { $ref: "#/components/schemas/ReportedFailedTask" }
         imageDigest: { type: [string, "null"], maxLength: 512 }
         at: { type: [string, "null"], format: date-time, description: "When it was decided." }
+        healthySince: { type: [string, "null"], format: date-time, description: "As in ServiceResult. Left out: they are not healthy, or the agent is from before nodes-72." }
+        imageLocal: { type: [boolean, "null"], description: "As in ServiceResult. Left out: the agent is from before nodes-72, or has not come to it yet." }
     ReportedServiceState:
       type: string
       enum: [pulling, updating, rolling-back, running, degraded, stopped, gone]
@@ -1739,6 +1863,11 @@ components:
           type: array
           maxItems: 16
           description: "The DNS servers of this machine, by address."
+          items: { type: string, maxLength: 64 }
+        abilities:
+          type: array
+          maxItems: 64
+          description: "What the agent can do with services beyond its first version: see Swarm. Left out by an agent from before nodes-72."
           items: { type: string, maxLength: 64 }
         revision: { type: integer, format: int64, minimum: 0, description: "As the revision of the report, for the services: ended, released and the removals of services are carried out." }
         unmanaged:
@@ -1808,7 +1937,7 @@ components:
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
     Service:
       type: object
-      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, reportedAt, tasks]
+      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, versionBefore, reportedAt, tasks]
       description: "A swarm service that a consumer requested or took over. What the acting manager reports counts only for the present generation: until then running, problem and update are null."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
@@ -1848,6 +1977,11 @@ components:
           description: "What became of this generation."
           oneOf:
           - $ref: "#/components/schemas/ServiceResult"
+          - type: "null"
+        versionBefore:
+          description: "What rollBackService puts back. Null: there is none."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceVersion"
           - type: "null"
         reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the acting manager." }
         tasks:
@@ -1952,6 +2086,37 @@ components:
         stopGraceSeconds: { type: integer, format: int32, minimum: 0, maximum: 3600, default: 10, description: "How long a task may take to end by itself." }
         timeoutSeconds: { type: integer, format: int32, minimum: 1, maximum: 3600, default: 180, description: "How long one task may take to get healthy. Each further replica adds the time of its health check." }
         volatile: { $ref: "#/components/schemas/DefinedVolatile" }
+    ServiceChange:
+      type: object
+      required: [field, name, change, replacesTasks]
+      description: "A field that a definition would change. Values are never shown, as any could be a secret."
+      properties:
+        field: { type: string, maxLength: 255, description: "As in ServiceRequest, for example health.timeoutSeconds. What no request can say begins with docker. and is the path in Docker's specification of a service, for example docker.TaskTemplate.LogDriver." }
+        name: { type: [string, "null"], maxLength: 4096, description: "Which entry of the field: the name of the variable, the label or the network, the path of the volume, the bind or the secret file, the number and the protocol of the port. Null: the field has none." }
+        change: { $ref: "#/components/schemas/ServiceChangeKind" }
+        replacesTasks: { type: boolean, description: "This field alone would replace the tasks that run now." }
+    ServiceChangeKind:
+      type: string
+      enum: [added, removed, changed]
+    ServiceComparison:
+      type: object
+      required: [swarm, name, service, found, changes, replacesTasks, problems, problem]
+      description: "What a definition would change in the service that is there. Nothing was changed."
+      properties:
+        swarm: { type: string, description: "The id of the swarm." }
+        name: { type: string }
+        service: { type: [string, "null"], description: "The id of the service with this name here. Null: it was neither requested nor taken over." }
+        found: { type: [boolean, "null"], description: "Docker has a service of this name, whoever started it. When not, everything is new and changes is empty. Null with a problem." }
+        changes:
+          type: array
+          description: "Empty when the service is as the definition says. What means the same to Docker is not in it."
+          items: { $ref: "#/components/schemas/ServiceChange" }
+        replacesTasks: { type: [boolean, "null"], description: "The tasks that run now would be replaced, or ended. False: they run on, also when changes is not empty. Null: not known, see problem." }
+        problems:
+          type: array
+          description: "For people: what would let the definition fail now, for example a secret that is not there, and what could not be seen."
+          items: { type: string }
+        problem: { type: [string, "null"], description: "Why there is no comparison, for people." }
     ServiceDns:
       type: object
       description: "Either servers or a resolver."
@@ -1988,6 +2153,20 @@ components:
     ServiceInspect:
       x-qits-raw: true
       description: "Docker's inspect document, an object, with *** for each secret value."
+    ServiceMemory:
+      type: object
+      required: [node, service, applies, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits]
+      description: "What one service has of the memory of one node, and what it can get there now. In MiB, by the memory limits of its containers."
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        service: { type: string, description: "The subject of its token." }
+        applies: { type: boolean, description: "The allotments of this node decide what a service gets there. False: they are only shown." }
+        percent: { type: [integer, "null"], format: int32, minimum: 0, maximum: 100, description: "Its allotment, in percent of the usable memory of the node. Null: it has none, and only containers there." }
+        allottedMb: { type: [integer, "null"], format: int64, minimum: 0, description: "What that is. Null: without an allotment, or while the memory of the node was not measured." }
+        usedMb: { type: integer, format: int64, minimum: 0, description: "The memory limits of its containers there together, jobs included. It can be more than allottedMb." }
+        newPermanentMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest permanent container that it can get there now, or how much more memory one that runs can get. Null: the node takes no container now." }
+        newJobMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest new job that it can get there now. A job that runs can get all the free memory instead. Null: the node takes no container now." }
+        waits: { type: boolean, description: "It was refused there for want of memory, below its allotment, in the last 3 minutes: services that have used up theirs get no new container there meanwhile." }
     ServiceNetwork:
       type: object
       required: [name]
@@ -2139,9 +2318,18 @@ components:
       type: object
       properties:
         deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, each call is a restart." }
+    ServiceQuestion:
+      type: object
+      required: [id, service]
+      description: "Somebody waits to hear what a definition would change. The agent answers with putAgentServiceComparison, and changes nothing."
+      properties:
+        id: { type: string }
+        service:
+          description: "As if it was requested. Its id is that of the service with this name, or one that nobody has."
+          $ref: "#/components/schemas/WantedService"
     ServiceResult:
       type: object
-      required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at]
+      required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at, healthySince, imageLocal, returnsTo]
       properties:
         generation: { type: integer, format: int64, minimum: 1 }
         operation: { $ref: "#/components/schemas/ServiceOperation" }
@@ -2158,14 +2346,21 @@ components:
         requestedAt: { type: string, format: date-time }
         requestedBy: { type: string, description: "The subject of who sent it." }
         at: { type: [string, "null"], format: date-time, description: "When it was decided. Null while pending." }
+        healthySince: { type: [string, "null"], format: date-time, description: "Since when all tasks run this version and are healthy, also while the outcome is pending because Swarm still watches them. Null while they are not, after rolled-back and failed, and when the agent does not have the ability healthy-since." }
+        imageLocal: { type: [boolean, "null"], description: "The registry did not give the image, and the node had it: the version was made with that. Null until the image was looked at, and when the agent does not have the ability image-here." }
+        returnsTo: { type: [integer, "null"], format: int64, description: "The generation whose definition this one brings back: see rollBackService. Null for every other one." }
+    ServiceRollback:
+      type: object
+      properties:
+        deployment: { type: string, minLength: 1, maxLength: 200, description: "Your word for this generation: its result has it, and the same call again with it changes nothing. Left out, each call goes back." }
     ServiceSecretFile:
       type: object
-      required: [secret, path, content]
+      required: [secret, path]
       description: "A Docker secret as a file in the container."
       properties:
         secret: { type: string, minLength: 1, maxLength: 64, description: "The name of the Docker secret. One that is there is used as it is, so new content needs a new name." }
         path: { type: string, minLength: 1, maxLength: 255, description: "Below /run/secrets/, relative." }
-        content: { type: string, minLength: 1, description: "What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in no answer." }
+        content: { type: string, minLength: 1, description: "What the agent makes a missing secret with, at most 500 KiB. As secret as secrets: it is in no answer. Left out: the secret is there already. When it is not, the version fails with not-found and the name of the secret." }
         mode: { type: integer, format: int32, minimum: 0, maximum: 511, default: 292, description: "The permissions as a number: 288 is 0440." }
         uid: { type: string, maxLength: 10, description: "The number of the owner, 0 when left out." }
         gid: { type: string, maxLength: 10, description: "The number of the group, 0 when left out." }
@@ -2226,6 +2421,14 @@ components:
         state: { type: string, maxLength: 64, description: "Docker's word, for example updating, completed or rollback_completed." }
         startedAt: { type: [string, "null"], format: date-time }
         message: { type: [string, "null"] }
+    ServiceVersion:
+      type: object
+      required: [generation, deployment, image]
+      description: "A definition that was healthy before the present one."
+      properties:
+        generation: { type: integer, format: int64, minimum: 1, description: "The one that brought it." }
+        deployment: { type: string, description: "The word of the caller for it." }
+        image: { type: string }
     ServiceVolatile:
       type: object
       description: "What differs in every version and means nothing to the program. When nothing else differs, the tasks run on."
@@ -2416,7 +2619,7 @@ components:
       enum: [open, accepted, dismissed]
     Swarm:
       type: object
-      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged]
+      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged, abilities]
       properties:
         id: { type: string, description: "The one that Docker gives it." }
         actingManager:
@@ -2433,6 +2636,10 @@ components:
         upstreamDns:
           type: array
           description: "The DNS servers of the acting manager's machine."
+          items: { type: string }
+        abilities:
+          type: array
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -2553,6 +2760,10 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+        comparisons:
+          type: array
+          description: "Definitions that somebody waits to have compared. Only for an agent that has the ability compare. Left out: none."
+          items: { $ref: "#/components/schemas/ServiceQuestion" }
         newSwarm:
           description: "A switch that has not ended. Null: none."
           oneOf:
@@ -2648,6 +2859,10 @@ components:
         settled: { type: boolean, description: "The service has the result of this generation. It is not applied any more, but for recreate." }
         begun: { type: boolean, description: "Some manager reported that it has begun this generation." }
         recreate: { type: boolean, description: "The definition got healthy, so the service is made again when it is gone." }
+        keepSecrets:
+          type: array
+          description: "Docker secrets that the definition does not name and that stay all the same: the version before has them. Left out: none."
+          items: { type: string }
         dataNodes:
           type: array
           description: "The machines of the swarm that have all volumes of the definition, by their ids in it. Empty without volumes."
@@ -2899,7 +3114,7 @@ paths:
     get:
       summary: What the agent of each node last measured of its machine
       description: >-
-        Memory, processors and file systems, as the agents send them every 15 seconds. They do not count as a change:
+        Memory, processors, load and file systems, as the agents send them every 15 seconds. They do not count as a change:
         no NodesChanged tells of them.
       operationId: listNodeResources
       tags: [Nodes]
@@ -2972,7 +3187,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -3012,7 +3227,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, report.agentVersion, joinTokenExpiresAt, id]
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -3366,6 +3581,8 @@ paths:
         notes:
         - "It counts for new containers, starts and more memory. Nothing that runs is stopped."
         - "Without a setting it is what the machine has less 2 GiB. A value above what the machine has is taken and has no effect."
+        - "What is set aside, the memory of the machine less this value, is room to grow for what runs there beside the containers. What that uses now is measured and taken off as well, so do not count it in."
+        - "On a node that also runs services of the platform, set aside at least 3 GiB, about 4 GiB is usual, and look how much stays free for containers. The memory that qits-system reserves on a target includes what the services use: it is another number, do not copy it."
         - "`qits nodes resources` shows what the machine has and what of it containers may use. `qits nodes memory` is another setting: the memory of the agent itself."
         examples:
         - qits nodes usable-memory set --node buildbox --memory 40960
@@ -3433,6 +3650,206 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/allotments:
+    get:
+      summary: How much memory of each node each service may use, and what it has
+      description: >-
+        A row for each node and each service that has an allotment or a container there. On a node whose allotments apply, a service without a row
+        gets nothing. A service finds in its own rows what it can get on each node now; the live stream has the same rows with each node.
+      operationId: listAllotments
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments list
+        summary: "List how much memory of each node each service may use, what it uses, and what it can get now."
+        notes:
+        - "All memory is in MiB, and counts the memory limits of the containers, not what they use."
+        - "newPermanentMb is the largest permanent container that the service can get there now, and newJobMb the largest job."
+        - "While applies is false, the percentage decides nothing: compare allottedMb and usedMb to see what it would do."
+        examples:
+        - qits nodes allotments list
+        - qits nodes allotments list --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+        output:
+          columns: &allotment [node.target, service, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits, applies]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: query
+        description: "Only those of this node, by its target's name in qits-system or its id."
+        schema: { type: string }
+      - name: service
+        in: query
+        description: "Only those of this service, by the client that it signs in as."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The rows, by the name of the node and the service
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServiceMemory" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/allotments:
+    put:
+      summary: Say whether the allotments of a node decide what services get there
+      description: >-
+        From on, a service gets on the node what its allotment allows, and one without an allotment nothing. Nothing that runs is stopped, and a job that runs can
+        still get more memory. A person's own containers count for no service. A target that is new while the allotments of any node apply has them on from the start.
+      operationId: putAllotmentsState
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments switch
+        summary: "Say whether the allotments of a node decide what services get there, or are only shown."
+        notes:
+        - "Set the allotments first and read `qits nodes allotments list --node <node>`: once they are on, a service without one gets no new container there."
+        - "Nothing that runs is stopped. off goes back at once, and keeps the percentages."
+        - "A machine that is new while the allotments of any node are on has them on from the start, so it takes no work until somebody says whose."
+        examples:
+        - qits nodes allotments switch --node buildbox --state on
+        args:
+          node: { option: --node, completes: nodes list }
+          body.state: { option: --state }
+        output:
+          columns: *node
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllotmentsSwitch" }
+      responses:
+        "200":
+          description: The node with its new setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/allotments/{service}:
+    put:
+      summary: Say how much memory of a node a service may use
+      description: >-
+        It is a maximum and guarantees nothing, and the percentages of a node may add up to more than 100. It counts from now on for new memory. Nothing that runs is stopped.
+      operationId: putAllotment
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments set
+        summary: "Set how much memory of a node a service may use, in percent of the usable memory of the node."
+        notes:
+        - "It is a maximum and guarantees nothing. The percentages of a node may add up to more than 100."
+        - "Permanent containers, such as workspaces, never take their service past it. Jobs, such as releases, may go past theirs while memory is free. So on a node that builds releases, leave a part to releases that the percentages of all others do not take."
+        - "It decides nothing until the allotments of the node are on: `qits nodes allotments switch`."
+        examples:
+        - qits nodes allotments set --node buildbox --service dev-qits-release --percent 45
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+          body.percent: { option: --percent, required: true }
+        output:
+          columns: *allotment
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: service
+        in: path
+        required: true
+        description: "The service, by the client that it signs in as, for example dev-qits-release: the subject of its token."
+        schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllotmentPercent" }
+      responses:
+        "200":
+          description: What the service has on the node now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceMemory" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: Take the allotment of a service on a node back
+      description: >-
+        Once the allotments of the node are on, the service gets no new container there then. Nothing that runs is stopped. Without an allotment it changes nothing.
+      operationId: deleteAllotment
+      tags: [Allotments]
+      x-qits-action:
+        version: 1
+        command: nodes allotments clear
+        summary: "Take the allotment of a service on a node back: it gets no new container there, once the allotments of the node are on."
+        examples:
+        - qits nodes allotments clear --node buildbox --service dev-qits-release
+        args:
+          node: { option: --node, completes: nodes list }
+          service: { option: --service }
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: service
+        in: path
+        required: true
+        description: "The service, by the client that it signs in as, for example dev-qits-release: the subject of its token."
+        schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "204": { description: It has none }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":
@@ -4286,7 +4703,7 @@ paths:
     post:
       summary: Empty a part of the mirror of a node
       description: >-
-        The mirror fills it again from the platform. Containers that mount the repositories go on with those that they have, so git waits for their end.
+        The mirror fills it again from the platform. It waits an hour at most until no release step runs there. A release container that mounts the part is then made anew. Anything else that mounts it, such as a workspace, is waited for without a limit (docs/contract.md, section 23.3).
       operationId: resetNodeMirror
       tags: [Nodes]
       x-qits-action:
@@ -4296,6 +4713,7 @@ paths:
         confirm: "Empty {body.part} of the mirror of {node}? It is read anew from the platform, and releases there are slower until then."
         notes:
         - "Only for a mirror that the agent runs. While the runner of qits-system has it, use `qits targets reset-mirror`."
+        - "It waits an hour at most until no release step runs there, then it interrupts what still runs after 10 more minutes, which runs again by itself. `qits nodes mirrors show` says what it waits for in reported.resetWaits."
         examples:
         - qits nodes mirrors reset --node buildbox --part git
         args:
@@ -4958,7 +5376,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: no node has so much free memory, and the message says how much there is; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
+          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5045,7 +5463,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
+          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5134,7 +5552,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory; node-unfit: its node is away, or has no Docker; ended: it was given up"
+          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be, which is only what is more than the container has; node-unfit: its node is away, or has no Docker; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5384,6 +5802,54 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/comparison:
+    post:
+      summary: "What a definition would change"
+      description: >-
+        It takes the request that putService would get, and changes nothing. The acting manager compares it with the service of this name that Docker has: one that was requested or taken over here, and also one that nobody has taken over yet. Nothing is pulled and nothing is made. It takes up to 20 seconds.
+      operationId: compareService
+      tags: [Services]
+      x-qits-no-action: "For consumers such as qits-deployments, not people: it takes the whole definition of a service."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRequest" }
+      responses:
+        "200":
+          description: "The names of the fields that differ, never their values"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceComparison" }
+        "400":
+          description: "invalid-request: the message says what is wrong. It never repeats a value of the request that is secret"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-swarm, or unknown-node: the request names one that is not known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the acting manager has not called for 60 s, or there is none"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: "no-answer: it has not answered in time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/services/{service}:
     get:
       summary: "One service, with its tasks and its inspect document"
@@ -5621,6 +6087,64 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to restart; ended: it is removed or handed back"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/rollback:
+    post:
+      summary: "Put the version before back"
+      description: >-
+        The last definition that was healthy before the present one is requested again, with its secrets, which nobody has to send. It is a new generation with a result of its own. A call after it was healthy does not go further back: there is no version before then, until the next definition. A service that was only taken over has none.
+      operationId: rollBackService
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services roll-back
+        summary: "Put the version before of a swarm service back: Swarm replaces its tasks one after the other."
+        notes:
+        - "`qits nodes services show -o json` says in versionBefore what that is, and `qits nodes services results` what came of it."
+        - "With --deployment the same call again changes nothing."
+        - "The next version that its consumer requests replaces it again."
+        examples:
+        - qits nodes services roll-back 3f2a9c1e-0000-4000-8000-000000000001
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          body.deployment: { option: --deployment }
+        output:
+          columns: *service
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRollback" }
+      responses:
+        "200":
+          description: "The service"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-version-before: no definition was healthy before the present one, or it was put back already; update-running: the present generation has no result yet; too-large: the definitions in this swarm would be together larger than its agent reads; ended: it is removed or handed back"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -6164,6 +6688,52 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-service: the last report of the node does not have it, or the node is not the acting manager"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/service-comparisons/{question}:
+    put:
+      summary: "The answer to a question about a definition"
+      description: >-
+        At most 1 MiB.
+      operationId: putAgentServiceComparison
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: question
+        in: path
+        required: true
+        description: "The id of the question in the wanted list."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportedComparison" }
+      responses:
+        "204": { description: Whoever asked gets it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-question: nobody waits for it any more"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

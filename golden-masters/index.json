@@ -276,6 +276,25 @@
               "cores": 4,
               "busyPercent": 12.5
             },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
+            },
             "fileSystems": [
               {
                 "mountPoint": "/",
@@ -332,7 +351,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "nowhere",
-        "other": "platform"
+        "other": "platform",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -773,6 +793,79 @@
           },
           "status": 404,
           "file": "no-such-target-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "query": {
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/listAllotments.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteAllotment.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1567,6 +1660,25 @@
               "cores": 4,
               "busyPercent": 12.5
             },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
+            },
             "fileSystems": [
               {
                 "mountPoint": "/",
@@ -1815,7 +1927,8 @@
       "params": {
         "node": "laptop",
         "other": "platform",
-        "suggestion": "00000000-0000-4000-8000-0000000000ff"
+        "suggestion": "00000000-0000-4000-8000-0000000000ff",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -2375,6 +2488,64 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/listAllotments.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "body": {
+            "state": "on"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "body": {
+            "percent": 45
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteAllotment.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2385,7 +2556,8 @@
         "authorization": "Bearer contract-no-role",
         "node": "laptop",
         "other": "platform",
-        "suggestion": "00000000-0000-4000-8000-0000000000ff"
+        "suggestion": "00000000-0000-4000-8000-0000000000ff",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3059,6 +3231,76 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3069,7 +3311,8 @@
         "authorization": "Bearer contract-qits-agent",
         "node": "laptop",
         "other": "platform",
-        "address": "192.168.7.7"
+        "address": "192.168.7.7",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3417,6 +3660,60 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "on"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3596,7 +3893,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "laptop",
-        "other": "platform"
+        "other": "platform",
+        "service": "dev-qits-release"
       },
       "dependsOn": [],
       "operations": [
@@ -3873,6 +4171,44 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "maybe"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putAllotmentsState.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 101
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putAllotment.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -4278,6 +4614,25 @@
               "cores": 4,
               "busyPercent": 150
             },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
+            },
             "fileSystems": [
               {
                 "mountPoint": "/",
@@ -4381,6 +4736,25 @@
               "cores": 4,
               "busyPercent": 12.5
             },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
+            },
             "fileSystems": [
               {
                 "mountPoint": "/",
@@ -4481,6 +4855,25 @@
             "cpu": {
               "cores": 4,
               "busyPercent": 12.5
+            },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
             },
             "fileSystems": [
               {
@@ -4586,6 +4979,25 @@
             "cpu": {
               "cores": 4,
               "busyPercent": 12.5
+            },
+            "load": {
+              "seconds": 30,
+              "average": {
+                "oneMinute": 23.7,
+                "cpus": 12,
+                "of": "host"
+              },
+              "busy": {
+                "percent": 17.3,
+                "cpus": 4,
+                "of": "host"
+              },
+              "waiting": {
+                "cpuPercent": 1.2,
+                "ioPercent": 93.4,
+                "allIoPercent": 71.5,
+                "of": "container"
+              }
             },
             "fileSystems": [
               {
@@ -5404,6 +5816,150 @@
       ]
     },
     {
+      "name": "a node with allotments, asked by an admin",
+      "slug": "a-node-with-allotments-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "service": "dev-qits-release"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAllotments",
+          "method": "GET",
+          "path": "/nodes/api/allotments",
+          "query": {
+            "node": "{node}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/listAllotments.json",
+          "frozen": {
+            "ids": [
+              "$[*].node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAllotmentsState",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "state": "off"
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/putAllotmentsState.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.capabilities.dockerReportedAt",
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/putAllotmentsState.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "putAllotment",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "percent": 45
+          },
+          "status": 200,
+          "file": "a-node-with-allotments-asked-by-an-admin/putAllotment.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/putAllotment.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        },
+        {
+          "operationId": "deleteAllotment",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/allotments/dev-qits-release",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodesChanged",
+              "file": "a-node-with-allotments-asked-by-an-admin/deleteAllotment.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "a node with Docker, asked by an admin",
       "slug": "a-node-with-docker-asked-by-an-admin",
       "params": {
@@ -6072,6 +6628,46 @@
             "ids": [],
             "instants": [],
             "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container whose lower memory limit waits, asked by an admin",
+      "slug": "a-running-container-whose-lower-memory-limit-waits-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-whose-lower-memory-limit-waits-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
             "listFilteredTo": null
           }
         }
@@ -7090,6 +7686,88 @@
       ]
     },
     {
+      "name": "a node whose requests for containers are too large together, asked by an admin",
+      "slug": "a-node-whose-requests-for-containers-are-too-large-together-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "other": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-node-whose-requests-for-containers-are-too-large-together-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a running container on a node without free memory, asked by an admin",
       "slug": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin",
       "params": {
@@ -7183,7 +7861,9 @@
           "status": 409,
           "file": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin/putContainerMemory.json",
           "frozen": {
-            "ids": [],
+            "ids": [
+              "$.node"
+            ],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -7210,7 +7890,9 @@
           "status": 409,
           "file": "a-stopped-container-on-a-node-without-free-memory-asked-by-an-admin/startContainer.json",
           "frozen": {
-            "ids": [],
+            "ids": [
+              "$.node"
+            ],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -8676,6 +9358,44 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "replacesTasks": true,
+                "change": "moved"
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 400,
+          "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentServiceComparison.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -8841,6 +9561,46 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-whose-clock-is-ten-minutes-slow/putAgentServiceComparison.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.serverTime"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -8998,6 +9758,44 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-asked-by-the-agent-of-their-node-with-a-token-that-was-used/putAgentServiceComparison.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -9149,6 +9947,44 @@
           },
           "status": 401,
           "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 401,
+          "file": "containers-of-a-node-that-was-removed-asked-by-its-agent/putAgentServiceComparison.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -9324,6 +10160,47 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 429,
+          "file": "containers-asked-too-often-by-the-agent-of-their-node/putAgentServiceComparison.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "responseHeaders": {
+            "Retry-After": "5"
+          }
         }
       ]
     },
@@ -9395,6 +10272,44 @@
           },
           "status": 404,
           "file": "no-such-container-asked-by-the-agent-of-a-node/putAgentContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
+          },
+          "status": 404,
+          "file": "no-such-container-asked-by-the-agent-of-a-node/putAgentServiceComparison.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -9650,6 +10565,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -9681,6 +10597,7 @@
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
+              "$[*].result.healthySince",
               "$[*].result.requestedAt",
               "$[*].stateSince"
             ],
@@ -9703,6 +10620,7 @@
             ],
             "instants": [
               "$[*].at",
+              "$[*].healthySince",
               "$[*].requestedAt"
             ],
             "strings": [],
@@ -9932,6 +10850,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -9959,6 +10878,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -10002,6 +10922,25 @@
               "$[*].actingManager.id",
               "$[*].nodes[*].node.id"
             ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 409,
+          "file": "a-healthy-service-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -10362,6 +11301,7 @@
             ],
             "instants": [
               "$[*].at",
+              "$[*].healthySince",
               "$[*].requestedAt"
             ],
             "strings": [],
@@ -10544,6 +11484,89 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 409,
+          "file": "a-service-that-is-being-updated-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service that is healthy and still watched, asked by an admin",
+      "slug": "a-service-that-is-healthy-and-still-watched-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getService",
+          "method": "GET",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-service-that-is-healthy-and-still-watched-asked-by-an-admin/getService.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.inspect.Spec.Labels['qits.nodes.id']",
+              "$.requestedBy",
+              "$.result.requestedBy"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.result.healthySince",
+              "$.result.requestedAt",
+              "$.stateSince",
+              "$.tasks[*].since",
+              "$.update.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listServiceResults",
+          "method": "GET",
+          "path": "/nodes/api/services/{service}/results",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-service-that-is-healthy-and-still-watched-asked-by-an-admin/listServiceResults.json",
+          "frozen": {
+            "ids": [
+              "$[*].requestedBy"
+            ],
+            "instants": [
+              "$[*].at",
+              "$[*].healthySince",
+              "$[*].requestedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -10578,6 +11601,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since",
@@ -10605,6 +11629,7 @@
             ],
             "instants": [
               "$[*].at",
+              "$[*].healthySince",
               "$[*].requestedAt"
             ],
             "strings": [],
@@ -10752,10 +11777,39 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since",
               "$.update.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 200,
+          "file": "a-service-that-was-updated-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.requestedBy",
+              "$.result.requestedBy"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.result.requestedAt",
+              "$.stateSince",
+              "$.tasks[*].since"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -10794,6 +11848,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since",
@@ -10821,6 +11876,7 @@
             ],
             "instants": [
               "$[*].at",
+              "$[*].healthySince",
               "$[*].requestedAt"
             ],
             "strings": [],
@@ -11073,6 +12129,577 @@
       ]
     },
     {
+      "name": "a service whose version before was put back, asked by an admin",
+      "slug": "a-service-whose-version-before-was-put-back-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getService",
+          "method": "GET",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-service-whose-version-before-was-put-back-asked-by-an-admin/getService.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.inspect.Spec.Labels['qits.nodes.id']",
+              "$.requestedBy",
+              "$.result.requestedBy"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.result.at",
+              "$.result.healthySince",
+              "$.result.requestedAt",
+              "$.stateSince",
+              "$.tasks[*].since",
+              "$.update.startedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listServiceResults",
+          "method": "GET",
+          "path": "/nodes/api/services/{service}/results",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-service-whose-version-before-was-put-back-asked-by-an-admin/listServiceResults.json",
+          "frozen": {
+            "ids": [
+              "$[*].requestedBy"
+            ],
+            "instants": [
+              "$[*].at",
+              "$[*].healthySince",
+              "$[*].requestedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service whose version before does not fit any more, asked by an admin",
+      "slug": "a-service-whose-version-before-does-not-fit-any-more-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 409,
+          "file": "a-service-whose-version-before-does-not-fit-any-more-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm whose manager answers what a definition would change, asked by an admin",
+      "slug": "a-swarm-whose-manager-answers-what-a-definition-would-change-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 200,
+          "file": "a-swarm-whose-manager-answers-what-a-definition-would-change-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [
+              "$.service"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listSwarms",
+          "method": "GET",
+          "path": "/nodes/api/swarms",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-swarm-whose-manager-answers-what-a-definition-would-change-asked-by-an-admin/listSwarms.json",
+          "frozen": {
+            "ids": [
+              "$[*].actingManager.id",
+              "$[*].nodes[*].node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm whose manager does not answer what a definition would change, asked by an admin",
+      "slug": "a-swarm-whose-manager-does-not-answer-what-a-definition-would-change-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 504,
+          "file": "a-swarm-whose-manager-does-not-answer-what-a-definition-would-change-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm whose manager has an older agent, asked by an admin",
+      "slug": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 409,
+          "file": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a service whose image is missing, asked by an admin",
       "slug": "a-service-whose-image-is-missing-asked-by-an-admin",
       "params": {
@@ -11314,6 +12941,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince"
             ],
@@ -11382,6 +13010,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -11547,6 +13176,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -11630,6 +13260,25 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 409,
+          "file": "a-service-that-was-removed-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -11664,6 +13313,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -11707,6 +13357,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -11875,6 +13526,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -11902,6 +13554,7 @@
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
+              "$[*].result.healthySince",
               "$[*].result.requestedAt",
               "$[*].stateSince"
             ],
@@ -11924,6 +13577,7 @@
             ],
             "instants": [
               "$[*].at",
+              "$[*].healthySince",
               "$[*].requestedAt"
             ],
             "strings": [],
@@ -12101,6 +13755,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -12185,10 +13840,30 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 409,
+          "file": "a-service-that-was-taken-over-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -12663,6 +14338,7 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
@@ -12690,6 +14366,7 @@
               "$[*].reportedAt",
               "$[*].requestedAt",
               "$[*].result.at",
+              "$[*].result.healthySince",
               "$[*].result.requestedAt",
               "$[*].stateSince"
             ],
@@ -12882,10 +14559,149 @@
               "$.reportedAt",
               "$.requestedAt",
               "$.result.at",
+              "$.result.healthySince",
               "$.result.requestedAt",
               "$.stateSince",
               "$.tasks[*].since"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 503,
+          "file": "a-healthy-service-in-a-swarm-that-is-away-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -13040,6 +14856,144 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 409,
+          "file": "a-swarm-whose-manager-has-no-key-for-secrets-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -13185,6 +15139,144 @@
           },
           "status": 409,
           "file": "a-swarm-with-as-many-services-as-there-can-be-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-another",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 409,
+          "file": "a-swarm-with-as-many-services-as-there-can-be-asked-by-an-admin/compareService.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -13647,6 +15739,163 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 404,
+          "file": "no-such-service-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 404,
+          "file": "no-such-service-asked-by-an-admin/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -13867,6 +16116,144 @@
           },
           "status": 404,
           "file": "no-such-swarm-asked-by-an-admin/listSwarmVolumeNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 404,
+          "file": "no-such-swarm-asked-by-an-admin/compareService.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -14094,6 +16481,163 @@
           },
           "status": 400,
           "file": "services-asked-by-an-admin-with-wrong-values/listSwarmVolumeNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1001,
+            "image": "registry.example.org/example:1",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "1"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-1"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 400,
+          "file": "services-asked-by-an-admin-with-wrong-values/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "a\nline"
+          },
+          "status": 400,
+          "file": "services-asked-by-an-admin-with-wrong-values/rollBackService.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -14386,6 +16930,157 @@
           },
           "status": 401,
           "file": "services-asked-without-a-sign-in/listSwarmVolumeNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 401,
+          "file": "services-asked-without-a-sign-in/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 401,
+          "file": "services-asked-without-a-sign-in/rollBackService.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -14718,6 +17413,163 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 256,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rollBackService",
+          "method": "POST",
+          "path": "/nodes/api/services/{service}/rollback",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "deployment": "rollback-1"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -14865,9 +17717,17 @@
                       }
                     ],
                     "imageDigest": "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
-                    "at": "2026-01-05T08:00:00Z"
+                    "at": "2026-01-05T08:00:00Z",
+                    "healthySince": "2026-01-05T08:00:00Z",
+                    "imageLocal": false
                   }
                 }
+              ],
+              "abilities": [
+                "compare",
+                "existing-secret",
+                "healthy-since",
+                "image-here"
               ]
             },
             "memory": null
@@ -14921,6 +17781,79 @@
                 }
               }
             }
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a question about a definition, asked by the agent of the manager",
+      "slug": "a-question-about-a-definition-asked-by-the-agent-of-the-manager",
+      "params": {
+        "agentToken": "contract-agent-of-laptop",
+        "service": "00000000-0000-4000-8000-000000000002",
+        "question": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "ETag": "\"05d7593a596a830938e8014cceb8c8c3\""
+          },
+          "file": "a-question-about-a-definition-asked-by-the-agent-of-the-manager/getAgentContainers.json",
+          "frozen": {
+            "ids": [
+              "$.comparisons[*].id",
+              "$.comparisons[*].service.id",
+              "$.network.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putAgentServiceComparison",
+          "method": "PUT",
+          "path": "/nodes/api/agent/service-comparisons/{question}",
+          "headers": {
+            "Nodes-Agent-Token": "{agentToken}"
+          },
+          "body": {
+            "found": true,
+            "changes": [
+              {
+                "field": "image",
+                "name": null,
+                "change": "changed",
+                "replacesTasks": true
+              },
+              {
+                "field": "environment",
+                "name": "VERSION",
+                "change": "changed",
+                "replacesTasks": false
+              }
+            ],
+            "replacesTasks": true,
+            "problems": [
+              "the secret example-tls-2-key is not there, and the request has no content for it"
+            ],
+            "problem": null
           },
           "status": 204,
           "file": null,
@@ -15054,9 +17987,17 @@
                       }
                     ],
                     "imageDigest": "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
-                    "at": "2026-01-05T08:00:00Z"
+                    "at": "2026-01-05T08:00:00Z",
+                    "healthySince": "2026-01-05T08:00:00Z",
+                    "imageLocal": false
                   }
                 }
+              ],
+              "abilities": [
+                "compare",
+                "existing-secret",
+                "healthy-since",
+                "image-here"
               ]
             },
             "memory": null
