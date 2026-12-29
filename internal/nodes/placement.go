@@ -114,13 +114,13 @@ func unfit(room store.ListRoomsRow, need needs, now time.Time) string {
 	return tooOld(room, need)
 }
 
-// lacks is what a node has not that a container needs, as far as its agent has ever said, "" for nothing. Free memory does not help then.
+// lacks is what a node has not that a container needs, as far as that is known, "" for nothing. Free memory does not help then.
 func lacks(room store.ListRoomsRow, need needs) string {
-	switch {
-	case room.Kvm == nil: // nothing is known of it yet
-		return ""
-	case need.kvm && !*room.Kvm:
+	if need.kvm && room.DockerVersion != nil && !*room.Kvm { // without Docker's answer it is not known
 		return noKVM
+	}
+	if room.SealingKey == nil { // its agent has never reported
+		return ""
 	}
 	return tooOld(room, need)
 }

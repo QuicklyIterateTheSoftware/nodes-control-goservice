@@ -134,6 +134,14 @@ func TestARefusalThatOnlySomeNodesCanEnd(t *testing.T) {
 				}
 			}
 			refused("beta alone", 1500, testkit.ID(2))
+			if c.what == "kvm" { // which is not known while Docker does not answer
+				was := beta.docker
+				beta.docker = nil
+				beta.report(t)
+				refused("beta without Docker", 1500, testkit.ID(2))
+				beta.docker = was
+				beta.report(t)
+			}
 			gamma.old = false
 			c.has(gamma)
 			gamma.report(t)
@@ -141,6 +149,10 @@ func TestARefusalThatOnlySomeNodesCanEnd(t *testing.T) {
 			e.Clock.Add(61 * time.Second)
 			alpha.free(t, 8000)
 			alpha.report(t)
+			if c.what == "abilities" { // alpha could take it once its agent is updated
+				refusedContainer(t, e, "node-unfit", cid(1), request(500, c.body))
+				return
+			}
 			refused("both are away", 500, testkit.ID(2), testkit.ID(2), testkit.ID(3))
 		})
 	}
@@ -162,5 +174,19 @@ func TestARefusalNamesALargeEnoughNodeFirst(t *testing.T) {
 	p := refusedMemory(t, e, releases, "PUT", containersPath+"/"+cid(1), request(4000, kvm))
 	if p.Node == nil || *p.Node != testkit.ID(3) || !slices.Equal(p.Nodes, []string{testkit.ID(3), testkit.ID(2)}) {
 		t.Errorf("%+v", p)
+	}
+}
+
+// When no node can take it at all, there is no memory to wait for.
+func TestARequestThatNoNodeCanTake(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	alpha.old = true
+	alpha.report(t)
+	for _, body := range []map[string]any{{"devices": []string{"/dev/kvm"}}, mounting(directory("/srv/qits/a", "/data"))} {
+		if p := refusedMemory(t, e, ofQits, "PUT", containersPath+"/"+cid(1), request(100, body)); p.Code != "node-unfit" || !strings.Contains(p.Message, "no other node can take it either") {
+			t.Errorf("%+v", p)
+		}
 	}
 }

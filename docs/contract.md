@@ -1292,7 +1292,7 @@ data:{"kind":"container","id":"<id>","gone":true}
   - else any node.
 
   With `nodes`, `node` is the first of them, the one where the memory is most likely to come. So a reader that does not know `nodes` waits for that one, which is right and can take longer, and does not ask again and again because of a node that
-  can never take it. **Free memory on a node that does not count means nothing:** a request with `/dev/kvm` never fits on a node without it. The list is of the moment of the refusal: a node can join, or its agent can be updated. So ask again every few minutes, too.
+  can never take it. **Free memory on a node that does not count means nothing:** a request with `/dev/kvm` never fits on a node without it. A node that is away, or whose Docker does not answer, counts as long as nothing says that it cannot. The list is of the moment of the refusal: a node can join, or its agent can be updated. So ask again every few minutes, too.
 - **Never compare it with the wanted limit:** `freeMemoryMb` is free for a new container, and what a container has already is not in it. A container with 2048 that is to get 6000 needs 3952, and a
   node may never have 6000 free. Each refusal has the number as it is then, so take the last one. Look at the last `node` frames too when the refusal comes: there is no new frame for what was free before.
 - **Without `freeMemoryNeededMb`** the allotment of the service is the reason, or the turn of another one, and no free memory helps: look at the row of the service in `services` (section 14.11), of the nodes that count.
