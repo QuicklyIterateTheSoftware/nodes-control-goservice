@@ -82,6 +82,7 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		t.Errorf("%s", w.show())
 	}
 	w.d.Break("app:2")
+	release := w.d.HoldTasks("dev-one") // else the rollback may come before anybody looks
 	w.next(one, control.OperationDeploy, func(_ *control.WantedService, d *control.ServiceDefinition) {
 		d.Image, d.Labels = "app:2", map[string]string{hostclaim: "second.example"}
 	})
@@ -89,6 +90,7 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		l := w.report(one).Live
 		return l != nil && l.Labels[hostclaim] == "second.example" && l.Image == "app:2"
 	})
+	release()
 	w.gets(one, control.OutcomeRolledBack, 2)
 	if l := w.report(one).Live; l == nil || l.Labels[hostclaim] != "first.example" || l.Image != "app:1" {
 		t.Errorf("after the rollback: %s", w.show())

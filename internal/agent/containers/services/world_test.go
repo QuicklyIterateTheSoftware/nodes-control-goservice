@@ -52,7 +52,7 @@ type world struct {
 	removals []control.Removal
 	end      func()
 	seen     bytes.Buffer  // all that was ever reported
-	patience time.Duration // of until, 10 s when it is 0
+	patience time.Duration // of until, a minute when it is 0
 }
 
 type syncBuffer struct {
@@ -232,7 +232,8 @@ func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock(
 // until waits until something is so.
 func (w *world) until(what string, is func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(cmp.Or(w.patience, 10*time.Second)); time.Now().Before(end); time.Sleep(cmp.Or(w.patience/600, time.Millisecond)) {
+	// Long, for a machine that is busy: it ends only a test that hangs.
+	for end := time.Now().Add(cmp.Or(w.patience, time.Minute)); time.Now().Before(end); time.Sleep(cmp.Or(w.patience/600, time.Millisecond)) {
 		if is() {
 			return
 		}
