@@ -26,11 +26,21 @@ const (
 	labelApplication  = "qits.platform.deployments.application"
 
 	glancesMemory        = 256 << 20
+	glancesPullTimeout   = 3 * time.Minute
 	pingInterval         = 20 * time.Second
+	ptyInputQueueSize    = 64
+	ptyBlockedPingPeriod = 200 * time.Millisecond
 	cleanupTimeout       = 15 * time.Second
 	execCloseStepWait    = 150 * time.Millisecond
-	execCloseWriteExpiry = 100 * time.Millisecond
+	execCloseWriteExpiry = 200 * time.Millisecond
 )
+
+type ptyStream interface {
+	io.ReadWriteCloser
+	SetWriteDeadline(t time.Time) error
+	Resize(ctx context.Context, cols, rows int) error
+	ExitCode(ctx context.Context) (int, error)
+}
 
 // Options configure the agent terminal runner.
 type Options struct {
@@ -46,9 +56,11 @@ func New(o Options) func(*containers.Process) containers.Terminals {
 
 // Runner executes terminal sessions against the local Docker Engine.
 type Runner struct {
-	docker        *engine.Client
-	log           *slog.Logger
-	execCloseWait time.Duration // pause between SIGINT, EOF, and close on EXEC; defaults to execCloseStepWait
+	docker              *engine.Client
+	log                 *slog.Logger
+	execCloseWait       time.Duration // pause between SIGINT, EOF, and close on EXEC; defaults to execCloseStepWait
+	blockedPingInterval time.Duration // liveness probe period while ptyIn is full; defaults to ptyBlockedPingPeriod
+	startHook           func(ctx context.Context, openLogin func(sealed, sealedFor *string) (*containers.Login, error), w control.WantedTerminal) (ptyStream, func(), error)
 
 	mu     sync.Mutex
 	active map[string]struct{}
@@ -133,7 +145,11 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 		return WriteFrame(pw, kind, payload)
 	}
 
-	pty, cleanup, err := r.startPTY(streamCtx, openLogin, w)
+	start := r.startPTY
+	if r.startHook != nil {
+		start = r.startHook
+	}
+	pty, cleanup, err := start(streamCtx, openLogin, w)
 	if err != nil {
 		_ = send(FrameError, []byte(err.Error()))
 		_ = pw.Close()
@@ -147,52 +163,183 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 		return
 	}
 
-	// Keepalive pings keep relayed TCP connections alive past forwardIdle.
-	pingStop := make(chan struct{})
-	defer close(pingStop)
+	sessionDone := make(chan struct{})
+	ptyDone := make(chan struct{})
+	ptyIn := make(chan []byte, ptyInputQueueSize)
+	writerDone := make(chan struct{})
+	resizeCtx, cancelResize := context.WithCancel(streamCtx)
+	defer cancelResize()
+
+	var stopSessionOnce sync.Once
+	stopSession := func() {
+		stopSessionOnce.Do(func() {
+			cancelResize()
+			close(sessionDone)
+		})
+	}
+
+	// PTY writer goroutine: decoupled from control-frame reading so a blocked pty.Write
+	// (e.g. a non-reading container program during a paste) never prevents reading FrameClose.
 	go func() {
+		defer close(writerDone)
+		writeDead := false
+		for {
+			select {
+			case <-sessionDone:
+				return
+			default:
+			}
+			select {
+			case <-sessionDone:
+				return
+			case chunk := <-ptyIn:
+				if writeDead {
+					continue
+				}
+				if _, err := pty.Write(chunk); err != nil {
+					select {
+					case <-sessionDone:
+						return
+					default:
+						writeDead = true
+					}
+				}
+			}
+		}
+	}()
+
+	var closePTYOnce sync.Once
+	closePTY := func() {
+		closePTYOnce.Do(func() {
+			stopSession()
+			// Unblock any in-progress pty.Write in the writer goroutine and wait for it to
+			// exit before nudging or closing so pty.Write is never called concurrently.
+			_ = pty.SetWriteDeadline(time.Now())
+			<-writerDone
+			if w.Kind == control.TerminalKindExec {
+				r.nudgeExecClose(pty, ptyDone)
+			}
+			_ = pty.Close()
+		})
+	}
+
+	// Resize worker goroutine: coalesces rapid resizes so a slow Docker resize call never
+	// stalls reading FrameClose from the control stream.
+	var resizeMu sync.Mutex
+	var pendingCols, pendingRows int
+	var resizeDirty bool
+	resizeNotify := make(chan struct{}, 1)
+	resizeDone := make(chan struct{})
+	go func() {
+		defer close(resizeDone)
+		for {
+			select {
+			case <-sessionDone:
+				return
+			case <-resizeNotify:
+				resizeMu.Lock()
+				ok := resizeDirty
+				cols, rows := pendingCols, pendingRows
+				resizeDirty = false
+				resizeMu.Unlock()
+				if !ok {
+					continue
+				}
+				rctx, rcancel := context.WithTimeout(resizeCtx, 5*time.Second)
+				_ = pty.Resize(rctx, cols, rows)
+				rcancel()
+			}
+		}
+	}()
+
+	// Keepalive pings keep relayed TCP connections alive past forwardIdle and detect a dropped
+	// control stream even when the PTY produces no output.
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
 		ticker := time.NewTicker(pingInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-pingStop:
+			case <-sessionDone:
 				return
 			case <-streamCtx.Done():
 				return
 			case <-ticker.C:
 				if err := send(FramePing, nil); err != nil {
+					closePTY()
+					cancel()
 					return
 				}
 			}
 		}
 	}()
 
-	// Control -> PTY goroutine.
-	ptyDone := make(chan struct{})
+	enqueue := func(payload []byte) bool {
+		select {
+		case ptyIn <- payload:
+			return true
+		case <-sessionDone:
+			return false
+		case <-streamCtx.Done():
+			return false
+		default:
+		}
+		// ptyIn is full (e.g. massive paste into a non-reading PTY): probe stream liveness with
+		// periodic FramePing so a control-side close/reset wakes us promptly even if FrameClose
+		// is queued behind unread data.
+		probe := r.blockedPingInterval
+		if probe <= 0 {
+			probe = ptyBlockedPingPeriod
+		}
+		ticker := time.NewTicker(probe)
+		defer ticker.Stop()
+		for {
+			select {
+			case ptyIn <- payload:
+				return true
+			case <-sessionDone:
+				return false
+			case <-streamCtx.Done():
+				return false
+			case <-ticker.C:
+				if err := send(FramePing, nil); err != nil {
+					return false
+				}
+			}
+		}
+	}
+
+	// Control -> PTY frame reader goroutine.
 	ctrlDone := make(chan struct{})
 	go func() {
 		defer close(ctrlDone)
 		for {
 			frame, err := ReadFrame(res.Body)
 			if err != nil {
-				r.closePTY(w.Kind, pty, ptyDone)
+				closePTY()
 				cancel()
 				return
 			}
 			switch frame.Kind {
 			case FrameData:
-				if len(frame.Payload) > 0 {
-					_, _ = pty.Write(frame.Payload)
+				if len(frame.Payload) > 0 && !enqueue(frame.Payload) {
+					closePTY()
+					cancel()
+					return
 				}
 			case FrameResize:
 				if cols, rows, ok := DecodeResize(frame.Payload); ok {
-					rctx, rcancel := context.WithTimeout(streamCtx, 5*time.Second)
-					_ = pty.Resize(rctx, cols, rows)
-					rcancel()
+					resizeMu.Lock()
+					pendingCols, pendingRows, resizeDirty = cols, rows, true
+					resizeMu.Unlock()
+					select {
+					case resizeNotify <- struct{}{}:
+					default:
+					}
 				}
 			case FrameClose:
-				r.closePTY(w.Kind, pty, ptyDone)
-				cancel()
+				closePTY()
 				return
 			case FramePing:
 			}
@@ -200,11 +347,13 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 	}()
 
 	// PTY -> Control loop.
+	var sendErr error
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := pty.Read(buf)
 		if n > 0 {
 			if werr := send(FrameData, buf[:n]); werr != nil {
+				sendErr = werr
 				break
 			}
 		}
@@ -214,25 +363,25 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 	}
 	close(ptyDone)
 
+	if sendErr != nil {
+		closePTY()
+		cancel()
+	}
+
 	exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	code, _ := pty.ExitCode(exitCtx)
 	exitCancel()
 	_ = send(FrameExit, EncodeExit(code))
 	_ = pw.Close()
+
+	closePTY()
 	<-ctrlDone
+	<-writerDone
+	<-resizeDone
+	<-pingDone
 }
 
-// closePTY ends the PTY session on control close or stream drop. For EXEC sessions whose PTY is
-// still open, it nudges canonical-mode foreground commands and shells with Ctrl-C then Ctrl-D
-// before closing the hijacked Docker socket; GLANCES containers are force-removed by cleanup().
-func (r *Runner) closePTY(kind string, pty *engine.PTYStream, ptyDone <-chan struct{}) {
-	if kind == control.TerminalKindExec {
-		r.nudgeExecClose(pty, ptyDone)
-	}
-	_ = pty.Close()
-}
-
-func (r *Runner) nudgeExecClose(pty *engine.PTYStream, ptyDone <-chan struct{}) {
+func (r *Runner) nudgeExecClose(pty ptyStream, ptyDone <-chan struct{}) {
 	select {
 	case <-ptyDone:
 		return
@@ -268,7 +417,7 @@ func (r *Runner) nudgeExecClose(pty *engine.PTYStream, ptyDone <-chan struct{}) 
 	}
 }
 
-func (r *Runner) startPTY(ctx context.Context, openLogin func(sealed, sealedFor *string) (*containers.Login, error), w control.WantedTerminal) (*engine.PTYStream, func(), error) {
+func (r *Runner) startPTY(ctx context.Context, openLogin func(sealed, sealedFor *string) (*containers.Login, error), w control.WantedTerminal) (ptyStream, func(), error) {
 	switch w.Kind {
 	case control.TerminalKindExec:
 		return r.startExec(ctx, w)
@@ -365,7 +514,9 @@ func (r *Runner) startGlances(ctx context.Context, openLogin func(sealed, sealed
 				login = &engine.Login{Username: unsealed.Username, Password: unsealed.Password}
 			}
 		}
-		if err := r.docker.Pull(ctx, image, login, nil); err != nil {
+		pullCtx, pullCancel := context.WithTimeout(ctx, glancesPullTimeout)
+		defer pullCancel()
+		if err := r.docker.Pull(pullCtx, image, login, nil); err != nil {
 			return nil, func() {}, fmt.Errorf("pull glances image: %w", err)
 		}
 	} else if err != nil {

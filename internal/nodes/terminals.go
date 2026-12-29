@@ -152,7 +152,8 @@ func (n *Nodes) OpenTerminal(ctx context.Context, target string, req apigen.Term
 		case errors.Is(err, terminals.ErrLimitReached):
 			return apigen.Terminal{}, false, refusal(ErrTerminalLimitReached.Code, "%s", err.Error())
 		case errors.Is(err, terminals.ErrUnavailable):
-			return apigen.Terminal{}, false, refusal(ErrTerminalUnavailable.Code, "%s", err.Error())
+			msg := strings.TrimPrefix(err.Error(), terminals.ErrUnavailable.Error()+": ")
+			return apigen.Terminal{}, false, refusal(ErrTerminalUnavailable.Code, "%s", msg)
 		default:
 			return apigen.Terminal{}, false, err
 		}

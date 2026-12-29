@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -521,5 +522,95 @@ func TestTerminalAuditLoggingNeverLogsBytes(t *testing.T) {
 		closedEvents[1]["closedBy"] != "" || closedEvents[1]["reason"] != "exited" ||
 		closedEvents[1]["exitCode"] != float64(7) || closedEvents[1]["duration"] != float64(15*time.Second) {
 		t.Errorf("unexpected closed[1]: %+v", closedEvents[1])
+	}
+}
+
+func TestGlancesStartTimeoutLongerAndClearMessage(t *testing.T) {
+	if DefaultGlancesStartTimeout != 2*time.Minute {
+		t.Fatalf("DefaultGlancesStartTimeout = %v, want 2m", DefaultGlancesStartTimeout)
+	}
+	if DefaultGlancesStartTimeout <= DefaultStartTimeout {
+		t.Fatalf("DefaultGlancesStartTimeout (%v) must exceed DefaultStartTimeout (%v)", DefaultGlancesStartTimeout, DefaultStartTimeout)
+	}
+
+	mgr := NewManager(Options{
+		StartTimeout:        80 * time.Millisecond,
+		GlancesStartTimeout: 350 * time.Millisecond,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/agent/")
+		if !mgr.HandleAgentStream(w, r, "node-1", id, nil) {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	defer mgr.CloseAll()
+
+	// 1. GLANCES ready after 180ms (> StartTimeout 80ms, < GlancesStartTimeout 350ms) succeeds!
+	agentDone := make(chan struct{})
+	_, fresh, err := mgr.Open(t.Context(), OpenRequest{
+		ID: "g-slow-ok", NodeID: "node-1", NodeName: "alpha", Kind: apigen.TerminalKindGlances,
+		Wanted: apigen.WantedTerminal{ID: "g-slow-ok", Kind: apigen.TerminalKindGlances}, CreatedBy: "alice",
+	}, func() {
+		go func() {
+			defer close(agentDone)
+			pr, pw := io.Pipe()
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/agent/g-slow-ok", pr)
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				_ = pw.Close()
+				return
+			}
+			defer res.Body.Close()
+			defer pw.Close()
+			time.Sleep(180 * time.Millisecond)
+			_ = WriteFrame(pw, FrameReady, nil)
+			for {
+				f, err := ReadFrame(res.Body)
+				if err != nil || f.Kind == FrameClose {
+					_ = WriteFrame(pw, FrameExit, []byte{0, 0, 0, 0})
+					return
+				}
+			}
+		}()
+	})
+	if err != nil || !fresh {
+		t.Fatalf("GLANCES delayed start failed: fresh=%v err=%v", fresh, err)
+	}
+	mgr.Close("g-slow-ok", "alice")
+	<-agentDone
+
+	// 2. GLANCES timing out past GlancesStartTimeout returns clear, actionable message.
+	start := time.Now()
+	_, _, err = mgr.Open(t.Context(), OpenRequest{
+		ID: "g-timeout", NodeID: "node-1", NodeName: "alpha", Kind: apigen.TerminalKindGlances,
+		Wanted: apigen.WantedTerminal{ID: "g-timeout", Kind: apigen.TerminalKindGlances}, CreatedBy: "alice",
+	}, nil)
+	elapsed := time.Since(start)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("GLANCES timeout err = %v, want ErrUnavailable", err)
+	}
+	const wantMsg = "the glances terminal did not start in time: the image may still be loading on the node, try again"
+	if !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("GLANCES timeout err = %q, want substring %q", err.Error(), wantMsg)
+	}
+	if elapsed < 250*time.Millisecond {
+		t.Fatalf("GLANCES timed out too early after %v (should use GlancesStartTimeout 350ms, not StartTimeout 80ms)", elapsed)
+	}
+
+	// 3. EXEC still uses the shorter StartTimeout and standard message.
+	sh := "sh"
+	start = time.Now()
+	_, _, err = mgr.Open(t.Context(), OpenRequest{
+		ID: "e-timeout", NodeID: "node-1", NodeName: "alpha", Kind: apigen.TerminalKindExec,
+		Container: &apigen.TerminalContainer{ID: "c1", Name: "app"}, Shell: &sh,
+		Wanted: apigen.WantedTerminal{ID: "e-timeout", Kind: apigen.TerminalKindExec}, CreatedBy: "alice",
+	}, nil)
+	elapsed = time.Since(start)
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "the agent did not start the terminal in time") {
+		t.Fatalf("EXEC timeout err = %v", err)
+	}
+	if elapsed > 250*time.Millisecond {
+		t.Fatalf("EXEC timeout took %v, expected ~80ms StartTimeout", elapsed)
 	}
 }

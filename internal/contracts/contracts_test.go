@@ -102,7 +102,7 @@ func start(t *testing.T) (*platform, string) {
 	p.hasty = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		LogWait:   10 * time.Millisecond,
-		Terminals: terminals.NewManager(terminals.Options{StartTimeout: 25 * time.Millisecond, Now: p.Clock.Now, Log: slog.New(slog.DiscardHandler)}),
+		Terminals: terminals.NewManager(terminals.Options{StartTimeout: 25 * time.Millisecond, GlancesStartTimeout: 25 * time.Millisecond, Now: p.Clock.Now, Log: slog.New(slog.DiscardHandler)}),
 	}), nil))
 	p.itself = at(p.Serve(t, nodes.New(&nodes.Nodes{
 		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),

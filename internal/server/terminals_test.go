@@ -316,8 +316,9 @@ func TestGlancesImagePullTokenLifecycle(t *testing.T) {
 	pull := &stubImagePullTokens{}
 	e.Nodes.ImagePullTokens = pull
 	e.Nodes.Terminals = terminals.NewManager(terminals.Options{
-		StartTimeout: 250 * time.Millisecond,
-		Now:          e.Clock.Now,
+		StartTimeout:        250 * time.Millisecond,
+		GlancesStartTimeout: 250 * time.Millisecond,
+		Now:                 e.Clock.Now,
 	})
 
 	type wantedTerm struct {
@@ -462,12 +463,12 @@ func TestGlancesImagePullTokenLifecycle(t *testing.T) {
 		t.Fatalf("after FrameError: commissioned=%v revoked=%v", commissioned, revoked)
 	}
 
-	// 3. Agent timeout: token must STILL be revoked immediately!
+	// 3. Agent timeout: token must STILL be revoked immediately, with clear GLANCES timeout message!
 	modeMu.Lock()
 	agentMode = "timeout"
 	modeMu.Unlock()
-	if code, _, _ := e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"}); code != 503 {
-		t.Fatalf("POST GLANCES (timeout) = %d, want 503", code)
+	if code, _, raw := e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"}); code != 503 || !strings.Contains(string(raw), "the glances terminal did not start in time: the image may still be loading on the node, try again") {
+		t.Fatalf("POST GLANCES (timeout) = %d %s, want 503 with clear glances timeout message", code, raw)
 	}
 	commissioned, revoked = pull.snapshot()
 	if len(commissioned) != 3 || len(revoked) != 3 || revoked[2] != "tok-3" {

@@ -1,6 +1,7 @@
 package terminals
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -8,8 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,4 +330,245 @@ func TestExecCloseSkipsCtrlDWhenProcessExitsOnCtrlC(t *testing.T) {
 	if len(received) != 1 || received[0] != 0x03 {
 		t.Fatalf("expected only [0x03] without 0x04, got %x", received)
 	}
+}
+
+// blockingPTY simulates a container PTY whose foreground program never reads stdin:
+// every Write blocks until SetWriteDeadline expires or Close is called, while also
+// failing the test if two goroutines ever call Write concurrently.
+type blockingPTY struct {
+	t *testing.T
+
+	mu            sync.Mutex
+	closed        bool
+	closedCh      chan struct{}
+	deadline      time.Time
+	deadlineCh    chan struct{}
+	writing       bool
+	writesStarted atomic.Int32
+	firstWriteCh  chan struct{}
+	firstOnce     sync.Once
+}
+
+func newBlockingPTY(t *testing.T) *blockingPTY {
+	t.Helper()
+	return &blockingPTY{
+		t:            t,
+		closedCh:     make(chan struct{}),
+		deadlineCh:   make(chan struct{}),
+		firstWriteCh: make(chan struct{}),
+	}
+}
+
+func (b *blockingPTY) Read([]byte) (int, error) {
+	<-b.closedCh
+	return 0, io.EOF
+}
+
+func (b *blockingPTY) Write([]byte) (int, error) {
+	b.mu.Lock()
+	if b.writing {
+		b.mu.Unlock()
+		b.t.Errorf("concurrent pty.Write detected")
+		return 0, io.ErrShortWrite
+	}
+	if b.closed {
+		b.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	b.writing = true
+	b.mu.Unlock()
+
+	defer func() {
+		b.mu.Lock()
+		b.writing = false
+		b.mu.Unlock()
+	}()
+
+	b.writesStarted.Add(1)
+	b.firstOnce.Do(func() { close(b.firstWriteCh) })
+
+	for {
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			return 0, io.ErrClosedPipe
+		}
+		dl := b.deadline
+		dlCh := b.deadlineCh
+		b.mu.Unlock()
+
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		if !dl.IsZero() {
+			rem := time.Until(dl)
+			if rem <= 0 {
+				return 0, os.ErrDeadlineExceeded
+			}
+			timer = time.NewTimer(rem)
+			timerC = timer.C
+		}
+
+		select {
+		case <-b.closedCh:
+			if timer != nil {
+				timer.Stop()
+			}
+			return 0, io.ErrClosedPipe
+		case <-dlCh:
+			if timer != nil {
+				timer.Stop()
+			}
+		case <-timerC:
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+}
+
+func (b *blockingPTY) SetWriteDeadline(t time.Time) error {
+	b.mu.Lock()
+	b.deadline = t
+	close(b.deadlineCh)
+	b.deadlineCh = make(chan struct{})
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *blockingPTY) Resize(context.Context, int, int) error { return nil }
+func (b *blockingPTY) ExitCode(context.Context) (int, error) { return 0, nil }
+
+func (b *blockingPTY) Close() error {
+	b.mu.Lock()
+	if !b.closed {
+		b.closed = true
+		close(b.closedCh)
+	}
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *blockingPTY) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func TestBlockedPTYWriteDoesNotPreventClose(t *testing.T) {
+	t.Run("moderate paste then FrameClose", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		pty := newBlockingPTY(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			_ = rc.EnableFullDuplex()
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			for {
+				f, err := ReadFrame(r.Body)
+				if err != nil {
+					return
+				}
+				if f.Kind == FrameReady {
+					chunk := bytes.Repeat([]byte("x"), 4096)
+					for range 16 {
+						_ = WriteFrame(w, FrameData, chunk)
+					}
+					_ = rc.Flush()
+					// Wait until pty.Write is actively blocked on the first chunk, then send FrameClose.
+					<-pty.firstWriteCh
+					_ = WriteFrame(w, FrameClose, nil)
+					_ = rc.Flush()
+				}
+				if f.Kind == FrameExit {
+					return
+				}
+			}
+		}))
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(nil, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 20 * time.Millisecond
+		runner.startHook = func(context.Context, func(*string, *string) (*containers.Login, error), control.WantedTerminal) (ptyStream, func(), error) {
+			return pty, func() {}, nil
+		}
+
+		sh := "sh"
+		cid := "ctr-blocked-1"
+		start := time.Now()
+		runner.Serve(ctx, c, nil, control.WantedTerminal{
+			ID: "00000000-0000-4000-8000-000000000020", Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+		})
+		elapsed := time.Since(start)
+
+		if !pty.isClosed() {
+			t.Fatal("expected pty.Close() to be called")
+		}
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("Serve took %v; expected prompt return (< 1.5s)", elapsed)
+		}
+	})
+
+	t.Run("saturated ptyIn then control stream closes", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		pty := newBlockingPTY(t)
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			for {
+				f, err := ReadFrame(r.Body)
+				if err != nil {
+					return
+				}
+				if f.Kind == FrameReady {
+					// Send well over ptyInputQueueSize (64) frames so ptyIn completely saturates
+					// and readControl blocks trying to enqueue FrameData, then drop the stream!
+					chunk := bytes.Repeat([]byte("y"), 1024)
+					for range ptyInputQueueSize + 32 {
+						if err := WriteFrame(w, FrameData, chunk); err != nil {
+							return
+						}
+					}
+					_ = rc.Flush()
+					<-pty.firstWriteCh
+					// Give readControl a moment to fill ptyIn and block on enqueue, then return
+					// from the HTTP/2 handler so Go resets the stream (simulating control DELETE
+					// timing out a wedged write).
+					time.Sleep(50 * time.Millisecond)
+					return
+				}
+			}
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(nil, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 20 * time.Millisecond
+		runner.blockedPingInterval = 50 * time.Millisecond
+		runner.startHook = func(context.Context, func(*string, *string) (*containers.Login, error), control.WantedTerminal) (ptyStream, func(), error) {
+			return pty, func() {}, nil
+		}
+
+		sh := "sh"
+		cid := "ctr-blocked-2"
+		start := time.Now()
+		runner.Serve(ctx, c, nil, control.WantedTerminal{
+			ID: "00000000-0000-4000-8000-000000000021", Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+		})
+		elapsed := time.Since(start)
+
+		if !pty.isClosed() {
+			t.Fatal("expected pty.Close() to be called after saturated stream closed")
+		}
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("Serve took %v; expected prompt return (< 1.5s)", elapsed)
+		}
+	})
 }

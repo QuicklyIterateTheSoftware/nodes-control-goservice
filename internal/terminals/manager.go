@@ -20,16 +20,19 @@ const SocketPathPrefix = "/nodes/api/terminals/"
 
 // Default operational bounds.
 const (
-	DefaultMaxPerNode      = 4
-	DefaultMaxGlobal       = 16
-	DefaultScrollbackBytes = 64 << 10
-	DefaultIdleTimeout     = 15 * time.Minute
-	DefaultLingerTimeout   = 30 * time.Second
-	DefaultStartTimeout    = 20 * time.Second
-	DefaultWriteTimeout    = 5 * time.Second
-	DefaultPingInterval    = 30 * time.Second
-	agentPingInterval      = 20 * time.Second
-	maxFrameData           = 32 << 10
+	DefaultMaxPerNode          = 4
+	DefaultMaxGlobal           = 16
+	DefaultScrollbackBytes     = 64 << 10
+	DefaultIdleTimeout         = 15 * time.Minute
+	DefaultLingerTimeout       = 30 * time.Second
+	DefaultStartTimeout        = 20 * time.Second
+	DefaultGlancesStartTimeout = 2 * time.Minute
+	DefaultWriteTimeout        = 5 * time.Second
+	DefaultPingInterval        = 30 * time.Second
+	agentPingInterval          = 20 * time.Second
+	agentCloseWriteGrace       = 250 * time.Millisecond
+	agentCloseReadGrace        = 1 * time.Second
+	maxFrameData               = 32 << 10
 )
 
 // Sentinel errors translated by nodes/server into API refusals.
@@ -72,30 +75,32 @@ type OpenRequest struct {
 
 // Options configure a Manager. Zero fields use defaults.
 type Options struct {
-	MaxPerNode      int
-	MaxGlobal       int
-	ScrollbackBytes int
-	IdleTimeout     time.Duration
-	LingerTimeout   time.Duration
-	StartTimeout    time.Duration
-	WriteTimeout    time.Duration
-	PingInterval    time.Duration
-	Now             func() time.Time
-	Log             *slog.Logger
+	MaxPerNode          int
+	MaxGlobal           int
+	ScrollbackBytes     int
+	IdleTimeout         time.Duration
+	LingerTimeout       time.Duration
+	StartTimeout        time.Duration
+	GlancesStartTimeout time.Duration
+	WriteTimeout        time.Duration
+	PingInterval        time.Duration
+	Now                 func() time.Time
+	Log                 *slog.Logger
 }
 
 // Manager holds all pending and live terminal sessions in memory.
 type Manager struct {
-	maxPerNode      int
-	maxGlobal       int
-	scrollbackBytes int
-	idleTimeout     time.Duration
-	lingerTimeout   time.Duration
-	startTimeout    time.Duration
-	writeTimeout    time.Duration
-	pingInterval    time.Duration
-	now             func() time.Time
-	log             *slog.Logger
+	maxPerNode          int
+	maxGlobal           int
+	scrollbackBytes     int
+	idleTimeout         time.Duration
+	lingerTimeout       time.Duration
+	startTimeout        time.Duration
+	glancesStartTimeout time.Duration
+	writeTimeout        time.Duration
+	pingInterval        time.Duration
+	now                 func() time.Time
+	log                 *slog.Logger
 
 	mu              sync.Mutex
 	sessions        map[string]*Session      // live sessions by id
@@ -125,6 +130,9 @@ func NewManager(o Options) *Manager {
 	if o.StartTimeout <= 0 {
 		o.StartTimeout = DefaultStartTimeout
 	}
+	if o.GlancesStartTimeout <= 0 {
+		o.GlancesStartTimeout = DefaultGlancesStartTimeout
+	}
 	if o.WriteTimeout <= 0 {
 		o.WriteTimeout = DefaultWriteTimeout
 	}
@@ -138,20 +146,21 @@ func NewManager(o Options) *Manager {
 		o.Log = slog.Default()
 	}
 	return &Manager{
-		maxPerNode:      o.MaxPerNode,
-		maxGlobal:       o.MaxGlobal,
-		scrollbackBytes: o.ScrollbackBytes,
-		idleTimeout:     o.IdleTimeout,
-		lingerTimeout:   o.LingerTimeout,
-		startTimeout:    o.StartTimeout,
-		writeTimeout:    o.WriteTimeout,
-		pingInterval:    o.PingInterval,
-		now:             o.Now,
-		log:             o.Log,
-		sessions:        map[string]*Session{},
-		pending:         map[string]*Session{},
-		reservedNode:    map[string]int{},
-		glancesStarting: map[string]chan struct{}{},
+		maxPerNode:          o.MaxPerNode,
+		maxGlobal:           o.MaxGlobal,
+		scrollbackBytes:     o.ScrollbackBytes,
+		idleTimeout:         o.IdleTimeout,
+		lingerTimeout:       o.LingerTimeout,
+		startTimeout:        o.StartTimeout,
+		glancesStartTimeout: o.GlancesStartTimeout,
+		writeTimeout:        o.WriteTimeout,
+		pingInterval:        o.PingInterval,
+		now:                 o.Now,
+		log:                 o.Log,
+		sessions:            map[string]*Session{},
+		pending:             map[string]*Session{},
+		reservedNode:        map[string]int{},
+		glancesStarting:     map[string]chan struct{}{},
 	}
 }
 
@@ -606,7 +615,11 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest, wake func()) (apige
 		wake()
 	}
 
-	timer := time.NewTimer(m.startTimeout)
+	timeout := m.startTimeout
+	if req.Kind == apigen.TerminalKindGlances {
+		timeout = m.glancesStartTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	select {
@@ -626,6 +639,9 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest, wake func()) (apige
 		sess.terminate("timeout", "")
 		if wake != nil {
 			wake()
+		}
+		if req.Kind == apigen.TerminalKindGlances {
+			return apigen.Terminal{}, false, fmt.Errorf("%w: the glances terminal did not start in time: the image may still be loading on the node, try again", ErrUnavailable)
 		}
 		return apigen.Terminal{}, false, fmt.Errorf("%w: the agent did not start the terminal in time", ErrUnavailable)
 	case <-ctx.Done():
@@ -680,12 +696,43 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 
 	done := make(chan struct{})
 	writerDone := make(chan struct{})
+	closeWatcherDone := make(chan struct{})
+
+	// Watch sess.closing so a blocked w.Write (e.g. HTTP/2 flow control full during a massive
+	// paste into a non-reading PTY) unblocks within agentCloseWriteGrace and the handler can
+	// return and reset the stream to wake the agent.
+	go func() {
+		defer close(closeWatcherDone)
+		select {
+		case <-sess.closing:
+			_ = rc.SetWriteDeadline(time.Now().Add(agentCloseWriteGrace))
+		case <-done:
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}()
 
 	// Control -> Agent writer goroutine.
 	// Always checks sess.closing with priority so FrameClose is delivered even when toAgent is full.
+	writeAndFlush := func(kind byte, payload []byte) bool {
+		if err := WriteFrame(w, kind, payload); err != nil {
+			_ = rc.SetReadDeadline(time.Now())
+			return false
+		}
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			_ = rc.SetReadDeadline(time.Now())
+			return false
+		}
+		return true
+	}
 	sendClose := func() {
-		_ = WriteFrame(w, FrameClose, nil)
-		_ = rc.Flush()
+		if !writeAndFlush(FrameClose, nil) {
+			return
+		}
+		// Bound how long we wait for FrameExit in case the agent's control reader is blocked
+		// behind a saturated PTY input queue while FrameClose fit into the transport buffer.
+		_ = rc.SetReadDeadline(time.Now().Add(agentCloseReadGrace))
 	}
 	go func() {
 		defer close(writerDone)
@@ -714,10 +761,9 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 				default:
 				}
 				if cols, rows, ok := sess.takeResize(); ok {
-					if err := WriteFrame(w, FrameResize, EncodeResize(cols, rows)); err != nil {
+					if !writeAndFlush(FrameResize, EncodeResize(cols, rows)) {
 						return
 					}
-					_ = rc.Flush()
 				}
 			case f := <-sess.toAgent:
 				select {
@@ -726,10 +772,9 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 					return
 				default:
 				}
-				if err := WriteFrame(w, f.Kind, f.Payload); err != nil {
+				if !writeAndFlush(f.Kind, f.Payload) {
 					return
 				}
-				_ = rc.Flush()
 			case <-ticker.C:
 				select {
 				case <-sess.closing:
@@ -737,13 +782,20 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 					return
 				default:
 				}
-				if err := WriteFrame(w, FramePing, nil); err != nil {
+				if !writeAndFlush(FramePing, nil) {
 					return
 				}
-				_ = rc.Flush()
 			}
 		}
 	}()
+
+	finishIO := func() {
+		close(done)
+		<-closeWatcherDone
+		<-writerDone
+		_ = rc.SetReadDeadline(time.Time{})
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 
 	// Agent -> Control reader loop.
 	var pendingUTF8 []byte
@@ -763,8 +815,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 				msg = "agent failed to start terminal"
 			}
 			sess.signalReady(errors.New(msg))
-			close(done)
-			<-writerDone
+			finishIO()
 			sess.finish(-1, "error")
 			return true
 		case FrameData:
@@ -785,8 +836,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 			} else {
 				exitCode = 0
 			}
-			close(done)
-			<-writerDone
+			finishIO()
 			sess.finish(exitCode, "exited")
 			return true
 		case FramePing:
@@ -796,8 +846,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 	if len(pendingUTF8) > 0 {
 		sess.broadcast(strings.ToValidUTF8(string(pendingUTF8), "\uFFFD"))
 	}
-	close(done)
-	<-writerDone
+	finishIO()
 	sess.finish(exitCode, "agent-disconnected")
 	return true
 }
