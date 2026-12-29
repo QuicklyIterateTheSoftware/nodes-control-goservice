@@ -801,6 +801,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listAllotments",
           "method": "GET",
           "path": "/nodes/api/allotments",
@@ -1534,6 +1550,22 @@
           },
           "status": 409,
           "file": "nodes-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "nodes-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -2477,6 +2509,19 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteMirrorReset.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -3217,6 +3262,22 @@
           }
         },
         {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listImagePins",
           "method": "GET",
           "path": "/nodes/api/pins/images",
@@ -3651,6 +3712,22 @@
           },
           "body": {
             "part": "git"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
           },
           "status": 403,
           "file": null,
@@ -4171,6 +4248,22 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/resetNodeMirror.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/everything",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/deleteMirrorReset.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -22442,6 +22535,28 @@
           },
           "status": 200,
           "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/resetNodeMirror.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [
+              "$.lastCallAt",
+              "$.reported.startedAt",
+              "$.switchedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteMirrorReset",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/mirror/resets/git",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/deleteMirrorReset.json",
           "frozen": {
             "ids": [
               "$.node.id"
