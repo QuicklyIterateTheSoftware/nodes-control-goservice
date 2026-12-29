@@ -177,6 +177,16 @@ func (d servicesRead) viewResult(swarm string, r store.ServiceResult) (none apig
 	return out, nil
 }
 
+// withoutLogs leaves out what is long.
+func withoutLogs(r *apigen.ServiceResult) {
+	if r == nil {
+		return
+	}
+	for i := range r.FailedTasks {
+		r.FailedTasks[i].Log = nil
+	}
+}
+
 // serviceView is one service, without its inspect document.
 func (n *Nodes) serviceView(ctx context.Context, q *store.Queries, id string) (none apigen.Service, _ error) {
 	d, err := readServices(ctx, q, &id)
@@ -252,11 +262,7 @@ func (n *Nodes) Services(ctx context.Context, swarm, consumer string) ([]apigen.
 			if err != nil {
 				return err
 			}
-			if v.Result != nil {
-				for i := range v.Result.FailedTasks {
-					v.Result.FailedTasks[i].Log = nil
-				}
-			}
+			withoutLogs(v.Result)
 			out = append(out, v)
 		}
 		return nil

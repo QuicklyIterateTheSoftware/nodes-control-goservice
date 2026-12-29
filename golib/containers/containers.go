@@ -1,5 +1,5 @@
-// Package containers tells a service at once what changes in its containers on the nodes, and when memory gets free there
-// (GET /nodes/api/live of nodes-control, nodes-68).
+// Package containers tells a service at once what changes in its containers on the nodes and in its swarm services, and when
+// memory gets free there (GET /nodes/api/live of nodes-control, nodes-68 and nodes-73).
 //
 //	go containers.Follow(ctx, containers.FollowOptions{
 //		Service:   "https://nodes-control.qits." + domain,
@@ -25,6 +25,12 @@
 // A 409 with the code no-space is a Refusal. Keep it, and make the same call again once Refusal.MayFit of a Node is true; look at
 // the nodes that came before the refusal too. Do not compare the wanted limit with FreeMemoryMb: a raise from 2048 to 6000 needs
 // 3952, and a node that has them may never have 6000.
+//
+// # A deployment
+//
+// SwarmService tells of the services in the swarms: the state, and in Result what became of the present generation, with the time
+// since when the new tasks are healthy and those that failed. Compare Result.Deployment, or Generation, with what was asked for:
+// the row before the request can come after its answer. A swarm service is no Service here, which is the address of nodes-control.
 package containers
 
 import (

@@ -431,6 +431,7 @@ type Service struct {
 	RequestedBy     string
 	ChangedAt       time.Time
 	ChangedRevision int64
+	Owner           *string
 }
 
 type ServiceInspect struct {

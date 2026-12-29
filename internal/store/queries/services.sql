@@ -103,6 +103,10 @@ UPDATE service SET spec = $2, spec_generation = generation, spec_healthy = false
 UPDATE service SET generation = $2, operation = $3, deployment = $4, begun = false, requested_at = $5, requested_by = $6, changed_at = $5,
   changed_revision = $7 WHERE id = $1;
 
+-- name: SetServiceOwner :exec
+-- It stays that of the first one.
+UPDATE service SET owner = sqlc.arg(owner)::text WHERE id = $1 AND owner IS NULL;
+
 -- name: SetServiceReplicas :exec
 UPDATE service SET replicas = sqlc.arg(replicas)::integer WHERE id = $1;
 

@@ -1821,6 +1821,28 @@ type LiveContainer struct {
 	MemoryWaits *MemoryWaits `json:"memoryWaits"`
 }
 
+// LiveService: The row of a frame of the kind service: how a swarm service and its deployment
+// go. Each field is that of Service, and getService has the rest.
+type LiveService struct {
+	ID          string        `json:"id"`
+	Consumer    string        `json:"consumer"`
+	Swarm       string        `json:"swarm"`
+	Name        *string       `json:"name"`
+	Application *string       `json:"application"`
+	Generation  int64         `json:"generation"`
+	Wanted      ServiceWanted `json:"wanted"`
+	State       ServiceState  `json:"state"`
+	LastState   *ServiceState `json:"lastState"`
+	StateSince  time.Time     `json:"stateSince"`
+	Problem     *string       `json:"problem"`
+	Image       *string       `json:"image"`
+	Replicas    *int32        `json:"replicas"`
+	Running     *int32        `json:"running"`
+	// What became of this generation, with the time since when it is healthy and the failed
+	// tasks. The log of a failed task is always null here: getService has it.
+	Result *ServiceResult `json:"result"`
+}
+
 // LiveNode: The row of a frame of the kind node.
 type LiveNode struct {
 	ID string `json:"id"`
@@ -9512,8 +9534,8 @@ func RegisterSuggestions(mux apicall.Mux, h SuggestionsEndpoints, gate apicall.G
 // ContainersEndpoints are the operations of the tag Containers.
 type ContainersEndpoints interface {
 	// StreamLive answers GET /nodes/api/live.
-	// Every change of a container, and of the free memory of a node, as it happens (Server-Sent
-	// Events)
+	// Every change of a container, of a swarm service, and of the free memory of a node, as it
+	// happens (Server-Sent Events)
 	// It is raw: a stream of events
 	StreamLive(w http.ResponseWriter, r *http.Request)
 	// ListContainers answers GET /nodes/api/containers.

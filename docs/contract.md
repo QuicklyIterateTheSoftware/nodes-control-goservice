@@ -1270,12 +1270,14 @@ The masks in `/sys` stay (`/sys/firmware`, `/sys/devices/virtual/powercap`), but
 ### 14.10 The live stream
 
 `GET /nodes/api/live` answers `text/event-stream` and stays open. First comes everything as it is now, then `ready`, then each change, normally within a few hundred
-milliseconds after it happened. For the readers of section 14.
+milliseconds after it happened, and within a second. For the readers of section 14.
 
 ```
 data:{"kind":"container","id":"<id>","row":{"id":"<id>","state":"running","memoryMb":128,"memoryChange":2,"memoryInForce":{"memoryMb":6000,"change":1}, ...}}
 
 data:{"kind":"node","id":"<node>","row":{"id":"<node>","target":"laptop","freeMemoryMb":7872,"allotmentsApply":false,"services":[]}}
+
+data:{"kind":"service","id":"<id>","row":{"id":"<id>","generation":7,"state":"running","running":1,"result":{"deployment":"<word>","outcome":"healthy","healthySince":"...","failedTasks":[], ...}, ...}}
 
 data:{"kind":"ready"}
 
@@ -1285,6 +1287,12 @@ data:{"kind":"container","id":"<id>","gone":true}
 - **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
 - **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
   refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
+- **`service`** is a swarm service (section 16) and how its deployment goes, from nodes-73 on: `id`, `consumer`, `swarm`, `name`, `application`, `generation`, `wanted`, `state`, `lastState`, `stateSince`, `problem`, `image`,
+  `replicas`, `running`, and `result` of the present generation with `healthySince` and `failedTasks`. Each is that of section 16.3. The rest is in `GET /nodes/api/services/<id>`: the tasks, `live`, the
+  time of the last report, and the output of a failed task, of which `log` is always `null` here. A row comes only when something in it changed.
+  - **Look at `result.deployment` or `generation` first:** a row of the generation before can come after the answer to a request.
+  - A result that a newer request overtook is not in a row, which has the newest generation: `GET /nodes/api/services/<id>/results` has it.
+  - **A control service from before nodes-73 says nothing of swarm services, and no error.** Go on asking for each one that no frame has named since you connected.
 - **What to compare it with:** the refusal has `freeMemoryNeededMb`, and `node` when only that one can take it. Make the same call again once `freeMemoryMb` of the node, or of any node without `node`,
   is not lower. **Never compare it with the wanted limit:** `freeMemoryMb` is free for a new container, and what a container has already is not in it. A container with 2048 that is to get 6000 needs 3952, and a
   node may never have 6000 free. Each refusal has the number as it is then, so take the last one. Look at the last `node` frames too when the refusal comes: there is no new frame for what was free before.
@@ -1295,14 +1303,15 @@ data:{"kind":"container","id":"<id>","gone":true}
   "node": "<node>", "freeMemoryNeededMb": 3952 }
 ```
 
-- **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
+- **A service gets the containers and the swarm services that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
   gets every node, with what each service has there.
-- `gone` means that the container is not known any more. One that ended while nobody listened is just missing in the next state.
+- **A swarm service is that of the first service that defines it or takes it over,** and stays so whoever changes it later. One that a person took over has none until a service defines it: that service hears of it from then on.
+- `gone` means that the container or the swarm service is not known any more. One that ended while nobody listened is just missing in the next state.
 - Ignore a kind and a field that you do not know. `ping` comes when nothing else has for 25 s.
 - **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
   During a deployment two tasks serve streams, and each tells what is written through the other.
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
-  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`.
+  containers and swarm services that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`.
 
 ### 14.11 How much memory a service may use
 
@@ -1546,7 +1555,7 @@ A consumer such as qits-deployments sends the complete definition of a service a
 | `PUT /nodes/api/services/<id>` | requests a service, or its next version |
 | `GET /nodes/api/services/<id>` | shows it, with its tasks, the last result and `docker service inspect` |
 | `GET /nodes/api/services?swarm=&consumer=` | shows all, without inspect documents, tasks and logs |
-| `GET /nodes/api/services/<id>/results?deployment=` | the results of its last 20 generations, the newest first |
+| `GET /nodes/api/services/<id>/results?deployment=` | the results of its last 20 generations, the newest first. The live stream (section 14.10) tells of the present one at once |
 | `POST /nodes/api/services/comparison` | says what a definition would change, and changes nothing: section 16.7 |
 | `POST /nodes/api/services/<id>/rollback` `{"deployment": "..."}` | puts the version before back: section 16.8 |
 | `POST /nodes/api/services/<id>/restart` `{"deployment": "..."}` | replaces its tasks, one after the other |

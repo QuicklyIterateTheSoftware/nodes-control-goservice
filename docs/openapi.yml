@@ -1003,6 +1003,33 @@ components:
           oneOf:
           - $ref: "#/components/schemas/MemoryWaits"
           - type: "null"
+    LiveService:
+      type: object
+      required: [id, consumer, swarm, name, application, generation, wanted, state, lastState, stateSince, problem, image, replicas, running, result]
+      description: "The row of a frame of the kind service: how a swarm service and its deployment go. Each field is that of Service, and getService has the rest."
+      properties:
+        id: { type: string }
+        consumer: { type: string }
+        swarm: { type: string }
+        name: { type: [string, "null"] }
+        application: { type: [string, "null"] }
+        generation: { type: integer, format: int64, minimum: 1 }
+        wanted: { $ref: "#/components/schemas/ServiceWanted" }
+        state: { $ref: "#/components/schemas/ServiceState" }
+        lastState:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceState"
+          - type: "null"
+        stateSince: { type: string, format: date-time }
+        problem: { type: [string, "null"] }
+        image: { type: [string, "null"] }
+        replicas: { type: [integer, "null"], format: int32 }
+        running: { type: [integer, "null"], format: int32 }
+        result:
+          description: "What became of this generation, with the time since when it is healthy and the failed tasks. The log of a failed task is always null here: getService has it."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceResult"
+          - type: "null"
     LiveNode:
       type: object
       required: [id, target, freeMemoryMb, allotmentsApply, services]
@@ -5283,16 +5310,17 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/live:
     get:
-      summary: "Every change of a container, and of the free memory of a node, as it happens (Server-Sent Events)"
+      summary: "Every change of a container, of a swarm service, and of the free memory of a node, as it happens (Server-Sent Events)"
       description: |-
         First the present state, then a frame "ready", then each change after its commit. The data of a
         frame is one JSON object: {"kind":"container","id":"...","row":{...}} with a LiveContainer,
         {"kind":"container","id":"...","gone":true} for one that was given up and is gone,
+        the same with the kind "service" and a LiveService for a swarm service,
         {"kind":"node","id":"...","row":{...}} with a LiveNode, {"kind":"ready"}, and {"kind":"ping"}
-        every 25 seconds. A service gets the containers that it requested itself, by the subject of its
-        token, and everybody else gets all. States in between can be left out, the last one never. There
-        is no replay: after a reconnect the whole state comes again, and a container that is not in it is
-        gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
+        every 25 seconds. A service gets the containers and the swarm services that it requested itself,
+        by the subject of its token, and everybody else gets all. States in between can be left out, the
+        last one never. There is no replay: after a reconnect the whole state comes again, and a
+        container or a swarm service that is not in it is gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
         module qits.wohlben.eu/nodes-control-golib reads it.
       operationId: streamLive
       tags: [Containers]

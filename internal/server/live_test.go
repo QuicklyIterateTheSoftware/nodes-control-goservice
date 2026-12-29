@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +21,10 @@ const (
 	// The subjects of two services.
 	releases   = "dev-qits-release-service"
 	workspaces = "dev-qits-workspaces-goservice"
+	deployer   = "dev-qits-deployments-goservice"
 	// recordedStream is what the client library is tested with (golib/containers). QITS_GOLDEN_UPDATE=true writes it.
-	recordedStream = "../../golib/containers/testdata/stream.txt"
+	recordedStream   = "../../golib/containers/testdata/stream.txt"
+	recordedServices = "../../golib/containers/testdata/services.txt"
 )
 
 type inForce struct {
@@ -44,6 +47,8 @@ type liveRow struct {
 	FreeMemoryMb    *int64
 	AllotmentsApply bool
 	Services        []allotment
+	Running         *int
+	Result          *serviceResult
 }
 
 // stream is an open GET /nodes/api/live.
@@ -219,14 +224,20 @@ func TestAServiceHearsOfItsContainer(t *testing.T) {
 	alpha.report(t)
 	s.until("it is gone", func(string) bool { return s.gone[cid(1)] })
 
+	s.recorded(recordedStream)
+}
+
+// recorded compares what was said with the file that the client library is tested with.
+func (s *stream) recorded(path string) {
+	s.t.Helper()
 	got := []byte(strings.Join(s.said, "\n") + "\n")
 	if os.Getenv("QITS_GOLDEN_UPDATE") == "true" {
-		if err := os.WriteFile(recordedStream, got, 0o644); err != nil {
-			t.Fatal(err)
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			s.t.Fatal(err)
 		}
 	}
-	if want, err := os.ReadFile(recordedStream); err != nil || !bytes.Equal(got, want) {
-		t.Errorf("%s is out of date (QITS_GOLDEN_UPDATE=true writes it): %v\n%s", recordedStream, err, got)
+	if want, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+		s.t.Errorf("%s is out of date (QITS_GOLDEN_UPDATE=true writes it): %v\n%s", path, err, got)
 	}
 }
 
@@ -366,5 +377,133 @@ func TestTwoTasksServeTheStream(t *testing.T) {
 	}
 	if s = listen(t, e, e.URL, releases).ready(); !s.shows(cid(1), 100, 1)("") {
 		t.Errorf("%v", s.rows)
+	}
+}
+
+// deploys requests a swarm service as a service.
+func deploys(t *testing.T, e *testkit.Env, caller, id, name, deployment string) {
+	t.Helper()
+	e.Must(t, caller, "PUT", servicesPath+"/"+id, definition(deployment, map[string]any{"name": name}), nil)
+}
+
+// The whole way of a deployment, as the service that asked for it hears it (nodes-73). What is said is recorded for the client library.
+func TestAServiceHearsOfItsDeployment(t *testing.T) {
+	e, alpha := oneManager(t)
+	s := listen(t, e, e.URL, deployer).ready()
+	row := func() liveRow { return s.rows[cid(1)] }
+	deploys(t, e, deployer, cid(1), "example", "d1")
+	s.until("it is requested", func(string) bool { return row().State == "waiting" && row().Result.Outcome == "pending" })
+
+	reports := func(what string, state string, outcome map[string]any, is func(liveRow) bool) {
+		t.Helper()
+		one := reportedService(cid(1), "example", row().Generation, state, nil)
+		if outcome != nil {
+			one["result"] = outcome
+		}
+		at := time.Now()
+		alpha.says(t, one)
+		s.until(what, func(string) bool { return is(row()) })
+		if d := time.Since(at); d > time.Second {
+			t.Errorf("%s: it took %v", what, d)
+		}
+	}
+	reports("it updates", "updating", outcomeOf(1, "pending", nil), func(r liveRow) bool { return r.State == "updating" && *r.Running == 1 })
+	reports("the tasks are healthy, and Swarm still watches them", "updating", outcomeOf(1, "pending", map[string]any{"healthySince": e.Clock.Now()}),
+		func(r liveRow) bool { return r.Result.HealthySince != nil && r.Result.Outcome == "pending" })
+	reports("the result", "running", outcomeOf(1, "healthy", map[string]any{"healthySince": e.Clock.Now()}),
+		func(r liveRow) bool {
+			return r.State == "running" && r.Result.Outcome == "healthy" && r.Result.At != nil
+		})
+
+	// The time of a report alone is nothing new.
+	said := len(s.said)
+	for range 3 {
+		e.Clock.Add(10 * time.Second)
+		alpha.report(t)
+		time.Sleep(300 * time.Millisecond)
+	}
+	deploys(t, e, deployer, cid(1), "example", "d2")
+	s.until("the next one", func(string) bool { return row().Generation == 2 })
+	for _, text := range s.said[said : len(s.said)-1] {
+		if strings.Contains(text, `"kind":"service"`) {
+			t.Errorf("nothing changed, and it was said: %s", text)
+		}
+	}
+	const output = "no database at db:5432"
+	reports("it fails", "running", outcomeOf(2, "rolled-back", map[string]any{"reason": "unhealthy", "problem": "a task ended", "failedTasks": []any{
+		map[string]any{"id": "t1", "nodeId": "m1", "state": "failed", "error": "task: non-zero exit (1)", "exitCode": 1, "log": output}}}),
+		func(r liveRow) bool {
+			return r.Result.Outcome == "rolled-back" && len(r.Result.FailedTasks) == 1 && *r.Result.FailedTasks[0].ExitCode == 1 && r.Result.FailedTasks[0].Log == nil
+		})
+	if text := strings.Join(s.said, "\n"); strings.Contains(text, output) {
+		t.Error("the output of a task is in the stream")
+	}
+
+	// Whoever connects now gets the whole state first.
+	if again := listen(t, e, e.URL, deployer).ready(); again.rows[cid(1)].Result.Outcome != "rolled-back" {
+		t.Errorf("%s", again.said)
+	}
+	e.Must(t, deployer, "DELETE", servicesPath+"/"+cid(1), nil, nil)
+	s.until("it is given up", func(string) bool { return row().State == "ending" })
+	alpha.says(t, reportedService(cid(1), "example", 2, "gone", nil))
+	s.until("it is gone", func(string) bool { return s.gone[cid(1)] })
+	s.recorded(recordedServices)
+}
+
+func TestWhoseServicesAreInTheStream(t *testing.T) {
+	e, alpha := oneManager(t)
+	alpha.swarm.unmanaged = []any{map[string]any{"name": "taken", "application": "env:taken", "image": "taken:1"}}
+	alpha.report(t)
+	deploys(t, e, deployer, cid(1), "one", "d1")
+	deploys(t, e, workspaces, cid(2), "two", "d1")
+	deploys(t, e, testkit.Admin, cid(3), "three", "d1")
+	callService(t, e, "POST", "/"+cid(4)+"/takeover", 201, map[string]any{"consumer": "qits-deployments", "swarm": "alpha", "application": "env:taken"}) // by a person
+	deploys(t, e, testkit.Admin, cid(1), "one", "d2")                                                                                                    // it stays that of its service
+	own := listen(t, e, e.URL, deployer).ready()
+	all := []string{cid(1), cid(2), cid(3), cid(4)}
+	sees := func(when string, want map[string][]string) {
+		t.Helper()
+		for caller, ids := range want {
+			s := listen(t, e, e.URL, caller).ready()
+			for _, id := range all {
+				if _, there := s.rows[id]; there != slices.Contains(ids, id) {
+					t.Errorf("%s: %s sees %s: %v", when, caller, id, there)
+				}
+			}
+		}
+	}
+	sees("at first", map[string][]string{deployer: {cid(1)}, workspaces: {cid(2)}, "dev-qits-other": {}, testkit.Admin: all, "qits:agent": all})
+
+	// What a person took over is that of the service that defines it first, also when a person has defined it before.
+	deploys(t, e, workspaces, cid(3), "three", "d2")
+	deploys(t, e, deployer, cid(1), "one", "d3")
+	own.until("its own one changes", func(string) bool { return own.rows[cid(1)].Generation == 3 })
+	sees("then", map[string][]string{deployer: {cid(1)}, workspaces: {cid(2), cid(3)}})
+	if text := strings.Join(own.said, "\n"); strings.Contains(text, cid(2)) || strings.Contains(text, cid(3)) || strings.Contains(text, cid(4)) {
+		t.Errorf("a service hears of the services of others: %s", text)
+	}
+}
+
+// Whatever holds the read of the services up, the containers are told as before.
+func TestTheServicesDoNotHoldTheContainersUp(t *testing.T) {
+	e, _ := oneManager(t)
+	has(e, t, releases, cid(1), request(100, nil))
+	deploys(t, e, deployer, cid(2), "example", "d1")
+	s := listen(t, e, e.URL, releases).ready()
+	tx, err := e.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // it only holds the lock
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE service_result IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	for mb := 101; mb < 105; mb++ {
+		at := time.Now()
+		e.Must(t, releases, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": mb}, nil)
+		s.until("the wanted limit", func(string) bool { return s.rows[cid(1)].MemoryMb == mb })
+		if d := time.Since(at); d > time.Second {
+			t.Errorf("it took %v", d)
+		}
 	}
 }
