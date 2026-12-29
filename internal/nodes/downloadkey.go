@@ -47,7 +47,7 @@ func (n *Nodes) downloadKey(ctx context.Context) (ed25519.PrivateKey, error) {
 			return nil, err
 		}
 		if made > 0 {
-			n.Log.WarnContext(ctx, "a new key signs the download keys: those of join tokens from before do not work any more")
+			n.Log.InfoContext(ctx, "a new key signs the download keys: those of join tokens from before do not work any more")
 		}
 		seed, err = q.GetDownloadKey(ctx) // of whoever was first
 		if err != nil {
