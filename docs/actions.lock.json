@@ -322,6 +322,142 @@
       ]
     },
     "nodes list": {},
+    "nodes maintenance end": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes maintenance schedule add": {
+      "args": [
+        {
+          "names": [
+            "--containers"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--days"
+          ],
+          "type": "array"
+        },
+        {
+          "names": [
+            "--end"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--start"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--zone"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes maintenance schedule list": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes maintenance schedule remove": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--schedule"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes maintenance show": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes maintenance start": {
+      "args": [
+        {
+          "names": [
+            "--containers"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--starts-at"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--until"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "nodes memory": {
       "args": [
         {

@@ -196,7 +196,7 @@ type Refusal struct {
 	Maintenance []NodeInMaintenance `json:"maintenance"`
 }
 
-// NodeInMaintenance is a node that could have taken what was refused but for its maintenance.
+// NodeInMaintenance is a node that can take what was refused once its maintenance has ended.
 type NodeInMaintenance struct {
 	Node   NodeRef    `json:"node"`
 	Until  *time.Time `json:"until"`  // when it ends by itself. Nil: when somebody ends it

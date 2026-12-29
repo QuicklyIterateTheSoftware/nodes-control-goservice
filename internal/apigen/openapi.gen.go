@@ -3206,9 +3206,9 @@ type Problem struct {
 	// allotment of the service is the reason, or the turn of another one: then its row in
 	// listAllotments for these nodes says when to ask again.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
-	// With no-space, the nodes that could have taken it but for their maintenance, the one whose
-	// maintenance ends first first. Ask again when it ends: freeMemoryMb of the node in GET
-	// /nodes/api/live is null until then. Left out when no maintenance is a reason.
+	// With no-space, the nodes that can take it once their maintenance has ended, the first to
+	// end first. Ask again when it ends: freeMemoryMb of the node in GET /nodes/api/live is null
+	// until then. Left out when no maintenance is a reason.
 	Maintenance []NodeInMaintenance `json:"maintenance,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`

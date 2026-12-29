@@ -472,6 +472,129 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MaintenanceSchedule",
+      "table": "maintenance_schedule",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getNodeMaintenance",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/maintenance",
+          "dto": "NodeMaintenance",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listMaintenanceSchedules",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/maintenance/schedules",
+          "dto": "MaintenanceSchedule",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MaintenanceStop",
+      "table": "maintenance_stop",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getNodeMaintenance",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/maintenance",
+          "dto": "NodeMaintenance",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listContainers",
+          "method": "GET",
+          "path": "/nodes/api/containers",
+          "dto": "Container",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MaintenanceTold",
+      "table": "maintenance_told",
+      "marking": "technical",
+      "reason": "the nodes whose maintenance was told of, so that its start and its end are told once",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MaintenanceWindow",
+      "table": "maintenance_window",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getNodeMaintenance",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/maintenance",
+          "dto": "NodeMaintenance",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "dto": "Node",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.MemoryTurn",
       "table": "memory_turn",
       "marking": "technical",

@@ -1431,7 +1431,7 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 - **Swarm services are not touched** (sections 16 and 17), nor are the relays, the mirror and the cleanup of the node. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
   `active` afterwards. A service that can run on that machine only, for a volume or a constraint, is down for that time, or is scaled to 0 before with `PUT /nodes/api/services/<id>/replicas`.
 
-**The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that could have taken it but for this, the one that is free again first first:
+**The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that can take it once that has ended, the first to end first:
 
 ```json
 { "code": "no-space", "message": "no space available: 3000 MiB were asked for, and the most that a fitting node has free is 400 MiB. The node ws-proof is in maintenance until 18:00Z (kernel upgrade)",
@@ -1441,7 +1441,7 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
 - **When to ask again** is as ever: when `freeMemoryMb` of a node that counts is not lower than `freeMemoryNeededMb` (section 14.10). It is `null` during the maintenance and a number right after it, so a reader that does not know `maintenance` neither asks in vain all the time nor gives up. Without the
   stream, ask at `until`, or every few minutes when that is `null`. It can also end sooner.
 - `node`, `nodes` and the missing `freeMemoryNeededMb` of an allotment mean what they always do. When the node can never take it, the answer is `node-unfit`, in a maintenance too.
-- A node is not in `maintenance` when it would not have had the memory anyway. Of one that is away only its usable memory is known, and that counts then.
+- `maintenance` has each node in maintenance that can take it at all and whose usable memory is enough. Whether so much is free there is not looked at: before the end that helps nobody.
 - **The live stream** has `maintenance` in the row of the node, with `since`, `until`, `reason` and `containers`. When it ends, a row without it comes, with `freeMemoryMb`: normally within a second, and within 5 at most.
 - **Turns** (section 14.11) that a service has on the node stay, as long as it asks again within 3 minutes as always. Nobody gets a turn because of a maintenance, and whoever gets its memory on another node gives up the one here.
 

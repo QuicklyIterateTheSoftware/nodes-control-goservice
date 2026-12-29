@@ -128,37 +128,20 @@ func (w *work) maintained(ctx context.Context, refused error, of []store.ListRoo
 	return refused
 }
 
-// heldBack are the nodes in maintenance that could give somebody the memory but for that, as far as that is known: what is free on one that is away now
-// nobody can say, only how much it has at all.
-func (w *work) heldBack(ctx context.Context, rooms []store.ListRoomsRow, all loads, need needs, who asker, asked int64, now time.Time) (out []store.ListRoomsRow, err error) {
-	var s allotments
-	read := false
+// heldBack are the nodes in maintenance that somebody waits for: those that can take it and ever have so much memory for containers. Whether it is free
+// there does not matter: before the end of the maintenance it is no use to anybody.
+func heldBack(rooms []store.ListRoomsRow, need needs, asked int64) (out []store.ListRoomsRow) {
 	for _, room := range rooms {
-		if !inMaintenance(room) || !room.Joined || lacks(room, need) != "" {
-			continue
+		if waitsFor(room, need) && (room.MemoryTotalBytes == nil || usable(*room.MemoryTotalBytes, room.UsableMemoryMb) >= asked) {
+			out = append(out, room)
 		}
-		if room.MemoryTotalBytes != nil {
-			most := all.free(room, "")
-			if isAway(room, now) {
-				most = usable(*room.MemoryTotalBytes, room.UsableMemoryMb)
-			}
-			if room.AllotmentsApply && who.service != "" {
-				if !read {
-					if s, err = readAllotments(ctx, w.Queries, now); err != nil {
-						return nil, err
-					}
-					read = true
-				}
-				left, _ := s.left(room, all, who)
-				most = min(most, left)
-			}
-			if most < asked {
-				continue
-			}
-		}
-		out = append(out, room)
 	}
-	return out, nil
+	return out
+}
+
+// waitsFor reports whether a node is in maintenance and nothing that is known speaks against it afterwards.
+func waitsFor(room store.ListRoomsRow, need needs) bool {
+	return inMaintenance(room) && room.Joined && lacks(room, need) == ""
 }
 
 // --- what a window does ---

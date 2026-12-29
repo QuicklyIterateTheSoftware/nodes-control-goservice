@@ -187,7 +187,7 @@ func TestANodeInMaintenanceGetsNothingNew(t *testing.T) {
 	if want := "no space available: 3000 MiB were asked for, and the most that a fitting node has free is 400 MiB. The node alpha is in maintenance until 10:00Z (kernel upgrade)"; p.Message != want || *p.Maintenance[0].Reason != "kernel upgrade" {
 		t.Errorf("%q, want %q", p.Message, want)
 	}
-	refusedNow(t, e, releases, "PUT", path(11), request(7000, nil), "no-space, needs 7000") // which it has not in any case
+	refusedNow(t, e, releases, "PUT", path(11), request(9000, nil), "no-space, needs 9000") // which it never has
 	refusedNow(t, e, releases, "PUT", path(11), request(500, onAlpha), "no-space, needs 500, alpha until 10:00")
 	refusedNow(t, e, releases, "PUT", path(11), request(500, map[string]any{"node": "alpha", "devices": []any{"/dev/kvm"}}), "node-unfit, needs -")
 	refusedNow(t, e, releases, "POST", path(2)+"/start", nil, "no-space, needs 1000, alpha until 10:00")
@@ -260,7 +260,7 @@ func TestAMaintenanceStopsAndStartsTheContainers(t *testing.T) {
 	if now.String() != "08:00 to ended stop, running, stopped 1 4 5 6 7" {
 		t.Fatal(now)
 	}
-	refusedNow(t, e, workspaces, "PUT", containersPath+"/"+cid(20), request(8000, nil), "no-space, needs 8000") // which alpha has not before nor after
+	refusedNow(t, e, workspaces, "PUT", containersPath+"/"+cid(20), request(8000, nil), "no-space, needs 8000, alpha until ended")
 	var list []struct {
 		ID                   string
 		Wanted               string
@@ -277,6 +277,7 @@ func TestAMaintenanceStopsAndStartsTheContainers(t *testing.T) {
 	givenUp(t, e, testkit.Admin, cid(5))
 	memory(t, e, testkit.Admin, cid(6), 500)
 	alpha.runs(t)
+	alpha.containers[2] = reported(cid(3), 1, "exited", nil)
 	alpha.containers[6] = reported(cid(7), 1, "exited", map[string]any{"exitCode": 0})
 	alpha.report(t)
 	refusedNow(t, e, workspaces, "POST", containersPath+"/"+cid(1)+"/start", nil, "no-space, needs 1, alpha until ended")
@@ -325,7 +326,7 @@ func TestTheMemoryOfWhatAMaintenanceHasStoppedIsKept(t *testing.T) {
 	alpha.runs(t)
 	maintain(t, e, "alpha", map[string]any{"containers": "stop", "until": "1h"})
 	alpha.runs(t)
-	refusedNow(t, e, releases, "PUT", containersPath+"/"+cid(2), request(3000, nil), "no-space, needs 3000")
+	refusedNow(t, e, releases, "PUT", containersPath+"/"+cid(2), request(3000, nil), "no-space, needs 3000, alpha until 09:00")
 	later(t, e, time.Hour, map[*machine]int{alpha: 8000})
 	refusedNow(t, e, releases, "PUT", containersPath+"/"+cid(2), request(3000, nil), "no-space, needs 3000")
 	tendWindows(t, e)
@@ -383,7 +384,7 @@ func TestARecurringWindowStartsAndEndsByItself(t *testing.T) {
 	}
 	e.Must(t, testkit.Admin, "POST", maintenancePath("alpha")+"/schedules",
 		map[string]any{"days": []any{"tue", "MONDAY"}, "start": "22:00", "end": "6:00", "zone": "Europe/Berlin", "containers": "stop", "reason": "backups"}, &added)
-	if fmt.Sprint(added.Days, added.Start, added.End) != "[monday tuesday] 22:00 06:00" || !added.NextStartsAt.Equal(time.Date(2026, 1, 5, 21, 0, 0, 0, time.UTC)) {
+	if fmt.Sprint(added.Days)+" "+added.Start+" "+added.End != "[monday tuesday] 22:00 06:00" || !added.NextStartsAt.Equal(time.Date(2026, 1, 5, 21, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", added)
 	}
 	loop := func() { go e.Nodes.KeepMaintenance(t.Context(), 20*time.Millisecond) }

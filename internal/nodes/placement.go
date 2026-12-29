@@ -205,7 +205,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 	asked, by := int64(r.MemoryMb)*mib, takers{node: named}
 	if named != "" {
 		room := roomOf(rooms, named)
-		if inMaintenance(room) && room.Joined && lacks(room, need) == "" { // whatever else there is now, it can be waited for
+		if waitsFor(room, need) { // whatever else there is now, it can be waited for
 			return none, w.maintained(ctx, noSpace(r.MemoryMb, 0, 0, by, ""), []store.ListRoomsRow{room}, who, now)
 		}
 		if why := unfit(room, need, now); why != "" {
@@ -220,9 +220,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 			return inMaintenance(room) || unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
 		})
 		able := slices.DeleteFunc(slices.Clone(rooms), func(room store.ListRoomsRow) bool { return tooOld(room, need) != "" })
-		waits := slices.ContainsFunc(known, func(room store.ListRoomsRow) bool {
-			return inMaintenance(room) && room.Joined && lacks(room, need) == ""
-		})
+		waits := slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return waitsFor(room, need) })
 		if len(rooms) > 0 && len(able) == 0 && !waits { // to wait for memory would not help
 			return none, nodeUnfit(rooms[0].TargetName, tooOld(rooms[0], need)+", as do those of all other nodes that could take it")
 		}
@@ -230,10 +228,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 		by = takersOf(known, rooms, need, asked)
 	}
-	refuse := func(err error) error {
-		held, failed := w.heldBack(ctx, known, all, need, who, asked, now)
-		return cmp.Or(failed, w.maintained(ctx, err, held, who, now))
-	}
+	refuse := func(err error) error { return w.maintained(ctx, err, heldBack(known, need, asked), who, now) }
 	if len(rooms) == 0 {
 		return none, refuse(noSpace(r.MemoryMb, 0, 0, by, ""))
 	}
