@@ -329,7 +329,7 @@ func (s *Session) terminate() {
 	}
 	for _, h := range targets {
 		if h.onExit != nil {
-			h.onExit(0)
+			go h.onExit(0)
 		}
 	}
 }
@@ -351,7 +351,7 @@ func (s *Session) finish(exitCode int) {
 
 	for _, h := range targets {
 		if h.onExit != nil {
-			h.onExit(exitCode)
+			go h.onExit(exitCode)
 		}
 	}
 	if s.onRemove != nil {

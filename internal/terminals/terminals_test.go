@@ -134,7 +134,6 @@ func TestManagerLifecycleScrollbackLimitsAndReap(t *testing.T) {
 		StartTimeout:    5 * time.Second,
 		Now:             clock,
 	})
-	defer mgr.CloseAll()
 
 	// Test server hosting both the agent stream endpoint and the browser WS endpoint.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +150,7 @@ func TestManagerLifecycleScrollbackLimitsAndReap(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
+	defer mgr.CloseAll()
 
 	// Simulate an agent that echoes input until FrameClose or "bye".
 	connectAgent := func(id string) chan struct{} {
@@ -158,7 +158,7 @@ func TestManagerLifecycleScrollbackLimitsAndReap(t *testing.T) {
 		go func() {
 			defer close(done)
 			pr, pw := io.Pipe()
-			req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/agent/"+id, pr)
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/agent/"+id, pr)
 			res, err := srv.Client().Do(req)
 			if err != nil {
 				_ = pw.Close()
