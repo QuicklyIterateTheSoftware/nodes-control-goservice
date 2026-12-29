@@ -21,10 +21,11 @@ done < "$repo/docs/trials/vm-trial.sums"
 image=$dir/image/$(basename "$(awk '$2 == "image" {print $3}' "$repo/docs/trials/vm-trial.sums")")
 
 work=$(mktemp -d "$dir/fields.XXXXXX") || exit 2
-machine=
+machine= clock=
 # shellcheck disable=SC2329 # the trap calls it
 finish() {
   [ -z "$machine" ] || kill "$machine" 2>/dev/null
+  [ -z "$clock" ] || pkill -P "$clock" 2>/dev/null # else it is waited for
   wait
   if [ "${passed:-no}" = yes ]; then rm -rf "$work"; else rm -rf "$work"/{qemu,disk,seed}; echo "The logs are in $work"; fi
 }
