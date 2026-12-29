@@ -56,6 +56,14 @@ erDiagram
     inet address PK "not null"
     timestamptz announced_at "not null"
   }
+  %% cleanup_network_removal: qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupNetworkRemoval (service)
+  cleanup_network_removal {
+    uuid node_id PK, FK "not null"
+    uuid id PK "not null"
+    timestamptz at "not null"
+    text name "not null"
+    text problem
+  }
   %% cleanup_removal: qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupRemoval (service)
   cleanup_removal {
     uuid node_id PK, FK "not null"
@@ -266,6 +274,7 @@ erDiagram
     uuid node_id PK, FK "not null"
     jsonb found "not null"
     timestamptz looked_at
+    jsonb networks
     jsonb others
   }
   %% node_mirror: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeMirror (service)
@@ -381,6 +390,7 @@ erDiagram
     bigint generation "not null"
     text image "not null"
     text inspect_hash
+    json live
     text name "not null"
     text problem
     integer replicas "not null"
@@ -416,6 +426,7 @@ erDiagram
     bigint generation "not null"
     text name
     text operation "not null"
+    text owner
     integer replicas
     bytea request_mac
     timestamptz requested_at "not null"
@@ -538,6 +549,7 @@ erDiagram
   swarm {
     text id PK "not null"
     uuid acting_node FK
+    timestamptz live_at
     integer managers "not null"
     integer network_size
     text[] subnets
@@ -547,6 +559,7 @@ erDiagram
     text swarm_id PK, FK "not null"
     text id PK "not null"
     text availability "not null"
+    timestamptz changed_at
     text hostname "not null"
     text role "not null"
     text state "not null"
@@ -589,6 +602,7 @@ erDiagram
     text name PK "not null"
     text application "not null"
     text image "not null"
+    json live
   }
   %% untold: qits.wohlben.eu/nodes-control-goservice/internal/store.Untold (service)
   untold {
@@ -609,6 +623,7 @@ erDiagram
   allowed_port }o--|| node : "node_id"
   announcement }o--|| node : "one_id"
   announcement }o--|| node : "other_id"
+  cleanup_network_removal }o--|| node : "node_id"
   cleanup_removal }o--|| node : "node_id"
   container }o--|| node : "node_id"
   container_inspect }o--|| reported_container : "node_id, id"

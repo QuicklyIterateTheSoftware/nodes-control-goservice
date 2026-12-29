@@ -33,7 +33,10 @@ func (l *Loop) begin(ctx context.Context, s *situation) result {
 	next.Generation, next.Operation, next.Begun, next.Secrets = w.Generation, w.Operation, l.host.Now().UTC(), w.SecretNames
 	next.Within, next.Monitor = within(w), monitor(w)
 	if s.live != nil {
-		next.Docker = s.live.ID
+		next.Docker, next.ImageBefore = s.live.ID, s.expected()
+		if w.Operation == control.OperationRestart || w.Operation == control.OperationScale {
+			next.Image = next.ImageBefore // whatever Docker has by now: these two bring no image
+		}
 		if w.Operation == control.OperationDeploy {
 			key, err := l.contentOf(ctx, s)
 			if err != nil {
@@ -166,6 +169,9 @@ func (l *Loop) send(ctx context.Context, s *situation, doc engine.ServiceDocumen
 		return res
 	}
 	next.Sending, next.Before = true, before{}
+	if next.Operation == control.OperationDeploy || next.Operation == control.OperationTakeover {
+		next.Image = doc.Image()
+	}
 	if s.live != nil {
 		next.Before = before{Service: s.live.ID, Version: s.live.Version}
 		if s.live.Update != nil {
@@ -222,11 +228,7 @@ func (l *Loop) takeover(ctx context.Context, s *situation) result {
 	if s.live != nil { // it has the label, but not of this generation
 		return l.change(ctx, s, s.live.Spec, nil)
 	}
-	all, err := l.docker.Services(ctx, labelApplication+"="+s.want.Application)
-	if err != nil {
-		return l.blame(ctx, s, "the service cannot be looked for", err)
-	}
-	all = slices.DeleteFunc(all, func(o engine.Service) bool { return o.Labels[labelApplication] != s.want.Application })
+	all := s.found
 	switch {
 	case len(all) == 0:
 		return l.fails(ctx, s, control.ReasonNotFound, "there is no service of the application "+s.want.Application)
@@ -248,7 +250,7 @@ func (l *Loop) release(ctx context.Context, s *situation) result {
 		return l.forget(ctx, s)
 	}
 	if busy(s.live.Update) {
-		return result{pause: l.o.Poll}
+		return result{pause: l.o.Poll, trouble: l.notYet(s)}
 	}
 	if ok, res := l.mayWrite(ctx, s); !ok {
 		return res
@@ -267,6 +269,24 @@ func (l *Loop) release(ctx context.Context, s *situation) result {
 	}
 	l.log.Info("a service was handed back", "service", s.id, "name", s.live.Name)
 	return result{more: true}
+}
+
+// notYet says why a service that is to be handed back still has its labels: to take them off is an update too, and would come into the middle of the one that runs.
+func (l *Loop) notYet(s *situation) string {
+	why := "it is handed back once its last request is decided"
+	if s.live != nil && busy(s.live.Update) {
+		why = "Swarm is updating it, and it is handed back after that"
+		if s.live.Update.State == engine.UpdateRollbackStarted {
+			why = "Swarm is putting the version before back, and it is handed back after that"
+		}
+	}
+	for _, t := range s.tasks { // one that Swarm cannot start holds the update up, for ever if need be
+		if wanted(t) && t.State != engine.TaskRunning && t.Err != "" {
+			why += ". It waits for this: " + describe(t)
+			break
+		}
+	}
+	return clip(l.redactor(s).Text(why))
 }
 
 // unshow takes a service out of the report.
@@ -395,7 +415,7 @@ func (l *Loop) recreate(ctx context.Context, s *situation) result {
 	if err == nil {
 		l.log.Info("a service that was gone was made again", "service", s.id, "name", s.want.Name)
 		next := s.note
-		next.Docker = id
+		next.Docker, next.Image = id, doc.Image()
 		if err := l.put(s, next); err != nil {
 			l.log.Warn("a new service cannot be noted", "service", s.id, "error", err)
 		}

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
@@ -302,9 +300,9 @@ func (l *Loop) pull(ctx context.Context, s *situation, login *engine.Login, stri
 		l.mu.Lock()
 		s.it.stop = nil
 		l.mu.Unlock()
-		l.show(s, "")
+		l.show(ctx, s, "")
 	}()
-	l.show(s, control.StatePulling)
+	l.show(ctx, s, control.StatePulling)
 	err := l.pullNow(mine, s, image, login)
 	switch {
 	case ctx.Err() != nil:
@@ -364,11 +362,6 @@ func (l *Loop) pullNow(ctx context.Context, s *situation, image string, login *e
 	}
 }
 
-// madeID is the ID of a network or a secret that is made in a swarm: the same on each manager.
-func madeID(swarm, kind, name string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("qits.nodes/"+swarm+"/"+kind+"/"+name)).String()
-}
-
 func withID(labels map[string]string, id string) map[string]string {
 	out := maps.Clone(labels)
 	if out == nil {
@@ -394,7 +387,7 @@ func (l *Loop) network(ctx context.Context, s *situation, want control.ServiceNe
 		return n, errAway
 	}
 	_, err = l.docker.CreateNetwork(ctx, engine.NetworkSpec{Name: want.Name, Driver: "overlay", Attachable: true, Encrypted: want.Create.Encrypted, Subnet: want.Create.Subnet,
-		Labels: withID(want.Create.Labels, madeID(s.facts.swarm, "network", want.Name))})
+		Labels: withID(want.Create.Labels, containers.MadeID(s.facts.swarm, containers.MadeNetwork, want.Name))})
 	if err != nil && !engine.IsConflict(err) {
 		if engine.IsNotFound(err) { // not the network, but something that Docker needs for it
 			err = errors.New(engine.Words(err))
@@ -437,7 +430,7 @@ func (l *Loop) secret(ctx context.Context, s *situation, f control.ServiceSecret
 		if ok, _ := l.mayWrite(ctx, s); !ok {
 			return "", errAway
 		}
-		id, err := l.docker.CreateSecret(ctx, f.Secret, withID(f.Labels, madeID(s.facts.swarm, "secret", f.Secret)), []byte(content))
+		id, err := l.docker.CreateSecret(ctx, f.Secret, withID(f.Labels, containers.MadeID(s.facts.swarm, containers.MadeSecret, f.Secret)), []byte(content))
 		if err == nil {
 			l.log.Info("a secret was made", "secret", f.Secret, "for", s.id)
 			return id, nil

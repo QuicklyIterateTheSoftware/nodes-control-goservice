@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
-	"qits.wohlben.eu/qits-integrations-golib/publicclaim"
+	"qits.wohlben.eu/public-ingress-golib"
 )
 
 type noToken struct{}
@@ -41,9 +41,9 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 			go func() { _ = c.(*tls.Conn).Handshake(); _ = c.Close() }()
 		}
 	}()
-	var got publicclaim.Options
-	publicOptions = func(o *publicclaim.Options) { o.Address, got = ln.Addr().String(), *o }
-	defer func() { publicOptions = func(*publicclaim.Options) {} }()
+	var got publicingress.Options
+	publicOptions = func(o *publicingress.Options) { o.Address, got = ln.Addr().String(), *o }
+	defer func() { publicOptions = func(*publicingress.Options) {} }()
 
 	ends := func(done <-chan struct{}) {
 		t.Helper()
@@ -53,14 +53,14 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 			t.Fatal("the registration did not end")
 		}
 	}
-	issuer := &publicclaim.Issuer{PublicKeys: []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)}}
+	issuer := &publicingress.Issuer{PublicKeys: []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)}}
 	for host, port := range map[string]string{"": "", "nodes.public.example.test": ""} { // none, and half of one
-		t.Setenv(publicclaim.EnvEndpointHost, host)
-		t.Setenv(publicclaim.EnvEndpointPort, port)
+		t.Setenv(publicingress.EnvEndpointHost, host)
+		t.Setenv(publicingress.EnvEndpointPort, port)
 		ends(servePublic(t.Context(), server.Deps{}, issuer, noToken{}, quiet))
 	}
-	t.Setenv(publicclaim.EnvEndpointHost, "nodes.public.example.test")
-	t.Setenv(publicclaim.EnvEndpointPort, "8443")
+	t.Setenv(publicingress.EnvEndpointHost, "nodes.public.example.test")
+	t.Setenv(publicingress.EnvEndpointPort, "8443")
 	ctx, stop := context.WithCancel(t.Context())
 	done := servePublic(ctx, server.Deps{}, issuer, noToken{}, quiet)
 	select {

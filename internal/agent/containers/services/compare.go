@@ -116,6 +116,9 @@ func (l *Loop) compare(ctx context.Context, w *control.WantedService) control.Se
 	if s.note.Node = node; node != "" { // of this answer only: nothing is noted
 		spec.Constraints = []string{"node.id==" + node}
 	}
+	if why := portsInTheWay(s, node); why != "" {
+		problem(why)
+	}
 	if s.live == nil {
 		return out // all of it is new
 	}

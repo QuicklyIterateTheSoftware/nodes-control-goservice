@@ -35,3 +35,19 @@ func TestMayFit(t *testing.T) {
 		t.Error("memory does not help here")
 	}
 }
+
+// Of three nodes two have /dev/kvm: what is free on the third one never helps, with a number and without one.
+func TestOnlySomeNodesCount(t *testing.T) {
+	free, need := int64(9000), int64(1500)
+	node := func(id string) Node { return Node{ID: id, FreeMemoryMb: &free} }
+	r := Refusal{Code: CodeNoSpace, Node: "b", Nodes: []string{"b", "c"}, FreeMemoryNeededMb: &need}
+	for id, want := range map[string]bool{"a": false, "b": true, "c": true} {
+		if r.MayFit(node(id)) != want || r.Counts(node(id)) != want {
+			t.Errorf("%s: not %t", id, want)
+		}
+	}
+	r.FreeMemoryNeededMb = nil
+	if r.MayFit(node("b")) || !r.Counts(node("b")) || r.Counts(node("a")) {
+		t.Error("without a number only Counts says something")
+	}
+}

@@ -115,6 +115,33 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupNetworkRemoval",
+      "table": "cleanup_network_removal",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "dto": "NodeCleanupDetails",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listCleanups",
+          "method": "GET",
+          "path": "/nodes/api/cleanups",
+          "dto": "CleanupOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupRemoval",
       "table": "cleanup_removal",
       "marking": "domain",

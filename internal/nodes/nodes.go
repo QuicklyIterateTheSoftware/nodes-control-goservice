@@ -52,8 +52,9 @@ type Refusal struct {
 	Code, Message string
 	// Conflicts are those of a subnet-conflict.
 	Conflicts []apigen.SubnetConflict
-	// Node and FreeMemoryNeededMb say for a no-space what to wait for.
+	// Node, Nodes and FreeMemoryNeededMb say for a no-space what to wait for.
 	Node               string
+	Nodes              []string
 	FreeMemoryNeededMb *int64
 }
 
@@ -127,7 +128,7 @@ type Nodes struct {
 
 	changes  changes
 	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
-	live     atomic.Pointer[liveContainers]
+	live     atomic.Pointer[liveStream]
 	syncing  sync.Mutex
 	pokes    chan struct{}
 	stalls   sync.Map // the updates whose standstill was logged

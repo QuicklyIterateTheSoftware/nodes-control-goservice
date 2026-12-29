@@ -178,6 +178,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err == nil && due {
 		err = n.work(ctx, func(w *work) error { return n.decideFor(ctx, w, agent.id) })
 	}
+	if err == nil && same && r.Docker != nil && r.Swarm != nil {
+		err = n.setLive(ctx, store.New(n.Pool), agent.id, *r.Swarm) // not in the transaction above, which has the row of the node: others take the two in another order
+	}
 	if err != nil || same {
 		return missing, err
 	}
@@ -239,7 +242,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		Directories: is(r.Directories), Abilities: append([]string{}, r.Abilities...), MemoryOthersBytes: othersOf(r.Memory), Now: n.now()}); err != nil {
 		return err
 	}
-	if err := n.takeContainers(ctx, w, node, r.Containers); err != nil {
+	if err := n.takeContainers(ctx, w, node, r.Containers, applied); err != nil {
 		return err
 	}
 	if err := n.takeVolumes(ctx, w, node, r.Volumes); err != nil {
@@ -264,7 +267,7 @@ func othersOf(m *apigen.ReportedMemory) *int64 {
 }
 
 // takeContainers writes what is new only: most of a report repeats the last one.
-func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, reported []apigen.ReportedContainer) error {
+func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, reported []apigen.ReportedContainer, applied int64) error {
 	rows, err := w.ListReportedContainersOf(ctx, node)
 	if err != nil {
 		return err
@@ -273,7 +276,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 	for _, row := range rows {
 		before[row.ID] = row
 	}
-	numbers, err := w.numbersOfHeld(ctx, node, rows)
+	late, err := w.beforeTheChange(ctx, node, rows, applied)
 	if err != nil {
 		return err
 	}
@@ -291,7 +294,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		}
 		if was, ok := before[c.ID]; ok {
 			row.FirstSeenAt = was.FirstSeenAt
-			keepLimit(was, &row, numbers[c.ID])
+			keepLimit(was, &row, late[c.ID])
 			if was.State == row.State && was.Generation == row.Generation {
 				row.StateSince = was.StateSince
 			}

@@ -444,6 +444,8 @@ type ReportedSwarmNode struct {
 	Role         string `json:"role"`
 	State        string `json:"state"`
 	Availability string `json:"availability"`
+	// ChangedAt is when Docker last changed anything of it.
+	ChangedAt *time.Time `json:"changedAt"`
 }
 
 // UnmanagedService is one that can be taken over.
@@ -451,6 +453,43 @@ type UnmanagedService struct {
 	Name        string `json:"name"`
 	Application string `json:"application"`
 	Image       string `json:"image"`
+	// Live is as in ReportedService.
+	Live *ServiceLive `json:"live"`
+}
+
+// MaxServiceLive is the largest ServiceLive that the control service takes, in bytes of JSON.
+const MaxServiceLive = 16 << 10
+
+// ServiceLive is what Swarm has of a service now, whichever generation that is. Nothing of it can be a secret: it has neither the environment nor its names, no command, no mounts, and
+// of the labels only those that Labels names.
+type ServiceLive struct {
+	// Labels are those that begin with PlatformLabels.
+	Labels map[string]string `json:"labels"`
+	Image  string            `json:"image"`
+	// Replicas is nil for a global service.
+	Replicas *int          `json:"replicas"`
+	Ports    []LivePort    `json:"ports"`
+	Networks []LiveNetwork `json:"networks"`
+	DNS      []string      `json:"dns"`
+	// UpdatedAt is when Docker last changed the service.
+	UpdatedAt *time.Time `json:"updatedAt"`
+}
+
+// PlatformLabels is what the labels of a service begin with that ServiceLive has.
+const PlatformLabels = "qits.platform.deployments."
+
+// LivePort is a port that a service publishes. Published is nil when Docker chose it and does not say which it is.
+type LivePort struct {
+	Published *int   `json:"published"`
+	Target    int    `json:"target"`
+	Protocol  string `json:"protocol"`
+	Mode      string `json:"mode"`
+}
+
+// LiveNetwork is a network of a service. Name is nil when it could not be read, and Address, the virtual one of the service there, when it has none.
+type LiveNetwork struct {
+	Name    *string `json:"name"`
+	Address *string `json:"address"`
 }
 
 // The states of a service that an agent reports. StatePulling, StateRunning, StateStopped and StateGone are those of a container too.
@@ -477,6 +516,8 @@ type ReportedService struct {
 	Tasks       []ReportedTask `json:"tasks"`
 	// Result is there from the beginning of a generation until the list has it as settled.
 	Result *ServiceResult `json:"result"`
+	// Live is nil when it is not known.
+	Live *ServiceLive `json:"live"`
 }
 
 // ServiceStatus is Docker's UpdateStatus.

@@ -78,6 +78,10 @@ SELECT * FROM container WHERE id = $1;
 -- name: ListContainersOf :many
 SELECT * FROM container WHERE node_id = $1 ORDER BY id;
 
+-- name: ListContainersInSwarm :many
+-- Those on all nodes that are in it.
+SELECT DISTINCT c.* FROM container c JOIN docker_agent d ON d.node_id = c.node_id JOIN swarm_node n ON n.id = d.swarm_node_id WHERE n.swarm_id = $1;
+
 -- name: InsertContainer :exec
 INSERT INTO container (id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for,
   salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, owner)
@@ -99,7 +103,9 @@ UPDATE container SET wanted = 'stopped', changed_at = $2, changed_revision = $3 
 UPDATE container SET wanted = 'ended', changed_at = $2, changed_revision = $3 WHERE id = $1;
 
 -- name: SetContainerMemory :exec
-UPDATE container SET memory_mb = $2, memory_change = memory_change + 1 WHERE id = $1;
+-- The revision is for the limit that is held (HoldLimit): once the node has a list with the change, a change of before cannot come any more.
+UPDATE container SET memory_mb = $2, memory_change = memory_change + 1,
+  changed_revision = CASE WHEN wanted = 'running' THEN sqlc.arg(revision)::bigint ELSE changed_revision END WHERE id = $1;
 
 -- name: DeleteContainer :exec
 DELETE FROM container WHERE id = $1;

@@ -40,8 +40,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   on the machine uses. A limit that goes down counts with the larger value until the node says that the lower one is in force (`heldlimit.go`), as the agent lowers it only once
   that kills nothing (`internal/agent/containers/runner/shrink.go`). It never moves. Each node has a wanted list
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
-- **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit that may change a container or the free memory of a node wakes one read, and the open
-  streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
+- **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit wakes one read of the containers and of the free memory of the nodes, and another one
+  of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -57,8 +57,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Secrets of containers** are sealed for the node at once (`seal.go`), and the service cannot open them again. No answer has their values.
 - **Orphans** (`orphans.go`): the volumes of a container that was given up are removed after a week. What the service does not
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.
-- **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform and stopped containers that nobody
-  knows, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
+- **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform, stopped containers that nobody
+  knows and networks that an agent made and nothing needs, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
   stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
 - **Mirrors** (`mirror.go`, contract section 23): the agent of a node can run its mirror for git, packages and images in the place of the runner of qits-system.
   **That is off for every node until an admin switches it** with `qits nodes mirrors switch`; section 23.5 has the steps, and the way back. `internal/config/Dockerfile.pins` has the
@@ -66,7 +66,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
   service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. It can also ask what a definition would change, which changes nothing,
-  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task. The agent of
+  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task, and with `networks` that the cleanup removes only networks nobody uses. The agent of
   one manager per swarm, the acting manager, carries it out.
 - **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and
@@ -344,8 +344,8 @@ from the control service, makes the machine's Docker look like it, and reports w
   service answered last. Its log is `sudo journalctl -u nodes-agent-docker`, and what it has made is
   `docker ps -a --filter label=qits.nodes.id`.
 - **It never touches what has no label `qits.nodes.id`**, except for unused images of this platform. A container or an image of the machine's owner is safe from it.
-- **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), and stopped containers with the label that are in no
-  list. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network or Docker's build
+- **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), stopped containers with the label that are in no
+  list, and networks that it made for services and nothing needs. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network that somebody else made or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
   its notes are in `cleanup.state` (contract, section 20).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one

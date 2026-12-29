@@ -106,7 +106,7 @@ func TestInfoOfASwarm(t *testing.T) {
 		t.Errorf("%+v %v", i.Swarm, err)
 	}
 	nodes, err := c.SwarmNodes(t.Context())
-	if err != nil || len(nodes) != 2 || nodes[0] != (engine.SwarmNode{ID: enginetest.LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active"}) || nodes[1].Role != "worker" {
+	if err != nil || len(nodes) != 2 || nodes[0] != (engine.SwarmNode{ID: enginetest.LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active", UpdatedAt: nodes[0].UpdatedAt}) || nodes[0].UpdatedAt.IsZero() || nodes[1].Role != "worker" {
 		t.Errorf("%+v %v", nodes, err)
 	}
 	d.SetSwarmAway(true)

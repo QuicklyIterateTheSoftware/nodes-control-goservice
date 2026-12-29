@@ -60,6 +60,14 @@ type Announcement struct {
 	AnnouncedAt time.Time
 }
 
+type CleanupNetworkRemoval struct {
+	NodeID  string
+	ID      string
+	Name    string
+	At      time.Time
+	Problem *string
+}
+
 type CleanupRemoval struct {
 	NodeID     string
 	ID         string
@@ -270,6 +278,7 @@ type NodeCleanup struct {
 	LookedAt *time.Time
 	Found    []byte
 	Others   []byte
+	Networks []byte
 }
 
 type NodeMirror struct {
@@ -392,6 +401,7 @@ type ReportedService struct {
 	InspectHash  *string
 	FirstSeenAt  time.Time
 	ContentHash  []byte
+	Live         []byte
 }
 
 type ReportedVolume struct {
@@ -432,6 +442,7 @@ type Service struct {
 	RequestedBy     string
 	ChangedAt       time.Time
 	ChangedRevision int64
+	Owner           *string
 }
 
 type ServiceInspect struct {
@@ -544,6 +555,7 @@ type Swarm struct {
 	Managers    int32
 	Subnets     []string
 	NetworkSize *int32
+	LiveAt      *time.Time
 }
 
 type SwarmNode struct {
@@ -553,6 +565,7 @@ type SwarmNode struct {
 	Role         string
 	State        string
 	Availability string
+	ChangedAt    *time.Time
 }
 
 type SwarmSwitch struct {
@@ -592,6 +605,7 @@ type UnmanagedService struct {
 	Name        string
 	Application string
 	Image       string
+	Live        []byte
 }
 
 type Untold struct {

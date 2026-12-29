@@ -61,7 +61,8 @@ func TestADaemonRestartThatOnlyAWorkerSees(t *testing.T) {
 	again := w.pausesUntil(one)
 	close(release)
 
-	w.until("it is looked at again", func() bool { return text(w.report(one).Problem) == "" })
+	// Not only no problem: while Docker is away, nothing is told of the service at all.
+	w.until("it is looked at again", func() bool { r := w.report(one); return r.ID == one && text(r.Problem) == "" })
 	if !w.Now().Before(again) {
 		t.Error("it waited for the end of the pause")
 	}
@@ -94,5 +95,8 @@ func TestAPauseWithTheSameDaemon(t *testing.T) {
 	}
 
 	w.later(tryAgain)
-	w.until("it is looked at after the pause", func() bool { return w.count("GET /tasks") > asked && text(w.report(one).Problem) == "" })
+	w.until("it is looked at after the pause", func() bool {
+		r := w.report(one)
+		return w.count("GET /tasks") > asked && r.ID == one && text(r.Problem) == ""
+	})
 }

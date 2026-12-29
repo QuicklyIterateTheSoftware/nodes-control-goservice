@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -75,13 +76,13 @@ type manager struct {
 func newManager(t *testing.T, d *docker) *manager {
 	t.Helper()
 	machine := func(id, name, role string) any {
-		return map[string]any{"id": id, "hostname": name + ".example.org", "role": role, "state": "ready", "availability": "active"}
+		return map[string]any{"id": id, "hostname": name + ".example.org", "role": role, "state": "ready", "availability": "active", "changedAt": d.Clock.Now().Add(-time.Hour)}
 	}
 	engine := func(id, role string) map[string]any {
 		return map[string]any{"version": "29.1", "swarm": role, "kvm": false, "architecture": "amd64", "swarmNodeId": id}
 	}
 	m := &manager{docker: d, swarm: map[string]any{"id": swarmID, "managers": 1, "upstreamDns": []any{"192.0.2.53"}, "revision": 0, "unmanaged": []any{}, "services": []any{},
-		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here"},
+		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live"},
 		"nodes":     []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
 	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "taskContainers": []any{}, "swarm": m.swarm}
 	d.report(t)
@@ -141,6 +142,13 @@ func (m *manager) result(outcome string, more map[string]any) map[string]any {
 	return out
 }
 
+// live is what Swarm has of the service, or of one that looks like it.
+func (m *manager) live(image string) map[string]any {
+	return map[string]any{"labels": map[string]any{"qits.platform.deployments.application": application}, "image": image, "replicas": 1,
+		"ports":    []any{map[string]any{"published": 18080, "target": 8080, "protocol": "tcp", "mode": "host"}},
+		"networks": []any{map[string]any{"name": "example-net", "address": "10.231.0.7"}}, "dns": []any{"10.231.0.5"}, "updatedAt": m.Clock.Now()}
+}
+
 func (m *manager) update(state, message string) map[string]any {
 	return map[string]any{"state": state, "startedAt": m.Clock.Now(), "message": message}
 }
@@ -180,7 +188,8 @@ func serviceInspect(version int, generation int64, taken bool) (document, hash s
 func (m *manager) made(t *testing.T, version int, generation int64, state string, more map[string]any) {
 	t.Helper()
 	document, hash := serviceInspect(version, generation, m.taken)
-	all := map[string]any{"image": fmt.Sprintf("registry.example.org/example:%d", version), "inspectHash": hash}
+	image := fmt.Sprintf("registry.example.org/example:%d", version)
+	all := map[string]any{"image": image, "inspectHash": hash, "live": m.live(image)}
 	maps.Copy(all, more)
 	m.says(t, state, all)
 	m.Must(t, "", "PUT", "/nodes/api/agent/services/"+serviceID+"/inspect", document, nil, m.headers(t, "Inspect-Hash", hash)...)
@@ -270,7 +279,7 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 	// unmanaged is a swarm with a service that qits-deployments started by itself.
 	unmanaged := func() *manager {
 		m := swarm()
-		m.swarm["unmanaged"] = []any{map[string]any{"name": "dev-example", "application": application, "image": firstImage}}
+		m.swarm["unmanaged"] = []any{map[string]any{"name": "dev-example", "application": application, "image": firstImage, "live": m.live(firstImage)}}
 		m.report(t)
 		return m
 	}

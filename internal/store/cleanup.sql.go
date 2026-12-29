@@ -19,6 +19,15 @@ func (q *Queries) DeleteNodeCleanup(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteOldCleanupNetworkRemovals = `-- name: DeleteOldCleanupNetworkRemovals :exec
+DELETE FROM cleanup_network_removal WHERE at < $1
+`
+
+func (q *Queries) DeleteOldCleanupNetworkRemovals(ctx context.Context, since time.Time) error {
+	_, err := q.db.Exec(ctx, deleteOldCleanupNetworkRemovals, since)
+	return err
+}
+
 const deleteOldCleanupRemovals = `-- name: DeleteOldCleanupRemovals :exec
 DELETE FROM cleanup_removal WHERE at < $1
 `
@@ -26,6 +35,42 @@ DELETE FROM cleanup_removal WHERE at < $1
 func (q *Queries) DeleteOldCleanupRemovals(ctx context.Context, since time.Time) error {
 	_, err := q.db.Exec(ctx, deleteOldCleanupRemovals, since)
 	return err
+}
+
+const listCleanupNetworkRemovalsOf = `-- name: ListCleanupNetworkRemovalsOf :many
+SELECT node_id, id, name, at, problem FROM cleanup_network_removal WHERE node_id = $1 AND at >= $2 ORDER BY at DESC, id
+`
+
+type ListCleanupNetworkRemovalsOfParams struct {
+	NodeID string
+	Since  time.Time
+}
+
+// The newest first.
+func (q *Queries) ListCleanupNetworkRemovalsOf(ctx context.Context, arg ListCleanupNetworkRemovalsOfParams) ([]CleanupNetworkRemoval, error) {
+	rows, err := q.db.Query(ctx, listCleanupNetworkRemovalsOf, arg.NodeID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CleanupNetworkRemoval
+	for rows.Next() {
+		var i CleanupNetworkRemoval
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ID,
+			&i.Name,
+			&i.At,
+			&i.Problem,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listCleanupRemovalsOf = `-- name: ListCleanupRemovalsOf :many
@@ -67,7 +112,7 @@ func (q *Queries) ListCleanupRemovalsOf(ctx context.Context, arg ListCleanupRemo
 }
 
 const listNodeCleanups = `-- name: ListNodeCleanups :many
-SELECT node_id, looked_at, found, others FROM node_cleanup WHERE $1::uuid IS NULL OR node_id = $1
+SELECT node_id, looked_at, found, others, networks FROM node_cleanup WHERE $1::uuid IS NULL OR node_id = $1
 `
 
 // Those of one node, or all.
@@ -85,6 +130,7 @@ func (q *Queries) ListNodeCleanups(ctx context.Context, nodeID *string) ([]NodeC
 			&i.LookedAt,
 			&i.Found,
 			&i.Others,
+			&i.Networks,
 		); err != nil {
 			return nil, err
 		}
@@ -94,6 +140,30 @@ func (q *Queries) ListNodeCleanups(ctx context.Context, nodeID *string) ([]NodeC
 		return nil, err
 	}
 	return items, nil
+}
+
+const putCleanupNetworkRemoval = `-- name: PutCleanupNetworkRemoval :exec
+INSERT INTO cleanup_network_removal (node_id, id, name, at, problem) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (node_id, id) DO UPDATE SET name = excluded.name, at = excluded.at, problem = excluded.problem
+`
+
+type PutCleanupNetworkRemovalParams struct {
+	NodeID  string
+	ID      string
+	Name    string
+	At      time.Time
+	Problem *string
+}
+
+func (q *Queries) PutCleanupNetworkRemoval(ctx context.Context, arg PutCleanupNetworkRemovalParams) error {
+	_, err := q.db.Exec(ctx, putCleanupNetworkRemoval,
+		arg.NodeID,
+		arg.ID,
+		arg.Name,
+		arg.At,
+		arg.Problem,
+	)
+	return err
 }
 
 const putCleanupRemoval = `-- name: PutCleanupRemoval :exec
@@ -125,9 +195,9 @@ func (q *Queries) PutCleanupRemoval(ctx context.Context, arg PutCleanupRemovalPa
 }
 
 const putNodeCleanup = `-- name: PutNodeCleanup :exec
-INSERT INTO node_cleanup (node_id, looked_at, found, others) VALUES ($1, $2, $3, $4)
-ON CONFLICT (node_id) DO UPDATE SET looked_at = excluded.looked_at, found = excluded.found, others = excluded.others
-WHERE (node_cleanup.looked_at, node_cleanup.found, node_cleanup.others) IS DISTINCT FROM (excluded.looked_at, excluded.found, excluded.others)
+INSERT INTO node_cleanup (node_id, looked_at, found, others, networks) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (node_id) DO UPDATE SET looked_at = excluded.looked_at, found = excluded.found, others = excluded.others, networks = excluded.networks
+WHERE (node_cleanup.looked_at, node_cleanup.found, node_cleanup.others, node_cleanup.networks) IS DISTINCT FROM (excluded.looked_at, excluded.found, excluded.others, excluded.networks)
 `
 
 type PutNodeCleanupParams struct {
@@ -135,6 +205,7 @@ type PutNodeCleanupParams struct {
 	LookedAt *time.Time
 	Found    []byte
 	Others   []byte
+	Networks []byte
 }
 
 // A row that has all of it already is not written again.
@@ -144,8 +215,53 @@ func (q *Queries) PutNodeCleanup(ctx context.Context, arg PutNodeCleanupParams) 
 		arg.LookedAt,
 		arg.Found,
 		arg.Others,
+		arg.Networks,
 	)
 	return err
+}
+
+const sumCleanupNetworkRemovals = `-- name: SumCleanupNetworkRemovals :many
+SELECT node_id, count(*) FILTER (WHERE problem IS NULL)::integer AS removed, count(problem)::integer AS failed,
+  coalesce(max(at) FILTER (WHERE problem IS NULL), 'epoch')::timestamptz AS last_removed_at
+FROM cleanup_network_removal WHERE at >= $1 AND ($2::uuid IS NULL OR node_id = $2) GROUP BY node_id
+`
+
+type SumCleanupNetworkRemovalsParams struct {
+	Since  time.Time
+	NodeID *string
+}
+
+type SumCleanupNetworkRemovalsRow struct {
+	NodeID        string
+	Removed       int32
+	Failed        int32
+	LastRemovedAt time.Time
+}
+
+// As SumCleanupRemovals. They free no space.
+func (q *Queries) SumCleanupNetworkRemovals(ctx context.Context, arg SumCleanupNetworkRemovalsParams) ([]SumCleanupNetworkRemovalsRow, error) {
+	rows, err := q.db.Query(ctx, sumCleanupNetworkRemovals, arg.Since, arg.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SumCleanupNetworkRemovalsRow
+	for rows.Next() {
+		var i SumCleanupNetworkRemovalsRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.Removed,
+			&i.Failed,
+			&i.LastRemovedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sumCleanupRemovals = `-- name: SumCleanupRemovals :many

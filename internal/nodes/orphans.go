@@ -191,6 +191,9 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 		if err := n.tendSwitches(ctx, w); err != nil {
 			return err
 		}
+		if err := w.DeleteOldCleanupNetworkRemovals(ctx, n.removalsSince()); err != nil {
+			return err
+		}
 		if err := w.DeleteOldCleanupRemovals(ctx, n.removalsSince()); err != nil {
 			return err
 		}

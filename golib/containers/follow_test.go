@@ -22,9 +22,11 @@ const (
 )
 
 // The frames are those that nodes-control really sent (internal/server/live_test.go writes them there).
-func frames(t *testing.T) []string {
+func frames(t *testing.T) []string { return recording(t, "testdata/stream.txt") }
+
+func recording(t *testing.T, path string) []string {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/stream.txt")
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +45,15 @@ func service(t *testing.T, connections ...[]string) *httptest.Server {
 			if id == lost {
 				w.WriteHeader(404)
 				_, _ = io.WriteString(w, `{"code":"unknown-container","message":"no"}`)
+			} else {
+				_, _ = io.WriteString(w, `{}`)
+			}
+			return
+		}
+		if id, ok := strings.CutPrefix(r.URL.Path, "/nodes/api/services/"); ok {
+			if id == lost {
+				w.WriteHeader(404)
+				_, _ = io.WriteString(w, `{"code":"unknown-service","message":"no"}`)
 			} else {
 				_, _ = io.WriteString(w, `{}`)
 			}

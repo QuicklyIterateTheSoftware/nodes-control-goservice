@@ -6,8 +6,8 @@ SELECT * FROM node_mirror WHERE sqlc.narg(node_id)::uuid IS NULL OR node_id = sq
 INSERT INTO node_mirror (node_id, manager, version, switched_at) VALUES ($1, $2, $3, sqlc.arg(now)::timestamptz)
 ON CONFLICT (node_id) DO UPDATE SET manager = excluded.manager, version = excluded.version, switched_at = excluded.switched_at;
 
--- name: ResetNodeMirror :exec
-UPDATE node_mirror SET reset_git = reset_git + sqlc.arg(git), reset_packages = reset_packages + sqlc.arg(packages), reset_images = reset_images + sqlc.arg(images) WHERE node_id = $1;
+-- name: SetMirrorResets :exec
+UPDATE node_mirror SET reset_git = sqlc.arg(git), reset_packages = sqlc.arg(packages), reset_images = sqlc.arg(images) WHERE node_id = $1;
 
 -- name: PutMirrorReport :exec
 -- Null forgets it.

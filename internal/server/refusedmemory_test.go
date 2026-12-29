@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -12,6 +14,7 @@ import (
 type noSpace struct {
 	Code, Message      string
 	Node               *string
+	Nodes              []string
 	FreeMemoryNeededMb *int64
 }
 
@@ -97,5 +100,93 @@ func TestAFullListIsNoWantOfMemory(t *testing.T) {
 	has(e, t, releases, cid(98), large(90))
 	if p := refusedMemory(t, e, releases, "PUT", containersPath+"/"+cid(1), large(100)); p.Code != "too-large" {
 		t.Errorf("another generation: %+v", p)
+	}
+}
+
+// A request that only some nodes can take waits for the memory of these, and for that of no other one (nodes-94).
+func TestARefusalThatOnlySomeNodesCanEnd(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		has   func(m *machine)
+		lacks func(m *machine)
+		body  map[string]any
+	}{
+		{"kvm", func(m *machine) { m.docker.(map[string]any)["kvm"] = true }, func(*machine) {}, map[string]any{"devices": []string{"/dev/kvm"}}},
+		{"directories", func(*machine) {}, func(m *machine) { m.old = true }, mounting(directory("/srv/qits/a", "/data"))},
+		{"abilities", func(m *machine) { m.abilities = []string{"tmpfs"} }, func(*machine) {}, map[string]any{"tmpfs": []any{map[string]any{"path": "/tmp", "sizeMb": 64}}}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			e := testkit.Start(t)
+			e.Sync(t, "alpha", "beta", "gamma")
+			alpha, beta, gamma := withDocker(t, e, 1, "alpha", 8000), withDocker(t, e, 2, "beta", 1000), withDocker(t, e, 3, "gamma", 1200)
+			c.lacks(alpha)
+			c.has(beta)
+			c.lacks(gamma)
+			for _, m := range []*machine{alpha, beta, gamma} {
+				m.report(t)
+			}
+			refused := func(when string, needed int64, node string, nodes ...string) {
+				t.Helper()
+				p := refusedMemory(t, e, ofQits, "PUT", containersPath+"/"+cid(1), request(int(needed), c.body))
+				if p.Code != "no-space" || p.FreeMemoryNeededMb == nil || *p.FreeMemoryNeededMb != needed || p.Node == nil || *p.Node != node || !slices.Equal(p.Nodes, nodes) {
+					raw, _ := json.Marshal(p)
+					t.Errorf("%s: %s", when, raw)
+				}
+			}
+			refused("beta alone", 1500, testkit.ID(2))
+			if c.what == "kvm" { // which is not known while Docker does not answer
+				was := beta.docker
+				beta.docker = nil
+				beta.report(t)
+				refused("beta without Docker", 1500, testkit.ID(2))
+				beta.docker = was
+				beta.report(t)
+			}
+			gamma.old = false
+			c.has(gamma)
+			gamma.report(t)
+			refused("two of three", 1500, testkit.ID(3), testkit.ID(3), testkit.ID(2)) // the one with the most free memory first
+			e.Clock.Add(61 * time.Second)
+			alpha.free(t, 8000)
+			alpha.report(t)
+			if c.what == "abilities" { // alpha could take it once its agent is updated
+				refusedContainer(t, e, "node-unfit", cid(1), request(500, c.body))
+				return
+			}
+			refused("both are away", 500, testkit.ID(2), testkit.ID(2), testkit.ID(3))
+		})
+	}
+}
+
+// The first of the nodes is one that can ever have so much.
+func TestARefusalNamesALargeEnoughNodeFirst(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "beta", "gamma")
+	kvm := map[string]any{"devices": []string{"/dev/kvm"}}
+	withDocker(t, e, 1, "alpha", 8000)
+	for n, m := range []*machine{withDocker(t, e, 2, "beta", 2000), withDocker(t, e, 3, "gamma", 6000)} {
+		m.docker.(map[string]any)["kvm"] = true
+		m.report(t)
+		if n == 1 {
+			has(e, t, releases, cid(9), request(5000, map[string]any{"node": "gamma"}))
+		}
+	}
+	p := refusedMemory(t, e, releases, "PUT", containersPath+"/"+cid(1), request(4000, kvm))
+	if p.Node == nil || *p.Node != testkit.ID(3) || !slices.Equal(p.Nodes, []string{testkit.ID(3), testkit.ID(2)}) {
+		t.Errorf("%+v", p)
+	}
+}
+
+// When no node can take it at all, there is no memory to wait for.
+func TestARequestThatNoNodeCanTake(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	alpha.old = true
+	alpha.report(t)
+	for _, body := range []map[string]any{{"devices": []string{"/dev/kvm"}}, mounting(directory("/srv/qits/a", "/data"))} {
+		if p := refusedMemory(t, e, ofQits, "PUT", containersPath+"/"+cid(1), request(100, body)); p.Code != "node-unfit" || !strings.Contains(p.Message, "no other node can take it either") {
+			t.Errorf("%+v", p)
+		}
 	}
 }

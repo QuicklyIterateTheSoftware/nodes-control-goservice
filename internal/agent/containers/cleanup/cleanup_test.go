@@ -790,7 +790,7 @@ func TestTheCodeHasNoOtherRemoval(t *testing.T) {
 			continue
 		}
 		raw, _ := os.ReadFile(f.Name())
-		for _, word := range []string{"RemoveVolume(", "AnonymousVolumes", "Force", "RemoveNetwork", "prune", "RemoveService("} {
+		for _, word := range []string{"RemoveVolume(", "AnonymousVolumes", "Force", "RemoveNetwork(", "prune", "RemoveService("} {
 			if strings.Contains(string(raw), word) {
 				t.Errorf("%s has %s", f.Name(), word)
 			}

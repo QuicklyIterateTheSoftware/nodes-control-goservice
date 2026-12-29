@@ -42,7 +42,7 @@ x-qits-action-groups:
   nodes mirrors:
     summary: "The mirror of each node, from which releases and image builds there read git, packages and images: who runs it, how it does, and to switch or empty it."
     notes:
-    - "Reading is open to qits:agent and qits:desk. switch and reset need qits:admin, qits:admin-agent or qits:desk-admin."
+    - "Reading is open to qits:agent and qits:desk. switch, reset and cancel-reset need qits:admin, qits:admin-agent or qits:desk-admin."
     - "The runner of qits-system runs the mirror of a node until switch gives it to the agent of nodes-control. While the runner has it, `qits targets mirror-image` and `qits targets reset-mirror` are for it, and else the commands here."
   nodes services:
     summary: "The Docker Swarm services that the agents run for consumers such as qits-deployments: list them, see what became of each version, restart, scale, remove, take over or hand back one."
@@ -409,7 +409,8 @@ components:
           items: { $ref: "#/components/schemas/AllowedPort" }
     CleanupKind:
       type: string
-      enum: [image, container]
+      enum: [image, container, network]
+      description: "network: one of a swarm that an agent made. Only the acting manager reports those."
     CleanupOthers:
       type: object
       required: [mirrored, foreign]
@@ -438,24 +439,24 @@ components:
       properties:
         id: { type: string, description: "A UUID that the agent makes, one for each removal. A thing that cannot be removed keeps it for all tries." }
         kind: { $ref: "#/components/schemas/CleanupKind" }
-        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it had none. The name of the container." }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it had none. The name of the container or of the network." }
         at: { type: string, format: date-time, description: "When it was removed, or when the last try failed, by the clock of the machine." }
-        freedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "How much space that freed. Null: not known, and of a failure." }
+        freedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "How much space that freed. Null: not known, of a network, and of a failure." }
         problem: { type: [string, "null"], maxLength: 1000, description: "Why it could not be removed. The agent tries again with each look. Null: it is removed." }
     CleanupState:
       type: string
       enum: [in-use, previous, newest, waiting, due]
-      description: "in-use: a container or a service has it. previous: it stays for a way back, however long nothing uses it: of a repository of which a service uses an image here, the newest unused one and the newest unused version below the running one, or the one that a service had before. newest: the newest image of its repository, by the version in its tag, or without one by when it came to the machine; it stays seven times as long. There can be several. waiting: unused, and not for long enough yet. due: unused for long enough. Only what is due is removed."
+      description: "in-use: a container or a service has it, or, a network, something in the control service names it. previous: it stays for a way back, however long nothing uses it: of a repository of which a service uses an image here, the newest unused one and the newest unused version below the running one, or the one that a service had before. newest: the newest image of its repository, by the version in its tag, or without one by when it came to the machine; it stays seven times as long. There can be several. waiting: unused, and not for long enough yet. due: unused for long enough. Only what is due is removed."
     CleanupThing:
       type: object
       required: [kind, id, name, sizeBytes, ownBytes, state, unusedForSeconds]
-      description: "An image of this platform, or a stopped container with a label of this network that is in no list."
+      description: "An image of this platform, a stopped container with a label of this network that is in no list, or a network that an agent made for a service."
       properties:
         kind: { $ref: "#/components/schemas/CleanupKind" }
         id: { type: string, minLength: 1, maxLength: 128, description: "Docker's." }
-        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it has none. The name of the container." }
-        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of an image with the layers that it shares with others. Null: not known." }
-        ownBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What a removal would free: without the shared layers. Of a container the same as sizeBytes. Null: not known." }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it has none. The name of the container or of the network." }
+        sizeBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of an image with the layers that it shares with others. Null: not known, and of a network." }
+        ownBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What a removal would free: without the shared layers. Of a container the same as sizeBytes. Null: not known, and of a network." }
         state: { $ref: "#/components/schemas/CleanupState" }
         unusedForSeconds: { type: integer, format: int64, minimum: 0, description: "How long the agent has watched it unused. Time that it did not watch does not count. 0 for in-use." }
     CleanupTotal:
@@ -1021,6 +1022,33 @@ components:
           oneOf:
           - $ref: "#/components/schemas/MemoryWaits"
           - type: "null"
+    LiveService:
+      type: object
+      required: [id, consumer, swarm, name, application, generation, wanted, state, lastState, stateSince, problem, image, replicas, running, result]
+      description: "The row of a frame of the kind service: how a swarm service and its deployment go. Each field is that of Service, and getService has the rest."
+      properties:
+        id: { type: string }
+        consumer: { type: string }
+        swarm: { type: string }
+        name: { type: [string, "null"] }
+        application: { type: [string, "null"] }
+        generation: { type: integer, format: int64, minimum: 1 }
+        wanted: { $ref: "#/components/schemas/ServiceWanted" }
+        state: { $ref: "#/components/schemas/ServiceState" }
+        lastState:
+          oneOf:
+          - $ref: "#/components/schemas/ServiceState"
+          - type: "null"
+        stateSince: { type: string, format: date-time }
+        problem: { type: [string, "null"] }
+        image: { type: [string, "null"] }
+        replicas: { type: [integer, "null"], format: int32 }
+        running: { type: [integer, "null"], format: int32 }
+        result:
+          description: "What became of this generation, with the time since when it is healthy and the failed tasks. The log of a failed task is always null here: getService has it."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceResult"
+          - type: "null"
     LiveNode:
       type: object
       required: [id, target, freeMemoryMb, allotmentsApply, services]
@@ -1300,8 +1328,8 @@ components:
         image: { type: string, description: "What the agent runs, or would." }
         version: { type: [string, "null"], description: "That of the node's own switch, null without one." }
         switchedAt: { type: [string, "null"], format: date-time, description: "The last switch. Null: never." }
-        resets: { $ref: "#/components/schemas/MirrorResets", description: "How often each part was to be emptied by the agent. reported.resets is what is done." }
-        serves: { type: boolean, description: "All parts are ready, and the agent said so within the last minute." }
+        resets: { $ref: "#/components/schemas/MirrorResets", description: "How often each part was to be emptied by the agent. reported.resets is what is done: a reset waits or goes on while that is less." }
+        serves: { type: boolean, description: "All parts are ready, and the agent said so in a report of the last minute." }
         lastCallAt: { type: [string, "null"], format: date-time, description: "When the agent for Docker of the node last called." }
         reported:
           description: "What the agent last said. Null: nothing yet, or it is from before nodes-18."
@@ -1349,7 +1377,7 @@ components:
         lastRemovedAt: { type: [string, "null"], format: date-time, description: "When something was last removed. Null: nothing in the last 30 days." }
         found:
           type: array
-          description: "What the last report has, in its order: by state, name and id. At most 1000, those that take most space."
+          description: "What the last report has, in its order: by state, name and id, and the networks after the rest. At most 1000, those that take most space."
           items: { $ref: "#/components/schemas/CleanupThing" }
         removals:
           type: array
@@ -1603,8 +1631,9 @@ components:
       properties:
         code: { type: string, description: "What went wrong, for programs." }
         message: { type: string, description: The same for people. }
-        node: { type: string, description: "With no-space, the id of the only node that can take it. Left out when any node can." }
-        freeMemoryNeededMb: { type: integer, format: int64, minimum: 1, description: "With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any node when there is no node here, before the same call can succeed. Of a container that has memory already it is only what is more than that. Left out when the allotment of the service is the reason, or the turn of another one: then its row in listAllotments says when to ask again." }
+        node: { type: string, description: "With no-space, the id of the node to wait for: the only one that can take it, or the first of nodes. Left out when any node can." }
+        nodes: { type: array, items: { type: string }, description: "With no-space, the ids of the nodes that can take it, when that are several and not all: the others lack /dev/kvm, or their agent does not know something that the request has. Only the memory of these counts, and any of them will do. Left out when node is the only one, and when any node can." }
+        freeMemoryNeededMb: { type: integer, format: int64, minimum: 1, description: "With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any of nodes, or any node at all when there is neither here, before the same call can succeed. Of a container that has memory already it is only what is more than that. Left out when the allotment of the service is the reason, or the turn of another one: then its row in listAllotments for these nodes says when to ask again." }
         serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
         conflicts:
           type: array
@@ -1796,12 +1825,17 @@ components:
         tasks:
           type: array
           maxItems: 1000
-          description: "Those that are wanted, and the last ones that failed."
+          description: "Those that are wanted, and the last ones that failed or ended with exit code 0."
           items: { $ref: "#/components/schemas/ReportedTask" }
         result:
           description: "From the beginning of a generation, pending first, until the wanted list has it as settled."
           oneOf:
           - $ref: "#/components/schemas/ReportedServiceResult"
+          - type: "null"
+        live:
+          description: "What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before nodes-74."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceLive"
           - type: "null"
     ReportedServiceResult:
       type: object
@@ -1893,7 +1927,7 @@ components:
           type: array
           maxItems: 10000
           description: "Services with the label qits.platform.deployments.application and without qits.nodes.id."
-          items: { $ref: "#/components/schemas/UnmanagedService" }
+          items: { $ref: "#/components/schemas/ReportedUnmanagedService" }
         services:
           type: array
           maxItems: 10000
@@ -1908,6 +1942,7 @@ components:
         role: { type: string, maxLength: 32, description: "manager or worker." }
         state: { type: string, maxLength: 32, description: "Docker's word, for example ready or down." }
         availability: { type: string, maxLength: 32, description: "active, pause or drain." }
+        changedAt: { type: [string, "null"], format: date-time, description: "When Docker last changed anything of it. Left out by an agent from before nodes-74." }
     ReportedTask:
       type: object
       required: [id, slot, nodeId, wanted, state, since, error, exitCode, image, container]
@@ -1936,6 +1971,19 @@ components:
       required: [problem]
       properties:
         problem: { type: [string, "null"], description: "Why it does not serve, for people: something else has its port, for example. The agent tries again. Null: it serves." }
+    ReportedUnmanagedService:
+      type: object
+      required: [name, application, image]
+      description: "A service that somebody else started and nobody has taken over."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker." }
+        application: { type: string, minLength: 1, maxLength: 255, description: "The value of its label qits.platform.deployments.application." }
+        image: { type: string, maxLength: 512 }
+        live:
+          description: "What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before nodes-74."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceLive"
+          - type: "null"
     ReportedUse:
       type: object
       required: [subnet, id, state, problem]
@@ -1956,8 +2004,8 @@ components:
         sizeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
     Service:
       type: object
-      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, versionBefore, reportedAt, tasks]
-      description: "A swarm service that a consumer requested or took over. What the acting manager reports counts only for the present generation: until then running, problem and update are null."
+      required: [id, consumer, swarm, name, application, generation, image, replicas, running, memoryMb, environment, secretNames, requestedAt, requestedBy, wanted, state, lastState, stateSince, problem, update, result, versionBefore, reportedAt, tasks, live]
+      description: "A swarm service that a consumer requested or took over. What the acting manager reports counts only for the present generation: until then running, problem and update are null. Only live is there whatever its generation."
       properties:
         id: { type: string, description: "The UUID that the consumer chose." }
         consumer: { type: string, description: "Who requested it." }
@@ -2005,11 +2053,16 @@ components:
         reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the acting manager." }
         tasks:
           type: [array, "null"]
-          description: "Those that are wanted, and the last ones that failed. Null in listServices."
+          description: "Those that are wanted, and the last ones that failed or ended with exit code 0, at most 5 of these. Null in listServices."
           items: { $ref: "#/components/schemas/ServiceTask" }
         inspect:
           x-qits-raw: true
           description: "Only in getService: docker service inspect, an object, with *** for each secret value. Null until it came."
+        live:
+          description: "What Swarm has now, whichever generation that is. Null: not known, as the agent is from before nodes-74, or has it not or as too much. While the swarm is away it is what it was last: see liveAt of Swarm."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceLive"
+          - type: "null"
     ServiceBind:
       type: object
       required: [source, path]
@@ -2212,6 +2265,42 @@ components:
       type: string
       enum: [deploy, restart, scale, takeover]
       description: "deploy: a request with a definition."
+    ServiceLive:
+      type: object
+      required: [labels, image, replicas, ports, networks, dns, updatedAt]
+      description: "A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its environment, its command, its mounts and its other labels."
+      properties:
+        labels:
+          type: object
+          description: "Those that begin with qits.platform.deployments. - all of them."
+          additionalProperties: { type: string }
+        image: { type: string, maxLength: 512 }
+        replicas: { type: [integer, "null"], format: int32, minimum: 0, description: "How many tasks are wanted. Null: it is a global service, which has one on each machine." }
+        ports:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceLivePort" }
+        networks:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceLiveNetwork" }
+        dns:
+          type: array
+          description: "The DNS servers of its tasks, by address. None: Docker's own."
+          items: { type: string }
+        updatedAt: { type: [string, "null"], format: date-time, description: "When Docker last changed the service, by its own clock." }
+    ServiceLiveNetwork:
+      type: object
+      required: [name, address]
+      properties:
+        name: { type: [string, "null"], description: "Null: it could not be read. The service has a network more than it seems, then." }
+        address: { type: [string, "null"], description: "The virtual address of the service in it. Null: it has none, or not yet." }
+    ServiceLivePort:
+      type: object
+      required: [published, target, protocol, mode]
+      properties:
+        published: { type: [integer, "null"], format: int32, minimum: 1, maximum: 65535, description: "The port of the machine. Null: it was left to Docker, which does not say it." }
+        target: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The port in the container." }
+        protocol: { $ref: "#/components/schemas/ServiceProtocol" }
+        mode: { $ref: "#/components/schemas/ServicePublishMode" }
     ServiceOutcome:
       type: string
       enum: [pending, healthy, rolled-back, failed, superseded]
@@ -2638,7 +2727,7 @@ components:
       enum: [open, accepted, dismissed]
     Swarm:
       type: object
-      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged, abilities]
+      required: [id, actingManager, away, managers, nodes, upstreamDns, unmanaged, abilities, liveAt]
       properties:
         id: { type: string, description: "The one that Docker gives it." }
         actingManager:
@@ -2647,6 +2736,7 @@ components:
           - $ref: "#/components/schemas/NodeRef"
           - type: "null"
         away: { type: boolean, description: "No manager has called for 60 s." }
+        liveAt: { type: [string, "null"], format: date-time, description: "When the acting manager last reported what Swarm has, by the clock of the service: that is how old live is, of all services of the swarm. It stands still while the agent calls and Swarm does not answer it, which away does not say. Null: never, or its agent is from before nodes-74." }
         managers: { type: integer, format: int32, description: "How many managers it has." }
         nodes:
           type: array
@@ -2658,7 +2748,7 @@ components:
           items: { type: string }
         abilities:
           type: array
-          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -2666,13 +2756,14 @@ components:
           items: { $ref: "#/components/schemas/UnmanagedService" }
     SwarmNode:
       type: object
-      required: [id, hostname, role, state, availability, node]
+      required: [id, hostname, role, state, availability, changedAt, node]
       properties:
         id: { type: string, minLength: 1, maxLength: 64, description: "Its id in the swarm." }
         hostname: { type: string, maxLength: 255 }
         role: { type: string, maxLength: 32, description: "manager or worker." }
         state: { type: string, maxLength: 32, description: "Docker's word, for example ready or down." }
         availability: { type: string, maxLength: 32, description: "active, pause or drain." }
+        changedAt: { type: [string, "null"], format: date-time, description: "When Docker last changed anything of it, by its own clock, as after a restart of the machine. Null: not known." }
         node:
           description: "The node of this network that it is. Null: it has none, or its agent has not reported."
           oneOf:
@@ -2731,12 +2822,17 @@ components:
         outOfMemory: { type: boolean }
     UnmanagedService:
       type: object
-      required: [name, application, image]
+      required: [name, application, image, live]
       description: "A service that somebody else started and nobody has taken over."
       properties:
         name: { type: string, minLength: 1, maxLength: 255, description: "Its name in Docker." }
         application: { type: string, minLength: 1, maxLength: 255, description: "The value of its label qits.platform.deployments.application. takeOverService takes it." }
         image: { type: string, maxLength: 512 }
+        live:
+          description: "What Swarm has now, whichever generation that is. Null: not known, as the agent is from before nodes-74, or has it not or as too much. While the swarm is away it is what it was last: see liveAt of Swarm."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceLive"
+          - type: "null"
     WantedContainer:
       type: object
       required: [id, generation, wanted, consumer, memoryMb, memoryChange, spec, secretNames, sealed, sealedFor]
@@ -2800,7 +2896,7 @@ components:
           $ref: "#/components/schemas/WantedMirror"
     WantedCleanup:
       type: object
-      required: [remove, unusedForSeconds, imagePrefixes, registryPrefix]
+      required: [remove, unusedForSeconds, imagePrefixes, registryPrefix, networks]
       properties:
         remove: { type: boolean, description: "The agent removes what is due. Else it only looks and reports." }
         unusedForSeconds: { type: integer, format: int64, minimum: 60 }
@@ -2809,6 +2905,10 @@ components:
           description: "An image is one of this platform when all its names begin with one of these."
           items: { type: string }
         registryPrefix: { type: string, description: "How the names of all images begin that came through the registry of this platform." }
+        networks:
+          type: [array, "null"]
+          description: "Only for the acting manager of a swarm, [] for none: the names of the networks that something here needs, in a definition, a request of a container on any node of the swarm or a share, so the agent never removes them. Null, or left out by a control service from before nodes-74: the agent does not look for networks, and reports none, not even one that it removed before."
+          items: { type: string }
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -4739,6 +4839,7 @@ paths:
         notes:
         - "Only for a mirror that the agent runs. While the runner of qits-system has it, use `qits targets reset-mirror`."
         - "It waits an hour at most until no release step runs there, then it interrupts what still runs after 10 more minutes, which runs again by itself. `qits nodes mirrors show` says what it waits for in reported.resetWaits."
+        - "`qits nodes mirrors cancel-reset` takes one back that waits or failed."
         examples:
         - qits nodes mirrors reset --node buildbox --part git
         args:
@@ -4779,6 +4880,63 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: "not-managed: the runner of qits-system has the mirror of this node"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/mirror/resets/{part}:
+    delete:
+      summary: Take back a reset of the mirror of a node
+      description: >-
+        For one that waits or failed. Once the agent has stopped the mirror for it, the reset goes to its end. Without an open reset of the part it changes nothing.
+        A switch to the runner takes back every one.
+      operationId: deleteMirrorReset
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes mirrors cancel-reset
+        summary: "Take back a reset of a part of the mirror of a node that waits or failed: the part stays as it is."
+        notes:
+        - "Without a reset that is open it changes nothing. One that empties the part at this moment goes to its end."
+        examples:
+        - qits nodes mirrors cancel-reset --node buildbox --part git
+        args:
+          node: { option: --node, completes: nodes list }
+          part: { option: --part }
+        output:
+          columns: *mirror
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      - name: part
+        in: path
+        required: true
+        description: "The part that is not to be emptied: git, packages or images."
+        schema: { $ref: "#/components/schemas/MirrorPart" }
+      responses:
+        "200":
+          description: The node with its mirror, without an open reset of the part
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMirror" }
+        "400":
+          description: "invalid-request: there is no such part"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-mirror: the agent of the node says nothing of its mirror, so nobody knows which resets are done"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5236,16 +5394,17 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/live:
     get:
-      summary: "Every change of a container, and of the free memory of a node, as it happens (Server-Sent Events)"
+      summary: "Every change of a container, of a swarm service, and of the free memory of a node, as it happens (Server-Sent Events)"
       description: |-
         First the present state, then a frame "ready", then each change after its commit. The data of a
         frame is one JSON object: {"kind":"container","id":"...","row":{...}} with a LiveContainer,
         {"kind":"container","id":"...","gone":true} for one that was given up and is gone,
+        the same with the kind "service" and a LiveService for a swarm service,
         {"kind":"node","id":"...","row":{...}} with a LiveNode, {"kind":"ready"}, and {"kind":"ping"}
-        every 25 seconds. A service gets the containers that it requested itself, by the subject of its
-        token, and everybody else gets all. States in between can be left out, the last one never. There
-        is no replay: after a reconnect the whole state comes again, and a container that is not in it is
-        gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
+        every 25 seconds. A service gets the containers and the swarm services that it requested itself,
+        by the subject of its token, and everybody else gets all. States in between can be left out, the
+        last one never. There is no replay: after a reconnect the whole state comes again, and a
+        container or a swarm service that is not in it is gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
         module qits.wohlben.eu/nodes-control-golib reads it.
       operationId: streamLive
       tags: [Containers]
@@ -5401,7 +5560,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them; ended: a container with this id was given up, take another id"
+          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them, or no node at all can take such a request; ended: a container with this id was given up, take another id"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

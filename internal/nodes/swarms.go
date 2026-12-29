@@ -277,8 +277,8 @@ func swarmAway(managers []store.ListManagersRow, swarm string, now time.Time) (a
 	return away, last
 }
 
-func swarmNodeView(id, hostname, role, state, availability string, node *apigen.NodeRef) apigen.SwarmNode {
-	return apigen.SwarmNode{ID: id, Hostname: hostname, Role: role, State: state, Availability: availability, Node: node}
+func swarmNodeView(m store.ListSwarmNodesRow) apigen.SwarmNode {
+	return apigen.SwarmNode{ID: m.ID, Hostname: m.Hostname, Role: m.Role, State: m.State, Availability: m.Availability, ChangedAt: m.ChangedAt, Node: refOf(m)}
 }
 
 // swarmNodes are the machines of one swarm, or of all with nil. A machine that two nodes claim to be, as after another join
@@ -325,7 +325,7 @@ func (n *Nodes) Swarms(ctx context.Context) ([]apigen.Swarm, error) {
 		}
 		for _, s := range swarms {
 			v := apigen.Swarm{ID: s.ID, ActingManager: nil, Away: false, Managers: s.Managers, Nodes: []apigen.SwarmNode{}, UpstreamDns: []string{},
-				Unmanaged: []apigen.UnmanagedService{}, Abilities: []string{}}
+				Unmanaged: []apigen.UnmanagedService{}, Abilities: []string{}, LiveAt: s.LiveAt}
 			v.Away, _ = swarmAway(managers, s.ID, n.now())
 			if s.ActingNode != nil {
 				ref := refs[*s.ActingNode]
@@ -336,12 +336,16 @@ func (n *Nodes) Swarms(ctx context.Context) ([]apigen.Swarm, error) {
 			}
 			for _, m := range machines {
 				if m.SwarmID == s.ID {
-					v.Nodes = append(v.Nodes, swarmNodeView(m.ID, m.Hostname, m.Role, m.State, m.Availability, refOf(m)))
+					v.Nodes = append(v.Nodes, swarmNodeView(m))
 				}
 			}
 			for _, u := range unmanaged {
 				if u.SwarmID == s.ID {
-					v.Unmanaged = append(v.Unmanaged, apigen.UnmanagedService{Name: u.Name, Application: u.Application, Image: u.Image})
+					live, err := viewLive(u.Live)
+					if err != nil {
+						return err
+					}
+					v.Unmanaged = append(v.Unmanaged, apigen.UnmanagedService{Name: u.Name, Application: u.Application, Image: u.Image, Live: live})
 				}
 			}
 			out = append(out, v)
@@ -369,7 +373,7 @@ func (n *Nodes) SwarmVolumeNodes(ctx context.Context, swarm, volume string) ([]a
 		have, err := q.ListNodesWithVolume(ctx, store.ListNodesWithVolumeParams{SwarmID: s.ID, Name: volume})
 		for _, m := range machines {
 			if slices.ContainsFunc(have, func(h store.SwarmNode) bool { return h.ID == m.ID }) {
-				out = append(out, swarmNodeView(m.ID, m.Hostname, m.Role, m.State, m.Availability, refOf(m)))
+				out = append(out, swarmNodeView(m))
 			}
 		}
 		return err

@@ -110,8 +110,17 @@ func (n *Nodes) openResult(ctx context.Context, w *work, s store.Service, by str
 	return w.DropOldServiceResults(ctx, store.DropOldServiceResultsParams{ServiceID: s.ID, Generation: s.Generation - keptResults})
 }
 
-// PutService takes a request for the service id. created says whether it was unknown.
-func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRequest, by string) (out apigen.Service, created bool, err error) {
+// owned makes a service without an owner that of the service that defines it or takes it over; service is "" for anybody else.
+func (w *work) owned(ctx context.Context, id, service string) error {
+	if service == "" {
+		return nil
+	}
+	return w.SetServiceOwner(ctx, store.SetServiceOwnerParams{ID: id, Owner: service})
+}
+
+// PutService takes a request for the service id. created says whether it was unknown. service is the caller when it is a service
+// that calls for itself, else "".
+func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRequest, by, service string) (out apigen.Service, created bool, err error) {
 	id, ok := containerID(rawID)
 	if !ok {
 		return out, false, Invalid("the id of a service is a UUID, which the caller chooses")
@@ -126,6 +135,9 @@ func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRe
 			return err
 		}
 		if err := n.request(ctx, w, id, s, created, r, by); err != nil {
+			return err
+		}
+		if err := w.owned(ctx, id, service); err != nil {
 			return err
 		}
 		out, err = n.serviceView(ctx, w.Queries, id)
@@ -406,7 +418,7 @@ func (n *Nodes) PutServiceReplicas(ctx context.Context, id string, replicas *int
 }
 
 // TakeOverService makes an entry for a service that somebody else started. Whether there is one, its agent says.
-func (n *Nodes) TakeOverService(ctx context.Context, rawID string, r apigen.ServiceTakeover, by string) (out apigen.Service, created bool, err error) {
+func (n *Nodes) TakeOverService(ctx context.Context, rawID string, r apigen.ServiceTakeover, by, service string) (out apigen.Service, created bool, err error) {
 	id, ok := containerID(rawID)
 	switch {
 	case !ok:
@@ -425,6 +437,9 @@ func (n *Nodes) TakeOverService(ctx context.Context, rawID string, r apigen.Serv
 			return err
 		}
 		if err := n.takeOver(ctx, w, id, s, created, r, by); err != nil {
+			return err
+		}
+		if err := w.owned(ctx, id, service); err != nil {
 			return err
 		}
 		out, err = n.serviceView(ctx, w.Queries, id)
