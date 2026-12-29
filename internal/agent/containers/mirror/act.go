@@ -386,6 +386,8 @@ func (l *Loop) swaps(ctx context.Context, w *control.WantedMirror, o objects, v 
 			return errors.Join(err, l.write(func(n *notes) { n.Trial = nil }), l.settles(ctx, o, v.main, is.serves)) // nothing has changed yet
 		}
 		began = l.host.Now()
+	} else if err := l.leadsPast(ctx, o, v.next, false); err != nil { // the files may be from before
+		return err
 	}
 	most := holdMax
 	if l.notes.Emptied != nil { // the mirror is gone while it was filled, and the new one goes on with that
@@ -596,11 +598,14 @@ func (l *Loop) givesBack(ctx context.Context, w *control.WantedMirror, node stri
 		return errors.Join(errors.New("the runner of qits-system does not run here, so the mirror cannot go back to it: the agent keeps it"), l.manages(ctx, w, node, o, v))
 	}
 	g, err := l.networks(ctx, o, v.main)
-	if err != nil {
+	unreached := errors.Is(err, errAddress) // the runner takes the networks as they are
+	if err != nil && !unreached {
 		return err
 	}
-	l.g = g
-	is := l.how(ctx, v.main, g)
+	is := how{}
+	if l.g = g; !unreached {
+		is = l.how(ctx, v.main, g)
+	}
 	if is.alive {
 		free, err := l.mayStop(ctx, o, v.main, is, change{over: func() bool { return l.overtaken(w) }, what: "the switch to the runner", patience: changeWait, tells: func(waits string, since, until time.Time) {
 			l.replacement = &control.MirrorReplacement{Image: v.main.Image, Since: since, Until: &until, Waits: "it goes back to the runner of qits-system: " + waits}

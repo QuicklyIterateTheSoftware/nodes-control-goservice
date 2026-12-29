@@ -299,6 +299,15 @@ func TestANetworkWithAnotherSubnetIsLeftAlone(t *testing.T) {
 	})
 }
 
+func TestTheWayBackWithAnotherSubnet(t *testing.T) {
+	w := taken(t)
+	w.d.RemoveNetwork(leasesOf)
+	w.d.AddNetwork(leasesOf, "172.25.0.0/16")
+	w.eventually("the word", w.problem("has the address 172.25.0.1"))
+	w.want(wanted(control.MirrorRunner, two))
+	w.eventually("no mirror of the agent", func() bool { return w.report().State == control.MirrorAbsent })
+}
+
 // The runner makes the network in the same moment.
 func TestTheRunnerMakesTheNetworkFirst(t *testing.T) {
 	w := newWorld(t)
