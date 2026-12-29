@@ -78,17 +78,34 @@ func (l *Loop) busy(ctx context.Context) string {
 	return ""
 }
 
-// step is what runs beside a step daemon, "" for nothing. In a lease for releases (strict) also what runs without one counts: its steps outlive it. No answer has any of a command line.
-func step(rows [][]string, strict bool) string {
-	type process struct{ pid, parent, line string }
-	var all []process
-	var daemons []string
+type process struct{ pid, parent, line string }
+
+// processes are those of an answer of docker top that have not ended.
+func processes(rows [][]string) (all []process) {
 	for _, r := range rows {
 		if strings.ContainsAny(r[2][:min(1, len(r[2]))], "ZX") && !strings.Contains(r[2], "l") { // it has ended, unless it has threads left
 			continue
 		}
-		p := process{r[0], r[1], strings.Join(strings.Fields(r[3]), " ")}
-		if all = append(all, p); p.line == stepDaemon {
+		all = append(all, process{r[0], r[1], strings.Join(strings.Fields(r[3]), " ")})
+	}
+	return all
+}
+
+// forSteps is whether a container is there for its step daemon: that is its command, right below Docker's own first process if it has one. qits-release starts its preparers and the
+// containers of its requests that way. In its image builder the daemon is only a helper of the command, and elsewhere somebody may have started one by hand: both have a parent there.
+func forSteps(rows [][]string) bool {
+	all := processes(rows)
+	return slices.ContainsFunc(all, func(p process) bool {
+		return p.line == stepDaemon && !slices.ContainsFunc(all, func(q process) bool { return q.pid == p.parent && !initial(q.line) })
+	})
+}
+
+// step is what runs beside a step daemon, "" for nothing. In a lease for releases (strict) also what runs without one counts: its steps outlive it. No answer has any of a command line.
+func step(rows [][]string, strict bool) string {
+	all := processes(rows)
+	var daemons []string
+	for _, p := range all {
+		if p.line == stepDaemon {
 			daemons = append(daemons, p.pid)
 		}
 	}

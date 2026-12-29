@@ -770,6 +770,169 @@ func TestAResetEndsNoReleaseContainerThatNobodyMakesAnew(t *testing.T) {
 	}
 }
 
+// requested is a container that consumer has requested of the control service, with all repositories. Its processes are below Docker's own first one.
+func (w *world) requested(name, consumer string, processes ...[]string) string {
+	w.t.Helper()
+	id := w.runs(name, "app:1", map[string]string{labelNode: "c-" + name, labelConsumer: consumer}, engine.Mount{Directory: directory, Target: "/qits-node-git", ReadOnly: true, Create: true})
+	w.processes(name, processes...)
+	return id
+}
+
+func (w *world) processes(name string, rows ...[]string) {
+	w.d.SetProcesses(name, append([][]string{{"9", "1", "Ss", "/sbin/docker-init -- /bin/sh -c cd /work"}}, rows...)...)
+}
+
+// daemon is a step daemon that is the command of its container.
+var daemon = []string{"10", "9", "Sl", stepDaemon}
+
+func (w *world) there(id string) bool { c, ok := w.d.Container(id); return ok && c.State.Running }
+
+// Those that qits-release has requested of the control service go as well, and it needs no runner for that (nodes-114).
+func TestAResetOfGitEndsAnIdleReleaseContainerOfTheControlService(t *testing.T) {
+	w := taken(t)
+	preparer, idle := w.requested("nodes-preparer", releases, daemon, []string{"11", "10", "S", "sh -c prepare"}), w.requested("nodes-request", releases, daemon)
+	_, err := w.c.Stop(t.Context(), "runner", 0)
+	w.must(err)
+	w.want(resetting(1))
+	w.eventually("the wait", w.waitsFor("a step runs in nodes-preparer"))
+	w.goesOn(30 * time.Minute)
+	if !w.there(preparer) || !w.there(idle) || w.report().Resets.Git != 0 {
+		t.Fatal("a running step was cut off")
+	}
+	served := false
+	w.d.Meanwhile("DELETE", "/containers/"+preparer, func() { served = w.report().Serves.All() })
+	w.processes("nodes-preparer", daemon)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	if w.there(preparer) || w.there(idle) {
+		t.Error("it goes on with repositories that are gone")
+	}
+	if !served {
+		t.Error("it was removed before the mirror served")
+	}
+	w.eventually("the steps go on", func() bool { return w.last() == "" })
+}
+
+// Nothing else is ever removed: the reset waits, and says for what.
+func TestAResetEndsNoOtherContainerOfTheControlService(t *testing.T) {
+	for name, one := range map[string]struct {
+		consumer  string
+		processes [][]string
+	}{
+		"a workspace":                             {"qits-workspaces", [][]string{{"10", "9", "Ss", "/usr/local/bin/qits-workspace-daemon"}}},
+		"a workspace with a step daemon":          {"qits-workspaces", [][]string{daemon}},
+		"one of somebody else with a step daemon": {"qits-release-2", [][]string{daemon}},
+		"one without a step daemon":               {releases, [][]string{{"10", "9", "S", "sleep infinity"}}},
+		"one whose step daemon has ended":         {releases, [][]string{{"10", "9", "Z", stepDaemon}}},
+		"an image builder":                        {releases, [][]string{{"10", "9", "Ss", "/bin/bash -c builder"}, {"11", "10", "S", "/bin/bash -c builder"}, {"12", "11", "Sl", stepDaemon}, {"13", "10", "Sl", "buildkitd"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := taken(t)
+			id, stops := w.requested("nodes-other", one.consumer, one.processes...), w.stops()
+			w.want(resetting(1))
+			w.eventually("the wait", w.waitsFor("it waits for the end of nodes-other"))
+			w.goesOn(3 * time.Hour)
+			if !w.there(id) || w.stops() != stops || w.report().Resets.Git != 0 {
+				t.Fatalf("it goes on: %d stops, %+v", w.stops()-stops, w.report().Resets)
+			}
+			w.must(w.c.Remove(t.Context(), id, engine.Removal{Force: true}))
+			w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 })
+		})
+	}
+	t.Run("a deployed service", func(t *testing.T) { // its tasks have none of the labels
+		w := taken(t)
+		id := w.runs("dev-one.1", "app:1", map[string]string{engine.LabelTaskID: "t1"}, engine.Mount{Directory: directory, Target: "/git", ReadOnly: true, Create: true})
+		w.processes("dev-one.1", daemon)
+		w.want(resetting(1))
+		w.eventually("the wait", w.waitsFor("it waits for the end of dev-one.1"))
+		w.goesOn(3 * time.Hour)
+		if !w.there(id) || w.report().Resets.Git != 0 {
+			t.Error("it was ended")
+		}
+	})
+	t.Run("one whose image is gone", func(t *testing.T) {
+		w := taken(t)
+		w.d.Load("tools:1", enginetest.Image{})
+		id := w.runs("nodes-other", "tools:1", map[string]string{labelNode: "c1", labelConsumer: releases}, engine.Mount{Directory: directory, Target: "/git", ReadOnly: true, Create: true})
+		w.processes("nodes-other", daemon)
+		w.d.Meanwhile("GET", "/images/tools:1", func() { w.d.Fail("GET", "/images/tools:1", http.StatusNotFound, "No such image: tools:1") })
+		w.want(resetting(1))
+		w.eventually("the wait", w.waitsFor("it waits for the end of nodes-other"))
+		if !w.there(id) {
+			t.Error("it was ended")
+		}
+	})
+}
+
+// While Docker does not say what runs in it, it may be anything.
+func TestAResetEndsNothingOfWhichDockerDoesNotSayWhatRuns(t *testing.T) {
+	const denied = http.StatusInternalServerError
+	t.Run("before", func(t *testing.T) {
+		w := taken(t)
+		id, stops := w.requested("nodes-request", releases, daemon), w.stops()
+		silent := true
+		var fails func()
+		fails = func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if silent {
+				w.d.Fail("GET", "/containers/"+id+"/top", denied, "context deadline exceeded")
+				w.d.Meanwhile("GET", "/containers/"+id+"/top", fails)
+			}
+		}
+		w.d.Meanwhile("GET", "/containers/"+id+"/top", fails)
+		w.want(resetting(1))
+		w.eventually("the wait", w.waitsFor("it is not known what runs in nodes-request, which mounts it"))
+		w.goesOn(3 * time.Hour)
+		if !w.there(id) || w.stops() != stops || w.report().Resets.Git != 0 {
+			t.Fatalf("it goes on: %d stops, %+v", w.stops()-stops, w.report().Resets)
+		}
+		w.mu.Lock()
+		silent = false
+		w.mu.Unlock()
+		w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 })
+		if w.there(id) {
+			t.Error("it goes on with repositories that are gone")
+		}
+	})
+	t.Run("once the part is empty", func(t *testing.T) { // that it is one for releases is known from before
+		w := taken(t)
+		id := w.requested("nodes-request", releases, daemon)
+		w.mu.Lock()
+		w.onStopTold = func() { w.processes("nodes-request", []string{"10", "9", "S", "bash -c starts"}) }
+		w.mu.Unlock()
+		w.want(resetting(1))
+		w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 })
+		if w.there(id) {
+			t.Error("it goes on with repositories that are gone")
+		}
+	})
+}
+
+// The agent ends while the mirror fills: which containers go is in its notes.
+func TestAReleaseContainerOfTheControlServiceGoesAfterARestartOfTheAgent(t *testing.T) {
+	w := taken(t)
+	id := w.runs("nodes-request", "app:1", map[string]string{labelNode: "c1", labelConsumer: releases}, // the objects of one repository
+		engine.Mount{Directory: directory + "/p1/demo.git/objects", Target: "/objects", ReadOnly: true, Create: true})
+	w.processes("nodes-request", daemon)
+	other := w.runs("nodes-workspace", "app:1", map[string]string{labelNode: "c2", labelConsumer: "qits-workspaces"})
+	w.mu.Lock()
+	w.onStopTold = func() { w.lacking(30) }
+	w.mu.Unlock()
+	w.want(resetting(1))
+	w.eventually("the mirror fills", w.waitsFor("49 of 79 repositories held"))
+	w.restart()
+	w.want(resetting(1))
+	w.goesOn(time.Minute)
+	if !w.there(id) {
+		t.Fatal("it was removed before the mirror served")
+	}
+	w.lacking(0)
+	w.eventually("the reset", func() bool { return w.report().Resets.Git == 1 && w.runsAs(control.MirrorAgent, two)() })
+	if w.there(id) || !w.there(other) || w.emptied(emptyGitScript) != 1 {
+		t.Errorf("it is there: %t, the workspace: %t, emptied %d times", w.there(id), w.there(other), w.emptied(emptyGitScript))
+	}
+}
+
 // A reset that fails stops the mirror and ends releases each time, so it is not tried at every look.
 func TestAResetThatFailsPauses(t *testing.T) {
 	w := taken(t)
