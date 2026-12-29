@@ -113,6 +113,9 @@ func allBegin(names []string, prefixes ...string) bool {
 
 // unknown is a container of this agent that does not run and that no list has. What the list wants removed is for the loop of the containers.
 func unknown(c engine.Container, l *control.WantedList) bool {
+	if c.Labels["qits.nodes.terminal"] != "" {
+		return false
+	}
 	id, labelled := c.Labels[labelID]
 	_, task := c.Labels[engine.LabelTaskID]
 	if !labelled || task || !slices.Contains([]string{engine.StateExited, engine.StateCreated, engine.StateDead}, c.State) {

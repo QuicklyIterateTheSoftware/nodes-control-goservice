@@ -142,6 +142,9 @@ type AgentContainerReport struct {
 	// Taken over also while docker is null. Null or left out until the agent has looked, and by
 	// one from before nodes-18, which runs no mirror.
 	Mirror *ReportedMirror `json:"mirror"`
+	// What this node's agent manages of the platform in Docker: images, volumes, configs and
+	// secrets. Null or left out until the agent has looked, and by one from before nodes-20.
+	Managed *ReportedManaged `json:"managed"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -5053,6 +5056,213 @@ type UnmanagedService struct {
 	Image       string `json:"image"`
 }
 
+// ManagedConfig: A Docker Swarm config of this platform on a node.
+type ManagedConfig struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	CreatedAt *time.Time `json:"createdAt"`
+	UpdatedAt *time.Time `json:"updatedAt"`
+	UsedBy    []string   `json:"usedBy"`
+}
+
+// ManagedImage: A Docker image of this platform on a node.
+type ManagedImage struct {
+	ID         string     `json:"id"`
+	Repository string     `json:"repository"`
+	Tag        string     `json:"tag"`
+	Digest     *string    `json:"digest"`
+	SizeBytes  int64      `json:"sizeBytes"`
+	CreatedAt  *time.Time `json:"createdAt"`
+	// How many platform containers on this node use this image.
+	Containers int32 `json:"containers"`
+}
+
+// ManagedSecret: A secret of this platform on a node. Only its name, never a value or
+// anything else.
+type ManagedSecret struct {
+	Name string `json:"name"`
+}
+
+// ManagedVolume: A Docker volume of this platform on a node.
+type ManagedVolume struct {
+	Name       string            `json:"name"`
+	Driver     string            `json:"driver"`
+	Mountpoint string            `json:"mountpoint"`
+	SizeBytes  *int64            `json:"sizeBytes"`
+	Unused     bool              `json:"unused"`
+	Kind       ManagedVolumeKind `json:"kind"`
+	UsedBy     []string          `json:"usedBy"`
+}
+
+// ManagedVolumeKind is the document's schema.
+type ManagedVolumeKind struct{ isManagedVolumeKind string }
+
+// The values of ManagedVolumeKind. There are no others: the zero ManagedVolumeKind is no value, and is not written.
+var (
+	ManagedVolumeKindContainer = ManagedVolumeKind{"container"}
+	ManagedVolumeKindShared    = ManagedVolumeKind{"shared"}
+	ManagedVolumeKindService   = ManagedVolumeKind{"service"}
+	ManagedVolumeKindMirror    = ManagedVolumeKind{"mirror"}
+)
+
+// ParseManagedVolumeKind is the ManagedVolumeKind that s names, or an *apicall.EnumError.
+func ParseManagedVolumeKind(s string) (ManagedVolumeKind, error) {
+	switch s {
+	case "container":
+		return ManagedVolumeKindContainer, nil
+	case "shared":
+		return ManagedVolumeKindShared, nil
+	case "service":
+		return ManagedVolumeKindService, nil
+	case "mirror":
+		return ManagedVolumeKindMirror, nil
+	}
+	return ManagedVolumeKind{}, &apicall.EnumError{Enum: "ManagedVolumeKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ManagedVolumeKind.
+func (e ManagedVolumeKind) String() string { return e.isManagedVolumeKind }
+
+// IsZero reports whether e is no value.
+func (e ManagedVolumeKind) IsZero() bool { return e == ManagedVolumeKind{} }
+
+// MarshalText refuses the zero ManagedVolumeKind.
+func (e ManagedVolumeKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ManagedVolumeKind"}
+	}
+	return []byte(e.isManagedVolumeKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ManagedVolumeKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseManagedVolumeKind(string(text))
+	return err
+}
+
+// NodeConfigList is the document's schema.
+type NodeConfigList struct {
+	Configs []ManagedConfig `json:"configs"`
+}
+
+// NodeImageList is the document's schema.
+type NodeImageList struct {
+	Images []ManagedImage `json:"images"`
+}
+
+// NodeSecretList is the document's schema.
+type NodeSecretList struct {
+	Secrets []ManagedSecret `json:"secrets"`
+}
+
+// NodeVolumeList is the document's schema.
+type NodeVolumeList struct {
+	Volumes []ManagedVolume `json:"volumes"`
+}
+
+// ReportedManaged: The platform's images, volumes, configs and secrets on a node, as its
+// agent last saw them. Nothing of somebody else is in it, and a secret has only its name.
+type ReportedManaged struct {
+	Images  []ManagedImage  `json:"images"`
+	Volumes []ManagedVolume `json:"volumes"`
+	Configs []ManagedConfig `json:"configs"`
+	Secrets []ManagedSecret `json:"secrets"`
+}
+
+// Terminal: A live terminal session on a node.
+type Terminal struct {
+	ID string `json:"id"`
+	// The target name of the node.
+	Node            string             `json:"node"`
+	NodeID          string             `json:"nodeId"`
+	Kind            TerminalKind       `json:"kind"`
+	Container       *TerminalContainer `json:"container"`
+	Shell           *string            `json:"shell"`
+	CreatedAt       time.Time          `json:"createdAt"`
+	CreatedBy       string             `json:"createdBy"`
+	AttachedClients int32              `json:"attachedClients"`
+	SocketPath      string             `json:"socketPath"`
+}
+
+// TerminalContainer is the document's schema.
+type TerminalContainer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// TerminalKind is the document's schema.
+type TerminalKind struct{ isTerminalKind string }
+
+// The values of TerminalKind. There are no others: the zero TerminalKind is no value, and is not written.
+var (
+	TerminalKindExec    = TerminalKind{"EXEC"}
+	TerminalKindGlances = TerminalKind{"GLANCES"}
+)
+
+// ParseTerminalKind is the TerminalKind that s names, or an *apicall.EnumError.
+func ParseTerminalKind(s string) (TerminalKind, error) {
+	switch s {
+	case "EXEC":
+		return TerminalKindExec, nil
+	case "GLANCES":
+		return TerminalKindGlances, nil
+	}
+	return TerminalKind{}, &apicall.EnumError{Enum: "TerminalKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero TerminalKind.
+func (e TerminalKind) String() string { return e.isTerminalKind }
+
+// IsZero reports whether e is no value.
+func (e TerminalKind) IsZero() bool { return e == TerminalKind{} }
+
+// MarshalText refuses the zero TerminalKind.
+func (e TerminalKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "TerminalKind"}
+	}
+	return []byte(e.isTerminalKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *TerminalKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseTerminalKind(string(text))
+	return err
+}
+
+// TerminalList is the document's schema.
+type TerminalList struct {
+	Terminals []Terminal `json:"terminals"`
+}
+
+// TerminalRequest is the document's schema.
+type TerminalRequest struct {
+	Kind TerminalKind `json:"kind"`
+	// For EXEC: the managed container UUID or Docker container ID of a platform container on this
+	// node.
+	Container string `json:"container,omitempty"`
+	// For EXEC: bash or sh. Defaults to sh.
+	Shell string `json:"shell,omitempty"`
+}
+
+// WantedTerminal: A terminal that a person waits to open on this node. The agent connects to
+// openAgentTerminal and runs it.
+type WantedTerminal struct {
+	ID   string       `json:"id"`
+	Kind TerminalKind `json:"kind"`
+	// For EXEC: the managed container UUID or Docker container ID.
+	Container *string `json:"container"`
+	// For EXEC: bash or sh.
+	Shell *string `json:"shell"`
+	// For GLANCES: the image to run.
+	Image *string `json:"image"`
+	// For GLANCES: registry login sealed with the node's public key, base64. Null when none is
+	// needed.
+	Sealed *string `json:"sealed"`
+	// The public key that sealed was sealed with, base64.
+	SealedFor *string `json:"sealedFor"`
+}
+
 // WantedContainer is the document's schema.
 type WantedContainer struct {
 	ID         string          `json:"id"`
@@ -5103,6 +5313,9 @@ type WantedList struct {
 	// Left out for a node that was never switched, and by a control service from before nodes-18:
 	// the agent changes nothing of the mirror then.
 	Mirror *WantedMirror `json:"mirror,omitempty"`
+	// Terminals that a person opened and whose agent stream is waiting to connect. Only for an
+	// agent that has the ability terminal. Left out: none.
+	Terminals []WantedTerminal `json:"terminals,omitempty"`
 }
 
 // WantedCleanup is the document's schema.
@@ -7098,6 +7311,273 @@ func ListNodePaths403() ListNodePathsAnswer { return ListNodePathsAnswer{apicall
 // ListNodePaths404 answers 404. unknown-node: no target of that name or id is known
 func ListNodePaths404(body Problem) ListNodePathsAnswer {
 	return ListNodePathsAnswer{apicall.JSON(404, body)}
+}
+
+// OpListNodeImages is the operation listNodeImages.
+var OpListNodeImages = apicall.Operation{ID: "listNodeImages", Pattern: "GET /nodes/api/nodes/{node}/images"}
+
+// ListNodeImagesCall is a call of listNodeImages.
+type ListNodeImagesCall struct{ isListNodeImagesCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListNodeImagesCall) Node() string { return c.isListNodeImagesCall.Text("path", "node") }
+
+// ListNodeImagesAnswer is an answer of listNodeImages. Only the functions below make one.
+type ListNodeImagesAnswer struct{ isListNodeImagesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodeImagesAnswer) With(name, value string) ListNodeImagesAnswer {
+	return ListNodeImagesAnswer{a.isListNodeImagesAnswer.With(name, value)}
+}
+
+// ListNodeImages200 answers 200. The platform images on the node
+func ListNodeImages200(body NodeImageList) ListNodeImagesAnswer {
+	return ListNodeImagesAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodeImages401 answers 401. Not signed in
+func ListNodeImages401() ListNodeImagesAnswer { return ListNodeImagesAnswer{apicall.Empty(401)} }
+
+// ListNodeImages403 answers 403. The caller has none of the roles
+func ListNodeImages403() ListNodeImagesAnswer { return ListNodeImagesAnswer{apicall.Empty(403)} }
+
+// ListNodeImages404 answers 404. unknown-node: no target of that name or id is known
+func ListNodeImages404(body Problem) ListNodeImagesAnswer {
+	return ListNodeImagesAnswer{apicall.JSON(404, body)}
+}
+
+// OpListNodeVolumes is the operation listNodeVolumes.
+var OpListNodeVolumes = apicall.Operation{ID: "listNodeVolumes", Pattern: "GET /nodes/api/nodes/{node}/volumes"}
+
+// ListNodeVolumesCall is a call of listNodeVolumes.
+type ListNodeVolumesCall struct{ isListNodeVolumesCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListNodeVolumesCall) Node() string { return c.isListNodeVolumesCall.Text("path", "node") }
+
+// ListNodeVolumesAnswer is an answer of listNodeVolumes. Only the functions below make one.
+type ListNodeVolumesAnswer struct{ isListNodeVolumesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodeVolumesAnswer) With(name, value string) ListNodeVolumesAnswer {
+	return ListNodeVolumesAnswer{a.isListNodeVolumesAnswer.With(name, value)}
+}
+
+// ListNodeVolumes200 answers 200. The platform volumes on the node
+func ListNodeVolumes200(body NodeVolumeList) ListNodeVolumesAnswer {
+	return ListNodeVolumesAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodeVolumes401 answers 401. Not signed in
+func ListNodeVolumes401() ListNodeVolumesAnswer { return ListNodeVolumesAnswer{apicall.Empty(401)} }
+
+// ListNodeVolumes403 answers 403. The caller has none of the roles
+func ListNodeVolumes403() ListNodeVolumesAnswer { return ListNodeVolumesAnswer{apicall.Empty(403)} }
+
+// ListNodeVolumes404 answers 404. unknown-node: no target of that name or id is known
+func ListNodeVolumes404(body Problem) ListNodeVolumesAnswer {
+	return ListNodeVolumesAnswer{apicall.JSON(404, body)}
+}
+
+// OpListNodeConfigs is the operation listNodeConfigs.
+var OpListNodeConfigs = apicall.Operation{ID: "listNodeConfigs", Pattern: "GET /nodes/api/nodes/{node}/configs"}
+
+// ListNodeConfigsCall is a call of listNodeConfigs.
+type ListNodeConfigsCall struct{ isListNodeConfigsCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListNodeConfigsCall) Node() string { return c.isListNodeConfigsCall.Text("path", "node") }
+
+// ListNodeConfigsAnswer is an answer of listNodeConfigs. Only the functions below make one.
+type ListNodeConfigsAnswer struct{ isListNodeConfigsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodeConfigsAnswer) With(name, value string) ListNodeConfigsAnswer {
+	return ListNodeConfigsAnswer{a.isListNodeConfigsAnswer.With(name, value)}
+}
+
+// ListNodeConfigs200 answers 200. The platform Swarm configs on the node
+func ListNodeConfigs200(body NodeConfigList) ListNodeConfigsAnswer {
+	return ListNodeConfigsAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodeConfigs401 answers 401. Not signed in
+func ListNodeConfigs401() ListNodeConfigsAnswer { return ListNodeConfigsAnswer{apicall.Empty(401)} }
+
+// ListNodeConfigs403 answers 403. The caller has none of the roles
+func ListNodeConfigs403() ListNodeConfigsAnswer { return ListNodeConfigsAnswer{apicall.Empty(403)} }
+
+// ListNodeConfigs404 answers 404. unknown-node: no target of that name or id is known
+func ListNodeConfigs404(body Problem) ListNodeConfigsAnswer {
+	return ListNodeConfigsAnswer{apicall.JSON(404, body)}
+}
+
+// OpListNodeSecrets is the operation listNodeSecrets.
+var OpListNodeSecrets = apicall.Operation{ID: "listNodeSecrets", Pattern: "GET /nodes/api/nodes/{node}/secrets"}
+
+// ListNodeSecretsCall is a call of listNodeSecrets.
+type ListNodeSecretsCall struct{ isListNodeSecretsCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListNodeSecretsCall) Node() string { return c.isListNodeSecretsCall.Text("path", "node") }
+
+// ListNodeSecretsAnswer is an answer of listNodeSecrets. Only the functions below make one.
+type ListNodeSecretsAnswer struct{ isListNodeSecretsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListNodeSecretsAnswer) With(name, value string) ListNodeSecretsAnswer {
+	return ListNodeSecretsAnswer{a.isListNodeSecretsAnswer.With(name, value)}
+}
+
+// ListNodeSecrets200 answers 200. The names of the platform secrets on the node
+func ListNodeSecrets200(body NodeSecretList) ListNodeSecretsAnswer {
+	return ListNodeSecretsAnswer{apicall.JSON(200, body)}
+}
+
+// ListNodeSecrets401 answers 401. Not signed in
+func ListNodeSecrets401() ListNodeSecretsAnswer { return ListNodeSecretsAnswer{apicall.Empty(401)} }
+
+// ListNodeSecrets403 answers 403. The caller has none of the roles
+func ListNodeSecrets403() ListNodeSecretsAnswer { return ListNodeSecretsAnswer{apicall.Empty(403)} }
+
+// ListNodeSecrets404 answers 404. unknown-node: no target of that name or id is known
+func ListNodeSecrets404(body Problem) ListNodeSecretsAnswer {
+	return ListNodeSecretsAnswer{apicall.JSON(404, body)}
+}
+
+// OpOpenTerminal is the operation openTerminal.
+var OpOpenTerminal = apicall.Operation{ID: "openTerminal", Pattern: "POST /nodes/api/nodes/{node}/terminals"}
+
+// OpenTerminalCall is a call of openTerminal.
+type OpenTerminalCall struct{ isOpenTerminalCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c OpenTerminalCall) Node() string { return c.isOpenTerminalCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c OpenTerminalCall) Body(limit int64) (TerminalRequest, error) {
+	return apicall.Body[TerminalRequest](c.isOpenTerminalCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c OpenTerminalCall) ContentType() string { return c.isOpenTerminalCall.ContentType() }
+
+// OpenTerminalAnswer is an answer of openTerminal. Only the functions below make one.
+type OpenTerminalAnswer struct{ isOpenTerminalAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a OpenTerminalAnswer) With(name, value string) OpenTerminalAnswer {
+	return OpenTerminalAnswer{a.isOpenTerminalAnswer.With(name, value)}
+}
+
+// OpenTerminal200 answers 200. An existing live GLANCES terminal on this node
+func OpenTerminal200(body Terminal) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(200, body)}
+}
+
+// OpenTerminal201 answers 201. A new live terminal session
+func OpenTerminal201(body Terminal) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(201, body)}
+}
+
+// OpenTerminal400 answers 400. invalid-request: the message says what is wrong
+func OpenTerminal400(body Problem) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(400, body)}
+}
+
+// OpenTerminal401 answers 401. Not signed in
+func OpenTerminal401() OpenTerminalAnswer { return OpenTerminalAnswer{apicall.Empty(401)} }
+
+// OpenTerminal403 answers 403. The caller has none of the roles or is a service
+func OpenTerminal403() OpenTerminalAnswer { return OpenTerminalAnswer{apicall.Empty(403)} }
+
+// OpenTerminal404 answers 404. unknown-node: no such node; or unknown-container: no such
+// platform container on this node
+func OpenTerminal404(body Problem) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(404, body)}
+}
+
+// OpenTerminal409 answers 409. agent-too-old: the agent has no terminal ability;
+// container-not-running: the container does not run; or terminal-limit-reached: too many open
+// terminals
+func OpenTerminal409(body Problem) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(409, body)}
+}
+
+// OpenTerminal503 answers 503. node-away: the node cannot be reached now; or
+// terminal-unavailable: the terminal could not be started
+func OpenTerminal503(body Problem) OpenTerminalAnswer {
+	return OpenTerminalAnswer{apicall.JSON(503, body)}
+}
+
+// OpListTerminals is the operation listTerminals.
+var OpListTerminals = apicall.Operation{ID: "listTerminals", Pattern: "GET /nodes/api/terminals"}
+
+// ListTerminalsCall is a call of listTerminals.
+type ListTerminalsCall struct{ isListTerminalsCall apicall.Call }
+
+// Node is the query parameter node. Filter by a node's target name or id.
+func (c ListTerminalsCall) Node() string { return c.isListTerminalsCall.Text("query", "node") }
+
+// HasNode reports whether the call has the parameter node, be it empty.
+func (c ListTerminalsCall) HasNode() bool { return c.isListTerminalsCall.Given("query", "node") }
+
+// ListTerminalsAnswer is an answer of listTerminals. Only the functions below make one.
+type ListTerminalsAnswer struct{ isListTerminalsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListTerminalsAnswer) With(name, value string) ListTerminalsAnswer {
+	return ListTerminalsAnswer{a.isListTerminalsAnswer.With(name, value)}
+}
+
+// ListTerminals200 answers 200. The live terminals, ordered by creation time
+func ListTerminals200(body TerminalList) ListTerminalsAnswer {
+	return ListTerminalsAnswer{apicall.JSON(200, body)}
+}
+
+// ListTerminals401 answers 401. Not signed in
+func ListTerminals401() ListTerminalsAnswer { return ListTerminalsAnswer{apicall.Empty(401)} }
+
+// ListTerminals403 answers 403. The caller has none of the roles
+func ListTerminals403() ListTerminalsAnswer { return ListTerminalsAnswer{apicall.Empty(403)} }
+
+// ListTerminals404 answers 404. unknown-node: no target of that name or id is known
+func ListTerminals404(body Problem) ListTerminalsAnswer {
+	return ListTerminalsAnswer{apicall.JSON(404, body)}
+}
+
+// OpGetTerminal is the operation getTerminal.
+var OpGetTerminal = apicall.Operation{ID: "getTerminal", Pattern: "GET /nodes/api/terminals/{terminal}"}
+
+// OpCloseTerminal is the operation closeTerminal.
+var OpCloseTerminal = apicall.Operation{ID: "closeTerminal", Pattern: "DELETE /nodes/api/terminals/{terminal}"}
+
+// CloseTerminalCall is a call of closeTerminal.
+type CloseTerminalCall struct{ isCloseTerminalCall apicall.Call }
+
+// Terminal is the path parameter terminal. The id of the terminal.
+func (c CloseTerminalCall) Terminal() string { return c.isCloseTerminalCall.Text("path", "terminal") }
+
+// CloseTerminalAnswer is an answer of closeTerminal. Only the functions below make one.
+type CloseTerminalAnswer struct{ isCloseTerminalAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CloseTerminalAnswer) With(name, value string) CloseTerminalAnswer {
+	return CloseTerminalAnswer{a.isCloseTerminalAnswer.With(name, value)}
+}
+
+// CloseTerminal204 answers 204. The terminal was closed
+func CloseTerminal204() CloseTerminalAnswer { return CloseTerminalAnswer{apicall.Empty(204)} }
+
+// CloseTerminal401 answers 401. Not signed in
+func CloseTerminal401() CloseTerminalAnswer { return CloseTerminalAnswer{apicall.Empty(401)} }
+
+// CloseTerminal403 answers 403. The caller has none of the roles or is a service
+func CloseTerminal403() CloseTerminalAnswer { return CloseTerminalAnswer{apicall.Empty(403)} }
+
+// CloseTerminal404 answers 404. unknown-terminal: no such live terminal
+func CloseTerminal404(body Problem) CloseTerminalAnswer {
+	return CloseTerminalAnswer{apicall.JSON(404, body)}
 }
 
 // OpListDirectConnections is the operation listDirectConnections.
@@ -9113,6 +9593,9 @@ func PutAgentContainerLogs429(body Problem) PutAgentContainerLogsAnswer {
 	return PutAgentContainerLogsAnswer{apicall.JSON(429, body)}
 }
 
+// OpOpenAgentTerminal is the operation openAgentTerminal.
+var OpOpenAgentTerminal = apicall.Operation{ID: "openAgentTerminal", Pattern: "POST /nodes/api/agent/terminals/{terminal}"}
+
 // JoiningEndpoints are the operations of the tag Joining.
 type JoiningEndpoints interface {
 	// Join answers POST /join.
@@ -9250,6 +9733,18 @@ type NodesEndpoints interface {
 	// ListNodePaths answers GET /nodes/api/nodes/{node}/paths.
 	// How a node reaches its peers
 	ListNodePaths(ctx context.Context, call ListNodePathsCall) (ListNodePathsAnswer, error)
+	// ListNodeImages answers GET /nodes/api/nodes/{node}/images.
+	// The platform images on a node
+	ListNodeImages(ctx context.Context, call ListNodeImagesCall) (ListNodeImagesAnswer, error)
+	// ListNodeVolumes answers GET /nodes/api/nodes/{node}/volumes.
+	// The platform volumes on a node
+	ListNodeVolumes(ctx context.Context, call ListNodeVolumesCall) (ListNodeVolumesAnswer, error)
+	// ListNodeConfigs answers GET /nodes/api/nodes/{node}/configs.
+	// The platform Swarm configs on a node
+	ListNodeConfigs(ctx context.Context, call ListNodeConfigsCall) (ListNodeConfigsAnswer, error)
+	// ListNodeSecrets answers GET /nodes/api/nodes/{node}/secrets.
+	// The platform secrets on a node
+	ListNodeSecrets(ctx context.Context, call ListNodeSecretsCall) (ListNodeSecretsAnswer, error)
 }
 
 // RegisterNodes registers them on mux, each behind gate. fail is the body of a 500.
@@ -9391,6 +9886,22 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 		a, err := h.ListNodePaths(ctx, ListNodePathsCall{c})
 		return a.isListNodePathsAnswer, err
 	}, options...)))
+	mux.Handle(OpListNodeImages.Pattern, gate(OpListNodeImages, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodeImages(ctx, ListNodeImagesCall{c})
+		return a.isListNodeImagesAnswer, err
+	}, options...)))
+	mux.Handle(OpListNodeVolumes.Pattern, gate(OpListNodeVolumes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodeVolumes(ctx, ListNodeVolumesCall{c})
+		return a.isListNodeVolumesAnswer, err
+	}, options...)))
+	mux.Handle(OpListNodeConfigs.Pattern, gate(OpListNodeConfigs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodeConfigs(ctx, ListNodeConfigsCall{c})
+		return a.isListNodeConfigsAnswer, err
+	}, options...)))
+	mux.Handle(OpListNodeSecrets.Pattern, gate(OpListNodeSecrets, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListNodeSecrets(ctx, ListNodeSecretsCall{c})
+		return a.isListNodeSecretsAnswer, err
+	}, options...)))
 }
 
 // AllotmentsEndpoints are the operations of the tag Allotments.
@@ -9478,6 +9989,41 @@ func RegisterDevices(mux apicall.Mux, h DevicesEndpoints, gate apicall.Gate, fai
 	mux.Handle(OpGetDeviceEntrance.Pattern, gate(OpGetDeviceEntrance, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetDeviceEntrance(ctx, GetDeviceEntranceCall{c})
 		return a.isGetDeviceEntranceAnswer, err
+	}, options...)))
+}
+
+// TerminalsEndpoints are the operations of the tag Terminals.
+type TerminalsEndpoints interface {
+	// OpenTerminal answers POST /nodes/api/nodes/{node}/terminals.
+	// Open a terminal on a node
+	OpenTerminal(ctx context.Context, call OpenTerminalCall) (OpenTerminalAnswer, error)
+	// ListTerminals answers GET /nodes/api/terminals.
+	// List live terminals
+	ListTerminals(ctx context.Context, call ListTerminalsCall) (ListTerminalsAnswer, error)
+	// GetTerminal answers GET /nodes/api/terminals/{terminal}.
+	// Get a terminal or attach over WebSocket
+	// It is raw: the same route is the terminal's web socket
+	GetTerminal(w http.ResponseWriter, r *http.Request)
+	// CloseTerminal answers DELETE /nodes/api/terminals/{terminal}.
+	// Close a terminal
+	CloseTerminal(ctx context.Context, call CloseTerminalCall) (CloseTerminalAnswer, error)
+}
+
+// RegisterTerminals registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterTerminals(mux apicall.Mux, h TerminalsEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpOpenTerminal.Pattern, gate(OpOpenTerminal, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.OpenTerminal(ctx, OpenTerminalCall{c})
+		return a.isOpenTerminalAnswer, err
+	}, options...)))
+	mux.Handle(OpListTerminals.Pattern, gate(OpListTerminals, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListTerminals(ctx, ListTerminalsCall{c})
+		return a.isListTerminalsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetTerminal.Pattern, gate(OpGetTerminal, http.HandlerFunc(h.GetTerminal)))
+	mux.Handle(OpCloseTerminal.Pattern, gate(OpCloseTerminal, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CloseTerminal(ctx, CloseTerminalCall{c})
+		return a.isCloseTerminalAnswer, err
 	}, options...)))
 }
 
@@ -9765,6 +10311,10 @@ type AgentsEndpoints interface {
 	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
 	// The answer to a question about logs
 	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
+	// OpenAgentTerminal answers POST /nodes/api/agent/terminals/{terminal}.
+	// Carry a terminal stream for this node
+	// It is raw: a full-duplex binary frame stream
+	OpenAgentTerminal(w http.ResponseWriter, r *http.Request)
 }
 
 // RegisterAgents registers them on mux, each behind gate. fail is the body of a 500.
@@ -9810,4 +10360,5 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})
 		return a.isPutAgentContainerLogsAnswer, err
 	}, options...)))
+	mux.Handle(OpOpenAgentTerminal.Pattern, gate(OpOpenAgentTerminal, http.HandlerFunc(h.OpenAgentTerminal)))
 }

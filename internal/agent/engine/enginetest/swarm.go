@@ -36,6 +36,7 @@ type swarm struct {
 	services map[string]*service
 	tasks    map[string]*task
 	secrets  map[string]*secret
+	configs  map[string]*swarmConfig
 	pools    []string // the first one is used
 	size     int
 	subnets  int
@@ -91,8 +92,16 @@ type secret struct {
 	data     []byte
 }
 
+type swarmConfig struct {
+	id, name         string
+	version          uint64
+	created, updated time.Time
+	labels           map[string]string
+	data             []byte
+}
+
 func newSwarm() *swarm {
-	return &swarm{index: 10, pools: []string{"10.0.0.0/8"}, size: 24, services: map[string]*service{}, tasks: map[string]*task{}, secrets: map[string]*secret{}, started: map[string]int{}, broken: map[string][]string{},
+	return &swarm{index: 10, pools: []string{"10.0.0.0/8"}, size: 24, services: map[string]*service{}, tasks: map[string]*task{}, secrets: map[string]*secret{}, configs: map[string]*swarmConfig{}, started: map[string]int{}, broken: map[string][]string{},
 		holds: map[string]int{}, nodes: []*SwarmNode{{ID: LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active"}}}
 }
 
@@ -647,6 +656,68 @@ func (e *Engine) removeSecret(c call, id string) error {
 		delete(w.secrets, id)
 		return nil, nil
 	})
+}
+
+func (cfg *swarmConfig) document() map[string]any {
+	return map[string]any{
+		"ID":        cfg.id,
+		"Version":   map[string]any{"Index": cfg.version},
+		"CreatedAt": cfg.created.UTC().Format(time.RFC3339Nano),
+		"UpdatedAt": cfg.updated.UTC().Format(time.RFC3339Nano),
+		"Spec": map[string]any{
+			"Name":   cfg.name,
+			"Labels": cfg.labels,
+			"Data":   base64.StdEncoding.EncodeToString(cfg.data),
+		},
+	}
+}
+
+func (e *Engine) listConfigs(c call) error {
+	want, err := c.filters("label", "name", "names", "id")
+	if err != nil {
+		return err
+	}
+	return e.swarmCall(c, 200, func() (any, error) {
+		ids := make([]string, 0, len(e.cluster.configs))
+		for id := range e.cluster.configs {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		list := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			cfg := e.cluster.configs[id]
+			if labelled(want["label"], cfg.labels) && matches(want["name"], cfg.name, true) && matches(want["names"], cfg.name, false) && matches(want["id"], cfg.id, true) {
+				list = append(list, cfg.document())
+			}
+		}
+		return list, nil
+	})
+}
+
+// AddConfig adds a Swarm config directly to the fake engine for tests. Returns its Swarm ID.
+func (e *Engine) AddConfig(name string, labels map[string]string, data []byte) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	now := e.now().UTC()
+	cfg := &swarmConfig{id: newSwarmID(), name: name, version: e.cluster.next(), created: now, updated: now, labels: maps.Clone(labels), data: slices.Clone(data)}
+	e.cluster.configs[cfg.id] = cfg
+	return cfg.id
+}
+
+// AddSecret adds a Swarm secret directly to the fake engine for tests. Returns its Swarm ID.
+func (e *Engine) AddSecret(name string, labels map[string]string, data []byte) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	now := e.now().UTC()
+	s := &secret{id: newSwarmID(), name: name, version: e.cluster.next(), created: now, labels: maps.Clone(labels), data: slices.Clone(data)}
+	e.cluster.secrets[s.id] = s
+	return s.id
 }
 
 // subnet is that of a network which wanted none. It does not see the end of a pool.

@@ -71,6 +71,11 @@ type Engine struct {
 	calls       []string
 	events      []event
 	listeners   map[*listener]bool
+	execs       map[string]*execInstance
+	attaches    map[string]*attachInstance
+	onExec      ExecHandler
+	onAttach    AttachHandler
+	resizes     []ResizeRecord
 }
 
 // Option changes an Engine before it listens.
@@ -105,7 +110,8 @@ func New(t testing.TB, options ...Option) *Engine {
 		swarm: "none", swarmID: SwarmID, local: LocalNode, cluster: newSwarm(), addresses: []string{"192.0.2.1 on eth0", "100.97.0.2 on nodes0"}, security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
 		devices: map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true}, paths: map[string]fs.FileMode{"/srv": fs.ModeDir},
 		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
-		nameless: map[*image]bool{}, registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
+		nameless: map[*image]bool{}, registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{},
+		execs: map[string]*execInstance{}, attaches: map[string]*attachInstance{}}
 	close(e.gate)
 	e.setVersion("29.1.0", "1.52")
 	for _, o := range options {

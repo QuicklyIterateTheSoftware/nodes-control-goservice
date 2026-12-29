@@ -135,6 +135,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 		MirrorVersion: config.MirrorVersion(),
 		MirrorClients: &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)},
+		GlancesImage:  cfg.GlancesImage,
+		Tokens:        tokens,
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
 	if holder != nil {
@@ -180,6 +182,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
 	go network.KeepMirrorClients(ctx, 10*time.Second)
+	go network.Terminals.RunReaper(ctx)
+	defer network.Terminals.CloseAll()
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

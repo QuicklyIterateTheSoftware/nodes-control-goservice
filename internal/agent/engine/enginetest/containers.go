@@ -27,6 +27,11 @@ type Config struct {
 	Labels          map[string]string
 	WorkingDir      string
 	StopTimeout     *int
+	Tty             bool
+	OpenStdin       bool
+	AttachStdin     bool
+	AttachStdout    bool
+	AttachStderr    bool
 	HostConfig      HostConfig
 }
 
@@ -47,6 +52,9 @@ type HostConfig struct {
 	ReadonlyPaths      []string
 	ReadonlyRootfs     bool
 	LogConfig          engine.LogConfig
+	PidMode            string
+	AutoRemove         bool
+	Binds              []string
 }
 
 // Mount is one of its volumes, or a directory of the machine.
@@ -395,7 +403,7 @@ func (e *Engine) createContainer(c call) error {
 		return err
 	}
 	warnings := e.limitSwap(&cfg.HostConfig)
-	one := &container{id: id, name: name, created: e.now().UTC(), image: im, config: cfg, body: body.Bytes()}
+	one := &container{id: id, name: name, created: e.now().UTC(), image: im, config: cfg, body: body.Bytes(), tty: cfg.Tty}
 	covered := map[string]bool{}
 	for i, m := range cfg.HostConfig.Mounts {
 		covered[filepath.Clean(m.Target)] = true
@@ -582,6 +590,13 @@ func (e *Engine) run(c *container) error {
 		e.emit("volume", "mount", m.Source, map[string]string{"container": c.id, "destination": m.Target, "driver": "local", "propagation": "", "read/write": strconv.FormatBool(!m.ReadOnly)})
 	}
 	e.tell(c, "start")
+	if att := e.attaches[c.id]; att != nil {
+		select {
+		case <-att.started:
+		default:
+			close(att.started)
+		}
+	}
 	return nil
 }
 

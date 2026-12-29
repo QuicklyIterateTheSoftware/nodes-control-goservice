@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
+	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 )
 
@@ -124,6 +125,12 @@ type Nodes struct {
 	// MirrorVersion is the release of the mirror that agents run, and MirrorClients makes what they read with. Without the latter no agent gets a mirror to run.
 	MirrorVersion string
 	MirrorClients MirrorClients
+	// GlancesImage is the pinned image for GLANCES terminals; empty uses config.GlancesImage(Domain).
+	GlancesImage string
+	// Tokens obtains short-lived platform JWTs for sealing registry pull credentials for GLANCES. Optional.
+	Tokens TokenSource
+	// Terminals manages live and pending interactive terminal sessions. Initialized by New if nil.
+	Terminals *terminals.Manager
 
 	changes  changes
 	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
@@ -140,6 +147,9 @@ type Nodes struct {
 func New(n *Nodes) *Nodes {
 	n.changes.next, n.workload.next = make(chan struct{}), make(chan struct{})
 	n.pokes = make(chan struct{}, 1)
+	if n.Terminals == nil {
+		n.Terminals = terminals.NewManager(terminals.Options{Now: n.Now, Log: n.Log})
+	}
 	return n
 }
 

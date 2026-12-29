@@ -48,6 +48,11 @@ type Spec struct {
 	ReadOnly bool
 	// Log is where its output goes; nil is the daemon's default.
 	Log *LogConfig
+	// Interactive terminal fields for ephemeral containers such as glances.
+	TTY, OpenStdin, AttachStdin, AttachStdout, AttachStderr bool
+	PidMode                                                 string
+	AutoRemove                                              bool
+	Binds                                                   []string
 }
 
 // LogConfig is a driver and its options, such as json-file with max-size and max-file.
@@ -146,24 +151,32 @@ type hostConfig struct {
 
 	ReadonlyRootfs bool       `json:",omitempty"`
 	LogConfig      *LogConfig `json:",omitempty"`
+	PidMode        string     `json:",omitempty"`
+	AutoRemove     bool       `json:",omitempty"`
+	Binds          []string   `json:",omitempty"`
 }
 
 type createBody struct {
-	Image       string
-	Entrypoint  []string          `json:",omitempty"`
-	Cmd         []string          `json:",omitempty"`
-	Env         []string          `json:",omitempty"`
-	User        string            `json:",omitempty"`
-	Labels      map[string]string `json:",omitempty"`
-	WorkingDir  string            `json:",omitempty"`
-	StopTimeout *int              `json:",omitempty"`
-	HostConfig  hostConfig
+	Image        string
+	Entrypoint   []string          `json:",omitempty"`
+	Cmd          []string          `json:",omitempty"`
+	Env          []string          `json:",omitempty"`
+	User         string            `json:",omitempty"`
+	Labels       map[string]string `json:",omitempty"`
+	WorkingDir   string            `json:",omitempty"`
+	StopTimeout  *int              `json:",omitempty"`
+	Tty          bool              `json:",omitempty"`
+	OpenStdin    bool              `json:",omitempty"`
+	AttachStdin  bool              `json:",omitempty"`
+	AttachStdout bool              `json:",omitempty"`
+	AttachStderr bool              `json:",omitempty"`
+	HostConfig   hostConfig
 }
 
 func (s Spec) body() createBody {
 	host := hostConfig{Memory: s.Memory, MemorySwap: s.MemorySwap, NetworkMode: s.NetworkMode, Devices: s.Devices, GroupAdd: s.GroupAdd,
 		Init: s.Init, ShmSize: s.ShmSize, CapDrop: s.CapDrop, CapAdd: s.CapAdd, SecurityOpt: s.SecurityOpt, ReadonlyRootfs: s.ReadOnly, LogConfig: s.Log,
-		MaskedPaths: s.MaskedPaths, ReadonlyPaths: s.ReadonlyPaths}
+		MaskedPaths: s.MaskedPaths, ReadonlyPaths: s.ReadonlyPaths, PidMode: s.PidMode, AutoRemove: s.AutoRemove, Binds: s.Binds}
 	if s.Restart != (RestartPolicy{}) {
 		host.RestartPolicy = &s.Restart
 	}
@@ -188,7 +201,7 @@ func (s Spec) body() createBody {
 		host.Mounts = append(host.Mounts, b)
 	}
 	return createBody{Image: s.Image, Entrypoint: s.Entrypoint, Cmd: s.Cmd, Env: s.Env, User: s.User, Labels: s.Labels, WorkingDir: s.WorkingDir,
-		StopTimeout: s.StopTimeout, HostConfig: host}
+		StopTimeout: s.StopTimeout, Tty: s.TTY, OpenStdin: s.OpenStdin, AttachStdin: s.AttachStdin, AttachStdout: s.AttachStdout, AttachStderr: s.AttachStderr, HostConfig: host}
 }
 
 // Create makes a container, which does not run yet. 409: the name is taken. 404: the image is not there. The warnings are Docker's, for people.

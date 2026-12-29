@@ -498,6 +498,9 @@ func (n *Nodes) ImagePins(ctx context.Context) (apigen.ImagePins, error) {
 		}
 		return nil
 	})
+	if err == nil && n.GlancesImage != "" {
+		add(n.GlancesImage, "nodes-control", apigen.ImagePinReasonPinned)
+	}
 	for at, targets := range pins {
 		out.Pins = append(out.Pins, apigen.ImagePin{Image: at.image, Version: at.version, Targets: slices.SortedFunc(maps.Keys(targets), func(a, b apigen.ImagePinTarget) int {
 			return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Reason.String(), b.Reason.String()))
