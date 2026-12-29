@@ -283,6 +283,9 @@ func (s Service) Uninstall() error {
 	if !stopped {
 		return errors.Join(errs...) // it may still run: nothing is taken away from under it
 	}
+	if systemd {
+		s.stopUpdateInstall()
+	}
 	more, stopped = s.remove(DockerUnit, systemd)
 	errs = append(errs, more...)
 	paths := []string{s.UnitPath(TrialUnit), s.UnitPath(TrialUnit) + statefile.TempSuffix, s.Keeper(), s.Journal(), s.LifeFile(), s.Staged(),

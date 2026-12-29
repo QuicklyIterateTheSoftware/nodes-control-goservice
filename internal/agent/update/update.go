@@ -130,6 +130,7 @@ type updater struct {
 	own   bool // the unit of this one was looked at
 
 	locked  bool
+	dirty   bool          // cleanup is still owed after the lock was busy or a removal failed
 	waiting time.Time     // the last look that found the process for containers waiting for its start, zero when it did not
 	waits   time.Duration // for how long it has
 	alone   bool          // it has waited for the lock long enough
@@ -332,26 +333,36 @@ func (u *updater) say(what string, args ...any) {
 
 // clean removes what an update leaves. Nothing is going on, or somebody else is at the files, and then the next time does it.
 func (u *updater) clean() {
+	if u.j.Step != "" {
+		return
+	}
 	unlock, err := u.lock(context.Background(), 0)
 	if err != nil {
+		u.dirty = true
 		return
 	}
 	defer unlock()
+	ok := true
+	remove := func(p string) {
+		if exists(p) {
+			if err := u.Disk.Remove(p); err != nil {
+				ok = false
+				u.warn("a file of an update is left", err)
+			}
+		}
+	}
 	for _, p := range u.Service.Backs() {
 		for _, p := range []string{service.Back(p), service.Back(p) + statefile.TempSuffix, p + statefile.TempSuffix} {
-			if exists(p) {
-				u.warn("a file of an update is left", u.Disk.Remove(p))
-			}
+			remove(p)
 		}
 	}
 	own := u.Service.UnitPath(service.UpdateUnit)
 	trial := u.Service.UnitPath(service.TrialUnit)
 	for _, p := range []string{u.staged(), u.staged() + statefile.TempSuffix, u.Service.Journal() + statefile.TempSuffix, u.Service.LifeFile() + statefile.TempSuffix,
 		u.Service.TrialFile(), own + statefile.TempSuffix, trial, trial + statefile.TempSuffix} {
-		if exists(p) {
-			u.warn("a file of an update is left", u.Disk.Remove(p))
-		}
+		remove(p)
 	}
+	u.dirty = !ok
 }
 
 func (u *updater) warn(what string, err error) {
@@ -407,6 +418,9 @@ func (u *updater) round(ctx context.Context) (next time.Duration, done bool) {
 	if u.half(is) {
 		u.say("the runner of qits-system is updating the agent")
 		return time.Minute, false
+	}
+	if u.dirty {
+		u.clean()
 	}
 	switch p, err := u.look(ctx, service.Unit); {
 	case err != nil:
@@ -792,6 +806,11 @@ func (u *updater) exchange(ctx context.Context, files map[string][]byte) (why st
 		if !regular(p) { // a node without the service for containers, or with a link that masks it
 			if p == u.Service.Binary() {
 				return "", false, errors.New("the program is a link")
+			}
+			if exists(service.Back(p)) {
+				if err := u.Disk.Remove(service.Back(p)); err != nil {
+					return "", false, err
+				}
 			}
 			continue
 		}

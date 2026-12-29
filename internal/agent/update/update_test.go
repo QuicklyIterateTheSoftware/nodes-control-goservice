@@ -1,6 +1,7 @@
 package update
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -675,4 +676,236 @@ func TestTry(t *testing.T) {
 		_ = os.Chmod(filepath.Dir(w.s.UnitPath("x")), 0o755)
 		_ = os.Chmod(filepath.Dir(w.s.Binary()), 0o755)
 	}
+}
+
+// When the lock is taken at the start (as by ExecStartPre after a power cut between copying and exchange), the copies stay while locked and are
+// cleaned up in a later round without restarting the updater. A stale backup of a masked unit is also removed in exchange before any rollback can use it.
+func TestCleanRetriesWhenStartupLockIsBusy(t *testing.T) {
+	seed := func(w *world) []string {
+		w.write(service.Back(w.s.Binary()), programOf(2))
+		w.write(service.Back(w.s.UnitPath(service.Unit)), unitOf(service.Unit, 2))
+		w.write(service.Back(w.s.UnitPath(service.DockerUnit)), unitOf(service.DockerUnit, 2))
+		w.write(w.s.Staged(), programOf(3))
+		return []string{
+			service.Back(w.s.Binary()),
+			service.Back(w.s.UnitPath(service.Unit)),
+			service.Back(w.s.UnitPath(service.DockerUnit)),
+			w.s.Staged(),
+		}
+	}
+	assertAllPresent := func(t *testing.T, w *world, paths []string, when string) {
+		t.Helper()
+		for _, p := range paths {
+			if !exists(p) {
+				t.Errorf("%s: %s was removed prematurely", when, w.short(p))
+			}
+		}
+	}
+
+	t.Run("released before first round", func(t *testing.T) {
+		w := newWorld(t)
+		leftovers := seed(w)
+		unlock, err := w.s.Lock(t.Context(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlocked := false
+		start := w.now.Sub(w.begin)
+		w.events[start+5*time.Second] = func() {
+			assertAllPresent(t, w, leftovers, "while locked at start")
+			unlock()
+			unlocked = true
+		}
+		w.idle = 0 // single Run, one round at soon (10s), no restart
+		w.once()
+		if !unlocked {
+			t.Fatal("lock was not released")
+		}
+		if len(w.asked) != 1 || !w.rests(2) {
+			t.Errorf("%d questions\n%s", len(w.asked), w.log.String())
+		}
+	})
+
+	t.Run("held across first round and released before second", func(t *testing.T) {
+		w := newWorld(t)
+		leftovers := seed(w)
+		unlock, err := w.s.Lock(t.Context(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlocked := false
+		start := w.now.Sub(w.begin)
+		w.events[start+30*time.Second] = func() {
+			if len(w.asked) != 1 {
+				t.Errorf("expected round 1 to have run before unlock, got %d questions", len(w.asked))
+			}
+			assertAllPresent(t, w, leftovers, "while locked across round 1")
+			unlock()
+			unlocked = true
+		}
+		w.idle = 1 // single Run, round 1 (locked) then round 2 (unlocked), no restart
+		w.once()
+		if !unlocked {
+			t.Fatal("lock was not released")
+		}
+		if len(w.asked) != 2 || !w.rests(2) {
+			t.Errorf("%d questions\n%s", len(w.asked), w.log.String())
+		}
+	})
+
+	t.Run("masked docker unit stale backup removed in exchange", func(t *testing.T) {
+		w := newWorld(t)
+		seed(w)
+		dockerUnit := w.s.UnitPath(service.DockerUnit)
+		if err := os.Remove(dockerUnit); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/dev/null", dockerUnit); err != nil {
+			t.Fatal(err)
+		}
+		w.stop(service.DockerUnit)
+		w.reload()
+
+		unlock, err := w.s.Lock(t.Context(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlocked := false
+		w.offers, w.kind[3] = 3, "silent"
+		// Keep the lock held across startup clean() and round()'s clean(), releasing right before exchange().
+		w.load = func(to io.Writer) error {
+			if !unlocked {
+				if !exists(service.Back(dockerUnit)) {
+					t.Error("expected stale docker backup to still exist while locked")
+				}
+				unlock()
+				unlocked = true
+			}
+			_, err := io.WriteString(to, programOf(3))
+			return err
+		}
+		w.idle = 2
+		w.once()
+		if !unlocked {
+			t.Fatal("lock was not released")
+		}
+		target, err := os.Readlink(dockerUnit)
+		if err != nil || target != "/dev/null" {
+			t.Errorf("masked docker unit was altered: target=%q err=%v\n%s", target, err, w.log.String())
+		}
+		if versionIn(w.read(w.s.Binary())) != 2 || versionIn(w.read(w.s.UnitPath(service.Unit))) != 2 || w.failure() == "" || !w.nothingLeft() {
+			t.Errorf("version %d, failure %q\n%s", versionIn(w.read(w.s.Binary())), w.failure(), w.log.String())
+		}
+	})
+}
+
+// Nothing is removed while an update is being proven, whether clean() is called directly or after resuming a proof with the lock held and released.
+func TestNothingRemovedDuringProof(t *testing.T) {
+	t.Run("resumed proof keeps copies intact until proof completes", func(t *testing.T) {
+		w := newWorld(t)
+		w.offers = 3
+		w.when, w.idle = "before", 3
+		w.cutWhen = func(op string) bool { return op == "sleep" && versionIn(w.read(w.s.Binary())) == 3 }
+		if !w.once() {
+			t.Fatal("expected cut off during proving")
+		}
+		var j journal
+		if err := json.Unmarshal([]byte(w.read(w.s.Journal())), &j); err != nil || j.Step != proving {
+			t.Fatalf("expected journal step %q, got %q (%v)", proving, j.Step, err)
+		}
+		copies := []string{
+			service.Back(w.s.Binary()),
+			service.Back(w.s.UnitPath(service.Unit)),
+			service.Back(w.s.UnitPath(service.DockerUnit)),
+			w.s.Staged(),
+		}
+		for _, p := range copies {
+			if !exists(p) {
+				t.Fatalf("expected %s to exist when cut in proving", w.short(p))
+			}
+		}
+
+		// Hold the lock across resume, then release it mid-proof while proving is still active.
+		w.cutWhen, w.cut = nil, -1
+		w.did = nil
+		unlock, err := w.s.Lock(t.Context(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkedLocked, checkedUnlocked := false, false
+		resumedAt := w.now.Sub(w.begin)
+		w.events[resumedAt+30*time.Second] = func() {
+			for _, p := range copies {
+				if !exists(p) {
+					t.Errorf("during proof (locked): %s was removed", w.short(p))
+				}
+			}
+			unlock()
+			checkedLocked = true
+		}
+		w.events[resumedAt+60*time.Second] = func() {
+			var cur journal
+			if err := json.Unmarshal([]byte(w.read(w.s.Journal())), &cur); err != nil || cur.Step != proving {
+				t.Errorf("expected still in %q at +60s, got %q (%v)", proving, cur.Step, err)
+			}
+			for _, p := range copies {
+				if !exists(p) {
+					t.Errorf("during proof (unlocked): %s was removed", w.short(p))
+				}
+			}
+			checkedUnlocked = true
+		}
+
+		w.live(3)
+		if !checkedLocked || !checkedUnlocked {
+			t.Fatalf("proof checks did not run: locked=%v unlocked=%v", checkedLocked, checkedUnlocked)
+		}
+		// Verify no backup or staged file was removed before keep() renamed staged to keeper.
+		keptAt := slices.Index(w.did, "rename "+w.short(w.s.Staged()))
+		if keptAt < 0 {
+			t.Fatalf("expected staged rename in ops: %v", w.did)
+		}
+		for _, op := range w.did[:keptAt] {
+			for _, p := range copies {
+				if op == "remove "+w.short(p) {
+					t.Errorf("%s was removed before proof completed (op %q)", w.short(p), op)
+				}
+			}
+		}
+		if !w.rests(3) {
+			t.Error(w.log.String())
+		}
+	})
+
+	t.Run("clean is a no-op during proving step", func(t *testing.T) {
+		w := newWorld(t)
+		copies := []string{
+			service.Back(w.s.Binary()),
+			service.Back(w.s.UnitPath(service.Unit)),
+			service.Back(w.s.UnitPath(service.DockerUnit)),
+			w.s.Staged(),
+		}
+		w.write(copies[0], programOf(2))
+		w.write(copies[1], unitOf(service.Unit, 2))
+		w.write(copies[2], unitOf(service.DockerUnit, 2))
+		w.write(copies[3], programOf(3))
+
+		u := &updater{
+			Options: Options{Service: w.s, Log: slog.New(slog.NewTextHandler(&w.log, nil)), Disk: w}.withDefaults(),
+			j:       journal{Version: journalVersion, Step: proving},
+			dirty:   true,
+		}
+		u.clean()
+		for _, p := range copies {
+			if !exists(p) {
+				t.Errorf("clean() during proving removed %s", w.short(p))
+			}
+		}
+		// Once the step is cleared, clean() removes all copies and clears dirty.
+		u.j.Step = ""
+		u.clean()
+		if u.dirty || !w.nothingLeft() {
+			t.Errorf("expected cleanup after step cleared: dirty=%v\n%s", u.dirty, w.log.String())
+		}
+	})
 }
