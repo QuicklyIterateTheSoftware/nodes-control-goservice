@@ -302,9 +302,9 @@ func (l *Loop) pull(ctx context.Context, s *situation, login *engine.Login, stri
 		l.mu.Lock()
 		s.it.stop = nil
 		l.mu.Unlock()
-		l.show(s, "")
+		l.show(ctx, s, "")
 	}()
-	l.show(s, control.StatePulling)
+	l.show(ctx, s, control.StatePulling)
 	err := l.pullNow(mine, s, image, login)
 	switch {
 	case ctx.Err() != nil:

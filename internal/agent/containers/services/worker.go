@@ -128,7 +128,7 @@ func (l *Loop) step(ctx context.Context, id string, it *item) (res result) {
 	if err := l.search(ctx, &s); err != nil {
 		return l.blame(ctx, &s, "the service cannot be looked for", err)
 	}
-	l.show(&s, "")
+	l.show(ctx, &s, "")
 	return l.decide(ctx, &s)
 }
 

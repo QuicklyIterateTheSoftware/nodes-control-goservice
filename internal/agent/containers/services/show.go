@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"reflect"
@@ -15,12 +16,12 @@ import (
 
 const (
 	maxTasks = 1000 // in a report
-	// lastFailed is how many tasks that failed are reported beside those that are wanted.
-	lastFailed = 5
+	// lastEnded is how many tasks that ended by themselves are reported beside those that are wanted.
+	lastEnded = 5
 )
 
 // show writes down what the report says of a service. state takes the place of what Swarm says, when it is not "".
-func (l *Loop) show(s *situation, state string) {
+func (l *Loop) show(ctx context.Context, s *situation, state string) {
 	w := s.want
 	if s.live == nil && (w == nil || w.Wanted != control.WantedRunning) {
 		l.unshow(s) // nothing is there, and nothing should be
@@ -53,7 +54,7 @@ func (l *Loop) show(s *situation, state string) {
 				r.Update.StartedAt = &at
 			}
 		}
-		r.State = stateOf(s, r)
+		r.State, r.Live = stateOf(s, r), l.live(ctx, s.live)
 		r.Tasks = tasksOf(s, hide)
 		if own.live != nil {
 			docker, r.InspectHash = s.live.ID, l.hashOf(s)
@@ -122,18 +123,18 @@ func stateOf(s *situation, r control.ReportedService) string {
 	return control.StateDegraded
 }
 
-// tasksOf are the tasks that are wanted, and the last ones that failed.
+// tasksOf are the tasks that are wanted, and the last ones that failed or ended by themselves: one that Swarm has shut down is neither.
 func tasksOf(s *situation, hide *redact.Redactor) []control.ReportedTask {
-	var shown, failed []engine.Task
+	var shown, ended []engine.Task
 	for _, t := range s.tasks {
 		if wanted(t) {
 			shown = append(shown, t)
-		} else if t.State == engine.TaskFailed || t.State == engine.TaskRejected {
-			failed = append(failed, t)
+		} else if t.State == engine.TaskFailed || t.State == engine.TaskRejected || t.State == engine.TaskComplete {
+			ended = append(ended, t)
 		}
 	}
-	slices.SortFunc(failed, func(a, b engine.Task) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	shown = append(shown[:min(len(shown), maxTasks-lastFailed)], failed[:min(len(failed), lastFailed)]...)
+	slices.SortFunc(ended, func(a, b engine.Task) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	shown = append(shown[:min(len(shown), maxTasks-lastEnded)], ended[:min(len(ended), lastEnded)]...)
 	out := make([]control.ReportedTask, 0, len(shown))
 	for _, t := range shown {
 		one := control.ReportedTask{ID: t.ID, Slot: t.Slot, NodeID: some(t.NodeID), Wanted: t.DesiredState, State: t.State, Error: some(clip(hide.Text(t.Err))), ExitCode: t.ExitCode,

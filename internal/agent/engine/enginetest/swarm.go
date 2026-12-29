@@ -26,6 +26,8 @@ type SwarmNode struct {
 	ID, Hostname string
 	// Role is manager or worker, State ready or down, Availability active, pause or drain. Empty ones are worker, ready and active.
 	Role, State, Availability string
+
+	changed time.Time // set by the Engine
 }
 
 // swarm is what the managers of a swarm know. The lock is the Engine's.
@@ -152,7 +154,11 @@ func (e *Engine) listNodes(c call) error {
 	return e.swarmCall(c, 200, func() (any, error) {
 		list := []any{}
 		for _, n := range e.cluster.nodes {
-			doc := map[string]any{"ID": n.ID, "Version": map[string]any{"Index": 9}, "CreatedAt": stamp(e.started), "UpdatedAt": stamp(e.started),
+			changed := n.changed
+			if changed.IsZero() {
+				changed = e.started
+			}
+			doc := map[string]any{"ID": n.ID, "Version": map[string]any{"Index": 9}, "CreatedAt": stamp(e.started), "UpdatedAt": stamp(changed),
 				"Spec":        map[string]any{"Labels": map[string]string{}, "Role": n.Role, "Availability": n.Availability},
 				"Description": map[string]any{"Hostname": n.Hostname, "Platform": map[string]string{"Architecture": "x86_64", "OS": "linux"}, "Engine": map[string]string{"EngineVersion": e.version}},
 				"Status":      map[string]any{"State": n.State, "Addr": "192.0.2.1"}}
