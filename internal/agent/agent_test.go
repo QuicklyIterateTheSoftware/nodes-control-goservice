@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,6 +108,7 @@ func (p *place) http() *http.Client { return &http.Client{Transport: p} }
 type box struct {
 	p       *place
 	name    string
+	id      string
 	dir     string
 	lan     string
 	machine *agenttest.Machine
@@ -148,6 +150,7 @@ func (b *box) join() *control.List {
 	if err != nil {
 		b.p.t.Fatalf("%s: %v", b.name, err)
 	}
+	b.id = l.Self.ID
 	if b.host == nil {
 		b.host = agenttest.NewHost(b.p.t, l.Self.Addr)
 	}
@@ -416,7 +419,12 @@ func TestARemovedNode(t *testing.T) {
 	reach(t, nas, gate)
 	p.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
 	eventually(t, "it hears of it", 10*time.Second, func() bool { return laptop.status().Refused })
-	time.Sleep(time.Second)
+	for _, to := range []*box{gate, nas} {
+		eventually(t, to.name+" drops laptop", 10*time.Second, func() bool {
+			s := to.status()
+			return s.Node != "" && !slices.ContainsFunc(s.Paths, func(path control.Path) bool { return path.Peer == laptop.id })
+		})
+	}
 	for _, to := range []*box{gate, nas} {
 		if laptop.host.Ping(to.host, 2*time.Second) == nil || to.host.Ping(laptop.host, time.Second) == nil {
 			t.Errorf("the removed node and %s reach each other", to.name)
