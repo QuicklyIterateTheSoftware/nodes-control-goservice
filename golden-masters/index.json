@@ -6469,6 +6469,46 @@
       ]
     },
     {
+      "name": "a running container whose lower memory limit waits, asked by an admin",
+      "slug": "a-running-container-whose-lower-memory-limit-waits-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-whose-lower-memory-limit-waits-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a running container whose node answers for its logs, asked by an admin",
       "slug": "a-running-container-whose-node-answers-for-its-logs-asked-by-an-admin",
       "params": {
@@ -7481,6 +7521,88 @@
       ]
     },
     {
+      "name": "a node whose requests for containers are too large together, asked by an admin",
+      "slug": "a-node-whose-requests-for-containers-are-too-large-together-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "other": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{other}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "reference": "workspace 17",
+            "memoryMb": 2048,
+            "image": "registry.example.org/workspace:1",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/workspace",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "network": "workspaces",
+            "devices": [
+              "/dev/fuse"
+            ],
+            "restart": {
+              "policy": "on-failure",
+              "maximumRetries": 3
+            },
+            "init": true,
+            "sharedMemoryMb": 256,
+            "stopTimeoutSeconds": 30,
+            "dropCapabilities": true,
+            "noNewPrivileges": true,
+            "volumes": [
+              {
+                "name": "work",
+                "path": "/workspace",
+                "subpath": "tree"
+              }
+            ],
+            "sharedVolumes": [
+              {
+                "name": "maven",
+                "path": "/maven",
+                "readOnly": true,
+                "subpath": "repository"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-node-whose-requests-for-containers-are-too-large-together-asked-by-an-admin/putContainer.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a running container on a node without free memory, asked by an admin",
       "slug": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin",
       "params": {
@@ -7574,7 +7696,9 @@
           "status": 409,
           "file": "a-running-container-on-a-node-without-free-memory-asked-by-an-admin/putContainerMemory.json",
           "frozen": {
-            "ids": [],
+            "ids": [
+              "$.node"
+            ],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -7601,7 +7725,9 @@
           "status": 409,
           "file": "a-stopped-container-on-a-node-without-free-memory-asked-by-an-admin/startContainer.json",
           "frozen": {
-            "ids": [],
+            "ids": [
+              "$.node"
+            ],
             "instants": [],
             "strings": [],
             "listFilteredTo": null

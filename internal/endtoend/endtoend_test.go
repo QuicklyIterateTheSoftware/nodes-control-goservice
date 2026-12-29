@@ -350,6 +350,9 @@ func TestTheAgentIsUpdated(t *testing.T) {
 	stopped := w.now()
 	alpha.start()
 	w.until("the new process has reported", func() bool { c := w.view(one); return c.ReportedAt != nil && c.ReportedAt.After(stopped) })
+	w.until("the limit is sent again", func() bool {
+		return slices.Contains(alpha.writes(calls), "POST /containers/"+alpha.of(one).ID+"/update")
+	})
 	states := map[string]string{one: "running", two: "stopped", three: "exited", four: "failed", five: "pulling"}
 	for id, state := range states {
 		if id == five {
@@ -367,7 +370,8 @@ func TestTheAgentIsUpdated(t *testing.T) {
 		alpha.same(c)
 	}
 	made := "POST /containers/" + alpha.of(five).ID + "/start"
-	want := []string{made, "POST /containers/create", "POST /images/create", "POST /volumes/create"}
+	limit := "POST /containers/" + alpha.of(one).ID + "/update" // the limit of what runs is sent again: only the answer tells that it is in force
+	want := []string{made, limit, "POST /containers/create", "POST /images/create", "POST /volumes/create"}
 	slices.Sort(want)
 	if got := alpha.writes(calls); !slices.Equal(got, want) {
 		t.Errorf("the new process did\n%q, want\n%q", got, want)

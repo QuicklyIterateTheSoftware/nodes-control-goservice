@@ -292,6 +292,13 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			d.says(t, "pulling", map[string]any{"pull": map[string]any{"layers": 7, "layersDone": 3, "bytes": 104857600, "bytesDone": 52428800}})
 			return params(admin)
 		},
+		"a running container whose lower memory limit waits" + byAdmin: func() map[string]any {
+			d := running()
+			d.Must(t, testkit.Admin, "PUT", containersPath+"/"+containerID+"/memory", map[string]any{"memoryMb": 128}, nil)
+			d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20, "limitMb": 2048, "limitChange": d.change,
+				"problem": "its memory limit goes down to 128 MiB once that kills nothing: 430 MiB are in use that cannot be taken back, and 32 MiB more have to stay free"})
+			return params(admin)
+		},
 		"a container that its node has not heard of" + byAdmin: func() map[string]any {
 			laptop().request(t, nil)
 			return params(admin)
@@ -309,6 +316,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 		"a running container on a node without free memory" + byAdmin: func() map[string]any {
 			running().free(t, 1024)
 			return params(admin, "other", otherID)
+		},
+		"a node whose requests for containers are too large together" + byAdmin: func() map[string]any {
+			running().Exec(t, `UPDATE container SET spec = jsonb_set(spec, '{environment,LARGE}', to_jsonb(repeat('x', 3 << 20)))`)
+			return map[string]any{"authorization": admin, "other": otherID}
 		},
 		"a stopped container on a node without free memory" + byAdmin: func() map[string]any { stopped().free(t, 1024); return params(admin) },
 		"a stopped container whose secrets its node cannot open any more" + byAdmin: func() map[string]any {

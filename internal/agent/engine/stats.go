@@ -16,6 +16,8 @@ type Stats struct {
 	MemoryUsed int64
 	// MemoryHeld is the usage without every file cache and what else the kernel can take back, as MemAvailable of /proc/meminfo counts it.
 	MemoryHeld int64
+	// MemoryUnwritten is the part of the file cache that is not in MemoryHeld and has to be written to disk before the kernel can take it back.
+	MemoryUnwritten int64
 	// MemoryLimit is the machine's memory when the container has none.
 	MemoryLimit int64
 }
@@ -56,10 +58,15 @@ func (b statsBody) stats() Stats {
 		prefix = "total_"
 	}
 	inactive, active, slab := b.Memory.Stats[prefix+"inactive_file"], b.Memory.Stats[prefix+"active_file"], b.Memory.Stats["slab_reclaimable"]
+	unwritten := b.Memory.Stats["file_dirty"] + b.Memory.Stats["file_writeback"]
+	if prefix != "" {
+		unwritten = b.Memory.Stats["total_dirty"] + b.Memory.Stats["total_writeback"]
+	}
 	used, held := *b.Memory.Usage, *b.Memory.Usage
 	if inactive < used {
 		used -= inactive
 	}
 	held -= min(held, inactive+active+slab)
-	return Stats{Measured: true, At: b.Read.Time, MemoryUsed: int64(used), MemoryHeld: int64(held), MemoryLimit: int64(b.Memory.Limit)}
+	return Stats{Measured: true, At: b.Read.Time, MemoryUsed: int64(used), MemoryHeld: int64(held), MemoryUnwritten: int64(min(unwritten, inactive+active)),
+		MemoryLimit: int64(b.Memory.Limit)}
 }

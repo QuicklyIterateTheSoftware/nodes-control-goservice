@@ -261,6 +261,9 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if err != nil {
 		return err
 	}
+	if err := w.holdLimit(ctx, c, r.MemoryMb); err != nil {
+		return err
+	}
 	n.Log.InfoContext(ctx, "a container is requested anew", "container", c.ID, "node", c.NodeID, "consumer", r.Consumer, "memoryMb", r.MemoryMb,
 		"generation", c.Generation+1, "by", by)
 	if err := w.ReplaceContainer(ctx, store.ReplaceContainerParams{
@@ -408,6 +411,9 @@ func (n *Nodes) PutContainerMemory(ctx context.Context, id string, memoryMb int3
 			return err
 		}
 		n.Log.InfoContext(ctx, "the memory of a container is changed", "container", c.ID, "node", c.NodeID, "memoryMb", memoryMb, "before", c.MemoryMb, "by", by)
+		if err := w.holdLimit(ctx, c, memoryMb); err != nil {
+			return err
+		}
 		return w.SetContainerMemory(ctx, store.SetContainerMemoryParams{ID: c.ID, MemoryMb: memoryMb})
 	})
 }

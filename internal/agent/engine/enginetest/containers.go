@@ -88,8 +88,12 @@ type container struct {
 	stopTakes     time.Duration
 	hold          chan struct{} // of the removal
 	holdUpdate    chan struct{} // of HoldUpdate
+	updating      chan struct{} // closed once the kernel has the last change of the limits
+	limit         int64         // the memory limit that the kernel has, 0 for none
 	usage, cache  int64
-	written       int64 // in its own layer
+	unwritten     int64         // of the cache
+	holdStats     chan struct{} // of HoldStats
+	written       int64         // in its own layer
 	processes     [][]string
 	log           []entry
 	task          bool // of the swarm
@@ -533,6 +537,7 @@ func (e *Engine) run(c *container) error {
 	}
 	c.runs++
 	c.startedBefore, c.manual = true, false
+	c.limit = h.Memory
 	c.state = engine.State{Running: true, StartedAt: at, FinishedAt: c.state.FinishedAt}
 	if c.image.HealthCheck {
 		c.state.Health = "starting"
@@ -696,18 +701,53 @@ func (e *Engine) updateContainer(c call, name string) error {
 	if body.RestartPolicy.Name != "" {
 		h.RestartPolicy = body.RestartPolicy
 	}
-	if hold := one.holdUpdate; hold != nil {
-		one.holdUpdate = nil
+	// The kernel gets one change after the other, also those of a caller that is gone.
+	hold, before, done, run := one.holdUpdate, one.updating, make(chan struct{}), one.runs
+	one.holdUpdate, one.updating = nil, done
+	kernel := func() { // the lock is held
+		if one.runs == run && one.state.Running && !one.state.Restarting && body.Memory != 0 {
+			one.limit = body.Memory
+			if one.usage-(one.cache-one.unwritten) > one.limit { // what the kernel cannot take back
+				one.state.OOMKilled = true
+				e.tell(one, "oom")
+				e.end(one, 137, true)
+			}
+		}
+		e.tell(one, "update")
+		close(done)
+	}
+	if hold != nil || before != nil && !closed(before) {
+		go func() {
+			if before != nil {
+				<-before
+			}
+			if hold != nil {
+				<-hold
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			kernel()
+		}()
 		e.mu.Unlock()
 		select {
-		case <-hold:
+		case <-done:
 		case <-c.r.Context().Done():
 		}
 		e.mu.Lock()
+	} else {
+		kernel()
 	}
-	e.tell(one, "update")
 	answer(c.w, 200, map[string]any{"Warnings": nil})
 	return nil
+}
+
+func closed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 func (e *Engine) removeContainer(c call, name string) error {
@@ -773,16 +813,25 @@ func (e *Engine) getStats(c call, name string) error {
 		e.mu.Unlock()
 		return err
 	}
+	if hold := one.holdStats; hold != nil {
+		one.holdStats = nil
+		e.mu.Unlock()
+		select {
+		case <-hold:
+		case <-c.r.Context().Done():
+		}
+		e.mu.Lock()
+	}
 	doc := map[string]any{"id": one.id, "name": "/" + one.name, "os_type": "linux", "read": "0001-01-01T00:00:00Z", "preread": "0001-01-01T00:00:00Z",
 		"cpu_stats": map[string]any{"cpu_usage": map[string]any{"total_usage": 0}}, "memory_stats": map[string]any{}, "pids_stats": map[string]any{}}
 	if one.state.Running && !one.state.Restarting {
-		limit := one.config.HostConfig.Memory
+		limit := one.limit
 		if limit == 0 {
 			limit = 64 << 30
 		}
 		doc["read"] = stamp(e.now())
 		doc["memory_stats"] = map[string]any{"usage": one.usage, "limit": limit,
-			"stats": map[string]int64{"anon": one.usage - one.cache, "file": one.cache, "active_file": 0, "inactive_file": one.cache}}
+			"stats": map[string]int64{"anon": one.usage - one.cache, "file": one.cache, "active_file": 0, "inactive_file": one.cache, "file_dirty": one.unwritten, "file_writeback": 0}}
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)

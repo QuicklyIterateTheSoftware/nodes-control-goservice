@@ -30,12 +30,16 @@ type inForce struct {
 }
 
 type liveRow struct {
-	ID, State       string
-	ExitCode        *int
-	Generation      int64
-	MemoryMb        int
-	MemoryChange    int64
-	MemoryInForce   *inForce
+	ID, State     string
+	ExitCode      *int
+	Generation    int64
+	MemoryMb      int
+	MemoryChange  int64
+	MemoryInForce *inForce
+	MemoryWaits   *struct {
+		CountedMb int
+		Reason    string
+	}
 	Target          string
 	FreeMemoryMb    *int64
 	AllotmentsApply bool
@@ -183,13 +187,23 @@ func TestAServiceHearsOfItsContainer(t *testing.T) {
 		}
 		s.until("the wanted limit", func(string) bool { return s.rows[cid(1)].MemoryChange == change && s.free(node, free)("") })
 	}
-	memory(128, 2, 7872) // which is free at once: nodes-69 changes that
+	memory(128, 2, 2000) // the limit of before counts until the lower one is in force
 	if !s.shows(cid(1), 6000, 1)("") {
 		t.Error("the limit of before is not in force any more, before anybody said so")
 	}
+	const why = "its memory limit goes down to 128 MiB once that kills nothing: 900 MiB are in use that cannot be taken back, and 32 MiB more have to stay free"
+	waits := limited(6000, 1)
+	waits["problem"] = why
+	report("why it waits", "running", waits, func(string) bool {
+		w := s.rows[cid(1)].MemoryWaits
+		return w != nil && w.CountedMb == 6000 && w.Reason == why && s.free(node, 2000)("")
+	})
+	report("it goes down", "running", limited(128, 2), func(string) bool {
+		return s.shows(cid(1), 128, 2)("") && s.rows[cid(1)].MemoryWaits == nil && s.free(node, 7872)("")
+	})
 	memory(6000, 3, 2000)
-	if !s.shows(cid(1), 6000, 1)("") {
-		t.Error("the first 6000 is shown as the third change")
+	if !s.shows(cid(1), 128, 2)("") {
+		t.Error("the third change is in force, before anybody said so")
 	}
 	report("the third change", "running", limited(6000, 3), s.shows(cid(1), 6000, 3))
 	e.Must(t, releases, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": 6000}, nil) // the same: no change

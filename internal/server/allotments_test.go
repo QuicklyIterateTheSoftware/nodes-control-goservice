@@ -443,3 +443,84 @@ func TestTheLiveStreamSaysWhatAServiceCanGet(t *testing.T) {
 	allot(t, e, "alpha", releases, 95)
 	s.until("a higher allotment", row(releases, "95% of alpha: 9500, used 9000, permanent 500, job 1000, applies true, waits false"))
 }
+
+// A lower limit that waits (nodes-69) leaves the larger one counted, for the allotment as for the node.
+func TestALimitThatWaitsToGoDownCountsForTheAllotment(t *testing.T) {
+	e, alpha := alphaOf(t, 45, 55)
+	has(e, t, workspaces, cid(1), request(4000, nil))
+	alpha.take(t)
+	alpha.containers = []any{reported(cid(1), 1, "running", limited(4000, 1))}
+	alpha.report(t)
+	memory(t, e, workspaces, cid(1), 1000)
+	shows(t, e, workspaces, "55% of alpha: 5500, used 4000, permanent 1500, job 6000, applies true, waits false")
+	noRoom(t, e, workspaces, cid(2), request(1501, nil), "Its allotment", "5500 MiB, and its other containers have 4000 MiB")
+
+	// Another limit is lowered before the agent said that it was ever in force: nobody knows which one is there.
+	memory(t, e, workspaces, cid(1), 5000)
+	memory(t, e, workspaces, cid(1), 1000)
+	shows(t, e, workspaces, "55% of alpha: 5500, used 5000, permanent 500, job 5000, applies true, waits false")
+	noRoom(t, e, workspaces, cid(2), request(501, nil), "Its allotment", "5000 MiB")
+
+	// What it still has it may have back, also with a lower allotment. More is refused.
+	allot(t, e, "alpha", workspaces, 20)
+	memory(t, e, workspaces, cid(1), 5000)
+	refusedSpace(t, e, workspaces, "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": 5001}, "Its allotment")
+	allot(t, e, "alpha", workspaces, 55)
+	memory(t, e, workspaces, cid(1), 1000)
+	alpha.containers = []any{reported(cid(1), 1, "running", limited(1000, 6))}
+	alpha.report(t)
+	shows(t, e, workspaces, "55% of alpha: 5500, used 1000, permanent 4500, job 9000, applies true, waits false")
+	has(e, t, workspaces, cid(2), request(4500, nil))
+}
+
+// A refusal names the free memory to wait for only when that is what helps.
+func TestARefusalByAnAllotmentNamesNoFreeMemory(t *testing.T) {
+	e, _ := alphaOf(t, 50, 50)
+	node := testkit.ID(1)
+	onAlpha := map[string]any{"node": "alpha"}
+	put := func(caller, path string, body map[string]any) noSpace {
+		t.Helper()
+		p := refusedMemory(t, e, caller, "PUT", containersPath+"/"+path, body)
+		if p.Code != "no-space" {
+			t.Fatalf("%+v", p)
+		}
+		return p
+	}
+	needs := func(p noSpace, mb int64) {
+		t.Helper()
+		if p.FreeMemoryNeededMb == nil || *p.FreeMemoryNeededMb != mb {
+			t.Errorf("%s: needs %v, want %d", p.Message, p.FreeMemoryNeededMb, mb)
+		}
+	}
+	inVain := func(p noSpace, named bool) {
+		t.Helper()
+		if p.FreeMemoryNeededMb != nil || named != (p.Node != nil && *p.Node == node) {
+			t.Errorf("%+v", p)
+		}
+	}
+	has(e, t, workspaces, cid(1), request(2000, nil))
+	inVain(put(workspaces, cid(2), request(3001, nil)), false)
+	inVain(put(workspaces, cid(2), request(3001, onAlpha)), true)
+	inVain(put(workspaces, cid(1)+"/memory", map[string]any{"memoryMb": 5001}), true)
+
+	// Free memory is the reason: a job past the allotment, one that runs, and a permanent container below it.
+	has(e, t, releases, cid(3), job(7000))
+	needs(put(workspaces, cid(2), request(3000, nil)), 3000)
+	needs(put(workspaces, cid(1)+"/memory", map[string]any{"memoryMb": 5000}), 3000)
+	needs(put(releases, cid(3)+"/memory", map[string]any{"memoryMb": 8500}), 1500)
+
+	// Now it is the turn of the workspaces, whatever is free.
+	inVain(put(releases, cid(4), job(500)), false)
+	inVain(put(releases, cid(4), job(5000)), false)
+}
+
+// With a node whose allotment refuses and another one without the memory, no number would be right: the first may have that much free.
+func TestARefusalOfTwoNodes(t *testing.T) {
+	e, _ := alphaOf(t, 50, 10)
+	e.Sync(t, "alpha", "beta")
+	withDocker(t, e, 2, "beta", 2000)
+	switched(t, e, "beta", "off")
+	if p := refusedMemory(t, e, workspaces, "PUT", containersPath+"/"+cid(1), request(3000, nil)); p.FreeMemoryNeededMb != nil || p.Node != nil {
+		t.Errorf("%+v", p)
+	}
+}

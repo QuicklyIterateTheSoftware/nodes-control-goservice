@@ -78,6 +78,12 @@ func (s Service) dockerUnitFile() string { return s.path("/etc/systemd/system/" 
 // StateDir is where systemd keeps the state of a service with a user of its own.
 func (s Service) StateDir() string { return s.path("/var/lib/private/nodes-agent") }
 
+// ConfigDir is where root keeps the control service's address and audience, separate from the unprivileged state directory.
+func (s Service) ConfigDir() string { return s.path("/etc/nodes-agent") }
+
+// ControlFile is the root-only file with the control service's address and audience.
+func (s Service) ControlFile() string { return filepath.Join(s.ConfigDir(), "control.json") }
+
 // RuntimeDir has the status.
 func (s Service) RuntimeDir() string { return s.path("/run/nodes-agent") }
 
@@ -179,6 +185,12 @@ func (s Service) Backup() (restore func() error, err error) {
 			return nil, err
 		}
 	}
+	control := s.ControlFile()
+	controlContent, err := statefile.Read(control, maxFile)
+	controlExisted := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	back := func(f file) error {
 		if f.content == nil {
 			return nil // it was not there
@@ -197,6 +209,15 @@ func (s Service) Backup() (restore func() error, err error) {
 		var errs []error
 		for _, f := range files {
 			errs = append(errs, back(f))
+		}
+		if controlExisted {
+			if now, err := statefile.Read(control, maxFile); err != nil || !bytes.Equal(now, controlContent) {
+				errs = append(errs, statefile.Write(control, controlContent))
+			}
+		} else {
+			if err := os.Remove(control); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
 		}
 		err := errors.Join(append(errs, s.systemctl("daemon-reload"), s.Restart())...)
 		if docker.content != nil {
@@ -258,7 +279,7 @@ func (s Service) Uninstall() error {
 	}
 	more, stopped := s.remove(DockerUnit, systemd)
 	errs = append(errs, more...)
-	paths := []string{s.StateDir(), s.path("/var/lib/nodes-agent"), s.RuntimeDir(),
+	paths := []string{s.StateDir(), s.path("/var/lib/nodes-agent"), s.ConfigDir(), s.RuntimeDir(),
 		// What the runner of qits-system keeps from an update.
 		s.Binary() + ".old", s.Binary() + ".new", s.Binary() + ".swap", s.unitFile() + ".old", s.unitFile() + ".new",
 		// What the runner keeps of the second unit: a copy of the old one, or a mark that there was none.

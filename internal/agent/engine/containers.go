@@ -244,7 +244,8 @@ func (c *Client) Remove(ctx context.Context, id string, how Removal) error {
 // UpdateMemory changes the limits of a container, while it runs too. Both are always given: Docker refuses a memory above the swap limit
 // that is set. The warnings are Docker's, such as that the kernel has no limit for swap.
 //
-// Not sure: whether every runtime takes a limit below what is used now. With cgroup v2 the kernel then reclaims and may kill a process.
+// With cgroup v2 a limit below what is used now is taken: the kernel reclaims what it can, and kills a process when that is not enough. Look at
+// Stats before (nodes-69). With v1 it is refused.
 func (c *Client) UpdateMemory(ctx context.Context, id string, memory, memorySwap int64) (warnings []string, err error) {
 	const op = "update container"
 	if err := checkName(op, id); err != nil {

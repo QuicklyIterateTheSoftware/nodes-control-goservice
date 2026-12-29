@@ -23,8 +23,9 @@ func usable(total int64, settingMb *int32) int64 {
 	return max(total-machineKeeps, 0)
 }
 
-// counted is the memory that a container takes on its node: its limit, whatever it uses.
-func counted(c store.ListLoadsRow) int64 { return int64(c.MemoryMb) * mib }
+// counted is the memory that a container takes on its node: its limit, whatever it uses. The larger one that its node still has counts
+// (heldlimit.go).
+func counted(c store.ListLoadsRow) int64 { return int64(max(c.MemoryMb, heldMb(c))) * mib }
 
 // limits is what the containers of a node take together, without one of them.
 func (l loads) limits(node, without string) (sum int64) {

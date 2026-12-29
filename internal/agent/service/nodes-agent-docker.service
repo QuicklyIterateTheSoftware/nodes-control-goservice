@@ -24,9 +24,13 @@ StateDirectory=nodes-agent-docker
 StateDirectoryMode=0700
 RuntimeDirectory=nodes-agent-docker
 RuntimeDirectoryMode=0700
+ConfigurationDirectory=nodes-agent
+ConfigurationDirectoryMode=0700
 UMask=0077
 
 ProtectSystem=strict
+# For the one-time copy of the control service address on nodes that joined before.
+ReadWritePaths=/etc/nodes-agent
 ProtectHome=yes
 PrivateTmp=yes
 ProtectProc=invisible

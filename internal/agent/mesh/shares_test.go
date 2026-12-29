@@ -237,22 +237,56 @@ func TestARelayThatHangs(t *testing.T) {
 	}
 	defer c.Close()
 	eventually(t, "the relay", time.Second, func() bool { return b.mesh.Reaches(b.Addr) })
-	flood := make(chan struct{})
+	p := raw(17, a.Addr, service, make([]byte, 1000))
+	p[24], p[25] = 0x03, 0xe8
+	stop, flood := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+		<-flood
+	}()
 	go func() {
 		defer close(flood)
 		for end := time.Now().Add(4 * time.Second); time.Now().Before(end); {
-			p := raw(17, a.Addr, service, make([]byte, 1000))
-			p[24], p[25] = 0x03, 0xe8
-			a.host.TUN.Inject(p)
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if a.mesh.mine.used.Load() > a.mesh.mine.most/4 {
+				time.Sleep(time.Millisecond)
+				continue
+			}
+			for range 8 {
+				a.host.TUN.Inject(p)
+			}
+			time.Sleep(time.Millisecond)
 		}
 	}()
-	eventually(t, "lost packets", 6*time.Second, func() bool { return b.mesh.Counts().Busy > 0 })
+	eventually(t, "lost packets", 6*time.Second, func() bool {
+		if way := a.way(b); way != "direct" {
+			t.Fatalf("the way to %s is %s", b.Name, way)
+		}
+		return b.mesh.Counts().Busy > 0
+	})
 	if err := a.host.Dial(b.host, 80, 5*time.Second); err != nil {
 		t.Errorf("between the nodes: %v", err)
 	}
+	eventually(t, "it is taken for dead", 6*time.Second, func() bool {
+		if way := a.way(b); way != "direct" {
+			t.Fatalf("the way to %s is %s", b.Name, way)
+		}
+		up, _, _ := b.mesh.Relay()
+		return !up
+	})
 	<-flood
-	eventually(t, "it is taken for dead", 6*time.Second, func() bool { up, _, _ := b.mesh.Relay(); return !up })
-	eventually(t, "every buffer is back", 6*time.Second, func() bool { return b.mesh.peers[a.N()].Load().share.used.Load() == 0 })
+	eventually(t, "every buffer is back", 6*time.Second, func() bool {
+		p := b.mesh.peers[a.N()].Load()
+		return p.share.used.Load() == 0 && p.relay.used.Load() == 0
+	})
 	vip, _ := agenttest.NewRelay(t, b.relay, service)
 	vip.Listen(t, 443)
 	if err := a.host.Dial(vip, 443, 5*time.Second); err != nil {
