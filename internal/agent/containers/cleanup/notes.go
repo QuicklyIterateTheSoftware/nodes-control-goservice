@@ -38,6 +38,48 @@ type notes struct {
 	Others *control.OtherImages `json:"others"`
 	// Removals have the newest first.
 	Removals []removal `json:"removals"`
+	// Networks are what Found and Removals have of networks, in the file only: an agent from before them, that was put back with its control service, would report them.
+	Networks *networkNotes `json:"networks,omitempty"`
+}
+
+type networkNotes struct {
+	Found    []control.FoundThing `json:"found"`
+	Removals []removal            `json:"removals"`
+}
+
+// split puts the networks apart, for the file.
+func (n notes) split() notes {
+	of := networkNotes{}
+	found, removals := []control.FoundThing{}, []removal{}
+	for _, f := range n.Found {
+		if f.Kind == control.CleanupNetwork {
+			of.Found = append(of.Found, f)
+		} else {
+			found = append(found, f)
+		}
+	}
+	for _, r := range n.Removals {
+		if r.Kind == control.CleanupNetwork {
+			of.Removals = append(of.Removals, r)
+		} else {
+			removals = append(removals, r)
+		}
+	}
+	n.Found, n.Removals, n.Networks = found, removals, nil
+	if len(of.Found)+len(of.Removals) > 0 {
+		n.Networks = &of
+	}
+	return n
+}
+
+// joined is the other way round.
+func (n notes) joined() notes {
+	if of := n.Networks; of != nil {
+		n.Found, n.Removals = slices.Concat(n.Found, of.Found), slices.Concat(n.Removals, of.Removals)
+		slices.SortStableFunc(n.Removals, func(a, b removal) int { return b.At.Compare(a.At) })
+		n.Networks = nil
+	}
+	return n
 }
 
 var errDamaged = errors.New("the notes are damaged, or of a newer agent")
@@ -58,7 +100,9 @@ func loadNotes(dir string) (notes, error) {
 		return notes{}, err
 	}
 	n := notes{}
-	if json.Unmarshal(raw, &n) != nil || n.Version != notesVersion || n.Ours == nil || n.Unused == nil || len(n.Removals) > control.MaxCleanupRemovals || len(n.Found) > control.MaxCleanupFound {
+	err = json.Unmarshal(raw, &n)
+	n = n.joined()
+	if err != nil || n.Version != notesVersion || n.Ours == nil || n.Unused == nil || len(n.Removals) > control.MaxCleanupRemovals || len(n.Found) > control.MaxCleanupFound {
 		return emptyNotes(), errDamaged
 	}
 	for _, seconds := range n.Unused {
@@ -75,7 +119,7 @@ func loadNotes(dir string) (notes, error) {
 }
 
 func (n notes) write(dir string, write func(path string, parts ...[]byte) error) error {
-	raw, err := json.Marshal(n)
+	raw, err := json.Marshal(n.split())
 	if err != nil {
 		return err
 	}

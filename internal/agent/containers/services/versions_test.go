@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
@@ -65,7 +66,7 @@ func TestTheSecretsOfTheVersionBeforeStay(t *testing.T) {
 	w := newWorld(t)
 	c := engine.New(w.d.Socket)
 	for _, name := range []string{"before", "left"} {
-		if _, err := c.CreateSecret(t.Context(), name, map[string]string{labelID: madeID(enginetest.SwarmID, "secret", name)}, []byte("x")); err != nil {
+		if _, err := c.CreateSecret(t.Context(), name, map[string]string{labelID: containers.MadeID(enginetest.SwarmID, containers.MadeSecret, name)}, []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}

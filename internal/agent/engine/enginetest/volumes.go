@@ -334,6 +334,32 @@ func (e *Engine) inspectNetwork(c call, name string) error {
 	return nil
 }
 
+// removeNetwork refuses one that a service or a container that runs has. A stopped container does not keep it.
+func (e *Engine) removeNetwork(c call, name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := e.findNetwork(name)
+	if n == nil || n.Scope == "swarm" && e.managed() != nil {
+		return refuse(404, "network %s not found", name)
+	}
+	for _, s := range e.cluster.sorted() {
+		for _, t := range s.spec.TaskTemplate.Networks {
+			if t.Target == n.ID {
+				return refuse(400, "rpc error: code = FailedPrecondition desc = network %s is in use by service %s", n.ID, s.id)
+			}
+		}
+	}
+	for _, one := range e.sorted() {
+		if e.attached(one)[n.Name] != nil && one.state.Running {
+			return refuse(403, "error while removing network: network %s has active endpoints (name:%q id:%q)", n.Name, one.name, one.id[:12])
+		}
+	}
+	delete(e.networks, n.ID)
+	e.emit("network", "remove", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
+	c.w.WriteHeader(204)
+	return nil
+}
+
 // AddNetwork makes a bridge behind the client's back, with the subnet and the gateway that Docker itself chooses when nobody names them.
 func (e *Engine) AddNetwork(name, subnet string) {
 	e.mu.Lock()

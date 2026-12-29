@@ -1,8 +1,8 @@
-// Package cleanup finds what nobody on this node has used for some time: images of the platform, and stopped containers of this agent that no list has. It reports them, and removes them when the
-// control service wants that.
+// Package cleanup finds what nobody on this node has used for some time: images of the platform, stopped containers of this agent that no list has, and networks that an agent
+// made for the services of the swarm that this node acts for. It reports them, and removes them when the control service wants that.
 //
 // Only time counts in which the agent watched: after a week in which the machine was off nothing is due. Nothing is forced, and nothing is decided when anything could not be read. It has no code
-// that removes a volume, a network or the cache of the builds, and it never says the name of an image that is not the platform's.
+// that removes a volume, a network of this machine or the cache of the builds, and it never says the name of an image that is not the platform's.
 package cleanup
 
 import (
@@ -28,7 +28,7 @@ const (
 	mostCounted = 20 * time.Minute
 	// between is the pause after a removal.
 	between = 10 * time.Second
-	// confirmedWithin is how old the word of the control service may be for the removal of a container.
+	// confirmedWithin is how old the word of the control service may be for the removal of a container or a network.
 	confirmedWithin = 5 * time.Minute
 )
 
@@ -117,7 +117,17 @@ func (l *Loop) Add(r *control.ContainersReport) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.shown
+	if !l.withNetworks() {
+		// A control service from before them may refuse the whole report because of one, also of one that was removed long ago.
+		s.Found = slices.DeleteFunc(slices.Clone(s.Found), func(f control.FoundThing) bool { return f.Kind == control.CleanupNetwork })
+		s.Removals = slices.DeleteFunc(slices.Clone(s.Removals), func(r control.CleanupRemoval) bool { return r.Kind == control.CleanupNetwork })
+	}
 	r.Cleanup = &s
+}
+
+// withNetworks says whether the list lets this node look for networks. The lock is held.
+func (l *Loop) withNetworks() bool {
+	return l.list != nil && l.list.Cleanup != nil && l.list.Cleanup.Networks != nil
 }
 
 // show makes the notes what is reported.
@@ -198,7 +208,7 @@ func (l *Loop) write() error {
 	return nil
 }
 
-// view asks Docker for everything. The images come first: what begins to use one later is seen.
+// view asks Docker for everything. The images and the networks come first: what begins to use one later is seen.
 func (l *Loop) view(ctx context.Context) (v view, err error) {
 	info, err := l.docker.Info(ctx)
 	if err != nil {
@@ -211,6 +221,16 @@ func (l *Loop) view(ctx context.Context) (v view, err error) {
 		return v, err
 	}
 	if info.SwarmRole() == "manager" {
+		l.mu.Lock()
+		networks := l.withNetworks()
+		l.mu.Unlock()
+		if networks && info.Swarm.Cluster.ID != "" {
+			all, err := l.docker.Networks(ctx)
+			if err != nil {
+				return v, err
+			}
+			v.swarm, v.networks, v.attached = info.Swarm.Cluster.ID, made(all, info.Swarm.Cluster.ID), map[string]bool{}
+		}
 		services, err := l.docker.Services(ctx)
 		if err != nil {
 			return v, err
@@ -218,6 +238,15 @@ func (l *Loop) view(ctx context.Context) (v view, err error) {
 		for _, s := range services {
 			v.services = append(v.services, s.Image)
 			v.before = append(v.before, s.PreviousSpec.Image())
+			if v.attached == nil {
+				continue
+			}
+			for _, id := range slices.Concat(s.Spec.NetworkIDs(), s.PreviousSpec.NetworkIDs()) {
+				v.attached[id] = true
+			}
+			for _, a := range s.VirtualIPs {
+				v.attached[a.NetworkID] = true
+			}
 		}
 	}
 	v.containers, err = l.docker.Containers(ctx)
@@ -324,9 +353,12 @@ func (l *Loop) next(ctx context.Context) error {
 	t := things[i]
 	defer func() { l.nextRemoval = l.host.Now().Add(between) }()
 	var gone bool
-	if t.Kind == control.CleanupImage {
+	switch t.Kind {
+	case control.CleanupImage:
 		gone, err = l.removeImage(ctx, t.image)
-	} else {
+	case control.CleanupNetwork:
+		gone, err = l.removeNetwork(ctx, t.ID)
+	default:
 		t.OwnBytes = l.written(ctx, t.ID)
 		gone, err = l.removeContainer(ctx, t.ID)
 	}
@@ -366,6 +398,23 @@ func (l *Loop) removeContainer(ctx context.Context, id string) (gone bool, err e
 	}
 	if _, now := l.docker.Inspect(ctx, id); engine.IsNotFound(now) { // the answer was lost, not the removal
 		return true, nil
+	}
+	return false, err
+}
+
+// removeNetwork leaves it to Docker to refuse one that something has begun to use since the last look. gone is false when somebody else has removed it.
+func (l *Loop) removeNetwork(ctx context.Context, id string) (gone bool, err error) {
+	err = l.docker.RemoveSwarmNetwork(ctx, id)
+	switch {
+	case err == nil:
+		return true, nil
+	case engine.IsNotFound(err):
+		return false, nil
+	}
+	if _, now := l.docker.Network(ctx, id); engine.IsNotFound(now) {
+		if _, now = l.docker.SwarmNodes(ctx); now == nil { // the swarm answers, so it is gone: the answer was lost, not the removal
+			return true, nil
+		}
 	}
 	return false, err
 }

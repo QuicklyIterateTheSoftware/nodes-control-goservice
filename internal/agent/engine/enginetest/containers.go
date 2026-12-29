@@ -392,6 +392,18 @@ func (e *Engine) createContainer(c call) error {
 
 func (c *container) mounts() []Mount { return slices.Concat(c.config.HostConfig.Mounts, c.anonymous) }
 
+// attached is the network of a container, by its name. The ID is there once it was started.
+func (e *Engine) attached(c *container) map[string]any {
+	name, id := c.networkMode(), ""
+	if n := e.findNetwork(name); n != nil {
+		name = n.Name
+		if c.status() != "created" {
+			id = n.ID
+		}
+	}
+	return map[string]any{name: map[string]string{"NetworkID": id}}
+}
+
 func (c *container) networkMode() string {
 	if m := c.config.HostConfig.NetworkMode; m != "" && m != "default" {
 		return m
@@ -475,7 +487,7 @@ func (e *Engine) listContainers(c call) error {
 			labels = map[string]string{}
 		}
 		list = append(list, map[string]any{"Id": one.id, "Names": []string{"/" + one.name}, "Image": one.config.Image, "ImageID": one.image.id, "Command": "", "Labels": labels,
-			"Created": one.created.Unix(), "State": status, "Status": text, "Ports": []any{}, "HostConfig": map[string]string{"NetworkMode": one.networkMode()}})
+			"Created": one.created.Unix(), "State": status, "Status": text, "Ports": []any{}, "HostConfig": map[string]string{"NetworkMode": one.networkMode()}, "NetworkSettings": map[string]any{"Networks": e.attached(one)}})
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, list)

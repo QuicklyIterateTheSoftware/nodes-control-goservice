@@ -217,6 +217,8 @@ func (e *Engine) route(c call) error {
 		return e.createNetwork(c)
 	case is("GET", "networks", "*"):
 		return e.inspectNetwork(c, parts[1])
+	case is("DELETE", "networks", "*"):
+		return e.removeNetwork(c, parts[1])
 	}
 	switch {
 	case is("POST", "swarm", "init"):

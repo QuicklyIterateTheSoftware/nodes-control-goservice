@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
@@ -55,7 +56,7 @@ func (l *Loop) sweepSecrets(ctx context.Context) {
 		}
 	}
 	for _, secret := range made {
-		if used[secret.ID] || secret.Labels[labelID] != madeID(s.facts.swarm, "secret", secret.Name) || l.isNamed(secret.Name) {
+		if used[secret.ID] || secret.Labels[labelID] != containers.MadeID(s.facts.swarm, containers.MadeSecret, secret.Name) || l.isNamed(secret.Name) {
 			continue
 		}
 		if l.host.Now().Sub(secret.CreatedAt) < sweepAge {

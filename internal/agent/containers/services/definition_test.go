@@ -118,7 +118,7 @@ func TestTheWholeDefinition(t *testing.T) {
 	}
 	c2 := engine.New(w.d.Socket)
 	n, err := c2.Network(t.Context(), "example-net")
-	if err != nil || n.Driver != "overlay" || !n.Attachable || n.Labels["n"] != "1" || n.Labels[labelID] != madeID(enginetest.SwarmID, "network", "example-net") || len(n.Subnets()) != 1 {
+	if err != nil || n.Driver != "overlay" || !n.Attachable || n.Labels["n"] != "1" || n.Labels[labelID] != containers.MadeID(enginetest.SwarmID, containers.MadeNetwork, "example-net") || len(n.Subnets()) != 1 {
 		t.Errorf("%v %+v", err, n)
 	}
 	if _, encrypted := n.Options["encrypted"]; !encrypted {
@@ -183,7 +183,7 @@ func TestSecretsThatStay(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := func(name string) map[string]string {
-		return map[string]string{labelID: madeID(enginetest.SwarmID, "secret", name)}
+		return map[string]string{labelID: containers.MadeID(enginetest.SwarmID, containers.MadeSecret, name)}
 	}
 	used, err := c.CreateSecret(t.Context(), "used", id("used"), []byte("x"))
 	if err != nil {
