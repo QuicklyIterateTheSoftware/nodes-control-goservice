@@ -383,6 +383,96 @@ func crashLoopFails(r *trial) {
 	r.settles(r.inside, 5*time.Minute)
 }
 
+// inTry is the helper, its try, and who has the lock, in one look: the PID of the helper, the state and the invocation of the trial unit, the holder of the lock.
+const inTry = `echo "$(/usr/bin/systemctl show nodes-agent-update-install.service -p MainPID --value) $(/usr/bin/systemctl show nodes-agent-update-trial.service -p ActiveState --value) $(/usr/bin/systemctl show nodes-agent-update-trial.service -p InvocationID --value) $(awk -v end=":$(stat -c %i /var/lib/nodes-agent-update/lock 2>/dev/null)" '$2 == "FLOCK" && substr($6, length($6) - length(end) + 1) == end {print $5}' /proc/locks)"`
+
+// tries reads that, and whether the helper is in the middle of a try, with the lock.
+func (r *trial) tries() (is string, inside bool) {
+	is = r.must(inTry)
+	f := strings.Fields(is)
+	return is, len(f) == 4 && f[0] != "0" && f[1] == "activating" && f[0] == f[3]
+}
+
+// crashLoopFailsIn is crashLoopFails with the helper in the middle of a try, which has the lock, and not between two. First the network of the same program
+// starts again and again: that may not end the helper. Then another program is put in its place and its network starts, still within one try of the old helper.
+func crashLoopFailsIn(r *trial) {
+	r.put("ends")
+	r.must(trialHangs + "systemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-docker")
+	restarts := func() int { n, _ := strconv.Atoi(r.must("systemctl show -p NRestarts --value nodes-agent")); return n }
+	begins := func(not string) (is string) { // the begin of another try than that one; a try takes 30 s
+		r.untilOr(r.broken, "no proof: a new try of the helper begins", 3*time.Minute, func() bool {
+			now, inside := r.tries()
+			is = now
+			return inside && now != not
+		})
+		return is
+	}
+
+	// The same program.
+	was, before := begins(""), restarts()
+	r.untilOr(r.broken, "no proof: the network of the same program has not begun twice in one try", 40*time.Second, func() bool { return restarts() >= before+2 })
+	is, _ := r.tries()
+	after := restarts()
+	if is != was {
+		if pid := strings.Fields(is); len(pid) == 0 || pid[0] != strings.Fields(was)[0] {
+			r.t.Errorf("A START OF THE SAME PROGRAM HAS ENDED THE HELPER in its try: %s, then %s", was, is)
+		} else {
+			r.broken("no proof: the try was over by itself: %s, then %s", was, is)
+		}
+	}
+	r.say("PROOF: the same program: the network has begun %d more times within one try, and the helper and its try are the same: %s", after-before, is)
+
+	// Another program. Its files are put there as r.put does it, but what the old helper has staged is left to it.
+	is = begins(is)
+	r.must(`systemctl stop nodes-agent nodes-agent-docker
+cp /seed/base /usr/local/bin/nodes-agent.tmp && chmod 755 /usr/local/bin/nodes-agent.tmp && mv /usr/local/bin/nodes-agent.tmp /usr/local/bin/nodes-agent
+nodes-agent unit > /etc/systemd/system/nodes-agent.service; nodes-agent unit docker > /etc/systemd/system/nodes-agent-docker.service
+` + noDrop + `journalctl --no-pager -b -n 0 --show-cursor | sed -n 's/^-- cursor: //p' > /run/trial/cursor`)
+	r.inside = r.programs["base"]
+	said := strings.Split(r.must(inTry+"\nsystemctl start --no-block nodes-agent; systemctl start --no-block nodes-agent-docker\n"+inTry), "\n")
+	r.proof(len(said) == 2 && said[0] == is && said[1] == is, "another program: its network was started within one try of the old helper, which had the lock: %s, before and after the start %q", is, said)
+	old := strings.Fields(is)
+	r.held("another program, the old helper in a try")
+	took, _, _ := heldFor(r.must(held))
+	if took > 23000 { // 20 s are the limit of the start line, and the other line before it takes a moment
+		r.t.Errorf("THE START OF THE NETWORK WAS HELD UP for %d ms", took)
+	}
+	network := r.must(netStart)
+	since, most, came, gone := time.Now(), 0, time.Duration(0), time.Duration(0)
+	for time.Since(since) < 6*time.Minute && (came == 0 || gone == 0) {
+		n, _ := strconv.Atoi(r.must(`pgrep -fc 'nodes-agent update --install --retry' || true`))
+		most = max(most, n)
+		if gone == 0 && r.must(`test -d /proc/`+old[0]+` && echo yes; [ "$(/usr/bin/systemctl show nodes-agent-update-trial.service -p InvocationID --value)" = `+old[2]+` ] && [ "$(/usr/bin/systemctl is-active nodes-agent-update-trial)" = activating ] && echo yes; true`) == "" {
+			gone = time.Since(since)
+		}
+		if came == 0 && r.must("systemctl is-active nodes-agent-update || true") == "active" {
+			came = time.Since(since)
+		}
+		time.Sleep(time.Second)
+	}
+	r.say("the journal since the start of the other program:\n%s", r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep nodes-agent | grep -E 'systemd\[1\]|install' | head -n 70 | cut -c1-220`))
+	r.say("MEASURED: another program: its network was up after %d ms; the old helper and its try were gone %d s after that, and the updater ran %d s after that (0: never in 6 minutes); at most %d helpers at once",
+		took, int(gone.Seconds()), int(came.Seconds()), most)
+	if gone == 0 {
+		r.t.Error("THE OLD HELPER OR ITS TRY STILL RUNS")
+	}
+	if came == 0 {
+		r.t.Error("THE UPDATER OF THE NEW PROGRAM DOES NOT COME without a person")
+	}
+	if most > 1 {
+		r.t.Errorf("%d HELPERS RUN AT ONCE", most)
+	}
+	if out := r.must("pgrep -af '^/bin/sleep 1000' || true"); out != "" {
+		r.t.Errorf("a process of the old try is left: %s", out)
+	}
+	if r.t.Failed() {
+		return // the machine is not used again
+	}
+	r.settles(r.inside, 5*time.Minute) // also that no file of an installation is left
+	r.sameNetwork(network)
+	r.noHelper(time.Minute)
+}
+
 func beforeCrashLoop(r *trial) {
 	r.looping("beforeends")
 	r.put("base")

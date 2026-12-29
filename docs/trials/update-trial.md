@@ -18,7 +18,7 @@ The agent updates itself (contract, section 12.1). The other tests only pretend 
 - An amd64 machine with Debian 12, as in the containers of the agents, with Go, Python, curl and `dpkg-deb`. No root and no `/dev/kvm`.
 - **Memory:** a machine has 768 MiB. With QEMU and the control service that was at most 900 MiB, and the script counts 1200 for each. The build takes more, as any Go build.
 - **Disk:** about 1.5 GB. Nothing of it is committed.
-- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue about eight hours with one machine and @TOTAL@. A host with other load makes it slower, and then a case can end as BROKEN.
+- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue about eight hours with one machine and five to six with three, of which three and a half are the cases that run alone. A host with other load makes it slower, and then a case can end as BROKEN.
 
 `update-build.sh` downloads QEMU, Docker and the image of Debian 13, about 400 MB, from `snapshot.debian.org` and `cloud.debian.org`. [vm-trial.sums](vm-trial.sums) has each address with its SHA-256, and a file with another one is refused.
 

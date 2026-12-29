@@ -38,7 +38,7 @@ git checkout -q --force --detach "$code" && git clean -qfdx || exit 2
 # The same two commits always give the same commit, so that the results of a round that was stopped count.
 when=$(git log -1 --format=%cI "$code")
 GIT_AUTHOR_DATE=$when GIT_COMMITTER_DATE=$when git -c user.name=trial -c user.email=trial@localhost -c commit.gpgsign=false merge -q --no-ff \
-  -m "$ref ${code:0:12} with the trial ${trial:0:12}" "$trial" || fail "the trial cannot be merged into $ref"
+  -m "code ${code:0:12} with the trial ${trial:0:12}" "$trial" || fail "the trial cannot be merged into $ref"
 
 # Nothing but the trial may differ from the fold. The second look does not depend on names: what the agent and its relay are built from.
 other=$(git diff --name-only "$code" HEAD | grep -vE '^(README\.md|docs/.*|internal/endtoend/update_[a-z]+_test\.go|internal/testkit/testkit\.go)$')

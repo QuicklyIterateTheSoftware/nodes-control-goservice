@@ -46,6 +46,7 @@ var cases = map[string]func(*trial){
 	"retry-update":             retryUpdate,
 	"crash-loop":               crashLoop,
 	"crash-loop-fails":         crashLoopFails,
+	"crash-loop-fails-in":      crashLoopFailsIn,
 	"crash-keeper-slow":        crashKeeperSlow("ends", 0.3),
 	"before-crash-keeper-slow": crashKeeperSlow("beforeends", 0.3),
 	"before-crash-loop":        beforeCrashLoop,

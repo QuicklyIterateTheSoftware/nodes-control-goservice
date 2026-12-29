@@ -4,6 +4,7 @@
 #   ends: a RED of it ends the round at once. Every other red is noted, and the round goes on.
 crash-loop-fails 30 11 beside ends
 retry-disable-in 25 6 beside ends
+crash-loop-fails-in 30 8 beside
 crash-loop 25 4 beside
 good 35 10 beside
 bad-ends 35 9 beside
