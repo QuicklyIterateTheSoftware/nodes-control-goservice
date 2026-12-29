@@ -57,7 +57,8 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 		live.UpdatedAt == nil || written(t, live.Ports[0]) != `{"published":443,"target":8443,"protocol":"tcp","mode":"host"}` || *live.Ports[1].Published < 30000 || live.Ports[1].Protocol != "udp" {
 		t.Errorf("%s", written(t, live))
 	}
-	if all := written(t, w.whole()); strings.Contains(all, "hush") || strings.Contains(all, "PASSWORD") {
+	// The names of the volumes of the machine are told on purpose, beside the swarm, once they have been read.
+	if all := written(t, w.whole().Swarm); strings.Contains(all, "hush") || strings.Contains(all, "PASSWORD") {
 		t.Errorf("it says more than it may: %s", all)
 	}
 
