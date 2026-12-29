@@ -31,6 +31,10 @@ type rolling struct {
 		AskedAt        *time.Time
 		UpdatedBy      *string
 		UpdaterAskedAt *time.Time
+		Waiting        *struct {
+			Reason string
+			Since  time.Time
+		}
 	}
 	Summary string
 }
@@ -44,16 +48,17 @@ const (
 type machines struct {
 	*testkit.Env
 	t *testing.T
-	// installed is the build on each machine, and failed the offer that its runner could not carry out.
+	// installed is the build on each machine, failed the offer that its runner could not carry out, and waiting the wait state of its updater.
 	installed map[string]string
 	failed    map[string]map[string]any
+	waiting   map[string]map[string]any
 }
 
 var idOf = map[string]int{"platform": 1, "laptop": 2, "nas": 3}
 
 func fleet(t *testing.T) *machines {
 	t.Helper()
-	m := &machines{Env: testkit.Start(t), t: t, installed: map[string]string{}, failed: map[string]map[string]any{}}
+	m := &machines{Env: testkit.Start(t), t: t, installed: map[string]string{}, failed: map[string]map[string]any{}, waiting: map[string]map[string]any{}}
 	m.Sync(t, "platform", "laptop", "nas")
 	for _, name := range []string{"platform", "laptop", "nas"} {
 		m.Join(t, name, name)

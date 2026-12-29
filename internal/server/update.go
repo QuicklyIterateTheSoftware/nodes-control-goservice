@@ -71,7 +71,7 @@ func (d Deps) AskOwnAgentUpdate(ctx context.Context, call apigen.AskOwnAgentUpda
 		return refuse(nodes.Invalid("installed is not 64 hexadecimal digits"))
 	}
 	newest := d.newest()
-	out, err := d.Nodes.OwnAgentUpdate(ctx, agent, nodes.UpdateAsk{Installed: body.Installed, Proven: body.Proven, Failed: body.Failed}, newest)
+	out, err := d.Nodes.OwnAgentUpdate(ctx, agent, nodes.UpdateAsk{Installed: body.Installed, Proven: body.Proven, Failed: body.Failed, Waiting: body.Waiting}, newest)
 	if err != nil {
 		return refuse(err)
 	}

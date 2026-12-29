@@ -36,6 +36,12 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdateWait struct {
+	NodeID string
+	Reason string
+	Since  time.Time
+}
+
 type AgentUpdaterQuestion struct {
 	NodeID  string
 	AskedAt time.Time
