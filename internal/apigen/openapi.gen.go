@@ -604,13 +604,15 @@ type AllowedPorts struct {
 	Ports []AllowedPort `json:"ports"`
 }
 
-// CleanupKind is the document's schema.
+// CleanupKind: network: one of a swarm that an agent made. Only the acting manager reports
+// those.
 type CleanupKind struct{ isCleanupKind string }
 
 // The values of CleanupKind. There are no others: the zero CleanupKind is no value, and is not written.
 var (
 	CleanupKindImage     = CleanupKind{"image"}
 	CleanupKindContainer = CleanupKind{"container"}
+	CleanupKindNetwork   = CleanupKind{"network"}
 )
 
 // ParseCleanupKind is the CleanupKind that s names, or an *apicall.EnumError.
@@ -620,6 +622,8 @@ func ParseCleanupKind(s string) (CleanupKind, error) {
 		return CleanupKindImage, nil
 	case "container":
 		return CleanupKindContainer, nil
+	case "network":
+		return CleanupKindNetwork, nil
 	}
 	return CleanupKind{}, &apicall.EnumError{Enum: "CleanupKind", Value: s}
 }
@@ -672,23 +676,24 @@ type CleanupRemoval struct {
 	// for all tries.
 	ID   string      `json:"id"`
 	Kind CleanupKind `json:"kind"`
-	// The first name of the image, or its Docker id when it had none. The name of the container.
+	// The first name of the image, or its Docker id when it had none. The name of the container
+	// or of the network.
 	Name string `json:"name"`
 	// When it was removed, or when the last try failed, by the clock of the machine.
 	At time.Time `json:"at"`
-	// How much space that freed. Null: not known, and of a failure.
+	// How much space that freed. Null: not known, of a network, and of a failure.
 	FreedBytes *int64 `json:"freedBytes"`
 	// Why it could not be removed. The agent tries again with each look. Null: it is removed.
 	Problem *string `json:"problem"`
 }
 
-// CleanupState: in-use: a container or a service has it. previous: it stays for a way back,
-// however long nothing uses it: of a repository of which a service uses an image here, the
-// newest unused one and the newest unused version below the running one, or the one that a
-// service had before. newest: the newest image of its repository, by the version in its tag,
-// or without one by when it came to the machine; it stays seven times as long. There can be
-// several. waiting: unused, and not for long enough yet. due: unused for long enough. Only
-// what is due is removed.
+// CleanupState: in-use: a container or a service has it, or, a network, something in the
+// control service names it. previous: it stays for a way back, however long nothing uses it:
+// of a repository of which a service uses an image here, the newest unused one and the newest
+// unused version below the running one, or the one that a service had before. newest: the
+// newest image of its repository, by the version in its tag, or without one by when it came
+// to the machine; it stays seven times as long. There can be several. waiting: unused, and
+// not for long enough yet. due: unused for long enough. Only what is due is removed.
 type CleanupState struct{ isCleanupState string }
 
 // The values of CleanupState. There are no others: the zero CleanupState is no value, and is not written.
@@ -737,18 +742,19 @@ func (e *CleanupState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// CleanupThing: An image of this platform, or a stopped container with a label of this
-// network that is in no list.
+// CleanupThing: An image of this platform, a stopped container with a label of this network
+// that is in no list, or a network that an agent made for a service.
 type CleanupThing struct {
 	Kind CleanupKind `json:"kind"`
 	// Docker's.
 	ID string `json:"id"`
-	// The first name of the image, or its Docker id when it has none. The name of the container.
+	// The first name of the image, or its Docker id when it has none. The name of the container
+	// or of the network.
 	Name string `json:"name"`
-	// Of an image with the layers that it shares with others. Null: not known.
+	// Of an image with the layers that it shares with others. Null: not known, and of a network.
 	SizeBytes *int64 `json:"sizeBytes"`
 	// What a removal would free: without the shared layers. Of a container the same as sizeBytes.
-	// Null: not known.
+	// Null: not known, and of a network.
 	OwnBytes *int64       `json:"ownBytes"`
 	State    CleanupState `json:"state"`
 	// How long the agent has watched it unused. Time that it did not watch does not count. 0 for
@@ -3125,10 +3131,13 @@ type ReportedService struct {
 	Update  *ServiceUpdateStatus `json:"update"`
 	// The SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
-	// Those that are wanted, and the last ones that failed.
+	// Those that are wanted, and the last ones that failed or ended with exit code 0.
 	Tasks []ReportedTask `json:"tasks"`
 	// From the beginning of a generation, pending first, until the wanted list has it as settled.
 	Result *ReportedServiceResult `json:"result"`
+	// What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before
+	// nodes-74.
+	Live *ServiceLive `json:"live"`
 }
 
 // ReportedServiceResult is the document's schema.
@@ -3260,7 +3269,7 @@ type ReportedSwarm struct {
 	// services are carried out.
 	Revision int64 `json:"revision"`
 	// Services with the label qits.platform.deployments.application and without qits.nodes.id.
-	Unmanaged []UnmanagedService `json:"unmanaged"`
+	Unmanaged []ReportedUnmanagedService `json:"unmanaged"`
 	// All with the label qits.nodes.id, orphans too, and those of the wanted list that are not
 	// there, as gone. Each id once. An entry whose id is no UUID is ignored.
 	Services []ReportedService `json:"services"`
@@ -3277,6 +3286,8 @@ type ReportedSwarmNode struct {
 	State string `json:"state"`
 	// active, pause or drain.
 	Availability string `json:"availability"`
+	// When Docker last changed anything of it. Left out by an agent from before nodes-74.
+	ChangedAt *time.Time `json:"changedAt"`
 }
 
 // ReportedTask is the document's schema.
@@ -3316,6 +3327,18 @@ type ReportedProxy struct {
 	Problem *string `json:"problem"`
 }
 
+// ReportedUnmanagedService: A service that somebody else started and nobody has taken over.
+type ReportedUnmanagedService struct {
+	// Its name in Docker.
+	Name string `json:"name"`
+	// The value of its label qits.platform.deployments.application.
+	Application string `json:"application"`
+	Image       string `json:"image"`
+	// What Swarm has now. Null: more than 16 KiB of JSON. Left out: the agent is from before
+	// nodes-74.
+	Live *ServiceLive `json:"live"`
+}
+
 // ReportedUse is the document's schema.
 type ReportedUse struct {
 	Subnet  string        `json:"subnet"`
@@ -3337,7 +3360,7 @@ type ReportedVolume struct {
 
 // Service: A swarm service that a consumer requested or took over. What the acting manager
 // reports counts only for the present generation: until then running, problem and update are
-// null.
+// null. Only live is there whatever its generation.
 type Service struct {
 	// The UUID that the consumer chose.
 	ID string `json:"id"`
@@ -3388,6 +3411,10 @@ type Service struct {
 	// Only in getService: docker service inspect, an object, with *** for each secret value. Null
 	// until it came.
 	Inspect json.RawMessage `json:"inspect,omitempty"`
+	// What Swarm has now, whichever generation that is. Null: not known, as the agent is from
+	// before nodes-74, or has it not or as too much. While the swarm is away it is what it was
+	// last: see liveAt of Swarm.
+	Live *ServiceLive `json:"live"`
 }
 
 // ServiceBind: A file or directory of the machine that the service runs on. It keeps the
@@ -3639,6 +3666,40 @@ func (e ServiceOperation) MarshalText() ([]byte, error) {
 func (e *ServiceOperation) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseServiceOperation(string(text))
 	return err
+}
+
+// ServiceLive: A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its
+// environment, its command, its mounts and its other labels.
+type ServiceLive struct {
+	// Those that begin with qits.platform.deployments. - all of them.
+	Labels map[string]string `json:"labels"`
+	Image  string            `json:"image"`
+	// How many tasks are wanted. Null: it is a global service, which has one on each machine.
+	Replicas *int32               `json:"replicas"`
+	Ports    []ServiceLivePort    `json:"ports"`
+	Networks []ServiceLiveNetwork `json:"networks"`
+	// The DNS servers of its tasks, by address. None: Docker's own.
+	Dns []string `json:"dns"`
+	// When Docker last changed the service, by its own clock.
+	UpdatedAt *time.Time `json:"updatedAt"`
+}
+
+// ServiceLiveNetwork is the document's schema.
+type ServiceLiveNetwork struct {
+	// Null: it could not be read. The service has a network more than it seems, then.
+	Name *string `json:"name"`
+	// The virtual address of the service in it. Null: it has none, or not yet.
+	Address *string `json:"address"`
+}
+
+// ServiceLivePort is the document's schema.
+type ServiceLivePort struct {
+	// The port of the machine. Null: it was left to Docker, which does not say it.
+	Published *int32 `json:"published"`
+	// The port in the container.
+	Target   int32              `json:"target"`
+	Protocol ServiceProtocol    `json:"protocol"`
+	Mode     ServicePublishMode `json:"mode"`
 }
 
 // ServiceOutcome: pending: not begun, or not decided yet. healthy: all tasks run this
@@ -4587,6 +4648,11 @@ type Swarm struct {
 	ActingManager *NodeRef `json:"actingManager"`
 	// No manager has called for 60 s.
 	Away bool `json:"away"`
+	// When the acting manager last reported what Swarm has, by the clock of the service: that is
+	// how old live is, of all services of the swarm. It stands still while the agent calls and
+	// Swarm does not answer it, which away does not say. Null: never, or its agent is from before
+	// nodes-74.
+	LiveAt *time.Time `json:"liveAt"`
 	// How many managers it has.
 	Managers int32 `json:"managers"`
 	// By host name.
@@ -4596,9 +4662,9 @@ type Swarm struct {
 	// What the agent of the acting manager can do with services beyond its first version, by
 	// name: compare (compareService), existing-secret (a secret file without content),
 	// healthy-since and image-here (the fields of the result; and a version is made from an image
-	// that the node has when the registry does not give it). Agents are updated one after the
-	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
-	// nothing.
+	// that the node has when the registry does not give it), live (live of a service, and
+	// changedAt of a node). Agents are updated one after the other, so an entry can be missing
+	// for a while. Then healthySince and imageLocal say nothing.
 	Abilities []string `json:"abilities"`
 	// What can be taken over, by name.
 	Unmanaged []UnmanagedService `json:"unmanaged"`
@@ -4615,6 +4681,9 @@ type SwarmNode struct {
 	State string `json:"state"`
 	// active, pause or drain.
 	Availability string `json:"availability"`
+	// When Docker last changed anything of it, by its own clock, as after a restart of the
+	// machine. Null: not known.
+	ChangedAt *time.Time `json:"changedAt"`
 	// The node of this network that it is. Null: it has none, or its agent has not reported.
 	Node *NodeRef `json:"node"`
 }
@@ -4764,6 +4833,10 @@ type UnmanagedService struct {
 	// The value of its label qits.platform.deployments.application. takeOverService takes it.
 	Application string `json:"application"`
 	Image       string `json:"image"`
+	// What Swarm has now, whichever generation that is. Null: not known, as the agent is from
+	// before nodes-74, or has it not or as too much. While the swarm is away it is what it was
+	// last: see liveAt of Swarm.
+	Live *ServiceLive `json:"live"`
 }
 
 // WantedContainer is the document's schema.
@@ -4827,6 +4900,12 @@ type WantedCleanup struct {
 	ImagePrefixes []string `json:"imagePrefixes"`
 	// How the names of all images begin that came through the registry of this platform.
 	RegistryPrefix string `json:"registryPrefix"`
+	// Only for the acting manager of a swarm, [] for none: the names of the networks that
+	// something here needs, in a definition, a request of a container on any node of the swarm or
+	// a share, so the agent never removes them. Null, or left out by a control service from
+	// before nodes-74: the agent does not look for networks, and reports none, not even one that
+	// it removed before.
+	Networks []string `json:"networks"`
 }
 
 // WantedDirectory is the document's schema.

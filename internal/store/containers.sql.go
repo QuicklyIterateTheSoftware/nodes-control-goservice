@@ -549,6 +549,53 @@ func (q *Queries) ListContainers(ctx context.Context, id *string) ([]Container, 
 	return items, nil
 }
 
+const listContainersInSwarm = `-- name: ListContainersInSwarm :many
+SELECT DISTINCT c.id, c.node_id, c.consumer, c.reference, c.memory_mb, c.requested_memory_mb, c.generation, c.wanted, c.spec, c.secret_names, c.sealed, c.sealed_for, c.salt, c.request_mac, c.requested_at, c.requested_by, c.changed_at, c.created_revision, c.changed_revision, c.memory_change, c.owner FROM container c JOIN docker_agent d ON d.node_id = c.node_id JOIN swarm_node n ON n.id = d.swarm_node_id WHERE n.swarm_id = $1
+`
+
+// Those on all nodes that are in it.
+func (q *Queries) ListContainersInSwarm(ctx context.Context, swarmID string) ([]Container, error) {
+	rows, err := q.db.Query(ctx, listContainersInSwarm, swarmID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Container
+	for rows.Next() {
+		var i Container
+		if err := rows.Scan(
+			&i.ID,
+			&i.NodeID,
+			&i.Consumer,
+			&i.Reference,
+			&i.MemoryMb,
+			&i.RequestedMemoryMb,
+			&i.Generation,
+			&i.Wanted,
+			&i.Spec,
+			&i.SecretNames,
+			&i.Sealed,
+			&i.SealedFor,
+			&i.Salt,
+			&i.RequestMac,
+			&i.RequestedAt,
+			&i.RequestedBy,
+			&i.ChangedAt,
+			&i.CreatedRevision,
+			&i.ChangedRevision,
+			&i.MemoryChange,
+			&i.Owner,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listContainersOf = `-- name: ListContainersOf :many
 SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE node_id = $1 ORDER BY id
 `

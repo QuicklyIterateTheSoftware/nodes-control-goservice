@@ -118,7 +118,7 @@ func (n *Nodes) viewService(s store.Service, d servicesRead) (none apigen.Servic
 	out := apigen.Service{ID: s.ID, Consumer: s.Consumer, Swarm: s.SwarmID, Name: s.Name, Application: s.Application, Generation: s.Generation, Image: nil,
 		Replicas: s.Replicas, Running: nil, MemoryMb: nil, Environment: map[string]string{}, SecretNames: s.SecretNames, RequestedAt: s.RequestedAt,
 		RequestedBy: s.RequestedBy, Wanted: wanted, State: state, LastState: nil, StateSince: since, Problem: nil, Update: nil, Result: nil, VersionBefore: nil, ReportedAt: nil,
-		Tasks: nil, Inspect: nil}
+		Tasks: nil, Inspect: nil, Live: nil}
 	if definition != nil {
 		out.Image, out.MemoryMb, out.Environment = &definition.Image, definition.MemoryMb, definition.Environment
 	}
@@ -132,6 +132,9 @@ func (n *Nodes) viewService(s store.Service, d servicesRead) (none apigen.Servic
 				return none, err
 			}
 		}
+	}
+	if out.Live, err = viewLive(d.reported[s.ID].Live); err != nil { // whatever generation it is of
+		return none, err
 	}
 	if r, ok := d.results[s.ID]; ok {
 		v, err := d.viewResult(s.SwarmID, r)

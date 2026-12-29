@@ -365,6 +365,7 @@ type ReportedService struct {
 	InspectHash  *string
 	FirstSeenAt  time.Time
 	ContentHash  []byte
+	Live         []byte
 }
 
 type ReportedVolume struct {
@@ -517,6 +518,7 @@ type Swarm struct {
 	Managers    int32
 	Subnets     []string
 	NetworkSize *int32
+	LiveAt      *time.Time
 }
 
 type SwarmNode struct {
@@ -526,6 +528,7 @@ type SwarmNode struct {
 	Role         string
 	State        string
 	Availability string
+	ChangedAt    *time.Time
 }
 
 type SwarmSwitch struct {
@@ -565,6 +568,7 @@ type UnmanagedService struct {
 	Name        string
 	Application string
 	Image       string
+	Live        []byte
 }
 
 type Untold struct {

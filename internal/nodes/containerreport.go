@@ -173,6 +173,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err == nil && due {
 		err = n.work(ctx, func(w *work) error { return n.decideFor(ctx, w, agent.id) })
 	}
+	if err == nil && same && r.Docker != nil && r.Swarm != nil {
+		err = n.setLive(ctx, store.New(n.Pool), agent.id, *r.Swarm) // not in the transaction above, which has the row of the node: others take the two in another order
+	}
 	if err != nil || same {
 		return missing, err
 	}

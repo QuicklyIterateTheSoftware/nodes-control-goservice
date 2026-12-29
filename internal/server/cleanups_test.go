@@ -266,7 +266,7 @@ func TestAReportOfAWrongCleanup(t *testing.T) {
 		"a volume":         removal("kind", "volume"),
 		"negative bytes":   removal("freedBytes", -1),
 		"no time":          removal("at", "yesterday"),
-		"another kind":     thing("kind", "network"),
+		"another kind":     thing("kind", "volume"),
 		"another state":    thing("state", "old"),
 		"no id":            thing("id", " "),
 		"a negative size":  thing("sizeBytes", -1),

@@ -77,6 +77,10 @@ SELECT * FROM container WHERE id = $1;
 -- name: ListContainersOf :many
 SELECT * FROM container WHERE node_id = $1 ORDER BY id;
 
+-- name: ListContainersInSwarm :many
+-- Those on all nodes that are in it.
+SELECT DISTINCT c.* FROM container c JOIN docker_agent d ON d.node_id = c.node_id JOIN swarm_node n ON n.id = d.swarm_node_id WHERE n.swarm_id = $1;
+
 -- name: InsertContainer :exec
 INSERT INTO container (id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for,
   salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, owner)

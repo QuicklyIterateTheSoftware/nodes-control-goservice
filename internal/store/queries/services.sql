@@ -22,6 +22,10 @@ WHERE d.node_id = $1 ORDER BY s.id LIMIT 1;
 -- name: SetActingNode :exec
 UPDATE swarm SET acting_node = $2 WHERE id = $1;
 
+-- name: SetSwarmLive :exec
+-- How old the live facts are, as long as the node acts for the swarm.
+UPDATE swarm SET live_at = $2 WHERE id = $1 AND acting_node = sqlc.arg(node)::uuid;
+
 -- name: ForgetReport :exec
 -- The next report is taken over, also when it repeats the last one.
 UPDATE docker_agent SET report_hash = NULL WHERE node_id = $1;
@@ -33,10 +37,11 @@ LEFT JOIN docker_agent d ON d.swarm_node_id = n.id LEFT JOIN node ON node.id = d
 WHERE sqlc.narg(swarm)::text IS NULL OR n.swarm_id = sqlc.narg(swarm) ORDER BY n.swarm_id, n.hostname, n.id, d.node_id;
 
 -- name: PutSwarmNode :exec
-INSERT INTO swarm_node (swarm_id, id, hostname, role, state, availability) VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (swarm_id, id) DO UPDATE SET hostname = excluded.hostname, role = excluded.role, state = excluded.state, availability = excluded.availability
-WHERE (swarm_node.hostname, swarm_node.role, swarm_node.state, swarm_node.availability)
-  IS DISTINCT FROM (excluded.hostname, excluded.role, excluded.state, excluded.availability);
+INSERT INTO swarm_node (swarm_id, id, hostname, role, state, availability, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (swarm_id, id) DO UPDATE SET hostname = excluded.hostname, role = excluded.role, state = excluded.state, availability = excluded.availability,
+  changed_at = excluded.changed_at
+WHERE (swarm_node.hostname, swarm_node.role, swarm_node.state, swarm_node.availability, swarm_node.changed_at)
+  IS DISTINCT FROM (excluded.hostname, excluded.role, excluded.state, excluded.availability, excluded.changed_at);
 
 -- name: DeleteSwarmNodes :exec
 DELETE FROM swarm_node WHERE swarm_id = $1 AND id <> ALL(sqlc.arg(keep)::text[]);
@@ -231,11 +236,12 @@ SELECT * FROM reported_service WHERE swarm_id = $1 ORDER BY id;
 
 -- name: PutReportedService :exec
 INSERT INTO reported_service (swarm_id, id, name, consumer, generation, state, state_since, problem, image, replicas, running, update_status, tasks,
-  inspect_hash, first_seen_at, content_hash)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+  inspect_hash, first_seen_at, content_hash, live)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 ON CONFLICT (swarm_id, id) DO UPDATE SET name = excluded.name, consumer = excluded.consumer, generation = excluded.generation, state = excluded.state,
   state_since = excluded.state_since, problem = excluded.problem, image = excluded.image, replicas = excluded.replicas, running = excluded.running,
-  update_status = excluded.update_status, tasks = excluded.tasks, inspect_hash = excluded.inspect_hash, content_hash = excluded.content_hash;
+  update_status = excluded.update_status, tasks = excluded.tasks, inspect_hash = excluded.inspect_hash, content_hash = excluded.content_hash,
+  live = excluded.live;
 
 -- name: DeleteReportedServices :exec
 DELETE FROM reported_service WHERE swarm_id = $1 AND id <> ALL(sqlc.arg(keep)::uuid[]);
@@ -261,7 +267,7 @@ SELECT * FROM unmanaged_service WHERE sqlc.narg(swarm)::text IS NULL OR swarm_id
 DELETE FROM unmanaged_service WHERE swarm_id = $1;
 
 -- name: InsertUnmanagedService :exec
-INSERT INTO unmanaged_service (swarm_id, name, application, image) VALUES ($1, $2, $3, $4);
+INSERT INTO unmanaged_service (swarm_id, name, application, image, live) VALUES ($1, $2, $3, $4, $5);
 
 -- name: ListTaskContainers :many
 SELECT * FROM task_container WHERE sqlc.narg(node)::uuid IS NULL OR node_id = sqlc.narg(node) ORDER BY node_id, id;

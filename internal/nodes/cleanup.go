@@ -31,10 +31,10 @@ func (n *Nodes) unusedForSeconds() int64 {
 
 func (n *Nodes) removalsSince() time.Time { return n.now().Add(-removalsFor) }
 
-// wantedCleanup is the same for every node. It has no revision: a change of the settings changes only the tag of the list.
+// wantedCleanup is the same for every node, but for the networks of a swarm that it acts for. It has no revision: a change of the settings changes only the tag of the list.
 func (n *Nodes) wantedCleanup() apigen.WantedCleanup {
 	registry := "registry.qits." + n.Domain + "/"
-	return apigen.WantedCleanup{Remove: n.RemoveUnused, UnusedForSeconds: n.unusedForSeconds(), ImagePrefixes: []string{registry + "qits/"}, RegistryPrefix: registry}
+	return apigen.WantedCleanup{Remove: n.RemoveUnused, UnusedForSeconds: n.unusedForSeconds(), ImagePrefixes: []string{registry + "qits/"}, RegistryPrefix: registry, Networks: nil}
 }
 
 func negative(n *int64) bool { return n != nil && *n < 0 }
