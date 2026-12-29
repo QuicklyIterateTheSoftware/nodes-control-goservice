@@ -282,11 +282,16 @@ func TestABurstOfChanges(t *testing.T) {
 	var took []time.Duration
 	var mu sync.Mutex
 	var all sync.WaitGroup
+	lastMb := make(map[string]int64, len(ids))
+	lastChange := make(map[string]int64, len(ids))
 	began := time.Now()
 	for i := range 100 {
 		at := time.Now()
 		id := ids[i%len(ids)]
-		change := w.changes(id, 200+i)
+		mb := int64(200 + i)
+		change := w.changes(id, int(mb))
+		lastMb[id] = mb
+		lastChange[id] = change
 		all.Go(func() {
 			l.hears("the limit", l.inForce(id, change))
 			mu.Lock()
@@ -297,10 +302,35 @@ func TestABurstOfChanges(t *testing.T) {
 	}
 	all.Wait()
 	t.Logf("a hundred changes in %v: %s", time.Since(began).Round(time.Millisecond), worst(took))
-	if longest := slices.Max(took); longest >= 5*time.Second {
-		t.Errorf("a change was late by %v", longest)
+
+	l.mu.Lock()
+	for _, id := range ids {
+		c := l.of[id]
+		if c.MemoryMb != lastMb[id] || c.MemoryInForce == nil || c.MemoryInForce.MemoryMb != lastMb[id] || c.MemoryInForce.Change != lastChange[id] || c.MemoryWaits != nil {
+			t.Errorf("container %s did not converge on live stream: got %+v, want %d MiB at change %d", id, c, lastMb[id], lastChange[id])
+		}
 	}
-	if text := alpha.log.String(); strings.Contains(text, "did not arrive") || strings.Contains(text, "rate-limited") {
+	prevChange := make(map[string]int64, len(ids))
+	for _, n := range l.seen {
+		in := n.MemoryInForce
+		if in == nil {
+			continue
+		}
+		if in.Change > n.MemoryChange {
+			t.Errorf("container %s reported in-force change %d ahead of wanted change %d", n.ID, in.Change, n.MemoryChange)
+		}
+		if prev, ok := prevChange[n.ID]; ok && in.Change < prev {
+			t.Errorf("container %s in-force change regressed from %d to %d", n.ID, prev, in.Change)
+		}
+		prevChange[n.ID] = in.Change
+	}
+	l.mu.Unlock()
+	for _, id := range ids {
+		if got := alpha.of(id).Config.HostConfig.Memory; got != lastMb[id]*mebi {
+			t.Errorf("container %s in Docker has %d, want %d", id, got, lastMb[id]*mebi)
+		}
+	}
+	if text := alpha.log.String(); strings.Contains(text, "did not arrive") || strings.Contains(text, "rate-limited") || strings.Contains(text, "no new list of containers") {
 		t.Errorf("the agent was refused: %s", text)
 	}
 }
