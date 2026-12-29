@@ -46,6 +46,7 @@ type world struct {
 	mu      sync.Mutex
 	log     bytes.Buffer
 	ahead   time.Duration
+	asked   int             // how often the loop asked for the time
 	sick    map[string]bool // images that do not serve
 	told    []string        // each release-waits, in order
 	stopped int             // how often mirror-stopped was written
@@ -64,8 +65,13 @@ func (w *world) Log() *slog.Logger           { return slog.New(slog.NewTextHandl
 func (w *world) StateDir() string            { return w.dir }
 func (w *world) Changed()                    { w.mu.Lock(); w.news++; w.mu.Unlock() }
 func (w *world) changes() int                { w.mu.Lock(); defer w.mu.Unlock(); return w.news }
-func (w *world) Now() time.Time              { w.mu.Lock(); defer w.mu.Unlock(); return time.Now().Add(w.ahead) }
-func (w *world) later(d time.Duration)       { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
+func (w *world) Now() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asked++
+	return time.Now().Add(w.ahead)
+}
+func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 	return containers.Secrets{Values: map[string]string{"QITS_MIRROR_NODE_CLIENT_SECRET": "hush-hush"}, Login: &containers.Login{Username: "me", Password: "hush-hush"}}, nil
 }
@@ -222,10 +228,30 @@ func (w *world) answers(version string) {
 	w.must(err)
 }
 
+// hangs is the real time after which a test gives up. It is only for a loop that hangs: what a test says about time, it says by the clock of the world.
+const hangs = time.Minute
+
+// steps lets the clock go on by d once the loop has asked for the time since the last step. So the clock is never faster than the loop, however slow the machine is.
+func (w *world) steps(d time.Duration) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.asked == 0 {
+		return false
+	}
+	w.asked = 0
+	w.ahead += d
+	return true
+}
+
 func (w *world) eventually(what string, ok func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(8 * time.Second); !ok(); time.Sleep(time.Millisecond) {
-		w.later(50 * time.Millisecond)
+	w.waits(what, 200*time.Millisecond, ok)
+}
+
+func (w *world) waits(what string, step time.Duration, ok func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(hangs); !ok(); time.Sleep(time.Millisecond) {
+		w.steps(step)
 		if time.Now().After(end) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -238,23 +264,36 @@ func (w *world) eventually(what string, ok func() bool) {
 	}
 }
 
-// within is eventually, but before the clock has gone on for so long.
+// within is eventually, but before the clock has gone on for so long. It may be long: the steps grow with it.
 func (w *world) within(most time.Duration, what string, ok func() bool) {
 	w.t.Helper()
-	from := w.Now()
-	w.eventually(what, func() bool {
-		if w.Now().Sub(from) > most {
+	w.mu.Lock()
+	from := w.ahead
+	w.mu.Unlock()
+	w.waits(what, min(most/600, 5*time.Second), func() bool {
+		if ok() {
+			return true
+		}
+		w.mu.Lock()
+		gone := w.ahead - from
+		w.mu.Unlock()
+		if gone > most {
 			w.t.Fatalf("not within %s: %s", most, what)
 		}
-		return ok()
+		return false
 	})
 }
 
 // goesOn lets looks pass.
 func (w *world) goesOn(d time.Duration) {
-	for ; d > 0; d -= 5 * time.Second {
-		w.later(5 * time.Second)
-		time.Sleep(3 * time.Millisecond)
+	w.t.Helper()
+	for end := time.Now().Add(hangs); d > 0; time.Sleep(time.Millisecond) {
+		if w.steps(5 * time.Second) {
+			d -= 5 * time.Second
+			end = time.Now().Add(hangs)
+		} else if time.Now().After(end) {
+			w.t.Fatal("the loop does not go on")
+		}
 	}
 }
 
@@ -413,6 +452,7 @@ func TestANodeWithoutAnIdleMomentIsDrained(t *testing.T) {
 	w.runs("lease", "app:1", map[string]string{labelLease: "l1", labelSlotType: slotImageBuild})
 	w.want(wanted(control.MirrorAgent, two))
 	w.answers("v1")
+	w.eventually("the wait", func() bool { r := w.report(); return r.Replacement != nil && r.Replacement.Until != nil })
 	w.goesOn(time.Minute)
 	w.later(idleWait)
 	w.eventually("the hold", func() bool { return strings.Contains(w.last(), holdReason) })
@@ -651,8 +691,8 @@ func TestAResetOfGitDoesNotWaitForAnIdleReleaseContainer(t *testing.T) {
 	if !served {
 		t.Error("the preparer was removed before the mirror served: the next one would be without the repositories")
 	}
-	if n := w.stops() - stops; n != 1 || w.emptied() != 1 {
-		t.Errorf("it took %d stops, and the repositories were emptied %d times", n, w.emptied())
+	if n := w.stops() - stops; n != 1 || w.emptied(emptyGitScript) != 1 {
+		t.Errorf("it took %d stops, and the repositories were emptied %d times", n, w.emptied(emptyGitScript))
 	}
 	if _, err := os.Stat(repository); !os.IsNotExist(err) {
 		t.Errorf("the repository is still there: %v", err)
@@ -722,10 +762,18 @@ func TestAResetThatFailsPauses(t *testing.T) {
 	if n := w.stopped - before; n < 2 || n > 6 {
 		t.Errorf("the mirror was stopped %d times in 20 minutes", n)
 	}
+	w.mu.Unlock()
+
+	// The clock jumps in the middle of a try that fails: the pause counts from then on, and the next try comes all the same.
+	tried := make(chan int, 1)
+	w.d.Meanwhile("POST", "/containers/"+id(w)+"/stop", func() { tried <- w.emptied(emptyScript); w.later(time.Hour) })
+	w.waits("one more try", 5*time.Second, func() bool { return len(tried) == 1 })
+	before = <-tried
+	w.eventually("its failure", func() bool { return w.emptied(emptyScript) > before })
+	w.mu.Lock()
 	w.fails = ""
 	w.mu.Unlock()
-	w.later(time.Hour)
-	w.eventually("the reset", func() bool { return w.report().Resets.Images == 1 })
+	w.within(trialPause+time.Minute, "the reset", func() bool { return w.report().Resets.Images == 1 })
 }
 
 // Whoever reads the report must not send a container to a mirror that is stopped (nodes-89).
@@ -891,12 +939,12 @@ func TestAnUpdateOfTheAgentDoesNotBeginTheWaitAgain(t *testing.T) {
 
 func (w *world) stops() int { w.mu.Lock(); defer w.mu.Unlock(); return w.stopped }
 
-// emptied is how often the repositories were.
-func (w *world) emptied() (n int) {
+// emptied is how often a script that empties a part was run.
+func (w *world) emptied(script string) (n int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, s := range w.scripts {
-		if s == emptyGitScript {
+		if s == script {
 			n++
 		}
 	}
@@ -931,7 +979,7 @@ func TestAResetEmptiesTheRepositoriesOnce(t *testing.T) {
 	w.onStopTold = func() { w.sickens(two, true) }
 	w.mu.Unlock()
 	w.want(resetting(1))
-	w.eventually("the mirror starts again", func() bool { return w.emptied() == 1 && w.report().State == control.MirrorStarting })
+	w.eventually("the mirror starts again", func() bool { return w.emptied(emptyGitScript) == 1 && w.report().State == control.MirrorStarting })
 	w.restart() // an update of the agent in the middle of it
 	w.want(resetting(1))
 	w.eventually("the rest", w.waitsFor("it is empty, and waits until the mirror serves"))
@@ -945,8 +993,8 @@ func TestAResetEmptiesTheRepositoriesOnce(t *testing.T) {
 		t.Error("the preparer goes on with repositories that are gone")
 	}
 	w.goesOn(2 * time.Hour)
-	if n := w.stops() - stops; n != 1 || w.emptied() != 1 {
-		t.Errorf("%d stops, emptied %d times", n, w.emptied())
+	if n := w.stops() - stops; n != 1 || w.emptied(emptyGitScript) != 1 {
+		t.Errorf("%d stops, emptied %d times", n, w.emptied(emptyGitScript))
 	}
 	w.sickens(two, false)
 	w.eventually("the mirror again", w.runsAs(control.MirrorAgent, two))
@@ -1014,7 +1062,7 @@ func TestAnImageThatEndsAtOnceIsGivenUpSoon(t *testing.T) {
 	w := taken(t)
 	good, from := id(w), w.Now()
 	w.want(wanted(control.MirrorAgent, ends))
-	for end := time.Now().Add(15 * time.Second); w.report().Failed == nil; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(trialMax / 2); w.report().Failed == nil; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("it is still tried after %s", w.Now().Sub(from))
 		}
