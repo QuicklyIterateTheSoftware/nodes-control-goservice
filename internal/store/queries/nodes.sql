@@ -198,6 +198,16 @@ ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at, installed = ex
 -- name: DeleteAgentUpdate :exec
 DELETE FROM agent_update WHERE node_id = $1;
 
+-- name: ListUpdaterQuestions :many
+SELECT * FROM agent_updater_question;
+
+-- name: PutUpdaterQuestion :exec
+INSERT INTO agent_updater_question (node_id, asked_at) VALUES ($1, $2)
+ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at;
+
+-- name: DeleteUpdaterQuestion :exec
+DELETE FROM agent_updater_question WHERE node_id = $1;
+
 -- name: PutUntold :exec
 INSERT INTO untold (node_id, change, hurry) VALUES ($1, $2, $3)
 ON CONFLICT (node_id, change) DO UPDATE SET hurry = untold.hurry OR excluded.hurry;

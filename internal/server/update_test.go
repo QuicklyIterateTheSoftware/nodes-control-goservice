@@ -26,10 +26,13 @@ type rolling struct {
 		Reason    string
 	}
 	Nodes []struct {
-		Node    ref
-		State   string
-		AskedAt *time.Time
+		Node           ref
+		State          string
+		AskedAt        *time.Time
+		UpdatedBy      *string
+		UpdaterAskedAt *time.Time
 	}
+	Summary string
 }
 
 const (

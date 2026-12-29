@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -572,4 +573,119 @@ func TestTwoTasksWithDifferentSettings(t *testing.T) {
 	m.URL = fresh
 	m.says(m.own("laptop"), "current", "")
 	m.ownUpdate("nas")
+}
+
+// tells is who updates each node, and how many minutes ago its own updater asked: "-" for never.
+func (m *machines) tells() string {
+	m.t.Helper()
+	var out []string
+	for _, n := range m.rollout().Nodes {
+		by, asked := "-", "-"
+		if n.UpdatedBy != nil {
+			by = *n.UpdatedBy
+		}
+		if n.UpdaterAskedAt != nil {
+			asked = strconv.Itoa(int(m.Clock.Now().Sub(*n.UpdaterAskedAt) / time.Minute))
+		}
+		out = append(out, n.Node.Target+" "+by+" "+asked)
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestTheRolloutTellsWhoUpdatesANodeAndWhenItsUpdaterAsked(t *testing.T) {
+	m := fleet(t)
+	want := func(want string) {
+		t.Helper()
+		if got := m.tells(); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+	rows := func() (out string) {
+		t.Helper()
+		if err := m.Pool.QueryRow(t.Context(), "SELECT string_agg(u::text, ' ' ORDER BY node_id) FROM agent_update u").Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	want("laptop runner -, nas runner -, platform runner -")
+
+	// The runners update. What decides about the offers stays as it is, whatever the updaters ask.
+	was := rows()
+	m.own("laptop")
+	m.Clock.Add(2 * time.Minute)
+	m.check("nas")
+	m.Store.Release("") // nothing to offer
+	m.own("platform")
+	m.Refused(t, 401, "agent-refused", "", "POST", "/nodes/api/agent/update",
+		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(before), "proven": true, "failed": nil}, m.Agent(t, testkit.ID(2), "nas")...)
+	m.Clock.Add(time.Minute)
+	want("laptop runner 3, nas runner 1, platform runner 1")
+	if r := m.rollout(); r.State != "unavailable" || !strings.HasPrefix(r.Summary, "unavailable: ") {
+		t.Errorf("%s %q", r.State, r.Summary)
+	}
+	if now := rows(); now != was {
+		t.Errorf("the updaters have changed\n%s\nto\n%s", was, now)
+	}
+	m.Store.Release(before)
+	m.ask("laptop")
+	want("laptop runner 3, nas runner 1, platform runner 1")
+
+	// A computer without a runner: nobody updates it yet.
+	m.Sync(t, "platform", "laptop", "nas", "box")
+	idOf["box"] = 4
+	defer delete(idOf, "box")
+	m.Join(t, "box", "box")
+	m.installed["box"] = testkit.Build(before)
+	m.own("box")
+	want("laptop runner 3, nas runner 1, box - 0, platform runner 1")
+
+	// The switch. nas has no updater any more, and stays with its runner.
+	m.Nodes.OwnUpdates = true
+	for _, name := range []string{"laptop", "box", "platform"} {
+		m.own(name)
+		if name != "box" {
+			m.ask(name)
+			m.own(name)
+		}
+	}
+	m.Clock.Add(20 * time.Minute)
+	m.ask("nas")
+	m.own("laptop")
+	want("laptop agent 0, nas runner 21, box agent 20, platform agent 20")
+
+	// It joins as another machine, which has not asked.
+	m.Join(t, "laptop", "laptop")
+	want("laptop - -, nas runner 21, box agent 20, platform agent 20")
+}
+
+// The runner of a node has stopped, and its updater asks on. The others wait for that node no longer than before nodes-85.
+func TestTheNoteOfAnUpdaterHoldsUpNoRunner(t *testing.T) {
+	m := fleet(t)
+	m.Clock.Add(14 * time.Minute)
+	m.own("laptop")
+	m.ask("nas")
+	m.Store.Release(next)
+	m.wants("nas", "wait", "turn of laptop")
+	m.Clock.Add(2 * time.Minute)
+	m.own("laptop")
+	m.wants("nas", "install", "")
+	m.shows("running: laptop unknown, nas installing, platform unknown")
+	if got := m.tells(); got != "laptop runner 0, nas runner -, platform runner -" {
+		t.Error(got)
+	}
+}
+
+func TestTheSummaryOfTheRollout(t *testing.T) {
+	m := fleet(t)
+	m.Store.Release(next)
+	is := "the agent of " + next + ", build " + testkit.Build(next)
+	if s := m.rollout().Summary; s != "running: "+is {
+		t.Error(s)
+	}
+	u := m.wants("laptop", "install", "")
+	m.failed["laptop"] = map[string]any{"offeredAt": u.OfferedAt, "reason": "it did not stay up"}
+	m.ask("laptop")
+	if s := m.rollout().Summary; s != "stopped: "+is+"\nlaptop was told to install it at "+u.OfferedAt.UTC().Format(time.RFC3339)+": it did not stay up" {
+		t.Error(s)
+	}
 }

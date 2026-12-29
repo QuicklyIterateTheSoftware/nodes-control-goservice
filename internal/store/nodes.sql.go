@@ -217,6 +217,15 @@ func (q *Queries) DeleteTestsWith(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteUpdaterQuestion = `-- name: DeleteUpdaterQuestion :exec
+DELETE FROM agent_updater_question WHERE node_id = $1
+`
+
+func (q *Queries) DeleteUpdaterQuestion(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteUpdaterQuestion, nodeID)
+	return err
+}
+
 const endDownloadKey = `-- name: EndDownloadKey :many
 INSERT INTO ended_download_key (key_id, ends_at, until)
 SELECT key_id, $2::timestamptz, key_expires_at FROM join_token
@@ -1066,6 +1075,30 @@ func (q *Queries) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
 	return items, nil
 }
 
+const listUpdaterQuestions = `-- name: ListUpdaterQuestions :many
+SELECT node_id, asked_at FROM agent_updater_question
+`
+
+func (q *Queries) ListUpdaterQuestions(ctx context.Context) ([]AgentUpdaterQuestion, error) {
+	rows, err := q.db.Query(ctx, listUpdaterQuestions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentUpdaterQuestion
+	for rows.Next() {
+		var i AgentUpdaterQuestion
+		if err := rows.Scan(&i.NodeID, &i.AskedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockNetwork = `-- name: LockNetwork :one
 SELECT one, revision, told_at FROM network FOR UPDATE
 `
@@ -1309,6 +1342,21 @@ type PutUntoldParams struct {
 
 func (q *Queries) PutUntold(ctx context.Context, arg PutUntoldParams) error {
 	_, err := q.db.Exec(ctx, putUntold, arg.NodeID, arg.Change, arg.Hurry)
+	return err
+}
+
+const putUpdaterQuestion = `-- name: PutUpdaterQuestion :exec
+INSERT INTO agent_updater_question (node_id, asked_at) VALUES ($1, $2)
+ON CONFLICT (node_id) DO UPDATE SET asked_at = excluded.asked_at
+`
+
+type PutUpdaterQuestionParams struct {
+	NodeID  string
+	AskedAt time.Time
+}
+
+func (q *Queries) PutUpdaterQuestion(ctx context.Context, arg PutUpdaterQuestionParams) error {
+	_, err := q.db.Exec(ctx, putUpdaterQuestion, arg.NodeID, arg.AskedAt)
 	return err
 }
 

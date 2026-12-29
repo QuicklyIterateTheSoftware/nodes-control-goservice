@@ -430,3 +430,45 @@ func TestNeverTwoUpdatersAndNeverNone(t *testing.T) {
 		t.Errorf("nothing was tried: %v", given)
 	}
 }
+
+// The note of when an updater asked last is only shown (nodes-85). The same story is played with it and without it, and each question gets the same answer.
+func TestTheNoteOfAQuestionChangesNoOffer(t *testing.T) {
+	play := func(seed uint64, noted bool) (story []string, rows string, offers map[string]int) {
+		c := newChaos(t, seed)
+		if !noted {
+			c.Exec(t, "CREATE FUNCTION forget() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'")
+			c.Exec(t, "CREATE TRIGGER forget BEFORE INSERT ON agent_updater_question FOR EACH ROW EXECUTE FUNCTION forget()")
+		}
+		for range 1200 {
+			c.step()
+		}
+		var notes int
+		if err := c.Pool.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM agent_updater_question), (SELECT string_agg(u::text, E'\n' ORDER BY node_id) FROM agent_update u)").
+			Scan(&notes, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if noted != (notes > 0) {
+			t.Fatalf("seed %d: %d notes", seed, notes)
+		}
+		return c.story, rows, c.offers
+	}
+	given := map[string]int{}
+	for seed := uint64(1); seed <= 3; seed++ {
+		with, rows, offers := play(seed, true)
+		without, before, _ := play(seed, false)
+		for i := range min(len(with), len(without)) {
+			if with[i] != without[i] {
+				t.Fatalf("seed %d: with the note\n%s\nand without it\n%s", seed, with[i], without[i])
+			}
+		}
+		if len(with) != len(without) || rows != before {
+			t.Fatalf("seed %d: %d and %d lines, with\n%s\nand without\n%s", seed, len(with), len(without), rows, before)
+		}
+		for who, n := range offers {
+			given[who] += n
+		}
+	}
+	if given["runner"] == 0 || given["updater"] == 0 {
+		t.Errorf("nothing was tried: %v", given)
+	}
+}

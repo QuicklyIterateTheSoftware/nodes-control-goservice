@@ -209,6 +209,47 @@ func (e *AgentPinReason) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// AgentUpdater: runner: the runner of qits-system. agent: the agent's own updater, a process
+// beside it.
+type AgentUpdater struct{ isAgentUpdater string }
+
+// The values of AgentUpdater. There are no others: the zero AgentUpdater is no value, and is not written.
+var (
+	AgentUpdaterRunner = AgentUpdater{"runner"}
+	AgentUpdaterAgent  = AgentUpdater{"agent"}
+)
+
+// ParseAgentUpdater is the AgentUpdater that s names, or an *apicall.EnumError.
+func ParseAgentUpdater(s string) (AgentUpdater, error) {
+	switch s {
+	case "runner":
+		return AgentUpdaterRunner, nil
+	case "agent":
+		return AgentUpdaterAgent, nil
+	}
+	return AgentUpdater{}, &apicall.EnumError{Enum: "AgentUpdater", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentUpdater.
+func (e AgentUpdater) String() string { return e.isAgentUpdater }
+
+// IsZero reports whether e is no value.
+func (e AgentUpdater) IsZero() bool { return e == AgentUpdater{} }
+
+// MarshalText refuses the zero AgentUpdater.
+func (e AgentUpdater) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentUpdater"}
+	}
+	return []byte(e.isAgentUpdater), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentUpdater) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentUpdater(string(text))
+	return err
+}
+
 // AgentUpdate is the document's schema.
 type AgentUpdate struct {
 	State AgentUpdateState `json:"state"`
@@ -273,6 +314,9 @@ type AgentRollout struct {
 	StoppedBy *AgentRolloutStop `json:"stoppedBy"`
 	// Every node that has joined, in the order in which they update
 	Nodes []AgentRolloutNode `json:"nodes"`
+	// The state of the whole in words, for people: with the release and its build, and why it has
+	// stopped.
+	Summary string `json:"summary"`
 }
 
 // AgentRolloutNode is the document's schema.
@@ -281,11 +325,16 @@ type AgentRolloutNode struct {
 	State AgentRolloutNodeState `json:"state"`
 	// What its agent last reported.
 	AgentVersion *string `json:"agentVersion"`
-	// The build that its updater last found there: the runner of qits-system, or the agent's own
-	// updater.
+	// The build that the one in updatedBy last found there.
 	Installed *string `json:"installed"`
-	// When its updater last asked; null when it never did.
+	// When the one in updatedBy last asked; null when there is none.
 	AskedAt *time.Time `json:"askedAt"`
+	// Who updates the agent of this node now. Only that one gets offers, and none while it does
+	// not ask. null: neither has begun to.
+	UpdatedBy *AgentUpdater `json:"updatedBy"`
+	// When the agent's own updater last asked, also while the runner updates the node. It asks
+	// every 5 minutes, except during an update. null: never.
+	UpdaterAskedAt *time.Time `json:"updaterAskedAt"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a

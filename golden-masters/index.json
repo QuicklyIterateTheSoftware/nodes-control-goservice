@@ -5887,9 +5887,12 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt",
               "$.stoppedBy.since"
             ],
-            "strings": [],
+            "strings": [
+              "$.summary"
+            ],
             "listFilteredTo": null
           }
         },
@@ -5907,7 +5910,8 @@
               "$.nodes[*].node.id"
             ],
             "instants": [
-              "$.nodes[*].askedAt"
+              "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -5940,7 +5944,8 @@
               "$.nodes[*].node.id"
             ],
             "instants": [
-              "$.nodes[*].askedAt"
+              "$.nodes[*].askedAt",
+              "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
             "listFilteredTo": null

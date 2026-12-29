@@ -36,6 +36,11 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdaterQuestion struct {
+	NodeID  string
+	AskedAt time.Time
+}
+
 type Allotment struct {
 	NodeID  string
 	Service string

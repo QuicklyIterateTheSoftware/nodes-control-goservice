@@ -1020,6 +1020,10 @@ now, and **only that one gets offers**. The other one gets `wait` (the runner `c
 An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
 new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing until the switch.
 
+**Who it is, and whether the updater runs,** is in `GET /nodes/api/agent-rollout` and `qits nodes update show`, for each node: `updatedBy` is the one that updates it now, and
+`updaterAskedAt` is when its own updater last asked, also with `runner` and without a release to offer. Every question of an updater counts for that, also one that is not `proven`.
+It is kept apart from what decides about the offers (table `agent_updater_question`), and decides nothing. A new `join` forgets it.
+
 - `platformHost` is only ever said by the runner, and stays when the updater takes over.
 - Without a release to offer the updater gets `wait`, not `503`: after a refusal it would ask only every 30 minutes.
 - A node whose agent is there and whose updater has not asked is waited for 35 minutes, for the same reason.

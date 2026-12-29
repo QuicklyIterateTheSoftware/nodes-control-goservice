@@ -266,16 +266,28 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 // anything else: a refusal would make it ask less often.
 func (n *Nodes) OwnAgentUpdate(ctx context.Context, agent Agent, ask UpdateAsk, newest *Release) (apigen.AgentUpdate, error) {
 	ask.own, ask.PlatformHost = true, false
-	if newest == nil {
-		return toWait("the control service has not found the agent that was built with it"), ask.valid()
-	}
-	return n.update(ctx, ask, *newest, func(t *tx) (store.Node, error) {
+	who := func(t *tx) (store.Node, error) {
 		self, err := find(ctx, t.Queries, agent.id)
 		if errors.Is(err, ErrUnknownNode) || err == nil && (self.Address == nil || keysOf(self) != agent.keys) {
 			err = ErrAgentRefused // since the token was checked
 		}
+		if err == nil {
+			// Only for people to see. It decides nothing, so it is kept apart from what hear reads.
+			err = t.PutUpdaterQuestion(ctx, store.PutUpdaterQuestionParams{NodeID: self.ID, AskedAt: n.now()})
+		}
 		return self, err
+	}
+	if newest != nil {
+		return n.update(ctx, ask, *newest, who)
+	}
+	if err := ask.valid(); err != nil {
+		return apigen.AgentUpdate{}, err
+	}
+	err := n.write(ctx, func(t *tx) error {
+		_, err := who(t)
+		return err
 	})
+	return toWait("the control service has not found the agent that was built with it"), err
 }
 
 func (a UpdateAsk) valid() error {
@@ -522,7 +534,8 @@ func (n *Nodes) AgentRollout(ctx context.Context, newest *Release) (out apigen.A
 }
 
 func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Release) (out apigen.AgentRollout, err error) {
-	out = apigen.AgentRollout{State: apigen.AgentRolloutStateUnavailable, Version: nil, Build: nil, StoppedBy: nil, Nodes: []apigen.AgentRolloutNode{}}
+	out = apigen.AgentRollout{State: apigen.AgentRolloutStateUnavailable, Version: nil, Build: nil, StoppedBy: nil, Nodes: []apigen.AgentRolloutNode{},
+		Summary: "unavailable: the control service has not found the agent that was built with it, so it offers none"}
 	var is Release
 	if newest != nil {
 		is = *newest
@@ -532,12 +545,24 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 	if err != nil {
 		return out, err
 	}
+	questions, err := q.ListUpdaterQuestions(ctx)
+	if err != nil {
+		return out, err
+	}
+	asked := map[string]*time.Time{}
+	for _, row := range questions {
+		asked[row.NodeID] = &row.AskedAt
+	}
 	for _, m := range r.nodes {
 		v := apigen.AgentRolloutNode{Node: apigen.NodeRef{ID: m.ID, Target: m.TargetName}, State: apigen.AgentRolloutNodeStateUnknown,
-			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil}
+			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil, UpdatedBy: nil, UpdaterAskedAt: asked[m.ID]}
 		row, ok := r.rows[m.ID]
 		if ok {
-			v.Installed, v.AskedAt = &row.Installed, &row.AskedAt
+			by := apigen.AgentUpdaterRunner
+			if row.Updater == byAgent {
+				by = apigen.AgentUpdaterAgent
+			}
+			v.Installed, v.AskedAt, v.UpdatedBy = &row.Installed, &row.AskedAt, &by
 		}
 		if newest != nil {
 			all := &out.State
@@ -565,6 +590,10 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 		out.State = apigen.AgentRolloutStateStopped
 		out.StoppedBy = &apigen.AgentRolloutStop{Node: apigen.NodeRef{ID: m.ID, Target: m.TargetName}, Since: *row.OfferedAt,
 			Version: *row.OfferedVersion, Build: *row.OfferedBuild, Installed: row.Installed, Reason: failed}
+	}
+	out.Summary = fmt.Sprintf("%s: the agent of %s, build %s", out.State, is.Version, is.Build)
+	if s := out.StoppedBy; s != nil {
+		out.Summary += fmt.Sprintf("\n%s was told to install it at %s: %s", s.Node.Target, s.Since.UTC().Format(time.RFC3339), s.Reason)
 	}
 	return out, nil
 }

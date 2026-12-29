@@ -178,6 +178,10 @@ components:
       type: string
       enum: [RUNNING]
       description: "RUNNING: the node's agent last reported this version."
+    AgentUpdater:
+      type: string
+      enum: [runner, agent]
+      description: "runner: the runner of qits-system. agent: the agent's own updater, a process beside it."
     AgentUpdate:
       type: object
       required: [state, version, build, sha256, offeredAt, expectReport, confirmed, reason]
@@ -218,7 +222,7 @@ components:
         reason: { type: string, minLength: 1, maxLength: 200, description: "For people: one line of printable characters." }
     AgentRollout:
       type: object
-      required: [state, version, build, stoppedBy, nodes]
+      required: [state, version, build, stoppedBy, nodes, summary]
       properties:
         state: { $ref: "#/components/schemas/AgentRolloutState" }
         version: { type: [string, "null"], description: "The release of the agent that this service offers: the newest one with the agent that was built with it." }
@@ -230,15 +234,20 @@ components:
           type: array
           description: Every node that has joined, in the order in which they update
           items: { $ref: "#/components/schemas/AgentRolloutNode" }
+        summary: { type: string, description: "The state of the whole in words, for people: with the release and its build, and why it has stopped." }
     AgentRolloutNode:
       type: object
-      required: [node, state, agentVersion, installed, askedAt]
+      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt]
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
         state: { $ref: "#/components/schemas/AgentRolloutNodeState" }
         agentVersion: { type: [string, "null"], description: What its agent last reported. }
-        installed: { type: [string, "null"], description: "The build that its updater last found there: the runner of qits-system, or the agent's own updater." }
-        askedAt: { type: [string, "null"], format: date-time, description: "When its updater last asked; null when it never did." }
+        installed: { type: [string, "null"], description: "The build that the one in updatedBy last found there." }
+        askedAt: { type: [string, "null"], format: date-time, description: "When the one in updatedBy last asked; null when there is none." }
+        updatedBy:
+          description: "Who updates the agent of this node now. Only that one gets offers, and none while it does not ask. null: neither has begun to."
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdater" }, { type: "null" }]
+        updaterAskedAt: { type: [string, "null"], format: date-time, description: "When the agent's own updater last asked, also while the runner updates the node. It asks every 5 minutes, except during an update. null: never." }
     AgentRolloutNodeState:
       type: string
       enum: [current, waiting, installing, skipped, unknown]
@@ -3465,14 +3474,17 @@ paths:
         command: nodes update show
         summary: "Show how far the update of the agents is: the release that nodes-control offers, and the node that has stopped it, with the reason."
         notes:
-        - The table counts the nodes. -o json lists them, in the order in which they update.
+        - The nodes are in the order in which they update.
+        - "UPDATED BY: runner is the runner of qits-system, and agent the agent's own updater. UPDATER ASKED AT is when that updater last asked, also while the runner updates the node. It asks every 5 minutes, so an older time says that it does not run, or that an update is going on."
         - "The release is the one with the agent that was built with the running nodes-control. So while a deployment is held, its agent is not offered."
         - "unavailable: nodes-control has not found that release in the store, just after its start or because it is gone. Its log says which build it looks for."
         examples:
         - qits nodes update show
         - qits nodes update show -o json
         output:
-          columns: &rollout [state, version, stoppedBy.node.target, stoppedBy.since, stoppedBy.reason, nodes, build]
+          rows: nodes
+          columns: &rollout [node.target, state, agentVersion, updatedBy, askedAt, updaterAskedAt]
+          text: summary
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -3504,7 +3516,9 @@ paths:
         args:
           body.skip: { option: --skip }
         output:
+          rows: nodes
           columns: *rollout
+          text: summary
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       requestBody:
