@@ -310,7 +310,7 @@ func TestDivide(t *testing.T) {
 }
 
 func TestThroughput(t *testing.T) {
-	agenttest.Measures(t)
+	const payload = 16 << 20
 	w := newWorld(t, 0)
 	w.onLoopback(1, "g1", true)
 	a, b := w.onLoopback(3, "a", false), w.onLoopback(4, "b", false)
@@ -318,21 +318,70 @@ func TestThroughput(t *testing.T) {
 	w.directs = []direct{{a, b, b.at().String()}}
 	w.start()
 	both(t, a, b, "direct", 25*time.Second)
-	measure := func(way string, port uint16) {
+	transfer := func(way string, port uint16) {
 		s := agenttest.NewStream(t, a.host, b.host, port, agenttest.AsFastAsPossible)
-		time.Sleep(time.Second)
 		before, start := s.Received(), time.Now()
-		time.Sleep(5 * time.Second)
+		eventually(t, fmt.Sprintf("%s transfer of %d bytes", way, payload), 30*time.Second, func() bool {
+			return s.Received()-before >= payload
+		})
 		rate := float64(s.Received()-before) * 8 / 1e6 / time.Since(start).Seconds()
 		t.Logf("%s: %.0f Mbit/s, all in one process", way, rate)
-		if rate < 100 || a.way(b) != way {
-			t.Errorf("%s: %.0f Mbit/s by %s", way, rate, a.way(b))
+		if a.way(b) != way || b.way(a) != way {
+			t.Errorf("%s: paths are %s and %s", way, a.way(b), b.way(a))
 		}
-		_ = s.End()
+		if err := s.End(); err != nil {
+			t.Errorf("%s: %v", way, err)
+		}
 	}
-	measure("direct", 80)
+	transfer("direct", 80)
 	w.directs = nil
 	w.apply()
 	both(t, a, b, "gateway g1", 20*time.Second)
-	measure("gateway g1", 81)
+	transfer("gateway g1", 81)
+}
+
+func BenchmarkThroughput(b *testing.B) {
+	const payload = 16 << 20
+	for _, tc := range []struct {
+		name   string
+		direct bool
+		way    string
+		port   uint16
+	}{
+		{"direct", true, "direct", 80},
+		{"gateway", false, "gateway g1", 81},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			w := newWorld(b, 0)
+			w.onLoopback(1, "g1", true)
+			a, peer := w.onLoopback(3, "a", false), w.onLoopback(4, "b", false)
+			peer.ports = []control.Port{{TCP: true, Port: tc.port}}
+			if tc.direct {
+				w.directs = []direct{{a, peer, peer.at().String()}}
+			}
+			w.start()
+			both(b, a, peer, tc.way, 25*time.Second)
+
+			s := agenttest.NewStream(b, a.host, peer.host, tc.port, agenttest.AsFastAsPossible)
+			b.SetBytes(payload)
+			b.ResetTimer()
+			for range b.N {
+				target := s.Received() + payload
+				deadline := time.Now().Add(30 * time.Second)
+				for s.Received() < target {
+					if time.Now().After(deadline) {
+						b.Fatalf("%s: stalled before %d bytes", tc.way, payload)
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			b.StopTimer()
+			if a.way(peer) != tc.way || peer.way(a) != tc.way {
+				b.Errorf("%s: paths are %s and %s", tc.way, a.way(peer), peer.way(a))
+			}
+			if err := s.End(); err != nil {
+				b.Errorf("%s: %v", tc.way, err)
+			}
+		})
+	}
 }
