@@ -121,6 +121,11 @@ components:
           maxItems: 10000
           description: "The names of all volumes of a node in a swarm, without those that Docker named itself. [] outside of a swarm. Left out by an agent from before nodes-14, which gets no services."
           items: { type: string, maxLength: 255 }
+        containerNetworks:
+          type: array
+          maxItems: 10000
+          description: "The names and IDs of all networks that any container of a node in a swarm has, running or not, without Docker's built-in ones. [] outside of a swarm. Left out by an agent from before nodes-106."
+          items: { type: string, maxLength: 255 }
         taskContainers:
           type: array
           maxItems: 10000
@@ -2907,8 +2912,11 @@ components:
         registryPrefix: { type: string, description: "How the names of all images begin that came through the registry of this platform." }
         networks:
           type: [array, "null"]
-          description: "Only for the acting manager of a swarm, [] for none: the names of the networks that something here needs, in a definition, a request of a container on any node of the swarm or a share, so the agent never removes them. Null, or left out by a control service from before nodes-74: the agent does not look for networks, and reports none, not even one that it removed before."
+          description: "Only for the acting manager of a swarm, [] for none: the names and IDs of the networks that something here needs, in a definition, a request of a container on any node of the swarm, a share, or any container on another node of the swarm, so the agent never removes them. Null, or left out by a control service from before nodes-74: the agent does not look for networks, and reports none, not even one that it removed before."
           items: { type: string }
+        keepNetworks:
+          type: boolean
+          description: "True when another node of the swarm cannot be asked what its containers use: the acting manager stops counting unused time for networks and removes none until all other nodes can be asked. Left out when false."
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]

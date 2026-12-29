@@ -84,11 +84,11 @@ func newManager(t *testing.T, d *docker) *manager {
 	m := &manager{docker: d, swarm: map[string]any{"id": swarmID, "managers": 1, "upstreamDns": []any{"192.0.2.53"}, "revision": 0, "unmanaged": []any{}, "services": []any{},
 		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live"},
 		"nodes":     []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
-	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "taskContainers": []any{}, "swarm": m.swarm}
+	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "containerNetworks": []any{}, "taskContainers": []any{}, "swarm": m.swarm}
 	d.report(t)
 	d.Must(t, "", "PUT", wantedPath, map[string]any{
 		"agentVersion": testkit.AgentVersion, "sealingKey": testkit.Key("the sealing key of platform"), "revision": 0, "docker": engine(platformInIt, "worker"),
-		"containers": []any{}, "volumes": []any{}, "volumeNames": []any{}, "taskContainers": []any{}, "swarm": nil,
+		"containers": []any{}, "volumes": []any{}, "volumeNames": []any{}, "containerNetworks": []any{}, "taskContainers": []any{}, "swarm": nil,
 	}, nil, d.Agent(t, testkit.ID(1), "platform")...)
 	return m
 }

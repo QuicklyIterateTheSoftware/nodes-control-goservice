@@ -1554,9 +1554,10 @@ the node from the first one's state, and goes through another node as that does 
 | `unusedForSeconds` | how long something has to be unused before it is due, at least 60 |
 | `imagePrefixes` | an image is one of this platform when **all** its names begin with one of these |
 | `registryPrefix` | how the names of all images begin that came through the registry of this platform, those of others too |
-| `networks` | for the acting manager of a swarm: the names of the networks that the control service needs, `[]` for none. They are those in the definitions of the services of this swarm (also the version before, and the network of a `resolver`), in the requests of containers on any node of the swarm, and of all shares (section 19). `null`: the node acts for no swarm. Left out: a control service from before nodes-74. **With `null` or without it the agent neither looks for networks nor reports any,** also none that it removed before: a control service from before them refuses a report with a `kind` that it does not know |
+| `networks` | for the acting manager of a swarm: the names and IDs of the networks that the control service needs, `[]` for none. They are those in the definitions of the services of this swarm (also the version before, and the network of a `resolver`), in the requests of containers on any node of the swarm, of all shares (section 19), and of every container on another node of the swarm. `null`: the node acts for no swarm, or another node of the swarm cannot be asked and this agent is from before nodes-106. Left out: a control service from before nodes-74. **With `null` or without it the agent neither looks for networks nor reports any,** also none that it removed before: a control service from before them refuses a report with a `kind` that it does not know |
+| `keepNetworks` | `true` when at least one other node of the swarm cannot be asked what its containers use (not joined here, silent, Docker down, or an agent from before nodes-106): the acting manager stops counting unused time for networks and removes none until all other nodes can be asked. Left out when `false` |
 
-`cleanup` is the same for every node but for `networks`. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
+`cleanup` is the same for every node but for `networks` and `keepNetworks`. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
 
 **Directories:** `spec.directories` has `source`, `path`, `readOnly` and `create` for each one, and is `[]` for none. The control service has
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
@@ -1956,6 +1957,7 @@ only comes to an agent with the ability `compare`, one at a time. The answer is 
 |---|---|
 | `docker.swarmNodeId` | the id of this node in its swarm, or null |
 | `volumeNames` | the names of all volumes, without those that Docker named itself. `[]` outside of a swarm. Left out, the agent is one from before, and its node gets no services |
+| `containerNetworks` | the names and IDs of all networks that any container of this node has, running or not, without Docker's built-in ones (`bridge`, `host`, `none`, `default`, `container:*`). `[]` outside of a swarm. Left out by an agent from before nodes-106 |
 | `taskContainers` | the containers of Swarm's tasks on this node: `id`, `task`, `state`, `health`, `exitCode`, `outOfMemory` |
 | `swarm` | null, but on a manager: see below |
 
@@ -2232,10 +2234,10 @@ list. An agent that cannot reach the control service goes on with its last list,
   - its label `qits.nodes.id` is the id that an agent calculates from the swarm and the name. A label that somebody copied does not fit another name;
   - no service of the swarm has it, whoever's it is, also none with 0 replicas, and none had it before its last update;
   - no container of the machine has it, running or not;
-  - the control service does not name it in `networks` (section 15.1).
+  - the control service does not name it in `networks` (section 15.1), which includes every network that any container on another node of the swarm has, running or not;
+  - `keepNetworks` is not `true` (every other node of the swarm can be asked: it is joined here, has reported within a minute with Docker answering, and sends `containerNetworks`).
 
-  Like a container it goes only while the control service itself confirmed the list less than 5 minutes ago, and without that no time counts either. Its subnet is free again then.
-  Nobody sees a stopped container on **another** machine of the swarm that somebody started without this service here: it cannot start again without its network.
+  Like a container it goes only while the control service itself confirmed the list less than 5 minutes ago, and without that (or while `keepNetworks` is `true`) no time counts either. Its subnet is free again then.
 
 **Never:** a volume, a network of the machine or one that somebody else made, Docker's build cache, a container that runs, a container without the label, and any other image: neither one of the machine's owner nor one
 that came through the registry of this platform from elsewhere. The agent has no code to remove volumes with the cleanup, and never forces Docker.

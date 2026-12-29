@@ -35,9 +35,10 @@ type facts struct {
 	managers   int
 	nodes      []control.ReportedSwarmNode
 	servers    []string
-	unmanaged  []control.UnmanagedService
-	volumes    []string
-	containers []control.TaskContainer
+	unmanaged         []control.UnmanagedService
+	volumes           []string
+	containerNetworks []string
+	containers        []control.TaskContainer
 }
 
 // endedContainer is what became of the container of a task.
@@ -45,6 +46,15 @@ type endedContainer = control.TaskContainer
 
 // anonymous is a volume that Docker named itself.
 var anonymous = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// isSwarmContainerNetwork reports whether a network name or ID of a container can be a swarm network: Docker's built-in modes cannot.
+func isSwarmContainerNetwork(name string) bool {
+	switch name {
+	case "", "bridge", "host", "none", "default":
+		return false
+	}
+	return !strings.HasPrefix(name, "container:")
+}
 
 // look asks Docker what this node is, and what is there. Not a whole one is only for the containers of the tasks. readable: there are notes, so the workers can work.
 func (l *Loop) look(ctx context.Context, whole, readable bool) {
@@ -75,7 +85,7 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 		l.down(ctx, err)
 		return
 	}
-	f.role, f.node, f.volumes = info.SwarmRole(), info.Swarm.NodeID, []string{}
+	f.role, f.node, f.volumes, f.containerNetworks = info.SwarmRole(), info.Swarm.NodeID, []string{}, []string{}
 	f.manager, f.swarm, f.managers = f.role == "manager", info.Swarm.Cluster.ID, info.Swarm.Managers
 	if f.role == "none" {
 		f.node = ""
@@ -91,6 +101,20 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 			}
 		}
 		slices.Sort(f.volumes)
+		containers, err := l.docker.Containers(ctx)
+		if err != nil {
+			l.down(ctx, err)
+			return
+		}
+		for _, c := range containers {
+			for _, n := range c.Networks {
+				if isSwarmContainerNetwork(n) {
+					f.containerNetworks = append(f.containerNetworks, n)
+				}
+			}
+		}
+		slices.Sort(f.containerNetworks)
+		f.containerNetworks = slices.Compact(f.containerNetworks)
 	}
 	var all []engine.Service
 	if f.manager && f.swarm != "" {
@@ -123,14 +147,14 @@ func (l *Loop) look(ctx context.Context, whole, readable bool) {
 	}
 	l.facts = f
 	defer l.host.Changed()
-	if f.swarm == "" {
-		return
-	}
-	if !l.listening {
+	if f.role != "none" && !l.listening {
 		select {
 		case l.listen <- struct{}{}:
 		default:
 		}
+	}
+	if f.swarm == "" {
+		return
 	}
 	for id := range present {
 		if id != "" {
@@ -321,6 +345,9 @@ func (l *Loop) heard(e engine.Event) {
 	defer l.mu.Unlock()
 	docker := e.ID
 	if e.Type == "container" {
+		if l.facts.role != "none" && (e.Action == "create" || e.Action == "destroy") {
+			l.askNow(2, false)
+		}
 		if docker = e.Attributes[engine.LabelServiceID]; docker == "" {
 			return
 		}

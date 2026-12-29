@@ -29,13 +29,18 @@ func shortened(s string, most int) string { return deref(oneLine(&s, most)) }
 
 // cleanSwarm checks what a report says of a swarm, as cleanReport does with the rest.
 func cleanSwarm(r *apigen.AgentContainerReport) error {
-	if len(r.VolumeNames) > maxReportedThings || len(r.TaskContainers) > maxReportedThings {
-		return Invalid("more than %d volumeNames or taskContainers", maxReportedThings)
+	if len(r.VolumeNames) > maxReportedThings || len(r.ContainerNetworks) > maxReportedThings || len(r.TaskContainers) > maxReportedThings {
+		return Invalid("more than %d volumeNames, containerNetworks or taskContainers", maxReportedThings)
 	}
 	if r.VolumeNames != nil { // nil is an agent from before
 		r.VolumeNames = slices.DeleteFunc(r.VolumeNames, func(name string) bool { return !printable(name, 255) })
 		slices.Sort(r.VolumeNames)
 		r.VolumeNames = slices.Compact(r.VolumeNames)
+	}
+	if r.ContainerNetworks != nil { // nil is an agent from before nodes-106
+		r.ContainerNetworks = slices.DeleteFunc(r.ContainerNetworks, func(name string) bool { return !printable(name, 255) })
+		slices.Sort(r.ContainerNetworks)
+		r.ContainerNetworks = slices.Compact(r.ContainerNetworks)
 	}
 	if r.Docker != nil {
 		r.Docker.SwarmNodeID = oneLine(r.Docker.SwarmNodeID, maxSwarmWord)
@@ -232,7 +237,7 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 		id = was.SwarmNodeID // Swarm does not answer: it is where it was
 	}
 	to := store.SetDockerSwarmParams{NodeID: node, SwarmNodeID: id, SwarmAnswers: false, ServicesRevision: was.ServicesRevision,
-		VolumeNames: list(r.VolumeNames), UpstreamDns: list(was.UpstreamDns), ServiceAbilities: list(was.ServiceAbilities)}
+		VolumeNames: list(r.VolumeNames), UpstreamDns: list(was.UpstreamDns), ServiceAbilities: list(was.ServiceAbilities), ContainerNetworks: r.ContainerNetworks}
 	var facts *apigen.ReportedSwarm
 	if manager && id != nil && r.Swarm != nil {
 		facts = r.Swarm
@@ -243,6 +248,10 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 	}
 	if err := w.SetDockerSwarm(ctx, to); err != nil {
 		return nil, err
+	}
+	if (was.ContainerNetworks == nil) != (to.ContainerNetworks == nil) || !slices.Equal(was.ContainerNetworks, to.ContainerNetworks) ||
+		was.DockerVersion == nil || !same(was.SwarmNodeID, id) {
+		w.tell = true
 	}
 	if err := takeTaskContainers(ctx, w, node, r.TaskContainers); err != nil || facts == nil {
 		return nil, err

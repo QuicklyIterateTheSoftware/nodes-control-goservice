@@ -600,9 +600,81 @@ func TestThisNodeIsNoManager(t *testing.T) {
 	w.d.SetSwarm("none")
 	w.l.ask(2, true)
 	w.until("it is in none", func() bool { r := w.whole(); return r.Docker.Swarm == "none" })
-	if r := w.whole(); r.Docker.SwarmNodeID != nil || r.VolumeNames == nil || len(r.VolumeNames) != 0 {
+	if r := w.whole(); r.Docker.SwarmNodeID != nil || r.VolumeNames == nil || len(r.VolumeNames) != 0 || r.ContainerNetworks == nil || len(r.ContainerNetworks) != 0 {
 		t.Errorf("%s", w.show())
 	}
+}
+
+func TestContainerNetworks(t *testing.T) {
+	w := newWorld(t)
+	c := engine.New(w.d.Socket)
+	w.d.Load("app:1", enginetest.Image{})
+	// Create overlay networks while manager, then switch this node to worker.
+	netID, err := c.CreateNetwork(t.Context(), engine.NetworkSpec{Name: "manual-overlay", Driver: "overlay", Attachable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedNetID, err := c.CreateNetwork(t.Context(), engine.NetworkSpec{Name: "stopped-overlay", Driver: "overlay", Attachable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.d.SetSwarm("worker")
+	w.l.ask(2, true)
+	w.until("worker looked with empty non-nil containerNetworks", func() bool {
+		r := w.whole()
+		return r.Docker.Swarm == "worker" && r.ContainerNetworks != nil && len(r.ContainerNetworks) == 0
+	})
+
+	// Built-in modes are excluded; custom networks of created and stopped containers are reported, woken by Docker events.
+	for _, mode := range []string{"bridge", "host", "none", "default"} {
+		if _, _, err := c.Create(t.Context(), engine.Spec{Name: "builtin-" + mode, Image: "app:1", NetworkMode: mode}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := c.Create(t.Context(), engine.Spec{Name: "shared-ns", Image: "app:1", NetworkMode: "container:other"}); err != nil {
+		t.Fatal(err)
+	}
+	createdID, _, err := c.Create(t.Context(), engine.Spec{Name: "never-started", Image: "app:1", NetworkMode: "manual-overlay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedID, _, err := c.Create(t.Context(), engine.Spec{Name: "ran-and-stopped", Image: "app:1", NetworkMode: "stopped-overlay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Start(t.Context(), stoppedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Stop(t.Context(), stoppedID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	// Event-driven wakeup on worker node without manual ask(2, true).
+	w.until("both custom networks are reported on worker", func() bool {
+		nets := w.whole().ContainerNetworks
+		return slices.Contains(nets, "manual-overlay") && slices.Contains(nets, "stopped-overlay")
+	})
+	nets := w.whole().ContainerNetworks
+	for _, excluded := range []string{"", "bridge", "host", "none", "default", "container:other"} {
+		if slices.Contains(nets, excluded) {
+			t.Errorf("excluded network %q reported in %q", excluded, nets)
+		}
+	}
+	if !slices.Contains(nets, stoppedNetID) {
+		t.Errorf("expected stopped network ID %q in %q (netID=%q)", stoppedNetID, nets, netID)
+	}
+
+	// Destroying both containers wakes the worker and clears ContainerNetworks back to non-nil empty [].
+	if err := c.Remove(t.Context(), createdID, engine.Removal{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remove(t.Context(), stoppedID, engine.Removal{}); err != nil {
+		t.Fatal(err)
+	}
+	w.until("containerNetworks cleared after destroy", func() bool {
+		r := w.whole()
+		return r.ContainerNetworks != nil && len(r.ContainerNetworks) == 0
+	})
 }
 
 func TestTheReport(t *testing.T) {

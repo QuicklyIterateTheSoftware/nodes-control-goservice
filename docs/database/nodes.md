@@ -171,6 +171,7 @@ erDiagram
     text agent_version
     bigint applied_revision "not null"
     text architecture
+    text[] container_networks
     boolean directories "not null"
     text docker_version
     boolean kvm "not null"

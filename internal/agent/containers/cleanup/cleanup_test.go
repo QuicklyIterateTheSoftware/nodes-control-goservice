@@ -467,10 +467,10 @@ func TestTheOrder(t *testing.T) {
 	waits.ID, waits.State = "4", control.CleanupWaiting
 	no := "no"
 	w.l.notes.Removals = w.l.notes.with(bad, w.now, nil, &no)
-	if got := w.l.order([]thing{bad, good, box, waits}, true); !slices.Equal(got, []string{"container 3", "image 2", "image 1"}) {
+	if got := w.l.order([]thing{bad, good, box, waits}, true, false); !slices.Equal(got, []string{"container 3", "image 2", "image 1"}) {
 		t.Errorf("%q", got)
 	}
-	if got := w.l.order([]thing{bad, good, box, waits}, false); len(got) != 2 {
+	if got := w.l.order([]thing{bad, good, box, waits}, false, false); len(got) != 2 {
 		t.Errorf("%q", got)
 	}
 }

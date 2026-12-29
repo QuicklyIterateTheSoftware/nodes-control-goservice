@@ -297,7 +297,7 @@ func (l *Loop) look(ctx context.Context) error {
 	l.show()
 	l.host.Changed() // else the service hears of it only with the next regular report
 	if err == nil && list.Cleanup.Remove {
-		l.queue = l.order(things, confirmed)
+		l.queue = l.order(things, confirmed, list.Cleanup.KeepNetworks)
 	}
 	return err
 }
@@ -312,8 +312,8 @@ func (l *Loop) written(ctx context.Context, id string) *int64 {
 }
 
 // order gives the keys of what is due: containers first, as their images are free then, and what has failed before last, the longest ago first.
-func (l *Loop) order(things []thing, confirmed bool) (keys []string) {
-	due := slices.DeleteFunc(slices.Clone(things), func(t thing) bool { return !removable(t, confirmed) })
+func (l *Loop) order(things []thing, confirmed, keepNetworks bool) (keys []string) {
+	due := slices.DeleteFunc(slices.Clone(things), func(t thing) bool { return !removable(t, confirmed, keepNetworks) })
 	tried := func(t thing) time.Time {
 		r, _ := l.notes.failed(t)
 		return r.At
@@ -327,8 +327,18 @@ func (l *Loop) order(things []thing, confirmed bool) (keys []string) {
 	return keys
 }
 
-func removable(t thing, confirmed bool) bool {
-	return t.State == control.CleanupDue && (t.Kind == control.CleanupImage || confirmed)
+func removable(t thing, confirmed, keepNetworks bool) bool {
+	if t.State != control.CleanupDue {
+		return false
+	}
+	switch t.Kind {
+	case control.CleanupImage:
+		return true
+	case control.CleanupNetwork:
+		return confirmed && !keepNetworks
+	default:
+		return confirmed
+	}
 }
 
 // next looks at the first of the queue once more, and removes it when it is still due. An error is not one of the thing: nothing more is removed then.
@@ -347,7 +357,7 @@ func (l *Loop) next(ctx context.Context) error {
 	l.notes.counters = l.notes.after(v, list, 0, confirmed) // what is used by now begins anew
 	things := judge(v, list, l.notes.counters)
 	i := slices.IndexFunc(things, func(t thing) bool { return t.key() == k })
-	if i < 0 || !removable(things[i], confirmed) {
+	if i < 0 || !removable(things[i], confirmed, list.Cleanup.KeepNetworks) {
 		return nil
 	}
 	t := things[i]

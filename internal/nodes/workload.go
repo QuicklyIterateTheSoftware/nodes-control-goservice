@@ -16,6 +16,7 @@ type work struct {
 	*store.Queries
 	revision int64 // 0 before change
 	keep     bool  // what a refusal has written is kept: whose turn it is. Nothing else is written before one
+	tell     bool  // wake waiting Wanted calls without bumping wanted_revision (e.g. cleanup networks)
 }
 
 // bump is the revision of this write.
@@ -54,7 +55,7 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 	if err := dbtx.Commit(ctx); err != nil {
 		return err
 	}
-	if w.revision != 0 {
+	if w.revision != 0 || w.tell {
 		n.workload.tell()
 	}
 	n.tellLive()

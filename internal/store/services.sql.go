@@ -1082,6 +1082,47 @@ func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service
 	return items, nil
 }
 
+const listSwarmNodeNetworks = `-- name: ListSwarmNodeNetworks :many
+SELECT n.id, d.node_id, d.reported_at, d.docker_version, d.container_networks
+FROM swarm_node n LEFT JOIN docker_agent d ON d.swarm_node_id = n.id
+WHERE n.swarm_id = $1 ORDER BY n.id, d.node_id
+`
+
+type ListSwarmNodeNetworksRow struct {
+	ID                string
+	NodeID            *string
+	ReportedAt        *time.Time
+	DockerVersion     *string
+	ContainerNetworks []string
+}
+
+// What each machine of a swarm says of the networks that its containers have, if it is a node here.
+func (q *Queries) ListSwarmNodeNetworks(ctx context.Context, swarmID string) ([]ListSwarmNodeNetworksRow, error) {
+	rows, err := q.db.Query(ctx, listSwarmNodeNetworks, swarmID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSwarmNodeNetworksRow
+	for rows.Next() {
+		var i ListSwarmNodeNetworksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NodeID,
+			&i.ReportedAt,
+			&i.DockerVersion,
+			&i.ContainerNetworks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSwarmNodes = `-- name: ListSwarmNodes :many
 SELECT n.swarm_id, n.id, n.hostname, n.role, n.state, n.availability, n.changed_at, d.node_id, node.target_name FROM swarm_node n
 LEFT JOIN docker_agent d ON d.swarm_node_id = n.id LEFT JOIN node ON node.id = d.node_id
@@ -1493,17 +1534,18 @@ func (q *Queries) SetActingNode(ctx context.Context, arg SetActingNodeParams) er
 
 const setDockerSwarm = `-- name: SetDockerSwarm :exec
 UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6,
-  service_abilities = $7 WHERE node_id = $1
+  service_abilities = $7, container_networks = $8 WHERE node_id = $1
 `
 
 type SetDockerSwarmParams struct {
-	NodeID           string
-	SwarmNodeID      *string
-	SwarmAnswers     bool
-	ServicesRevision int64
-	VolumeNames      []string
-	UpstreamDns      []string
-	ServiceAbilities []string
+	NodeID            string
+	SwarmNodeID       *string
+	SwarmAnswers      bool
+	ServicesRevision  int64
+	VolumeNames       []string
+	UpstreamDns       []string
+	ServiceAbilities  []string
+	ContainerNetworks []string
 }
 
 func (q *Queries) SetDockerSwarm(ctx context.Context, arg SetDockerSwarmParams) error {
@@ -1515,6 +1557,7 @@ func (q *Queries) SetDockerSwarm(ctx context.Context, arg SetDockerSwarmParams) 
 		arg.VolumeNames,
 		arg.UpstreamDns,
 		arg.ServiceAbilities,
+		arg.ContainerNetworks,
 	)
 	return err
 }

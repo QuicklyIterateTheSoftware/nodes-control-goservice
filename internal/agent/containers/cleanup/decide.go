@@ -103,13 +103,14 @@ func (c counters) after(v view, l *control.WantedList, passed int64, confirmed b
 			count(k, 0)
 		}
 	}
+	networksConfirmed := confirmed && !l.Cleanup.KeepNetworks
 	has := needed(v, l)
 	for _, n := range v.networks {
 		k := key(control.CleanupNetwork, n.ID)
 		if has[n.ID] || has[n.Name] {
 			continue
 		}
-		if confirmed {
+		if networksConfirmed {
 			count(k, passed)
 		} else if _, known := c.Unused[k]; known {
 			count(k, 0)

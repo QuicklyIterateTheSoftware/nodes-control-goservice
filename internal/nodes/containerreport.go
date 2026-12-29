@@ -141,6 +141,10 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err != nil {
 		return missing, err
 	}
+	if r.ContainerNetworks != nil && len(r.ContainerNetworks) == 0 {
+		// json.Marshal omits both nil and [] because of omitempty, but nil (pre-nodes-106 agent) and [] (upgraded agent) differ in DB.
+		raw = append(raw, 1)
+	}
 	sum := sha256.Sum256(raw)
 	same, due := false, false
 	inspects := func(q *store.Queries) error {
@@ -222,6 +226,9 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		}
 	}
 	if r.Docker == nil { // what it says of the rest is what it last knew, so nothing can be gone
+		if was.SwarmNodeID != nil && was.DockerVersion != nil {
+			w.tell = true
+		}
 		if err := w.SetDockerSilent(ctx, store.SetDockerSilentParams{NodeID: node, ReportHash: hash, Now: n.now()}); err != nil {
 			return err
 		}

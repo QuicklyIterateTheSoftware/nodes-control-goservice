@@ -67,9 +67,10 @@ func (n *Nodes) setLive(ctx context.Context, q *store.Queries, node string, fact
 	return q.SetSwarmLive(ctx, store.SetSwarmLiveParams{ID: facts.ID, LiveAt: at, Node: node})
 }
 
-// neededNetworks are the names of the networks that something here needs in a swarm, so that its agent does not remove them: that of a definition, also of a version before, that of the
-// request of a container on any of its machines, and that of a share, wherever its node is.
-func neededNetworks(ctx context.Context, q *store.Queries, swarm string) ([]string, error) {
+// neededNetworks are the names and IDs of the networks that something here needs in a swarm, so that its agent does not remove them: that of a definition, also of a version before, that of the
+// request of a container on any of its machines, that of a share, wherever its node is, and that of any container on another machine of the swarm. keep is true when at least one other machine
+// of the swarm cannot be asked, so the acting manager must keep all networks until it can.
+func neededNetworks(ctx context.Context, q *store.Queries, swarm, actingNode string, now time.Time) (networks []string, keep bool, err error) {
 	out := []string{}
 	of := func(d apigen.ServiceDefinition) {
 		for _, n := range d.Networks {
@@ -81,14 +82,14 @@ func neededNetworks(ctx context.Context, q *store.Queries, swarm string) ([]stri
 	}
 	services, err := q.ListServicesOf(ctx, swarm)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	here := map[string]bool{}
 	for _, s := range services {
 		here[s.ID] = true
 		d, err := definitionOf(s)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if d != nil {
 			of(*d)
@@ -96,7 +97,7 @@ func neededNetworks(ctx context.Context, q *store.Queries, swarm string) ([]stri
 	}
 	versions, err := q.ListServiceVersions(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, v := range versions {
 		if !here[v.ServiceID] {
@@ -104,18 +105,18 @@ func neededNetworks(ctx context.Context, q *store.Queries, swarm string) ([]stri
 		}
 		var d apigen.ServiceDefinition
 		if err := json.Unmarshal(v.Spec, &d); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		of(d)
 	}
 	containers, err := q.ListContainersInSwarm(ctx, swarm)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, c := range containers {
 		r, err := requestOf(c)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if r.Network != "" {
 			out = append(out, r.Network)
@@ -123,13 +124,28 @@ func neededNetworks(ctx context.Context, q *store.Queries, swarm string) ([]stri
 	}
 	shares, err := q.ListShares(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, s := range shares {
 		if s.Network != "" {
 			out = append(out, s.Network)
 		}
 	}
+	nodes, err := q.ListSwarmNodeNetworks(ctx, swarm)
+	if err != nil {
+		return nil, false, err
+	}
+	nodes = slices.CompactFunc(nodes, func(a, b store.ListSwarmNodeNetworksRow) bool { return a.ID == b.ID })
+	for _, m := range nodes {
+		if m.NodeID != nil && *m.NodeID == actingNode {
+			continue
+		}
+		if m.NodeID == nil || m.DockerVersion == nil || !fresh(m.ReportedAt, now) || m.ContainerNetworks == nil {
+			keep = true
+			continue
+		}
+		out = append(out, m.ContainerNetworks...)
+	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return slices.Compact(out), keep, nil
 }

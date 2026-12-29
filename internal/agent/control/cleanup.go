@@ -17,9 +17,11 @@ type WantedCleanup struct {
 	ImagePrefixes []string `json:"imagePrefixes"`
 	// RegistryPrefix is how all names begin that came through the platform's registry, "" when that is not known.
 	RegistryPrefix string `json:"registryPrefix"`
-	// Networks are the names of the networks that something needs of which this Docker may know nothing. nil: this node does not act for its swarm, or the control service is from before this
+	// Networks are the names and IDs of the networks that something needs of which this Docker may know nothing. nil: this node does not act for its swarm, or the control service is from before this
 	// field and knows no networks in a report.
 	Networks []string `json:"networks"`
+	// KeepNetworks is true when another node of the swarm cannot be asked what its containers use: the agent stops counting unused time for networks and removes none.
+	KeepNetworks bool `json:"keepNetworks,omitempty"`
 }
 
 // maxUnused is a hundred years, in seconds: more is a mistake.

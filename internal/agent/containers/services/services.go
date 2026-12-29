@@ -336,7 +336,7 @@ func (l *Loop) Add(r *control.ContainersReport) bool {
 	if !f.looked {
 		return false
 	}
-	r.VolumeNames, r.TaskContainers = slices.Clone(f.volumes), slices.Clone(f.containers)
+	r.VolumeNames, r.ContainerNetworks, r.TaskContainers = slices.Clone(f.volumes), slices.Clone(f.containerNetworks), slices.Clone(f.containers)
 	if r.Docker != nil {
 		d := *r.Docker
 		d.Swarm, d.SwarmNodeID = f.role, nil

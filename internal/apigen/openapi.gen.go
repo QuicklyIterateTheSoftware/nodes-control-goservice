@@ -128,6 +128,10 @@ type AgentContainerReport struct {
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
 	VolumeNames []string `json:"volumeNames,omitempty"`
+	// The names and IDs of all networks that any container of a node in a swarm has, running or
+	// not, without Docker's built-in ones. [] outside of a swarm. Left out by an agent from
+	// before nodes-106.
+	ContainerNetworks []string `json:"containerNetworks,omitempty"`
 	// The containers of Swarm's tasks on this node.
 	TaskContainers []TaskContainer `json:"taskContainers,omitempty"`
 	// Only of a manager. Null or left out: Swarm does not answer, or the node is no manager.
@@ -5217,12 +5221,16 @@ type WantedCleanup struct {
 	ImagePrefixes []string `json:"imagePrefixes"`
 	// How the names of all images begin that came through the registry of this platform.
 	RegistryPrefix string `json:"registryPrefix"`
-	// Only for the acting manager of a swarm, [] for none: the names of the networks that
-	// something here needs, in a definition, a request of a container on any node of the swarm or
-	// a share, so the agent never removes them. Null, or left out by a control service from
-	// before nodes-74: the agent does not look for networks, and reports none, not even one that
-	// it removed before.
+	// Only for the acting manager of a swarm, [] for none: the names and IDs of the networks that
+	// something here needs, in a definition, a request of a container on any node of the swarm, a
+	// share, or any container on another node of the swarm, so the agent never removes them.
+	// Null, or left out by a control service from before nodes-74: the agent does not look for
+	// networks, and reports none, not even one that it removed before.
 	Networks []string `json:"networks"`
+	// True when another node of the swarm cannot be asked what its containers use: the acting
+	// manager stops counting unused time for networks and removes none until all other nodes can
+	// be asked. Left out when false.
+	KeepNetworks *bool `json:"keepNetworks,omitempty"`
 }
 
 // WantedDirectory is the document's schema.

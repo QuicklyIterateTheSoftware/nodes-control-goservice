@@ -241,3 +241,60 @@ func TestTheWayBackFromNetworks(t *testing.T) {
 		t.Errorf("after a new start: %s", got)
 	}
 }
+
+// When another node of the swarm cannot be asked, network counters pause without resetting and even due networks stay, while images and containers still clean up.
+func TestKeepNetworks(t *testing.T) {
+	w := acting(t)
+	w.load(own + "web:1.0.1")
+	w.load(own + "web:1.0.2")
+	w.container("orphan", own+"web:1.0.2", map[string]string{labelID: id(99)})
+	w.overlay("waiting-net")
+	w.overlay("already-due")
+	w.run(0)
+
+	// Let already-due become due (without removing yet) and waiting-net accumulate half of limit.
+	w.list.Cleanup.Remove = false
+	w.watch(limit)
+	if w.state("already-due") != control.CleanupDue {
+		t.Fatalf("expected already-due to be due: %+v", w.report().Found)
+	}
+	w.overlay("fresh-net")
+	w.watch(limit / 2)
+	beforeFresh := int64(-1)
+	for _, f := range w.report().Found {
+		if f.Name == "fresh-net" {
+			beforeFresh = f.UnusedForSeconds
+		}
+	}
+	if beforeFresh <= 0 {
+		t.Fatalf("expected fresh-net to have counted: %+v", w.report().Found)
+	}
+
+	// Now enable Remove, but set KeepNetworks: true.
+	w.list.Cleanup.Remove = true
+	w.list.Cleanup.KeepNetworks = true
+	w.watch(2 * limit)
+	w.run(time.Minute)
+
+	// All networks stay, including already-due; fresh-net's counter stayed frozen (neither advanced nor reset).
+	w.are("already-due", "fresh-net", "waiting-net")
+	for _, f := range w.report().Found {
+		if f.Name == "fresh-net" && f.UnusedForSeconds != beforeFresh {
+			t.Errorf("fresh-net counter changed while KeepNetworks=true: got %d, want %d", f.UnusedForSeconds, beforeFresh)
+		}
+	}
+	// Image and local orphan container were still removed!
+	w.has(own+"web:1.0.1", false)
+	if w.state("orphan") != "" {
+		t.Errorf("expected orphan container to be removed despite KeepNetworks=true: %+v", w.report().Found)
+	}
+
+	// Once KeepNetworks becomes false, due networks are removed and fresh-net resumes from its frozen counter.
+	w.list.Cleanup.KeepNetworks = false
+	w.run(lookEvery)
+	w.run(time.Minute)
+	w.are("fresh-net")
+	w.watch(limit/2 + 2*lookEvery)
+	w.run(time.Minute)
+	w.are()
+}

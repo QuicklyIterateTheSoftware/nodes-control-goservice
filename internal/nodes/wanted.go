@@ -63,8 +63,19 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 		return out, err
 	}
 	if out.swarm != "" {
-		if list.Cleanup.Networks, err = neededNetworks(ctx, q, out.swarm); err != nil {
+		networks, keep, err := neededNetworks(ctx, q, out.swarm, node, n.now())
+		if err != nil {
 			return out, err
+		}
+		if keep && agent.ContainerNetworks == nil {
+			// An agent from before nodes-106 does not know keepNetworks: leaving networks nil keeps all of them.
+			list.Cleanup.Networks = nil
+		} else {
+			list.Cleanup.Networks = networks
+			if keep {
+				yes := true
+				list.Cleanup.KeepNetworks = &yes
+			}
 		}
 	}
 	for _, v := range volumes {

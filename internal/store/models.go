@@ -192,6 +192,7 @@ type DockerAgent struct {
 	MemoryOthersBytes *int64
 	ServiceAbilities  []string
 	Abilities         []string
+	ContainerNetworks []string
 }
 
 type DownloadKey struct {

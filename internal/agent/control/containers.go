@@ -42,6 +42,8 @@ type ContainersReport struct {
 	Memory *MachineMemory `json:"memory"`
 	// VolumeNames are those of all volumes of a node in a swarm, without the ones that Docker named itself; empty outside of a swarm.
 	VolumeNames []string `json:"volumeNames"`
+	// ContainerNetworks are the names and IDs of all networks that any container of a node in a swarm has, running or not, without Docker's built-in ones; empty outside of a swarm.
+	ContainerNetworks []string `json:"containerNetworks"`
 	// TaskContainers are the containers of Swarm's tasks here.
 	TaskContainers []TaskContainer `json:"taskContainers"`
 	// Swarm is nil when this node is no manager, or Swarm does not answer: nothing counts as gone then.
@@ -185,7 +187,7 @@ func (c *Client) PutContainersReport(ctx context.Context, r ContainersReport) (I
 	if r.AgentVersion == "" {
 		r.AgentVersion = "dev"
 	}
-	r.Containers, r.Volumes, r.VolumeNames, r.TaskContainers, r.Swarm = list(r.Containers), list(r.Volumes), list(r.VolumeNames), list(r.TaskContainers), r.Swarm.whole()
+	r.Containers, r.Volumes, r.VolumeNames, r.ContainerNetworks, r.TaskContainers, r.Swarm = list(r.Containers), list(r.Volumes), list(r.VolumeNames), list(r.ContainerNetworks), list(r.TaskContainers), r.Swarm.whole()
 	body := func(time.Time) ([]byte, error) { return json.Marshal(r) }
 	_, raw, err := c.signed(ctx, http.MethodPut, containersPath, body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusOK)
 	if err != nil {

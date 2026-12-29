@@ -1,6 +1,6 @@
 -- name: SetDockerSwarm :exec
 UPDATE docker_agent SET swarm_node_id = $2, swarm_answers = $3, services_revision = $4, volume_names = $5, upstream_dns = $6,
-  service_abilities = $7 WHERE node_id = $1;
+  service_abilities = $7, container_networks = $8 WHERE node_id = $1;
 
 -- name: SetSwarmSilent :exec
 UPDATE docker_agent SET swarm_answers = false WHERE node_id = $1;
@@ -35,6 +35,12 @@ UPDATE docker_agent SET report_hash = NULL WHERE node_id = $1;
 SELECT n.*, d.node_id, node.target_name FROM swarm_node n
 LEFT JOIN docker_agent d ON d.swarm_node_id = n.id LEFT JOIN node ON node.id = d.node_id
 WHERE sqlc.narg(swarm)::text IS NULL OR n.swarm_id = sqlc.narg(swarm) ORDER BY n.swarm_id, n.hostname, n.id, d.node_id;
+
+-- name: ListSwarmNodeNetworks :many
+-- What each machine of a swarm says of the networks that its containers have, if it is a node here.
+SELECT n.id, d.node_id, d.reported_at, d.docker_version, d.container_networks
+FROM swarm_node n LEFT JOIN docker_agent d ON d.swarm_node_id = n.id
+WHERE n.swarm_id = $1 ORDER BY n.id, d.node_id;
 
 -- name: PutSwarmNode :exec
 INSERT INTO swarm_node (swarm_id, id, hostname, role, state, availability, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7)

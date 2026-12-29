@@ -111,7 +111,7 @@ func TestTheCallsAboutServices(t *testing.T) {
 	if err != nil || len(both.Containers) != 1 || len(both.Services) != 1 || both.Services[0] != serviceID {
 		t.Errorf("%+v %v", both, err)
 	}
-	want := `"volumeNames":["v"],"taskContainers":[{"id":"c","task":"t","state":"","health":"","exitCode":null,"outOfMemory":false}],` +
+	want := `"volumeNames":["v"],"containerNetworks":[],"taskContainers":[{"id":"c","task":"t","state":"","health":"","exitCode":null,"outOfMemory":false}],` +
 		`"swarm":{"id":"s","managers":1,"nodes":[],"upstreamDns":[],"revision":0,"unmanaged":[],"services":[{"id":"` + serviceID + `","name":"","consumer":null,"generation":0,"state":"degraded","problem":null,` +
 		`"image":"","replicas":0,"running":0,"update":null,"inspectHash":null,"tasks":[],"result":{"generation":1,"outcome":"pending","kept":false,"reason":null,"problem":null,"failedTasks":[],"imageDigest":null,"at":null},"live":null}],"abilities":["compare","existing-secret","healthy-since","image-here","live"]},"directories":false}`
 	if !strings.HasSuffix(body, want) || !strings.Contains(body, `"swarmNodeId":"n"`) {
