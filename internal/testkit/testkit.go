@@ -448,6 +448,8 @@ type Store struct {
 	build   string
 	// Extra makes the programs larger.
 	Extra []byte
+	// Real gives other programs, those that run on a machine (docs/trials/update-trial.sh); nil for the texts.
+	Real func(platform string) (programs.Program, bool)
 }
 
 // Release makes version the newest; "" is a store that has not been read.
@@ -474,6 +476,9 @@ func Build(version string) string {
 func (s *Store) Get(platform string) (programs.Program, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Real != nil {
+		return s.Real(platform)
+	}
 	content := []byte("nodes-agent " + s.version + " for " + platform + "\n")
 	content = append(content, s.Extra...)
 	build := ""

@@ -3,6 +3,7 @@ module qits.wohlben.eu/nodes-control-goservice
 go 1.27.0
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/yamux v0.1.2
@@ -19,7 +20,7 @@ require (
 	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.122355
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
-	qits.wohlben.eu/qits-eventstream-golib v0.20261229.12019
+	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
 	qits.wohlben.eu/qits-integrations-golib v0.20261229.12051
 	qits.wohlben.eu/qits-system-golden-masters v0.20261228.175620

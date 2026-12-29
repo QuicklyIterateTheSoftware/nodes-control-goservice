@@ -726,3 +726,47 @@ func TestTheComparisonOfANameThatIsNotFree(t *testing.T) {
 	alpha.says(t, tasked(cid(2), "taken", 1, "running", "pending", two))
 	tooMuch(t, e, theDeployer, "PUT", cid(4), again, "1000 MiB")
 }
+
+// A maintenance is about containers. What it stops keeps its place in the allotment, and neither a service nor the answer about one knows of it.
+func TestAMaintenanceChangesNothingForServices(t *testing.T) {
+	e, alpha := deployed(t, 50)
+	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)
+	alpha.swarm.abilities = []any{"compare"}
+	has(e, t, theDeployer, cid(9), request(300, nil))
+	alpha.take(t)
+	alpha.containers = []any{reported(cid(9), 1, "running", nil)}
+	alpha.report(t)
+	step(t, e, alpha, 1, 201, 1000, 1)
+	fits, over := of("two", 700, 1, nil), of("two", 701, 1, nil)
+	free := func(body map[string]any) bool {
+		t.Helper()
+		return alpha.asksAs(t, theDeployer, "", body, func(serviceQuestion) map[string]any {
+			return map[string]any{"found": false, "changes": []any{}, "replacesTasks": false, "problems": []any{}, "problem": nil}
+		}).Room.Free
+	}
+	same := func() {
+		t.Helper()
+		hasServices(t, e, "alpha", theDeployer, 1300, 1000, 0)
+		if !free(fits) || free(over) {
+			t.Error("the comparison says something else")
+		}
+		if status, _, raw := e.Call(t, theDeployer, "PUT", servicesPath+"/"+cid(2), over); status != 409 || !strings.Contains(string(raw), "have 1300 MiB") || strings.Contains(string(raw), "maintenance") {
+			t.Errorf("%d %s", status, raw)
+		}
+	}
+	same()
+	e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/alpha/maintenance", map[string]any{"containers": "stop"}, nil)
+	if err := e.Nodes.TendMaintenance(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	same()
+	list := alpha.take(t).Containers
+	if len(list) != 1 || list[0].Wanted != "stopped" {
+		t.Fatalf("it is not stopped: %+v", list)
+	}
+	alpha.containers = []any{reported(cid(9), list[0].Generation, "stopped", map[string]any{"exitCode": 0})}
+	alpha.report(t)
+	same()
+	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 900, 1, map[string]any{"deployment": "d2"}))
+	asked(t, e, theDeployer, "PUT", cid(2), 201, fits)
+}

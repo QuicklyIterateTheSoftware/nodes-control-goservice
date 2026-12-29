@@ -39,7 +39,7 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 		r.down(ctx, err)
 		return
 	}
-	there = slices.DeleteFunc(there, func(c engine.Container) bool { return c.Labels[labelID] == "" })
+	there = slices.DeleteFunc(there, func(c engine.Container) bool { return c.Labels[labelID] == "" || c.Labels["qits.nodes.terminal"] != "" })
 	volumes = slices.DeleteFunc(volumes, func(v engine.Volume) bool { return v.Labels[labelID] == "" })
 	present, volumePresent := map[string]bool{}, map[string]bool{}
 	for _, c := range there {

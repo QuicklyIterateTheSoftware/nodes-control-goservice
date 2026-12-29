@@ -56,6 +56,25 @@ type Mirrors interface {
 	Add(r *control.ContainersReport)
 }
 
+// Managed collects the platform-owned Docker images, volumes, configs and secrets on this node.
+type Managed interface {
+	Run(ctx context.Context) error
+	Take(l *control.WantedList)
+	// Add puts the last collected inventory into a report. It never waits, and no report waits for it.
+	Add(r *control.ContainersReport)
+}
+
+// Terminals executes interactive terminal sessions (EXEC and GLANCES) over outbound agent streams.
+type Terminals interface {
+	BootSweep(ctx context.Context)
+	Serve(ctx context.Context, client *control.Client, openLogin func(sealed, sealedFor *string) (*Login, error), w control.WantedTerminal)
+}
+
+// TerminalServer is optionally implemented by a Loop to handle wanted terminals.
+type TerminalServer interface {
+	ServeTerminal(ctx context.Context, client *control.Client, openLogin func(sealed, sealedFor *string) (*Login, error), w control.WantedTerminal)
+}
+
 // ServiceInspector gives the inspect documents of services, as Loop.Inspect does for containers, with at most control.MaxServiceInspect bytes.
 type ServiceInspector interface {
 	InspectService(ctx context.Context, id string) (document []byte, hash string, err error)
@@ -73,29 +92,38 @@ const (
 	partAgain = 10 * time.Second
 )
 
-// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup and the one for the mirror: each gets every list, and there is one report. What goes wrong with one does not touch the
-// others, and only an end of the containers' loop ends the process.
-func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors) func(*Process) (Loop, error) {
+// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup, the one for the mirror, the one for managed inventory and the terminal runner.
+func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors, managed func(*Process) Managed, terminals func(*Process) Terminals) func(*Process) (Loop, error) {
 	return func(p *Process) (Loop, error) {
 		l, err := containers(p)
 		if err != nil {
 			return nil, err
 		}
 		s := services(p)
-		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), log: p.Log(), now: p.Now, changed: p.Changed}, nil
+		var m Managed
+		if managed != nil {
+			m = managed(p)
+		}
+		var tm Terminals
+		if terminals != nil {
+			tm = terminals(p)
+		}
+		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), managed: m, terminals: tm, log: p.Log(), now: p.Now, changed: p.Changed}, nil
 	}
 }
 
 type joint struct {
-	Loop     // for the containers
-	services Services
-	subnets  Subnets
-	relays   Relays
-	cleanup  Cleanup
-	mirror   Mirrors
-	log      *slog.Logger
-	now      func() time.Time
-	changed  func()
+	Loop      // for the containers
+	services  Services
+	subnets   Subnets
+	relays    Relays
+	cleanup   Cleanup
+	mirror    Mirrors
+	managed   Managed
+	terminals Terminals
+	log       *slog.Logger
+	now       func() time.Time
+	changed   func()
 
 	mu    sync.Mutex
 	begun time.Time
@@ -109,11 +137,22 @@ func (j *joint) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
+	if j.terminals != nil {
+		wg.Go(func() {
+			_ = j.guard(ctx, "the terminal boot sweep", func(ctx context.Context) error {
+				j.terminals.BootSweep(ctx)
+				return nil
+			})
+		})
+	}
 	wg.Go(func() { j.keep(ctx, "the loop for the services", j.services.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the subnets", j.subnets.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the relay", j.relays.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the cleanup", j.cleanup.Run) })
 	wg.Go(func() { j.keep(ctx, "the loop for the mirror", j.mirror.Run) })
+	if j.managed != nil {
+		wg.Go(func() { j.keep(ctx, "the loop for the managed inventory", j.managed.Run) })
+	}
 	wg.Go(func() {
 		if agent.Wait(ctx, servicesFirst) {
 			j.changed() // a report that waited for the services goes without them
@@ -154,6 +193,9 @@ func (j *joint) Take(l *control.WantedList) {
 	j.relays.Take(l)
 	j.cleanup.Take(l)
 	j.mirror.Take(l)
+	if j.managed != nil {
+		j.managed.Take(l)
+	}
 }
 
 // Relay is for the status of the process.
@@ -164,6 +206,9 @@ func (j *joint) Report() (control.ContainersReport, bool) {
 	j.subnets.Add(&r)
 	j.cleanup.Add(&r)
 	j.mirror.Add(&r)
+	if j.managed != nil {
+		j.managed.Add(&r)
+	}
 	if !j.services.Add(&r) {
 		j.mu.Lock()
 		waits := j.begun.IsZero() || j.now().Sub(j.begun) < servicesFirst
@@ -180,4 +225,10 @@ func (j *joint) Compare(ctx context.Context, q control.ServiceQuestion) control.
 
 func (j *joint) InspectService(ctx context.Context, id string) ([]byte, string, error) {
 	return j.services.InspectService(ctx, id)
+}
+
+func (j *joint) ServeTerminal(ctx context.Context, client *control.Client, openLogin func(sealed, sealedFor *string) (*Login, error), w control.WantedTerminal) {
+	if j.terminals != nil {
+		j.terminals.Serve(ctx, client, openLogin, w)
+	}
 }

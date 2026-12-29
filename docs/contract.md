@@ -878,13 +878,26 @@ change the agent, so nothing restarts for one. A program without that text count
 
 **Which release.** The control service offers the agent that was built with it, in the newest release that has it, and no
 other. So a later release changes no agent before its own control service runs: not while its deployment is held, and not
-when it fails. "The new build" below is that of the running service. When it cannot find this agent in the store, or
+when it fails. The one exception is a revert after a rollback of the control service, see below. "The new build" below is that of the running service. When it cannot find this agent in the store, or
 has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` says `unavailable`.
 
 **After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
 with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
 gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
+
+**The limits of a rollback of the control service** (nodes-78). Read them before you roll it back, and before you release while it is rolled back:
+
+- **A held release can then reach the nodes.** The service knows the build of its own agent, but not which release it is itself. So it also offers a later
+  release with that same build, as a revert is, although the deployment of that release is held, and also when it was published before the rollback. The nodes with
+  the later agent then get the earlier one, one after the other. **Until the nodes may change, publish no revert.**
+- **What heals it: release the later version anew.** To start its service again is not enough: the revert has the higher number, so the nodes that got it keep the
+  earlier agent and show `current`. The new release has a higher number still, and reaches all nodes once a service with its agent runs.
+- **The release that is put back to must itself know what to say to a runner that still waits for the report:** 2026.1229.25310 or later. One before it answers `wait`, which
+  ends the watch: a new agent that has no contact stays, and shows `current`. **So do not roll back while `qits nodes update show` has a node at `installing`.** The agent's own
+  updater (12.1) does not ask the service whether to put an agent back.
+- **A service that does not find its own agent in the store answers the runner `503`,** as after a rollback by several releases, when the store has only later ones. Until the runner gets
+  an answer again, it puts back no agent for missing contact. One that does not stay up it still puts back.
 
 **The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
 
@@ -965,8 +978,8 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
 - `proven` is `true` when no update is going on and the installed program is the keeper: only then `installed` is a build that stays.
 - A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
   service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
-- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. That can take
-  longer than 15 minutes. So the service calls it failed after 15 minutes without a question, or after an hour with them.
+- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. An offer also waits up to 2 hours while a release step or image build runs on the node, asking every 5 minutes meanwhile with `waiting` (`reason` and `since`). So the service calls an update failed after 15 minutes without a question, or after 3 hours with them (`atMost`).
+- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
 both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
@@ -1536,6 +1549,8 @@ The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of 
   an update of its agent holds up those of the others, in a maintenance as ever: `qits nodes update retry --skip`. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
   `active` afterwards. A service that can run on that machine only, for a volume or a constraint, is down for that time, or is scaled to 0 before with `PUT /nodes/api/services/<id>/replicas`.
   It gives its memory back meanwhile, and still comes back to what it was, whatever the others have taken of the allotment (section 16.10).
+- **What counts against the allotments stays as it is.** Containers that the maintenance stops keep their place, and swarm services count where their tasks are. A request for a swarm service, and `room` of a comparison
+  (section 16.7), do not look at a maintenance.
 
 **The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that can take it once that has ended, the first to end first:
 
@@ -2661,13 +2676,30 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 1. The steps are told, and the mirror is stopped.
 2. The part is emptied. **Of the repositories only the content goes, and the directory `/srv/qits/mirror/githost` stays the same one.** Docker mounts the volume that names it once for all containers, and a preparer
    that runs keeps that mount: on another directory of that name the mirror could not start beside it. What a workspace has linked from the repositories stays intact.
-3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on.
+3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on. The repositories were only put aside until then, and are deleted now, for 10 minutes at most:
+   what is left then is no failure, and the next helper of the agent goes on with it.
 4. The mirror starts, and fills the part from the platform.
 5. **Once it serves, containers of release leases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes them anew within about 30 seconds, now with the
-   repositories; one that is made while no mirror serves does not get them. When the mirror does not serve within 90 seconds, they are removed all the same: the runner has seen it by then, and waits.
+   repositories; one that is made while no mirror serves does not get them.
 6. Steps begin again. What ran in those containers runs again.
 
-- **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. `resetWaits` says so, and no step begins until the reset is done, for 5 minutes at most while the mirror serves.
+- **The mirror serves when all three parts are ready,** which for git is when it holds every repository (nodes-105): 88 seconds for 79 of them on qits-laptop. There is no fixed time for that. Until then
+  the reset is not done, and `resetWaits` says how far it is, in the words of the mirror: `git: it is empty, and waits until the mirror serves: git: initial sync: 40 of 79 repositories held`.
+- **A mirror that does not get on holds no node for ever.** The reset ends without it when no further repository came for 10 minutes, or after an hour in all. Then the containers of step 5 are removed, steps go on
+  with what the mirror has, and `problem` says why and what is missing until the mirror serves. The mirror tells only the number of repositories, so a single one that takes longer than 10 minutes counts as no progress.
+  A step that needs one that is missing fails.
+- **What waits meanwhile:** steps of releases and image builds, from the stop of the mirror to the end of the reset. A step is refused with the reason in `release-waits`, uses up no attempt and is offered
+  again; it does not say how far the mirror is. Another image, other settings or a switch to the runner wait for the end of the reset too.
+- **For how long, when the agent is away** (nodes-110): from the stop of the mirror to the end of the reset, `until` in `release-waits` is 90 minutes ahead, and is moved on when 75 are left. The step daemon
+  compares it with the clock of the machine, and after a suspend or a start it can be sooner than the agent. So no step begins on a half filled mirror when the machine was suspended or off for up to an hour,
+  with 15 minutes to spare for its start. After a longer time steps can begin for the seconds
+  until the agent has written the file again, and fail. The price: when the agent never comes back, steps wait 90 minutes at most, also when the mirror is full before. To end that sooner, give the mirror back to the runner on the machine
+  (the end of section 23.5): the runner empties the file once it has its mirror. Every other wait still ends after 5 or 11 minutes.
+- **The hold for image builds** ends 15 minutes ahead at most, as the runner believes no later one, and is moved on when 12 are left. After a longer suspend one can begin before the agent has written it again.
+- **A runner that begins anew while the mirror is not full** makes no preparer until it is: a container that reads through the mirror is made once that serves (seen in the trial of nodes-105).
+  One that runs on makes it, and its steps wait by `release-waits`.
+- **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
+- **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
 - **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
   does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
 - **Only a reset that could not empty the part** is tried again, with a stop of the mirror each time: after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
@@ -2713,3 +2745,39 @@ One node at a time: qits-laptop, then workstation, then ws-proof. Each only when
 start the agent again, or it takes the mirror once more.
 
 **Switch back first** before you put an older runner on the node, decommission its runner, or uninstall the agent.
+
+---
+
+## 24. Terminals and what the agents manage (nodes-20)
+
+Two features added for `qits-5352` so operators can open a shell or machine load view on any node—including relayed nodes with no public address—and inspect the platform objects each agent manages.
+
+### 24.1 What the agents manage (`managed` in `AgentContainerReport`)
+
+Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports.
+
+- **Platform objects only.** Everything that belongs to somebody else on the machine is excluded:
+  - **Images (`GET /nodes/api/nodes/{node}/images`):** images used by a platform container (managed `qits.nodes.id`, mirror `qits.nodes.mirror` / `qits.system.runner.mirror`, relay `qits.nodes.relay`, or a Swarm task container of a platform service), images used by a platform Swarm service (`qits.nodes.id` or `qits.platform.deployments.application`), images matching `cleanup.imagePrefixes`, or untagged images remembered as platform-owned.
+  - **Volumes (`GET /nodes/api/nodes/{node}/volumes`):** volumes carrying `qits.nodes.id`, mirror volumes, shared volumes named in `wanted.containers`, or volumes mounted by a platform container or platform Swarm service.
+  - **Configs (`GET /nodes/api/nodes/{node}/configs`):** on Swarm manager nodes, Swarm configs carrying `qits.nodes.id` or referenced by a platform Swarm service. Only metadata (`id`, `name`, `createdAt`, `updatedAt`, `usedBy`) is read—never `Spec.Data`.
+  - **Secrets (`GET /nodes/api/nodes/{node}/secrets`):** on Swarm manager nodes, Swarm secrets carrying `qits.nodes.id` or referenced by a platform Swarm service. On the wire and in every API answer, a secret has **only `{"name": "<name>"}`**—never a value, id, or label. The control service unions reported Swarm secret names with the `secretNames` of managed containers and platform Swarm services running tasks on the node.
+- Ephemeral terminal containers (`qits.nodes.terminal`) are excluded from platform container counts, orphans, and cleanup.
+
+### 24.2 Terminals (`EXEC` and `GLANCES`)
+
+An agent that supports terminals announces `"terminal"` in `AgentContainerReport.abilities`. Nothing new listens on the node: the agent opens an outbound full-duplex stream to the control service over its existing HTTP/2 connection.
+
+- **Authorization.** Opening (`POST /nodes/api/nodes/{node}/terminals`), attaching over WebSocket (`GET /nodes/api/terminals/{terminal}` with `Upgrade: websocket`), and closing (`DELETE /nodes/api/terminals/{terminal}`) require a non-service caller holding `qits:admin`, `qits:admin-agent`, or `qits:desk-admin`. Platform service clients (`qits:system`), `qits:agent`, and `qits:desk` are always refused with `403`. Plain HTTP `GET /nodes/api/terminals` and `GET /nodes/api/terminals/{terminal}` take the reader roles. Terminal routes have no `x-qits-action`.
+- **Wakeup via `WantedList.terminals`.** When a person opens a terminal, the control service places a `WantedTerminal` entry in the node's `WantedList` and wakes the node's long-poll (`GET /nodes/api/agent/containers`). Once the agent connects to `POST /nodes/api/agent/terminals/{terminal}`, the entry is dropped from `WantedList`.
+- **Outbound HTTP/2 binary frame stream (`POST /nodes/api/agent/terminals/{terminal}`).** Authenticated with `Nodes-Agent-Token`. Runs over the docker agent's existing HTTP/2 `*http.Client`, so relayed nodes stay within `forwardsPerNode = 2` TCP connections and require zero extra ports or connections. Frames are `[kind: 1 byte][length: 4 bytes uint32 BE][payload]` (max payload 64 KiB):
+  - `0x01` `Ready` (agent → control): PTY is started and live.
+  - `0x02` `Data` (bidirectional): raw PTY bytes.
+  - `0x03` `Resize` (control → agent): `cols` uint16 BE, `rows` uint16 BE.
+  - `0x04` `Exit` (agent → control): exit code int32 BE.
+  - `0x05` `Error` (agent → control): UTF-8 error message if starting failed.
+  - `0x06` `Close` (control → agent): terminate session.
+  - `0x07` `Ping` (bidirectional): keepalive every 20 seconds so relayed connections never hit `forwardIdle`.
+- **Browser WebSocket (`GET /nodes/api/terminals/{terminal}`).** Enforces CSWSH `Origin` validation (same host, loopback, `https://qits.<domain>`, `https://<label>.qits.<domain>` excluding `public`, `https://nodes.<domain>`), accepts subprotocol `qits.bearer`, replays a 64 KiB UTF-8 scrollback buffer on attach, supports multiple attached clients, accepts JSON `{"type":"data","data":"..."}` and `{"type":"resize","cols":N,"rows":M}` frames, sends valid UTF-8 text frames, and closes with `1000` after `\r\n\x1b[33m[terminal exited (code N)]\x1b[0m\r\n`. Limits: 4 per node, 16 globally; idle timeout 15m; linger 30s.
+- **Agent execution.**
+  - `EXEC`: validates `shell` (`bash` or `sh`) and verifies defense-in-depth that the target container is a running platform container before calling Docker Engine `POST /containers/{id}/exec` + hijacked `POST /exec/{execID}/start`. Docker Engine API provides no `/exec/{id}/kill` endpoint and `nodes-agent-docker` runs with `ProtectProc=invisible` and no `CAP_KILL`. On close of an `EXEC` terminal, the agent sends `\x03` (`SIGINT`), pauses briefly, sends `\x04` (`EOF`), pauses briefly, and closes the attached stream — ending an idle shell and canonical-mode foreground commands such as `sleep 600`. A process that puts the TTY in raw mode or ignores `SIGINT`/`EOF`, a command behind a long paste, the outer shell of nested shells, background jobs, and everything when the agent is killed (`SIGKILL`) may keep running inside the container until it exits or the container stops.
+  - `GLANCES`: per-node singleton (`200` on concurrent/repeat open). When missing and hosted on `registry.qits.<domain>/`, pulls the pinned Glances image (`Dockerfile.pins`, `QITS_NODES_GLANCES_IMAGE`, also listed in `GET /nodes/api/pins/images`) using a short-lived zero-role `image-pull` token (`qits-5487`, username `token`) commissioned from `qits-idp`, sealed for the node's `sealingKey`, and revoked immediately after `OpenTerminal` finishes (the control service's own token is never sent to a node). Creates ephemeral container `nodes-terminal-glances-<id[:8]>` labelled `qits.nodes.terminal=<id>` (`AutoRemove: true`, `PidMode: host`, `NetworkMode: host`, `/var/run/docker.sock:/var/run/docker.sock:ro`, `Memory: 256 MiB`), attaches over hijacked `/containers/{id}/attach` + starts it, and force-removes it (`DELETE /containers/{id}?force=1`) on close/exit and on agent boot sweep.

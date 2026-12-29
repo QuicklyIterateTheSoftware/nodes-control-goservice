@@ -34,6 +34,8 @@ type Config struct {
 	UnusedImagesFor time.Duration
 	// CoreServices are the names in Docker of the swarm services whose memory is never a reason to refuse them, separated by commas: QITS_NODES_CORE_SERVICES
 	CoreServices string
+	// GlancesImage is the image that an agent runs for a machine's load view: QITS_NODES_GLANCES_IMAGE.
+	GlancesImage string
 }
 
 // core are the applications that everything else needs to be repaired: the way in, sign-in, names, databases, deployments and this service.
@@ -47,12 +49,23 @@ func (c Config) Deployer() string { return c.Environment + "-qits-deployments-go
 //go:embed Dockerfile.pins
 var pins string
 
-var mirrorPin = regexp.MustCompile(`(?m)^ARG MIRROR_NODE=\S+/qits/qits-mirror-node-go:(\S+)$`)
+var (
+	mirrorPin  = regexp.MustCompile(`(?m)^ARG MIRROR_NODE=\S+/qits/qits-mirror-node-go:(\S+)$`)
+	glancesPin = regexp.MustCompile(`(?m)^ARG GLANCES=registry\.qits\.\$\{QITS_DOMAIN\}/(\S+)$`)
+)
 
 // MirrorVersion is the release of the mirror that this one of the service is made with.
 func MirrorVersion() string {
 	if m := mirrorPin.FindStringSubmatch(pins); m != nil {
 		return m[1]
+	}
+	return "" // a test looks that it never is
+}
+
+// GlancesImage is the image for a machine's load view in the registry of domain.
+func GlancesImage(domain string) string {
+	if m := glancesPin.FindStringSubmatch(pins); m != nil {
+		return "registry.qits." + domain + "/" + m[1]
 	}
 	return "" // a test looks that it never is
 }
@@ -114,6 +127,7 @@ func Load() (Config, error) {
 	if c.CoreServices = text("QITS_NODES_CORE_SERVICES", strings.Join(names, ",")); !coreServices.MatchString(c.CoreServices) {
 		return Config{}, fmt.Errorf("QITS_NODES_CORE_SERVICES: want the names of swarm services with commas between them, and no spaces")
 	}
+	c.GlancesImage = text("QITS_NODES_GLANCES_IMAGE", GlancesImage(c.Domain))
 	return c, nil
 }
 

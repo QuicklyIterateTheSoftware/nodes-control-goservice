@@ -33,6 +33,8 @@ type notes struct {
 	ResetFailed *resetFailed         `json:"resetFailed"`
 	// Emptied is a reset whose part is empty, and which is not at its end.
 	Emptied *emptied `json:"emptied"`
+	// Short is why a reset has ended although the mirror did not serve, until it does.
+	Short string `json:"short,omitempty"`
 	// Wait is the one for an idle moment.
 	Wait *wait `json:"wait"`
 }
@@ -92,7 +94,7 @@ func (l *Loop) load(node string) error {
 	if err != nil || json.Unmarshal(raw, n) != nil || n.Version != notesVersion || n.Node != node {
 		n = &notes{Version: notesVersion, Node: node}
 	}
-	l.notes = n
+	l.notes, l.filling = n, filling{}
 	return nil
 }
 

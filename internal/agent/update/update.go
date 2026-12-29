@@ -27,8 +27,10 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/steps"
 )
 
 const (
@@ -51,6 +53,12 @@ const (
 	late = 30 * time.Minute
 	// calm is how long the updater has to run until its starts before do not count any more.
 	calm = time.Hour
+	// busyWait is the longest time an update waits for running release steps to end, matching internal/agent/containers/mirror.
+	busyWait = 2 * time.Hour
+	// busyPoll is how often the updater checks whether running release steps have ended.
+	busyPoll = 15 * time.Second
+	// busyTimeout bounds each Docker look when checking for running release steps.
+	busyTimeout = 15 * time.Second
 )
 
 // Options are what the updater runs with. All but the first three are for tests; nil is the real thing.
@@ -70,6 +78,12 @@ type Options struct {
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Unit has the units of the running program: those of the keeper.
 	Unit func(name string) []byte
+	// Busy reports why the machine should wait before exchanging the agent (such as a running release step), "" when idle.
+	Busy func(ctx context.Context) string
+	// BusyWait is the longest time an offer waits for release steps to end; 0 is busyWait.
+	BusyWait time.Duration
+	// BusyPoll is how often Busy is checked while waiting; 0 is busyPoll.
+	BusyPoll time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -130,8 +144,10 @@ type updater struct {
 	own   bool // the unit of this one was looked at
 
 	locked  bool
+	dirty   bool          // cleanup is still owed after the lock was busy or a removal failed
 	waiting time.Time     // the last look that found the process for containers waiting for its start, zero when it did not
 	waits   time.Duration // for how long it has
+	waitWhy string        // the last non-empty reason from busy(), cleared when idle or offer changes
 	alone   bool          // it has waited for the lock long enough
 	life    service.Life  // of this run
 }
@@ -211,7 +227,7 @@ func Run(ctx context.Context, o Options) error {
 	if damaged || !exists(u.Service.Journal()) {
 		u.note() // from now on systemd alone starts this
 	}
-	for !done && u.Sleep(ctx, next) {
+	for !done && (next == 0 && ctx.Err() == nil || next > 0 && u.Sleep(ctx, next)) {
 		if u.Now().Sub(begin) > calm {
 			u.lives(0)
 		}
@@ -332,26 +348,36 @@ func (u *updater) say(what string, args ...any) {
 
 // clean removes what an update leaves. Nothing is going on, or somebody else is at the files, and then the next time does it.
 func (u *updater) clean() {
+	if u.j.Step != "" {
+		return
+	}
 	unlock, err := u.lock(context.Background(), 0)
 	if err != nil {
+		u.dirty = true
 		return
 	}
 	defer unlock()
+	ok := true
+	remove := func(p string) {
+		if exists(p) {
+			if err := u.Disk.Remove(p); err != nil {
+				ok = false
+				u.warn("a file of an update is left", err)
+			}
+		}
+	}
 	for _, p := range u.Service.Backs() {
 		for _, p := range []string{service.Back(p), service.Back(p) + statefile.TempSuffix, p + statefile.TempSuffix} {
-			if exists(p) {
-				u.warn("a file of an update is left", u.Disk.Remove(p))
-			}
+			remove(p)
 		}
 	}
 	own := u.Service.UnitPath(service.UpdateUnit)
 	trial := u.Service.UnitPath(service.TrialUnit)
 	for _, p := range []string{u.staged(), u.staged() + statefile.TempSuffix, u.Service.Journal() + statefile.TempSuffix, u.Service.LifeFile() + statefile.TempSuffix,
 		u.Service.TrialFile(), own + statefile.TempSuffix, trial, trial + statefile.TempSuffix} {
-		if exists(p) {
-			u.warn("a file of an update is left", u.Disk.Remove(p))
-		}
+		remove(p)
 	}
+	u.dirty = !ok
 }
 
 func (u *updater) warn(what string, err error) {
@@ -362,7 +388,8 @@ func (u *updater) warn(what string, err error) {
 
 // rest ends an update, whatever came of it.
 func (u *updater) rest() {
-	u.j.Step, u.j.Units, u.j.Reason, u.j.Old = "", nil, "", ""
+	u.j.Step, u.j.Units, u.j.Reason, u.j.Old, u.j.WaitSince = "", nil, "", "", nil
+	u.waitWhy = ""
 	u.note()
 	u.clean()
 }
@@ -408,6 +435,9 @@ func (u *updater) round(ctx context.Context) (next time.Duration, done bool) {
 		u.say("the runner of qits-system is updating the agent")
 		return time.Minute, false
 	}
+	if u.dirty {
+		u.clean()
+	}
 	switch p, err := u.look(ctx, service.Unit); {
 	case err != nil:
 		u.say("systemd does not say how the agent runs", "error", err)
@@ -427,7 +457,7 @@ func (u *updater) round(ctx context.Context) (next time.Duration, done bool) {
 		return every, false
 	}
 	defer close()
-	a, err := door.Update(ctx, control.UpdateQuestion{Platform: platform(), Installed: is.build, Proven: true, Failed: u.j.Failed})
+	a, err := door.Update(ctx, control.UpdateQuestion{Platform: platform(), Installed: is.build, Proven: true, Failed: u.j.Failed, Waiting: u.waitingInfo()})
 	switch {
 	case ctx.Err() != nil:
 		return 0, false
@@ -438,23 +468,34 @@ func (u *updater) round(ctx context.Context) (next time.Duration, done bool) {
 	next = every + rand.N(30*time.Second)
 	switch {
 	case a.Offer == nil && a.State == "current":
+		u.clearWait()
 		u.say("the agent is up to date")
 	case a.Offer == nil:
+		u.clearWait()
 		u.say("the control service says to wait with updates", "reason", oneLine(a.Reason))
 	case a.Offer.Build == is.build:
+		u.clearWait()
 		u.say("the offered agent is installed already")
 	case u.j.Failed != nil && u.j.Failed.OfferedAt.Equal(a.Offer.OfferedAt):
+		u.clearWait()
 		u.say("the offered update has failed here, and waits for another offer")
 	default:
 		if u.j.Offer == nil || !same(*u.j.Offer, *a.Offer) {
 			u.Log.Info("an update of the agent is offered", "version", a.Offer.Version, "build", a.Offer.Build)
 			u.j = journal{Version: journalVersion, Offer: a.Offer}
+			u.waitWhy = ""
 		}
-		if done := u.take(ctx, door); done {
+		done, reaskNow := u.take(ctx, door)
+		if done {
 			return 0, true
 		}
-		if u.j.Failed != nil { // tell it at once
+		switch {
+		case u.j.Failed != nil: // tell it at once
 			next = soon
+		case reaskNow:
+			next = 0
+		case u.waitWhy != "":
+			next = min(soon, u.busyPollInterval())
 		}
 	}
 	return next, false
@@ -620,58 +661,175 @@ func (u *updater) leave(ctx context.Context, why string) (done bool) {
 type final struct{ error }
 
 // take carries an offer out. It is done when this program is not the keeper any more.
-func (u *updater) take(ctx context.Context, door Door) (done bool) {
+// reaskNow is true when take has already waited locally for every while release steps run, so round should ask again at once.
+func (u *updater) take(ctx context.Context, door Door) (done, reaskNow bool) {
 	if u.paused(ctx) {
-		return false
+		u.waitWhy = ""
+		return false, false
 	}
 	// Before its start nobody can say whether that process worked, and a new agent whose own does not work would be kept.
 	if p, err := u.look(ctx, service.DockerUnit); err == nil && u.waited(p) {
+		u.waitWhy = ""
 		u.say("the update of the agent waits for the start of the process for containers")
-		return false
+		return false, false
+	}
+	if !u.waitForSteps(ctx) {
+		return false, ctx.Err() == nil
 	}
 	now, ok := u.notes(ctx)
 	switch {
 	case !ok:
-		return false
+		return false, false
 	case u.j.Cuts+u.j.Tries > 0 && (u.j.Before.Network && !now.Network || u.j.Before.Docker && now.Runs && !now.Docker):
 		u.say("the update of the agent is tried again once the agent has contact")
-		return false
+		return false, false
 	}
 	u.j.Before = now
 	files, err := u.fetch(ctx, door)
 	if ctx.Err() != nil {
 		u.clean()
-		return false
+		return false, false
 	}
 	var refusal *control.Refusal
 	switch {
 	case err == nil:
 	case errors.As(err, &final{}):
 		u.fails(err.Error())
-		return false
+		return false, false
 	case errors.Is(err, control.ErrWrite), errors.Is(err, errOther):
 		u.tried(err.Error())
-		return false
+		return false, false
 	default: // the way there: with the next question again, and nothing is counted
 		if errors.As(err, &refusal) {
 			err = refusal
 		}
 		u.say("the new agent could not be downloaded", "error", err)
 		u.clean()
-		return false
+		return false, false
 	}
 	switch why, changed, err := u.exchange(ctx, files); {
 	case err != nil && !changed && errors.Is(err, errNotNow):
 		u.say("the update of the agent waits: " + err.Error())
 		u.clean()
-		return false
+		return false, false
 	case err != nil && !changed:
 		u.tried("nothing was changed: " + err.Error())
-		return false
+		return false, false
 	case why != "":
-		return u.back(ctx, why)
+		return u.back(ctx, why), false
 	}
-	return u.watch(ctx)
+	return u.watch(ctx), false
+}
+
+func (u *updater) busyWaitLimit() time.Duration {
+	if u.BusyWait > 0 {
+		return u.BusyWait
+	}
+	return busyWait
+}
+
+func (u *updater) busyPollInterval() time.Duration {
+	if u.BusyPoll > 0 {
+		return u.BusyPoll
+	}
+	return busyPoll
+}
+
+func (u *updater) busy(ctx context.Context) string {
+	if u.Busy != nil {
+		return u.Busy(ctx)
+	}
+	return u.defaultBusy(ctx, nil)
+}
+
+func (u *updater) defaultBusy(ctx context.Context, docker *engine.Client) string {
+	if p, err := u.look(ctx, "docker.service"); err == nil && p.active != "active" {
+		return ""
+	}
+	if docker == nil {
+		docker = &engine.Client{Timeout: busyTimeout}
+	}
+	return steps.Busy(ctx, docker)
+}
+
+func waitReason(why string) string {
+	if s := oneLine(why); s != "" {
+		return s
+	}
+	return "a release step runs"
+}
+
+func (u *updater) waitingInfo() *control.UpdateWaiting {
+	if u.waitWhy == "" || u.j.WaitSince == nil {
+		return nil
+	}
+	return &control.UpdateWaiting{Reason: u.waitWhy, Since: u.j.WaitSince.UTC()}
+}
+
+func (u *updater) clearWait() {
+	u.waitWhy = ""
+	if u.j.WaitSince != nil {
+		u.j.WaitSince = nil
+		u.note()
+	}
+}
+
+// waitForSteps waits until no release step runs, polling every busyPoll for at most every before returning false
+// so round can refresh AskedAt and report the waiting state to the control service. Once busyWait has elapsed
+// since WaitSince, it logs a warning and returns true so an update never waits forever.
+func (u *updater) waitForSteps(ctx context.Context) bool {
+	why := u.busy(ctx)
+	if why == "" {
+		u.waitWhy = ""
+		return true
+	}
+	now := u.Now().UTC()
+	if u.j.WaitSince == nil || u.j.WaitSince.After(now) {
+		since := now
+		u.j.WaitSince = &since
+		u.note()
+	}
+	limit := u.busyWaitLimit()
+	until := u.j.WaitSince.Add(limit)
+	if !now.Before(until) {
+		u.Log.Warn("the update of the agent goes on although a release step runs", "reason", waitReason(why), "since", u.j.WaitSince.UTC().Format(time.RFC3339))
+		u.waitWhy = ""
+		return true
+	}
+	u.waitWhy = waitReason(why)
+	u.say("the update of the agent waits for release steps to end", "reason", u.waitWhy, "since", u.j.WaitSince.UTC().Format(time.RFC3339))
+	poll := u.busyPollInterval()
+	reask := now.Add(every)
+	for {
+		now = u.Now().UTC()
+		if u.j.WaitSince.After(now) {
+			since := now
+			u.j.WaitSince = &since
+			u.note()
+			until = since.Add(limit)
+		}
+		if !now.Before(until) {
+			u.Log.Warn("the update of the agent goes on although a release step runs", "reason", u.waitWhy, "since", u.j.WaitSince.UTC().Format(time.RFC3339))
+			u.waitWhy = ""
+			return true
+		}
+		if reask.Sub(now) > every {
+			reask = now.Add(every)
+		}
+		if !now.Before(reask) {
+			return false
+		}
+		step := min(poll, until.Sub(now), reask.Sub(now))
+		if !u.Sleep(ctx, step) {
+			return false
+		}
+		why = u.busy(ctx)
+		if why == "" {
+			u.waitWhy = ""
+			return true
+		}
+		u.waitWhy = waitReason(why)
+	}
 }
 
 var (
@@ -778,6 +936,18 @@ func (u *updater) exchange(ctx context.Context, files map[string][]byte) (why st
 	if is.sum != u.keeper.sum || u.half(is) || p.off() || u.paused(ctx) {
 		return "", false, errNotNow
 	}
+	if why := u.busy(ctx); why != "" {
+		now := u.Now().UTC()
+		if u.j.WaitSince == nil || u.j.WaitSince.After(now) {
+			since := now
+			u.j.WaitSince = &since
+			u.note()
+		}
+		if now.Before(u.j.WaitSince.Add(u.busyWaitLimit())) {
+			u.waitWhy = waitReason(why)
+			return "", false, errNotNow
+		}
+	}
 	// Both change nothing. Where this may not do them, it could not put anything back either.
 	for _, args := range [][]string{{"daemon-reload"}, {"reset-failed", service.Unit}} {
 		if _, err := u.Systemctl(ctx, args...); err != nil {
@@ -792,6 +962,11 @@ func (u *updater) exchange(ctx context.Context, files map[string][]byte) (why st
 		if !regular(p) { // a node without the service for containers, or with a link that masks it
 			if p == u.Service.Binary() {
 				return "", false, errors.New("the program is a link")
+			}
+			if exists(service.Back(p)) {
+				if err := u.Disk.Remove(service.Back(p)); err != nil {
+					return "", false, err
+				}
 			}
 			continue
 		}

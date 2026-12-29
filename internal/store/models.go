@@ -36,6 +36,12 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdateWait struct {
+	NodeID string
+	Reason string
+	Since  time.Time
+}
+
 type AgentUpdaterQuestion struct {
 	NodeID  string
 	AskedAt time.Time
@@ -311,6 +317,15 @@ type NodeCleanup struct {
 	Found    []byte
 	Others   []byte
 	Networks []byte
+}
+
+type NodeManaged struct {
+	NodeID     string
+	Images     []byte
+	Volumes    []byte
+	Configs    []byte
+	Secrets    []byte
+	ReportedAt time.Time
 }
 
 type NodeMirror struct {
