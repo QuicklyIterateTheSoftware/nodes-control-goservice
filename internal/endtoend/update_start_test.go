@@ -227,7 +227,7 @@ systemctl daemon-reload; systemctl enable -q trial-tell; systemctl mask -q syste
 		return err == nil
 	})
 	r.must("rm /etc/systemd/system/trial-tell.service; systemctl unmask -q systemd-networkd-wait-online; systemctl daemon-reload")
-	r.must("systemctl is-active trial-watch || systemd-run -q --unit=trial-watch /seed/guest watch /root/watch.txt")
+	r.must("systemctl is-active trial-watch || /usr/bin/systemd-run -q --unit=trial-watch /seed/guest watch /root/watch.txt")
 	r.settles(r.inside, 4*time.Minute)
 }
 

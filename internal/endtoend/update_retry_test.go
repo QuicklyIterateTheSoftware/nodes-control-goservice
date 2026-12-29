@@ -898,7 +898,8 @@ func uninstallLoop(r *trial) {
 
 // gapSystemctl stands before the systemctl of one uninstall (GAP and PATH) and holds it up once, until a start has come into the gap, at most 40 s:
 //   - lock: after the first end of the helper and before the uninstall asks for the lock, until a new helper has the lock;
-//   - network: with the lock, just before the network is ended, until the network, and not a helper, has begun once from its first line to its last.
+//   - network: with the lock, just before the network is ended, until the network, and not a helper, has begun and its start line has ended. That is the rule of judgeGap, too:
+//     "Started" may come into the journal only after the gap.
 //
 // It notes in the journal when the gap was open, so that one clock says it of the gap and of the starts, and who had the lock. It is not in /run, which is mounted noexec: there the uninstall passes over it without a word.
 const gapSystemctl = `rm -f /run/trial/gap; mkdir -p /usr/local/lib/trial; cat > /usr/local/lib/trial/systemctl <<'S'
@@ -921,8 +922,12 @@ gap() {
   opened=$(now); pid=
   logger -t trial-gap opened
   { echo "opened $opened"; echo "uninstall $PPID"; echo "before $(holder)"; echo "run $(findmnt -no OPTIONS /run)"; } > /run/trial/gap
-  while ! tried && [ $SECONDS -lt 40 ]; do sleep 0.2; done
-  { echo "helper $pid"; echo "after $(holder)"; echo "line $(/usr/bin/systemctl show nodes-agent -p ExecStartPre --value | grep -e --install)"; echo "closed $(now)"; } >> /run/trial/gap
+  tried=no
+  while [ $SECONDS -lt 40 ]; do
+    if tried; then tried=yes; break; fi
+    sleep 0.2
+  done
+  { echo "tried $tried"; echo "helper $pid"; echo "after $(holder)"; echo "line $(/usr/bin/systemctl show nodes-agent -p ExecStartPre --value | grep -e --install)"; echo "closed $(now)"; } >> /run/trial/gap
   logger -t trial-gap closed
 }
 [ "$GAP $*" != "network disable --now nodes-agent.service" ] || gap
@@ -933,92 +938,132 @@ S
 chmod +x /usr/local/lib/trial/systemctl
 `
 
-var journalLine = regexp.MustCompile(`^\[\s*([0-9.]+)\] \S+ (.*)$`)
+var (
+	journalLine = regexp.MustCompile(`^\[\s*([0-9.]+)\] \S+ (.*)$`)
+	gapMark     = regexp.MustCompile(`^trial-gap\[(\d+)\]: (opened|closed)$`)
+	endedLine   = regexp.MustCompile(`stop_time=\[\w+ \d.*pid=(\d+) ; code=\w`) // one that has ended
+)
 
-// triedInGap says what was tried in the gap of gapSystemctl, when, and what became of it. It is false when no start fell into the gap by the journal of systemd.
-// In the gap "network" it is the network that starts there, NOT the helper: the lock of the uninstall keeps the helper out, on purpose, and that is the
-// protection itself. So these rounds show that a start of the network in the gap leaves nothing; they do not show a helper that starts there.
+// triedInGap says what was tried in the gap of gapSystemctl, when, and what became of it. It is false when judgeGap finds no proof.
 func (r *trial) triedInGap(what, gap string) bool {
 	r.t.Helper()
-	is := map[string]string{}
-	for line := range strings.Lines(r.must("cat /run/trial/gap 2>/dev/null || true")) {
-		k, v, _ := strings.Cut(strings.TrimSpace(line), " ")
-		is[k] = v
+	v := judgeGap(gap, r.must("cat /run/trial/gap 2>/dev/null || true"),
+		r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep -E 'nodes-agent|trial-gap' || true`))
+	r.say("%s: the gap: %v", what, v.is)
+	if len(v.lines) > 0 {
+		r.say("%s: the gap was open for %.2f s; from its begin on:\n%s", what, v.open, strings.Join(v.lines, "\n"))
 	}
-	r.say("%s: the gap: %v", what, is)
+	if v.late > 0 {
+		r.t.Errorf("%s: %d HELPERS BEGAN though the uninstall had the lock", what, v.late)
+	}
+	if v.proof == "" {
+		r.say("%s: no proof: %s", what, v.why)
+		return false
+	}
+	r.say("PROOF: %s: %s", what, v.proof)
+	return true
+}
+
+// gapVerdict is what judgeGap found: a proof, or why there is none.
+type gapVerdict struct {
+	is         map[string]string // the notes of gapSystemctl
+	open       float64           // seconds
+	lines      []string          // the journal from 1 s before the gap on
+	late       int               // helpers that began after the network, although the uninstall had the lock
+	proof, why string
+}
+
+// judgeGap judges a gap by the notes of gapSystemctl and the journal of the uninstall (short-monotonic):
+//   - lock: a helper that began after the end of the old one and before the gap closed, did not end in it, and had the lock when it closed. It may have
+//     begun before the gap opened: the old one ends before.
+//   - network: the network began in the gap, and its start line began and ended in it. The start line is known by its PID, which lies between those of the
+//     two marks, and it was noted as ended before the gap closed; its times have only whole seconds.
+//
+// In the gap "network" it is the network that starts there, NOT the helper: the lock of the uninstall keeps the helper out, on purpose, and that is the
+// protection itself. So these rounds show that a start of the network in the gap leaves nothing; they do not show a helper that starts there.
+func judgeGap(gap, notes, journal string) (v gapVerdict) {
+	v.is = map[string]string{}
+	for line := range strings.Lines(notes) {
+		k, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		v.is[k] = value
+	}
+	is := v.is
+	// The time of the notes, not of the marks: the uninstall is held up from the one to the other, and gapSystemctl counts from there.
 	opened, err1 := strconv.ParseFloat(is["opened"], 64)
 	closed, err2 := strconv.ParseFloat(is["closed"], 64)
 	if err1 != nil || err2 != nil {
-		r.say("%s: the gap did not open", what)
-		return false
+		v.why = "the gap did not open and close"
+		return v
 	}
-	journal := r.must(`journalctl --no-pager -b -o short-monotonic --after-cursor "$(cat /run/trial/cursor)" | grep -E 'nodes-agent|trial-gap'`)
-	marks := 0
-	for line := range strings.Lines(journal) { // the narrower of what the journal and the script say
-		if m := journalLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil && strings.HasPrefix(m[2], "trial-gap") {
-			at, _ := strconv.ParseFloat(m[1], 64)
-			if strings.HasSuffix(m[2], ": opened") {
-				opened = max(opened, at)
-				marks++
-			} else {
-				closed = min(closed, at)
-				marks++
-			}
-		}
-	}
-	if marks != 2 {
-		r.say("%s: the journal has %d marks of the gap, not 2", what, marks)
-		return false
-	}
-	begins, begun, helper, networkEnd, helperEnd := 0.0, 0.0, 0.0, 0.0, 0.0 // the first try in the gap, and the last end after it
-	late := 0                                                               // helpers that began after the try
-	var lines []string
+	v.open = closed - opened
+	oldEnd, helper, begins, networkEnd, helperEnd := 0.0, 0.0, 0.0, 0.0, 0.0
+	marks, pids := 0, map[string]int{}
 	for line := range strings.Lines(journal) {
 		m := journalLine.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
 		at, _ := strconv.ParseFloat(m[1], 64)
-		in := at > opened && at < closed
 		if at > opened-1 {
-			lines = append(lines, fmt.Sprintf("%+.2f s %.150s", at-opened, m[2]))
+			v.lines = append(v.lines, fmt.Sprintf("%+.2f s %.150s", at-opened, m[2]))
+		}
+		if mark := gapMark.FindStringSubmatch(m[2]); mark != nil {
+			marks++
+			pids[mark[2]], _ = strconv.Atoi(mark[1])
 		}
 		switch {
-		case strings.Contains(m[2], ": Starting nodes-agent.service") && in && begins == 0:
-			begins = at
-		case strings.Contains(m[2], ": Started nodes-agent.service") && in && begins > 0 && begun == 0:
-			begun = at
+		case strings.Contains(m[2], ": Starting nodes-agent.service"):
+			if at > opened && at < closed && begins == 0 {
+				begins = at
+			}
 		case strings.Contains(m[2], ": Started nodes-agent-update-install.service"):
-			if in && helper == 0 {
+			if at < closed && (oldEnd > 0 || at > opened) {
 				helper = at
 			}
 			if begins > 0 {
-				late++
+				v.late++
 			}
 		case strings.Contains(m[2], ": Stopped nodes-agent.service"):
 			networkEnd = at
 		case strings.Contains(m[2], ": nodes-agent-update-install.service: Deactivated"), strings.Contains(m[2], ": nodes-agent-update-install.service: Failed with"):
 			helperEnd = at
+			if at < closed {
+				oldEnd, helper = at, 0
+			}
 		}
 	}
-	r.say("%s: the gap was open for %.2f s; from its begin on:\n%s", what, closed-opened, strings.Join(lines, "\n"))
-	if gap == "lock" {
-		if helper == 0 || is["helper"] == "" || is["after"] != is["helper"] {
-			return false
+	if gap != "network" {
+		v.late = 0 // there the lock is free
+	}
+	switch {
+	case marks != 2 || len(pids) != 2:
+		v.why = fmt.Sprintf("the journal has %d marks of the gap, not one of each", marks)
+	case is["tried"] == "no":
+		v.why = "the gap closed because its time was over"
+	case gap == "lock" && helper == 0:
+		v.why = "no new helper began between the end of the old one and the end of the gap"
+	case gap == "lock" && (is["helper"] == "" || is["helper"] == "0" || is["after"] != is["helper"]):
+		v.why = fmt.Sprintf("the new helper (PID %q) did not have the lock, but %q", is["helper"], is["after"])
+	case gap == "lock":
+		v.proof = fmt.Sprintf("a new helper began %+.2f s from the opening of the gap, after the end of the old one, and %.2f s before the gap closed, and had the lock (PID %s) when the uninstall (PID %s) came to ask for it; the last helper ended %.2f s after the gap",
+			helper-opened, closed-helper, is["helper"], is["uninstall"], helperEnd-closed)
+	case begins == 0:
+		v.why = "the network did not begin in the gap"
+	case is["uninstall"] == "" || is["before"] != is["uninstall"] || is["after"] != is["uninstall"]:
+		v.why = fmt.Sprintf("the uninstall (PID %q) did not have the lock all the time, but %q and %q", is["uninstall"], is["before"], is["after"])
+	default:
+		pid := 0
+		if m := endedLine.FindStringSubmatch(is["line"]); m != nil {
+			pid, _ = strconv.Atoi(m[1])
 		}
-		r.say("PROOF: %s: a new helper began %.2f s after the gap opened and %.2f s before it closed, and had the lock (PID %s) when the uninstall (PID %s) came to ask for it; the last helper ended %.2f s after the gap",
-			what, helper-opened, closed-helper, is["helper"], is["uninstall"], helperEnd-closed)
-		return true
+		if pid <= pids["opened"] || pid >= pids["closed"] {
+			v.why = "the start line of the network did not begin and end in the gap: " + is["line"]
+			break
+		}
+		v.proof = fmt.Sprintf("in the gap the NETWORK started, not the helper, which the lock keeps out on purpose: the network began %.2f s after the gap opened, its start line (PID %d) ended before %.2f s, and the uninstall (PID %s) had the lock all the time: %d helpers came of it; the network was stopped %.2f s after the gap; the start line: %s",
+			begins-opened, pid, v.open, is["uninstall"], v.late, networkEnd-closed, is["line"])
 	}
-	if begins == 0 || begun == 0 || is["before"] != is["uninstall"] || is["after"] != is["uninstall"] {
-		return false
-	}
-	if late > 0 {
-		r.t.Errorf("%s: %d HELPERS BEGAN though the uninstall had the lock", what, late)
-	}
-	r.say("PROOF: %s: in the gap the NETWORK started, not the helper, which the lock keeps out on purpose: the network began %.2f s after the gap opened, its start line ended before %.2f s, and the uninstall (PID %s) had the lock all the time: %d helpers came of it; the network was stopped %.2f s after the gap; the start line: %s",
-		what, begins-opened, begun-opened, is["uninstall"], late, networkEnd-closed, is["line"])
-	return true
+	return v
 }
 
 // rounds reads which rounds of a case are to run: all without NODES_UPDATE_ROUNDS.
