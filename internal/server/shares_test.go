@@ -24,10 +24,11 @@ type share struct {
 	UploadLimit     *uploadLimit
 	Services        *int
 	Check, Problem  *string
-	Uses            []struct {
+	Uses []struct {
 		Node           struct{ Target string }
 		Setting, Trial string
 		Seconds        int
+		RequestedBy    string
 		State, Problem *string
 		StateSince     *time.Time
 	}
@@ -335,7 +336,7 @@ func TestATrialAndThenOn(t *testing.T) {
 	beta.tells(t, using(third.Trial, "expired", nil))
 	refused(409, "no-passed-trial", "on")
 	use(t, e, "beta", "trial")
-	if s := use(t, e, "beta", "off"); len(s.Uses) != 0 {
+	if s := use(t, e, "beta", "off"); len(s.Uses) != 1 || s.Uses[0].Node.Target != "beta" || s.Uses[0].Setting != "off" || s.Uses[0].State != nil || s.Uses[0].Problem != nil || s.Uses[0].StateSince != nil {
 		t.Errorf("%+v", s)
 	}
 	use(t, e, "beta", "off")
@@ -689,5 +690,262 @@ func TestAnUploadLimit(t *testing.T) {
 	e.Must(t, testkit.Admin, "PUT", path, map[string]any{"mbit": 0}, nil)
 	if l := listed(); l != nil {
 		t.Errorf("switched off: %+v", l)
+	}
+}
+
+// A node that joins gets an automatic trial on its first report, and moves to on once it passes, without admin action.
+// Other nodes' uses are left untouched.
+func TestAutoShareUseOnJoin(t *testing.T) {
+	e, alpha, beta, _ := sharing(t)
+	putShare(t, e, nil)
+	alpha.tells(t, shared("working", appsCheck, nil))
+	betaTrial := use(t, e, "beta", "trial").Uses[0].Trial
+	beta.tells(t, using(betaTrial, "passed", nil))
+	use(t, e, "beta", "on")
+
+	// A new node joins while the share already exists and has a check address.
+	e.Sync(t, "alpha", "beta", "gamma", "delta")
+	e.Join(t, "delta", "delta")
+	delta := &machine{Env: e, n: 4, name: "delta"}
+
+	// The join peer list itself must not carry the trial (agent starts with fresh == false).
+	if list, _ := delta.peers(t); len(list.Self.Uses) != 0 {
+		t.Fatalf("trial started before first report: %+v", list.Self)
+	}
+	if s := listShares(t, e)[0]; len(s.Uses) != 1 || s.Uses[0].Node.Target != "beta" {
+		t.Fatalf("before first report: %+v", s.Uses)
+	}
+
+	// First report activates the automatic trial.
+	delta.tells(t, nil)
+	list, _ := delta.peers(t)
+	if len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "trial" || list.Self.Uses[0].Subnet != appsNet || list.Self.Uses[0].Seconds != 600 {
+		t.Fatalf("after first report: %+v", list.Self)
+	}
+	trialID := list.Self.Uses[0].ID
+	if mine, _ := alpha.peers(t); !slices.Equal(mine.Self.Shares[0].Users, []string{"100.97.0.2", "100.97.0.4"}) {
+		t.Errorf("sharer users: %q", mine.Self.Shares[0].Users)
+	}
+	if s := listShares(t, e)[0]; len(s.Uses) != 2 || s.Uses[1].Node.Target != "delta" || s.Uses[1].Setting != "trial" || s.Uses[1].RequestedBy != "automatic" || s.Uses[1].Trial != trialID {
+		t.Fatalf("shares list during auto trial: %+v", s.Uses)
+	}
+
+	// Passing the check automatically confirms on, without admin action.
+	delta.tells(t, using(trialID, "passed", nil))
+	if list, _ := delta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "on" || list.Self.Uses[0].ID != trialID {
+		t.Errorf("peer list after pass: %+v", list.Self)
+	}
+	s := listShares(t, e)[0]
+	if len(s.Uses) != 2 {
+		t.Fatalf("shares list after pass: %+v", s.Uses)
+	}
+	if u := s.Uses[0]; u.Node.Target != "beta" || u.Setting != "on" || u.Trial != betaTrial {
+		t.Errorf("beta changed: %+v", u)
+	}
+	if u := s.Uses[1]; u.Node.Target != "delta" || u.Setting != "on" || u.Trial != trialID || u.RequestedBy != "automatic" || str(u.State) != "passed" {
+		t.Errorf("delta after pass: %+v", u)
+	}
+}
+
+// A pending automatic trial waits until the sharer reports a check address.
+func TestAutoShareUseWaitsForCheck(t *testing.T) {
+	e, alpha, _, _ := sharing(t)
+	putShare(t, e, nil)
+	e.Sync(t, "alpha", "beta", "gamma", "delta")
+	e.Join(t, "delta", "delta")
+	delta := &machine{Env: e, n: 4, name: "delta"}
+
+	delta.tells(t, nil)
+	if list, _ := delta.peers(t); len(list.Self.Uses) != 0 {
+		t.Fatalf("trial started without check address: %+v", list.Self)
+	}
+
+	alpha.tells(t, shared("working", appsCheck, nil))
+	delta.tells(t, nil)
+	if list, _ := delta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "trial" {
+		t.Fatalf("trial did not start once check address arrived: %+v", list.Self)
+	}
+}
+
+// A failed, expired, or stopped automatic trial leaves the node off with its reason shown, removes it from peer lists,
+// does not retry on later reports, and does not block share edits or deletion.
+func TestAutoShareUseFailedOrExpired(t *testing.T) {
+	for _, tc := range []struct {
+		state   string
+		problem any
+		want    string
+	}{
+		{"failed", "overlaps eth0 10.231.0.0/24", "overlaps eth0 10.231.0.0/24"},
+		{"expired", nil, "null"},
+		{"stopped", "stopped by operator", "stopped by operator"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			e, alpha, _, _ := sharing(t)
+			putShare(t, e, nil)
+			alpha.tells(t, shared("working", appsCheck, nil))
+			e.Sync(t, "alpha", "beta", "gamma", "delta")
+			e.Join(t, "delta", "delta")
+			delta := &machine{Env: e, n: 4, name: "delta"}
+
+			delta.tells(t, nil)
+			list, _ := delta.peers(t)
+			if len(list.Self.Uses) != 1 {
+				t.Fatalf("expected auto trial: %+v", list.Self)
+			}
+			trialID := list.Self.Uses[0].ID
+
+			delta.tells(t, using(trialID, tc.state, tc.problem))
+			if list, _ := delta.peers(t); len(list.Self.Uses) != 0 {
+				t.Errorf("still in peer list: %+v", list.Self)
+			}
+			if mine, _ := alpha.peers(t); len(mine.Self.Shares[0].Users) != 0 {
+				t.Errorf("still in sharer users: %q", mine.Self.Shares[0].Users)
+			}
+			s := listShares(t, e)[0]
+			if len(s.Uses) != 1 || s.Uses[0].Node.Target != "delta" || s.Uses[0].Setting != "off" ||
+				str(s.Uses[0].State) != tc.state || str(s.Uses[0].Problem) != tc.want || s.Uses[0].StateSince == nil {
+				t.Fatalf("unexpected share use: %+v", s.Uses)
+			}
+
+			// Subsequent reports must not retry.
+			delta.tells(t, nil)
+			if list, _ := delta.peers(t); len(list.Self.Uses) != 0 {
+				t.Errorf("retried after %s: %+v", tc.state, list.Self)
+			}
+
+			// Does not block share edits or deletion.
+			e.Must(t, testkit.Admin, "DELETE", sharePath("alpha"), nil, nil)
+		})
+	}
+}
+
+// A use switched off by an admin stays off across reports and rejoins, and manual trials still require manual confirmation.
+func TestAutoShareUseAdminOffPersists(t *testing.T) {
+	e, alpha, beta, gamma := sharing(t)
+	putShare(t, e, nil)
+	alpha.tells(t, shared("working", appsCheck, nil))
+
+	// Case 1: admin switches off while on.
+	betaTrial := use(t, e, "beta", "trial").Uses[0].Trial
+	beta.tells(t, using(betaTrial, "passed", nil))
+	use(t, e, "beta", "on")
+	use(t, e, "beta", "off")
+	// Second off is an idempotent no-op.
+	e.Quiet(t)
+	use(t, e, "beta", "off")
+	if got := told(t, e); len(got) != 0 {
+		t.Errorf("second off was not a no-op: %v", got)
+	}
+	// Stays off across reports, same-key rejoin, and new-key rejoin.
+	beta.tells(t, nil)
+	beta.Join(t, "beta", "beta")
+	beta.tells(t, nil)
+	beta.Join(t, "beta", "beta-new")
+	beta.name = "beta-new"
+	beta.tells(t, nil)
+	if list, _ := beta.peers(t); len(list.Self.Uses) != 0 {
+		t.Errorf("beta re-enrolled after admin off: %+v", list.Self)
+	}
+
+	// Case 2: admin switches off before join.
+	e.Sync(t, "alpha", "beta", "gamma", "delta")
+	use(t, e, "delta", "off")
+	e.Join(t, "delta", "delta")
+	delta := &machine{Env: e, n: 4, name: "delta"}
+	delta.tells(t, nil)
+	if list, _ := delta.peers(t); len(list.Self.Uses) != 0 {
+		t.Errorf("delta enrolled despite pre-join admin off: %+v", list.Self)
+	}
+
+	// Case 3: admin switches off during an active auto-trial.
+	gamma.Join(t, "gamma", "gamma-new")
+	gamma.name = "gamma-new"
+	gamma.tells(t, nil)
+	if list, _ := gamma.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "trial" {
+		t.Fatalf("gamma did not get auto trial: %+v", list.Self)
+	}
+	use(t, e, "gamma", "off")
+	gamma.tells(t, nil)
+	gamma.Join(t, "gamma", "gamma-newer")
+	gamma.name = "gamma-newer"
+	gamma.tells(t, nil)
+	if list, _ := gamma.peers(t); len(list.Self.Uses) != 0 {
+		t.Errorf("gamma re-enrolled after admin off during trial: %+v", list.Self)
+	}
+
+	// Admin can still run a manual trial on an opted-out node, and it does NOT auto-confirm.
+	manual := use(t, e, "delta", "trial")
+	var manualID string
+	for _, u := range manual.Uses {
+		if u.Node.Target == "delta" {
+			manualID = u.Trial
+		}
+	}
+	if manualID == "" {
+		t.Fatalf("no manual trial for delta: %+v", manual.Uses)
+	}
+	delta.tells(t, using(manualID, "passed", nil))
+	for _, u := range listShares(t, e)[0].Uses {
+		if u.Node.Target == "delta" && (u.Setting != "trial" || str(u.State) != "passed") {
+			t.Errorf("manual trial auto-confirmed or wrong state: %+v", u)
+		}
+	}
+	use(t, e, "delta", "off")
+
+	// None of the admin-off entries block share deletion.
+	e.Must(t, testkit.Admin, "DELETE", sharePath("alpha"), nil, nil)
+}
+
+// Creating a share does not auto-enroll already-joined nodes.
+func TestAutoShareUsePutShareDoesNotEnrollExistingNodes(t *testing.T) {
+	e, alpha, beta, gamma := sharing(t)
+	putShare(t, e, nil)
+	alpha.tells(t, shared("working", appsCheck, nil))
+	beta.tells(t, nil)
+	gamma.tells(t, nil)
+	if s := listShares(t, e)[0]; len(s.Uses) != 0 {
+		t.Errorf("existing nodes enrolled on PutShare: %+v", s.Uses)
+	}
+	for _, m := range []*machine{beta, gamma} {
+		if list, _ := m.peers(t); len(list.Self.Uses) != 0 {
+			t.Errorf("%s got uses: %+v", m.name, list.Self)
+		}
+	}
+}
+
+// Same-key rejoin keeps an active on use; new-key rejoin drops it and runs a fresh auto-trial.
+func TestAutoShareUseRejoinKeys(t *testing.T) {
+	e, alpha, beta, _ := sharing(t)
+	putShare(t, e, nil)
+	alpha.tells(t, shared("working", appsCheck, nil))
+	first := use(t, e, "beta", "trial").Uses[0].Trial
+	beta.tells(t, using(first, "passed", nil))
+	use(t, e, "beta", "on")
+
+	// Same keys: stays on, no new trial.
+	beta.Join(t, "beta", "beta")
+	if list, _ := beta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "on" || list.Self.Uses[0].ID != first {
+		t.Fatalf("same-key rejoin changed on use: %+v", list.Self)
+	}
+	beta.tells(t, nil)
+	if list, _ := beta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "on" || list.Self.Uses[0].ID != first {
+		t.Fatalf("report after same-key rejoin changed on use: %+v", list.Self)
+	}
+
+	// New keys: old on use is dropped, first report starts a fresh auto-trial, pass confirms on.
+	beta.Join(t, "beta", "beta-new")
+	beta.name = "beta-new"
+	if list, _ := beta.peers(t); len(list.Self.Uses) != 0 {
+		t.Fatalf("new-key rejoin kept old use: %+v", list.Self)
+	}
+	beta.tells(t, nil)
+	list, _ := beta.peers(t)
+	if len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "trial" || list.Self.Uses[0].ID == first {
+		t.Fatalf("new-key rejoin did not start fresh auto-trial: %+v", list.Self)
+	}
+	second := list.Self.Uses[0].ID
+	beta.tells(t, using(second, "passed", nil))
+	if list, _ := beta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "on" || list.Self.Uses[0].ID != second {
+		t.Fatalf("new-key auto-trial did not confirm on: %+v", list.Self)
 	}
 }
