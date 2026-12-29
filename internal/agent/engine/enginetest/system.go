@@ -203,6 +203,13 @@ func (e *Engine) ReloadConfig() {
 	e.emit("daemon", "reload", "6a5ae7f7-9b3c-4d9b-8a7c-000000000000", map[string]string{"name": "node"})
 }
 
+// EmitEvent emits a synthetic Docker event through the normal event filter and stream.
+func (e *Engine) EmitEvent(kind, action, id string, attributes map[string]string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.emit(kind, action, id, attributes)
+}
+
 // WaitListening waits until so many follow the events: a client knows that it does a moment before it is so.
 func (e *Engine) WaitListening(followers int) {
 	e.t.Helper()

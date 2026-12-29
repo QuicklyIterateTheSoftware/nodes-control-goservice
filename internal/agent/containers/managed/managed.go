@@ -32,7 +32,25 @@ const (
 	labelApplication  = "qits.platform.deployments.application"
 
 	lookEvery  = containers.LookEvery
+	lookPause  = 5 * time.Second
+	lookSettle = 500 * time.Millisecond
 	sizesEvery = 15 * time.Minute
+)
+
+// eventTypes and eventActions restrict the Docker event subscription to lifecycle
+// changes that can affect managed inventory. Omitting Actions causes every container
+// health check to emit exec_create, exec_start, and exec_die (and health_status).
+var (
+	eventTypes = []string{"container", "image", "volume", "service", "config", "secret"}
+	eventActions = []string{
+		// container
+		"create", "start", "stop", "die", "destroy", "rename",
+		// image
+		"pull", "tag", "untag", "delete", "import", "load",
+		// volume (create, destroy covered above)
+		// swarm service, config, secret (create covered above)
+		"update", "remove",
+	}
 )
 
 // Host is what the loop uses from containers.Process.
@@ -46,7 +64,9 @@ type Host interface {
 type Options struct {
 	Docker *engine.Client
 	Tick   time.Duration
-	Sleep  func(ctx context.Context, d time.Duration) bool
+	// Pause is the minimum interval between consecutive inventory looks. Defaults to lookPause.
+	Pause time.Duration
+	Sleep func(ctx context.Context, d time.Duration) bool
 }
 
 // New constructs a containers.Managed loop for containers.Join.
@@ -70,6 +90,7 @@ type Loop struct {
 	sizedAt  time.Time
 	lookedAt time.Time
 	asked    bool
+	askedAt  time.Time
 }
 
 func newLoop(h Host, o Options) *Loop {
@@ -80,6 +101,9 @@ func newLoop(h Host, o Options) *Loop {
 		o.Sleep = agent.Wait
 	}
 	o.Tick = cmp.Or(o.Tick, time.Second)
+	if o.Pause <= 0 {
+		o.Pause = lookPause
+	}
 	return &Loop{
 		o:      o,
 		host:   h,
@@ -91,28 +115,71 @@ func newLoop(h Host, o Options) *Loop {
 	}
 }
 
+func (l *Loop) settle() time.Duration {
+	return min(l.o.Pause, lookSettle)
+}
+
+// nextLookLocked returns when the next look is due, or immediate=true before the first look.
+// Caller must hold l.mu.
+func (l *Loop) nextLookLocked() (at time.Time, immediate bool) {
+	if l.lookedAt.IsZero() {
+		return time.Time{}, true
+	}
+	periodic := l.lookedAt.Add(lookEvery)
+	if !l.asked {
+		return periodic, false
+	}
+	due := l.lookedAt.Add(l.o.Pause)
+	if settle := l.askedAt.Add(l.settle()); settle.After(due) {
+		due = settle
+	}
+	if periodic.Before(due) {
+		due = periodic
+	}
+	return due, false
+}
+
 // Run watches Docker and refreshes the managed inventory until ctx ends.
 func (l *Loop) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { l.follow(ctx) })
 
-	l.ask()
 	tick := time.NewTicker(l.o.Tick)
 	defer tick.Stop()
+
+	timer := time.NewTimer(0)
+	timer.Stop()
+	defer timer.Stop()
+
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		now := l.host.Now()
+		l.mu.Lock()
+		dueAt, immediate := l.nextLookLocked()
+		runNow := immediate || !now.Before(dueAt)
+		if runNow {
+			l.asked = false
+			l.askedAt = time.Time{}
+		}
+		l.mu.Unlock()
+
+		if runNow {
+			l.look(ctx)
+			continue
+		}
+
+		timer.Reset(dueAt.Sub(now))
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-l.wake:
+			timer.Stop()
+		case <-timer.C:
 		case <-tick.C:
-		}
-		l.mu.Lock()
-		due := l.asked || l.lookedAt.IsZero() || l.host.Now().Sub(l.lookedAt) >= lookEvery
-		l.asked = false
-		l.mu.Unlock()
-		if due {
-			l.look(ctx)
+			timer.Stop()
 		}
 	}
 }
@@ -120,8 +187,9 @@ func (l *Loop) Run(ctx context.Context) error {
 func (l *Loop) follow(ctx context.Context) {
 	for ctx.Err() == nil {
 		stream, err := l.docker.Events(ctx, engine.EventFilter{
-			Types: []string{"container", "image", "volume", "service", "config", "secret"},
-			Since: l.host.Now().Add(-5 * time.Second),
+			Types:   eventTypes,
+			Actions: eventActions,
+			Since:   l.host.Now().Add(-5 * time.Second),
 		})
 		if err != nil {
 			if !l.o.Sleep(ctx, time.Second) {
@@ -162,13 +230,34 @@ func (l *Loop) Add(r *control.ContainersReport) {
 }
 
 func (l *Loop) ask() {
+	now := l.host.Now()
 	l.mu.Lock()
-	l.asked = true
-	l.mu.Unlock()
-	select {
-	case l.wake <- struct{}{}:
-	default:
+	wake := !l.asked
+	if wake {
+		l.asked = true
+		l.askedAt = now
 	}
+	l.mu.Unlock()
+	if wake {
+		select {
+		case l.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (l *Loop) lookFailed(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	now := l.host.Now()
+	l.mu.Lock()
+	l.lookedAt = now
+	if !l.asked {
+		l.asked = true
+		l.askedAt = now
+	}
+	l.mu.Unlock()
 }
 
 func (l *Loop) look(ctx context.Context) {
@@ -182,18 +271,22 @@ func (l *Loop) look(ctx context.Context) {
 
 	info, err := l.docker.Info(ctx)
 	if err != nil {
+		l.lookFailed(ctx)
 		return
 	}
 	allContainers, err := l.docker.Containers(ctx)
 	if err != nil {
+		l.lookFailed(ctx)
 		return
 	}
 	allImages, err := l.docker.Images(ctx)
 	if err != nil {
+		l.lookFailed(ctx)
 		return
 	}
 	allVolumes, err := l.docker.Volumes(ctx)
 	if err != nil {
+		l.lookFailed(ctx)
 		return
 	}
 	if needSizes {

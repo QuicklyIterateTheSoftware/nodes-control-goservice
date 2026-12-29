@@ -383,7 +383,7 @@ func (n *node) start() {
 				relays.New(relays.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
 				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
 				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}),
-				managed.New(managed.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
+				managed.New(managed.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Pause: 10 * time.Millisecond}),
 				terminals.New(terminals.Options{Docker: engine.New(n.d.Socket)}))})
 	}()
 	n.end = func() {

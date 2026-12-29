@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -22,11 +23,40 @@ type fakeHost struct {
 }
 
 func (h *fakeHost) Log() *slog.Logger { return slog.New(slog.DiscardHandler) }
-func (h *fakeHost) Now() time.Time    { return h.now }
+func (h *fakeHost) Now() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.now.IsZero() {
+		return time.Now()
+	}
+	return h.now
+}
 func (h *fakeHost) Changed() {
 	h.mu.Lock()
 	h.changes++
 	h.mu.Unlock()
+}
+
+func countCalls(calls []string, target string) int {
+	n := 0
+	for _, c := range calls {
+		if c == target {
+			n++
+		}
+	}
+	return n
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
 }
 
 func TestManagedInventoryPlatformOnlyAndNoSecretValues(t *testing.T) {
@@ -178,5 +208,303 @@ func TestManagedInventoryPlatformOnlyAndNoSecretValues(t *testing.T) {
 		if strings.Contains(string(raw), forbidden) {
 			t.Errorf("report JSON contains forbidden string %q: %s", forbidden, string(raw))
 		}
+	}
+}
+
+func TestFollowIgnoresExecAndHealthEvents(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	d := enginetest.New(t)
+	d.SetSwarm("manager")
+	cli := engine.New(d.Socket)
+	d.Load("registry.qits.example.org/qits/app:1.0", enginetest.Image{HealthCheck: true})
+
+	containerIDs := make([]string, 0, 10)
+	for i := range 10 {
+		cid, _, err := cli.Create(ctx, engine.Spec{
+			Name:   fmt.Sprintf("nodes-hc-%d", i),
+			Image:  "registry.qits.example.org/qits/app:1.0",
+			Labels: map[string]string{"qits.nodes.id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cli.Start(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		containerIDs = append(containerIDs, cid)
+	}
+
+	pause := 50 * time.Millisecond
+	host := &fakeHost{}
+	loop := newLoop(host, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: pause})
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- loop.Run(loopCtx) }()
+	t.Cleanup(func() {
+		stopLoop()
+		<-done
+	})
+
+	d.WaitListening(1)
+	waitUntil(t, 2*time.Second, "initial look", func() bool {
+		return countCalls(d.Calls(), "GET /containers/json") >= 1
+	})
+	// Allow any startup replay from Since=-5s to coalesce and finish.
+	time.Sleep(3 * pause)
+
+	// Open a control watcher subscribed specifically to exec/health events to prove
+	// enginetest genuinely emits and filters Actions on the wire.
+	controlStream, err := cli.Events(ctx, engine.EventFilter{
+		Types:   []string{"container"},
+		Actions: []string{"exec_create", "exec_start", "exec_die", "health_status"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controlStream.Close()
+	d.WaitListening(2)
+
+	before := d.Calls()
+	baseContainers := countCalls(before, "GET /containers/json")
+	baseImages := countCalls(before, "GET /images/json")
+	baseVolumes := countCalls(before, "GET /volumes")
+
+	// Fire 30 healthcheck exec events (3 per container) + health_status + non-lifecycle events.
+	for i, cid := range containerIDs {
+		attrs := map[string]string{"name": fmt.Sprintf("nodes-hc-%d", i)}
+		d.EmitEvent("container", "exec_create: /bin/sh -c curl -f http://localhost/health", cid, attrs)
+		d.EmitEvent("container", "exec_start: /bin/sh -c curl -f http://localhost/health", cid, attrs)
+		d.EmitEvent("container", "exec_die", cid, attrs)
+		d.EmitEvent("container", "exec_detach", cid, attrs)
+		d.EmitEvent("container", "attach", cid, attrs)
+		d.EmitEvent("container", "resize", cid, attrs)
+		d.EmitEvent("container", "top", cid, attrs)
+		d.SetHealth(cid, "healthy")
+	}
+
+	// Confirm the control watcher received all 40 exec/health events (30 exec + 10 health_status).
+	for n := range 40 {
+		ev, err := controlStream.Next()
+		if err != nil {
+			t.Fatalf("control watcher failed after %d events: %v", n, err)
+		}
+		if ev.Type != "container" {
+			t.Fatalf("unexpected event type %q", ev.Type)
+		}
+	}
+
+	// Wait well beyond Pause; managed loop must have performed ZERO extra looks.
+	time.Sleep(4 * pause)
+	after := d.Calls()
+	if got := countCalls(after, "GET /containers/json") - baseContainers; got != 0 {
+		t.Errorf("extra GET /containers/json calls = %d, want 0", got)
+	}
+	if got := countCalls(after, "GET /images/json") - baseImages; got != 0 {
+		t.Errorf("extra GET /images/json calls = %d, want 0", got)
+	}
+	if got := countCalls(after, "GET /volumes") - baseVolumes; got != 0 {
+		t.Errorf("extra GET /volumes calls = %d, want 0", got)
+	}
+}
+
+func TestFollowDebouncesLifecycleBurst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	d := enginetest.New(t)
+	d.SetSwarm("manager")
+	cli := engine.New(d.Socket)
+	d.Load("registry.qits.example.org/qits/app:1.0", enginetest.Image{})
+
+	pause := 180 * time.Millisecond
+	host := &fakeHost{}
+	loop := newLoop(host, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: pause})
+	loop.Take(&control.WantedList{
+		Version: 1,
+		Cleanup: &control.WantedCleanup{
+			ImagePrefixes:  []string{"registry.qits.example.org/qits/"},
+			RegistryPrefix: "registry.qits.example.org/",
+		},
+	})
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- loop.Run(loopCtx) }()
+	t.Cleanup(func() {
+		stopLoop()
+		<-done
+	})
+
+	d.WaitListening(1)
+	waitUntil(t, 2*time.Second, "initial look", func() bool {
+		return countCalls(d.Calls(), "GET /containers/json") >= 1
+	})
+	// Wait past Pause so the loop is idle (quiet period before burst).
+	time.Sleep(pause + 60*time.Millisecond)
+
+	before := d.Calls()
+	baseContainers := countCalls(before, "GET /containers/json")
+	baseImages := countCalls(before, "GET /images/json")
+	baseVolumes := countCalls(before, "GET /volumes")
+
+	// Emit a burst of 20+ relevant lifecycle events mixed with exec_* and health_status events.
+	if _, err := cli.CreateVolume(ctx, "nodes-transient-vol", map[string]string{"qits.nodes.id": "tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.RemoveVolume(ctx, "nodes-transient-vol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.CreateVolume(ctx, "nodes-final-vol", map[string]string{"qits.nodes.id": "final"}); err != nil {
+		t.Fatal(err)
+	}
+	cid, _, err := cli.Create(ctx, engine.Spec{
+		Name:   "nodes-final-ctr",
+		Image:  "registry.qits.example.org/qits/app:1.0",
+		Labels: map[string]string{"qits.nodes.id": "00000000-0000-4000-8000-000000000099"},
+		Mounts: []engine.Mount{{Volume: "nodes-final-vol", Target: "/data"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.Start(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 16 {
+		d.EmitEvent("container", "exec_create: /bin/sh -c true", cid, map[string]string{"name": "nodes-final-ctr"})
+		d.EmitEvent("container", "exec_start: /bin/sh -c true", cid, map[string]string{"name": "nodes-final-ctr"})
+		d.EmitEvent("container", "exec_die", cid, map[string]string{"name": "nodes-final-ctr"})
+		d.EmitEvent("container", "health_status: healthy", cid, map[string]string{"name": "nodes-final-ctr"})
+		switch i % 4 {
+		case 0:
+			d.EmitEvent("image", "pull", "registry.qits.example.org/qits/app:1.0", nil)
+		case 1:
+			d.EmitEvent("container", "create", cid, map[string]string{"name": "nodes-final-ctr"})
+		case 2:
+			d.EmitEvent("container", "start", cid, map[string]string{"name": "nodes-final-ctr"})
+		case 3:
+			d.EmitEvent("volume", "destroy", "nodes-transient-vol", nil)
+		}
+	}
+
+	hasVol := func(name string) (control.ManagedVolume, bool) {
+		var r control.ContainersReport
+		loop.Add(&r)
+		if r.Managed == nil {
+			return control.ManagedVolume{}, false
+		}
+		for _, v := range r.Managed.Volumes {
+			if v.Name == name {
+				return v, true
+			}
+		}
+		return control.ManagedVolume{}, false
+	}
+
+	waitUntil(t, 2*time.Second, "final state reflected after burst", func() bool {
+		v, ok := hasVol("nodes-final-vol")
+		return ok && !v.Unused && slices.Contains(v.UsedBy, "nodes-final-ctr")
+	})
+	// Wait past another Pause to confirm no stray second look occurs.
+	time.Sleep(pause + 60*time.Millisecond)
+
+	afterBurst1 := d.Calls()
+	if got := countCalls(afterBurst1, "GET /containers/json") - baseContainers; got != 1 {
+		t.Errorf("burst 1 GET /containers/json calls = %d, want 1", got)
+	}
+	if got := countCalls(afterBurst1, "GET /images/json") - baseImages; got != 1 {
+		t.Errorf("burst 1 GET /images/json calls = %d, want 1", got)
+	}
+	if got := countCalls(afterBurst1, "GET /volumes") - baseVolumes; got != 1 {
+		t.Errorf("burst 1 GET /volumes calls = %d, want 1", got)
+	}
+	if _, ok := hasVol("nodes-transient-vol"); ok {
+		t.Error("destroyed transient volume still present in report")
+	}
+
+	// Second check: events arriving inside the Pause window after a look coalesce into one
+	// single look that waits until Pause has elapsed.
+	// Trigger one look and immediately emit a second burst inside the pause window.
+	if _, err := cli.CreateVolume(ctx, "nodes-second-vol", map[string]string{"qits.nodes.id": "second"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 2*time.Second, "second volume reflected", func() bool {
+		_, ok := hasVol("nodes-second-vol")
+		return ok
+	})
+	mid := d.Calls()
+	midContainers := countCalls(mid, "GET /containers/json")
+
+	// Immediately inside the pause window after that look, create a third volume + 10 events.
+	if _, err := cli.CreateVolume(ctx, "nodes-third-vol", map[string]string{"qits.nodes.id": "third"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		d.EmitEvent("service", "update", "svc-1", map[string]string{"name": "svc-1"})
+	}
+	// Still well inside Pause: no look should have fired yet.
+	time.Sleep(pause / 3)
+	if got := countCalls(d.Calls(), "GET /containers/json") - midContainers; got != 0 {
+		t.Errorf("look fired too early inside Pause window: got %d extra calls, want 0", got)
+	}
+	waitUntil(t, 2*time.Second, "third volume reflected after pause", func() bool {
+		_, ok := hasVol("nodes-third-vol")
+		return ok
+	})
+	time.Sleep(pause + 60*time.Millisecond)
+	if got := countCalls(d.Calls(), "GET /containers/json") - midContainers; got != 1 {
+		t.Errorf("in-window burst GET /containers/json calls = %d, want 1", got)
+	}
+}
+
+func TestTakeBurstCoalescesAndReflectsFinalState(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	d := enginetest.New(t)
+	cli := engine.New(d.Socket)
+	d.Load("registry.qits.example.org/p1/a:1.0", enginetest.Image{})
+	d.Load("registry.qits.example.org/p2/b:1.0", enginetest.Image{})
+
+	pause := 150 * time.Millisecond
+	host := &fakeHost{}
+	loop := newLoop(host, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: pause})
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- loop.Run(loopCtx) }()
+	t.Cleanup(func() {
+		stopLoop()
+		<-done
+	})
+
+	d.WaitListening(1)
+	waitUntil(t, 2*time.Second, "initial look", func() bool {
+		return countCalls(d.Calls(), "GET /containers/json") >= 1
+	})
+	time.Sleep(pause + 50*time.Millisecond)
+
+	base := countCalls(d.Calls(), "GET /containers/json")
+	for i := range 15 {
+		prefix := "registry.qits.example.org/p1/"
+		if i == 14 {
+			prefix = "registry.qits.example.org/p2/"
+		}
+		loop.Take(&control.WantedList{
+			Version: 1,
+			Cleanup: &control.WantedCleanup{ImagePrefixes: []string{prefix}},
+		})
+	}
+
+	waitUntil(t, 2*time.Second, "final Take prefix reflected", func() bool {
+		var r control.ContainersReport
+		loop.Add(&r)
+		if r.Managed == nil || len(r.Managed.Images) != 1 {
+			return false
+		}
+		return r.Managed.Images[0].Repository == "registry.qits.example.org/p2/b"
+	})
+	time.Sleep(pause + 50*time.Millisecond)
+	if got := countCalls(d.Calls(), "GET /containers/json") - base; got != 1 {
+		t.Errorf("Take burst GET /containers/json calls = %d, want 1", got)
 	}
 }
