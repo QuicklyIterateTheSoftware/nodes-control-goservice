@@ -444,9 +444,9 @@ func TestTheLockAfterAnUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waited := make(chan func(), 1)
+	waited, other := make(chan func(), 1), s // it is another process
 	go func() {
-		free, _ := s.Lock(context.Background(), 10*time.Second)
+		free, _ := other.Lock(context.Background(), 10*time.Second)
 		waited <- free
 	}()
 	ctl := s.Systemctl
