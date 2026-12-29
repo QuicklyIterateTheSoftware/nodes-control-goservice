@@ -57,6 +57,8 @@ The fourth word of a line in `update-queue` says `beside` or `alone`. The cases 
 | `start-boot-busy` | its load is the machine's own, and both processors are full |
 | `start-boot-nocard` | the machine looks once, 25 s after the network runs, and ends |
 
+The cases `crash-loop-fails-in*` and `crash-loop-killed*` start another program while the helper of the old one is in a try, or has been killed in it. The old try fails, or succeeds (`-ok`); the new program has to have a try of its own.
+
 A case that is red only beside others belongs to them, too: run it by its name, without `-m`, before you believe a red.
 A fifth word `ends` says that a red of this case ends the round at once: the machines that run are ended without a result. Every other red is noted, and the round goes on. That word counts only for the queue, not for named cases.
 
@@ -69,6 +71,12 @@ WITH=<commit of the mend> BEFORE=<live version> docs/trials/update-round.sh <dir
 ```
 
 It goes on only when nothing but the files of the trial differs from the fold, and no file of a package that the agent is built from; it prints the commit of the fold, and each log has it. Started again it goes on where it was. When the fold has moved on, it begins anew; name the commit instead of the branch to stay with it.
+
+A round takes hours, so start it detached: `setsid nohup <the command above> > <directory>/run.log 2>&1 < /dev/null &`.
+
+- **See a red at once:** `<directory>/ALARM` exists as soon as a case has not passed, with its reason and its log. The last line of `run.log` is `RESULT:` when all is over.
+- **Stop it** after the cases that run now: `touch <directory>/stop`. **At once:** `pkill -TERM -f 'update-trial.sh <directory> '`, which also ends the machines, without a result.
+- The refold of a request with the same code of the agent does not end a round that names the commit.
 
 ## Read the result
 

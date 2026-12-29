@@ -124,7 +124,7 @@ agent impatient "$repo" $updates '	late = 30 * time.Minute' '	late = 2 * time.Mi
 UPDATES='/^ReadWritePaths=/d' agent updunit "$repo"
 agent updends "$repo" $updates '	u.lives(u.life.Starts + 1)' '	u.lives(u.life.Starts + 1)
 	os.Exit(3)'
-# Those that say in the journal when they are tried as the updater. The try of two of them takes 20 s after its look at the installed program, of 30 that it has.
+# Those that say in the journal when they are tried as the updater. The try of two of them takes 17 s after its look at the installed program, of 30 that it has.
 says=('	if u.keeper, err = identify(u.staged()); err != nil {' '	fmt.Fprintln(os.Stderr, "A TRY BEGINS OF "+u.Build)
 	if u.keeper, err = identify(u.staged()); err != nil {'
   '	return ctx.Err()
@@ -137,7 +137,7 @@ says=('	if u.keeper, err = identify(u.staged()); err != nil {' '	fmt.Fprintln(os
 // nothing is a disk')
 rest='	u.own, u.Disk, u.Door = true, nothing{},'
 waits='	fmt.Fprintln(os.Stderr, "A TRY WAITS OF "+u.Build)
-	time.Sleep(20 * time.Second)'
+	time.Sleep(17 * time.Second)'
 agent trygood "$repo" $updates "${says[@]}"
 agent tryslow "$repo" $updates "${says[@]}" "$rest" "$waits
 $rest"

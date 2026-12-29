@@ -394,7 +394,7 @@ func (r *trial) tries() (is string, inside bool) {
 }
 
 // anotherInTry puts another program in the place of old and starts its network while the helper of old is in the middle of a try, which has the lock. The try
-// of old takes 20 s, and then fails (tryfails) or succeeds (tryslow): neither may count for the new program, which has to have a try of its own before it is the
+// of old takes 17 s, and then fails (tryfails) or succeeds (tryslow): neither may count for the new program, which has to have a try of its own before it is the
 // updater. Those programs say in the journal which one is tried. With killed the helper has been killed before, and systemd goes on with the try alone.
 // With tryfails and its helper alive, the network of the same program starts first: that may not end the helper.
 func anotherInTry(old string, killed bool) func(*trial) {

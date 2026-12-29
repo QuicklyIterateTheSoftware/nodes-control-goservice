@@ -9,7 +9,7 @@
 #
 # Each case gets a new machine of 768 MiB. With -m as many run beside each other, each in a directory of its own, <directory>/machines/<n>; a case that is
 # "alone" in update-queue, or not in it, runs while no other does, after the others. The results are in <directory>/results.tsv, which only this script writes, and
-# <directory>/cases/<case>.log. `touch <directory>/stop` ends it after the cases that run now; started again, it goes on with the next one.
+# <directory>/cases/<case>.log, and those that have not passed also in <directory>/ALARM. `touch <directory>/stop` ends it after the cases that run now; started again, it goes on with the next one.
 #
 #   QUEUE=<file>       another list than update-queue. It is read anew before each case, so it may be changed meanwhile
 #   KEEP_FREE=<MiB>    memory of the container that is left to others: a machine starts only with 1200 MiB beside that. 2500 without it
@@ -123,7 +123,7 @@ collect() { # the results of the cases that are over
     idle=$(date +%s)
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$name" "$commit" "$result" "$took" "${beside[$n]}" "$why" >> "$results"
     say "$name $result after $took s, peak $peak MiB $why"
-    [ $result = PASSED ] || bad=$((bad + 1))
+    [ $result = PASSED ] || { bad=$((bad + 1)); printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$name" "$result" "$why" "$dir/cases/$name.log" >> "$dir/ALARM"; }
     if [ $named = 0 ] && [ $result = RED ] && [ "$(word "$name" 5 -)" = ends ]; then
       say "$name ends the round"
       over=1
