@@ -347,7 +347,13 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 		"a running container on a node that is away" + byAdmin: func() map[string]any { away(running); return params(admin) },
 		"a stopped container on a node that is away" + byAdmin: func() map[string]any { away(stopped); return params(admin) },
 		"a running container on a node without free memory" + byAdmin: func() map[string]any {
-			running().free(t, 1024)
+			// Its agent knows all it can be asked for, and its container has little, so that memory is what every request lacks.
+			d := laptop()
+			d.able(t)
+			d.request(t, func(r map[string]any) { r["memoryMb"] = 1024 })
+			d.take(t)
+			d.made(t, "running", "running", 0, map[string]any{"health": "healthy", "memoryUsedBytes": 512 << 20, "limitMb": 1024, "limitChange": d.change})
+			d.free(t, 1024)
 			return params(admin, "other", otherID)
 		},
 		"a node whose requests for containers are too large together" + byAdmin: func() map[string]any {
