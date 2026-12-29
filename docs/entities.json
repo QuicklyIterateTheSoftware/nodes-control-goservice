@@ -1386,6 +1386,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ShareUseAuto",
+      "table": "share_use_auto",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "dto": "ShareList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.SharedVolume",
       "table": "shared_volume",
       "marking": "domain",

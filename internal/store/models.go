@@ -580,6 +580,19 @@ type ShareUse struct {
 	SaidAt      *time.Time
 }
 
+type ShareUseAuto struct {
+	NodeID      string
+	SharerID    string
+	Kind        string
+	TrialID     *string
+	Seconds     *int32
+	RequestedAt *time.Time
+	RequestedBy *string
+	SaidState   *string
+	SaidProblem *string
+	SaidAt      *time.Time
+}
+
 type SharedVolume struct {
 	ID     string
 	NodeID string
