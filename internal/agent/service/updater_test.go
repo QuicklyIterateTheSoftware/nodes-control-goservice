@@ -110,6 +110,180 @@ func TestInstallTheUpdater(t *testing.T) {
 	begin(nil)
 }
 
+// When an old install helper is stopped after its try — between writing the keeper and writing/starting the unit —
+// the next InstallUpdater recovers into a whole, consistent state (Keeper, UpdateUnit, LifeFile/Lives) matching the new binary.
+func TestInstallUpdaterRecoversInterruptedBetweenKeeperAndUnit(t *testing.T) {
+	newProgramFile := func(t *testing.T, body string) (string, string) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "nodes-agent-new")
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h, err := FileSHA256(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, h
+	}
+
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, s Service, oldProgram string)
+	}{
+		{
+			name: "first_install_stopped_after_keeper_before_link_and_unit",
+			setup: func(t *testing.T, s Service, _ string) {
+				if err := os.MkdirAll(s.UpdateDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.Keeper(), []byte("old-agent"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "first_install_stopped_after_keeper_and_link_before_unit",
+			setup: func(t *testing.T, s Service, _ string) {
+				if err := os.MkdirAll(s.UpdateDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.Keeper(), []byte("old-agent"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(s.updateLink()), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/etc/systemd/system/"+UpdateUnit, s.updateLink()); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "repair_stopped_after_life_removed_and_keeper_written_before_unit",
+			setup: func(t *testing.T, s Service, _ string) {
+				if err := os.MkdirAll(s.UpdateDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.Keeper(), []byte("old-agent"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(s.updateLink()), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/etc/systemd/system/"+UpdateUnit, s.updateLink()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.UnitPath(UpdateUnit), []byte("stale-unit"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "repair_with_stale_life_file_and_old_keeper_before_unit_update",
+			setup: func(t *testing.T, s Service, _ string) {
+				if err := os.MkdirAll(s.UpdateDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.Keeper(), []byte("old-agent"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(s.updateLink()), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/etc/systemd/system/"+UpdateUnit, s.updateLink()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(s.UnitPath(UpdateUnit), []byte("stale-unit"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				// Stale life.json from an even older keeper that does not match the partially written files.
+				if err := os.WriteFile(s.LifeFile(), []byte(`{"keeper":"0000","unit":"1111","starts":1}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "old_helper_interrupted_right_after_keeper_and_unit_before_restart",
+			setup: func(t *testing.T, s Service, oldProgram string) {
+				// Run a real InstallUpdater for oldProgram that fails on the post-write daemon-reload
+				// (simulating termination right after Keeper and UpdateUnit are written, before restart).
+				reloads := 0
+				ctl := s.Systemctl
+				s.Systemctl = func(args ...string) error {
+					if args[0] == "daemon-reload" {
+						reloads++
+						if reloads == 2 {
+							return errors.New("interrupted")
+						}
+					}
+					return ctl(args...)
+				}
+				if err := s.InstallUpdater(oldProgram); err == nil {
+					t.Fatal("expected simulated interruption after unit write")
+				}
+				if content(s.Keeper()) != "one" || !s.UpdaterEnabled() || there(s.LifeFile()) {
+					t.Fatalf("unexpected partial state: keeper=%q enabled=%v life=%v", content(s.Keeper()), s.UpdaterEnabled(), there(s.LifeFile()))
+				}
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, oldProgram, calls := updating(t)
+			c.setup(t, s, oldProgram)
+
+			newProgram, newHash := newProgramFile(t, "new-good-agent")
+			*calls = nil
+
+			need, err := s.NeedsUpdater(newProgram)
+			if err != nil || !need {
+				t.Fatalf("NeedsUpdater after interruption: need=%v err=%v", need, err)
+			}
+			if err := s.InstallUpdater(newProgram); err != nil {
+				t.Fatalf("InstallUpdater recovery failed: %v", err)
+			}
+			if got := content(s.Keeper()); got != "new-good-agent" {
+				t.Errorf("Keeper = %q, want %q", got, "new-good-agent")
+			}
+			if got := content(s.UnitPath(UpdateUnit)); got != string(UpdateUnitFile()) {
+				t.Errorf("UpdateUnit mismatch: got %d bytes, want %d bytes", len(got), len(UpdateUnitFile()))
+			}
+			if !s.UpdaterEnabled() {
+				t.Error("updater is not enabled after recovery")
+			}
+			if there(s.Staged()) || there(s.UnitPath(TrialUnit)) {
+				t.Error("staged binary or trial unit left behind after recovery")
+			}
+			if there(s.LifeFile()) {
+				t.Errorf("stale LifeFile remained after recovery: %q", content(s.LifeFile()))
+			}
+			if !slices.Equal(*calls, installing) {
+				t.Errorf("systemctl calls = %q, want %q", *calls, installing)
+			}
+
+			unitHash, err := FileSHA256(s.UnitPath(UpdateUnit))
+			if err != nil {
+				t.Fatal(err)
+			}
+			life, ran := s.Lives()
+			if ran || life.Keeper != newHash || life.Unit != unitHash || life.Starts != 0 {
+				t.Errorf("Lives() before first start = %+v (ran=%v), want Keeper=%s Unit=%s Starts=0 ran=false", life, ran, newHash, unitHash)
+			}
+
+			// Once the recovered updater starts and records its life, Keeper, UpdateUnit, and LifeFile all match the new binary.
+			lived(t, s, 1)
+			life, ran = s.Lives()
+			if !ran || life.Keeper != newHash || life.Unit != unitHash || life.Starts != 1 {
+				t.Errorf("Lives() after first start = %+v (ran=%v), want Keeper=%s Unit=%s Starts=1 ran=true", life, ran, newHash, unitHash)
+			}
+			if need, err := s.NeedsUpdater(newProgram); err != nil || need {
+				t.Errorf("NeedsUpdater after healthy start: need=%v err=%v", need, err)
+			}
+		})
+	}
+}
+
 func TestInstallUpdaterRespectsDisableDuringAndAfterTry(t *testing.T) {
 	t.Run("disabled_during_try_on_repair", func(t *testing.T) {
 		s, program, calls := updating(t)
