@@ -32,17 +32,30 @@ type Config struct {
 	OwnUpdates bool
 	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
 	UnusedImagesFor time.Duration
+	// GlancesImage is the image that an agent runs for a machine's load view: QITS_NODES_GLANCES_IMAGE.
+	GlancesImage string
 }
 
 //go:embed Dockerfile.pins
 var pins string
 
-var mirrorPin = regexp.MustCompile(`(?m)^ARG MIRROR_NODE=\S+/qits/qits-mirror-node-go:(\S+)$`)
+var (
+	mirrorPin  = regexp.MustCompile(`(?m)^ARG MIRROR_NODE=\S+/qits/qits-mirror-node-go:(\S+)$`)
+	glancesPin = regexp.MustCompile(`(?m)^ARG GLANCES=registry\.qits\.\$\{QITS_DOMAIN\}/(\S+)$`)
+)
 
 // MirrorVersion is the release of the mirror that this one of the service is made with.
 func MirrorVersion() string {
 	if m := mirrorPin.FindStringSubmatch(pins); m != nil {
 		return m[1]
+	}
+	return "" // a test looks that it never is
+}
+
+// GlancesImage is the image for a machine's load view in the registry of domain.
+func GlancesImage(domain string) string {
+	if m := glancesPin.FindStringSubmatch(pins); m != nil {
+		return "registry.qits." + domain + "/" + m[1]
 	}
 	return "" // a test looks that it never is
 }
@@ -97,6 +110,7 @@ func Load() (Config, error) {
 		c.UnusedImagesFor < time.Minute || c.UnusedImagesFor%time.Second != 0 {
 		return Config{}, fmt.Errorf("QITS_NODES_UNUSED_IMAGES_FOR: want whole seconds and at least 1m, such as 24h")
 	}
+	c.GlancesImage = text("QITS_NODES_GLANCES_IMAGE", GlancesImage(c.Domain))
 	return c, nil
 }
 

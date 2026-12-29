@@ -38,6 +38,7 @@ var OpenPrefixes = []string{
 	"/nodes/api/agent/container-logs",
 	"/nodes/api/agent/service-comparisons",
 	"/nodes/api/agent/services",
+	"/nodes/api/agent/terminals",
 }
 
 // SessionPaths are what a browser may read with a qits-session cookie.
@@ -53,7 +54,7 @@ type Options struct {
 
 // Gated is o with the credential check and the browser's session.
 func (o Options) Gated(validator *auth.Validator, client *auth.ClientCredentials, log *slog.Logger) Options {
-	o.Gate = &auth.Normalizer{Validator: validator, Client: client, Log: log}
+	o.Gate = &auth.Normalizer{Validator: validator, Client: client, Domain: o.Domain, Log: log}
 	o.Session = &auth.SessionGate{Client: client, Log: log}
 	return o
 }

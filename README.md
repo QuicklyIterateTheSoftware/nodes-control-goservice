@@ -354,6 +354,8 @@ from the control service, makes the machine's Docker look like it, and reports w
   its notes are in `cleanup.state` (contract, section 20).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
   only while no release step runs, and takes one back that does not serve. Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.
+- **It reports what it manages of the platform** (`internal/agent/containers/managed`, contract section 24.1): the platform's images, volumes, Swarm configs and Swarm secret names (never values, and nothing foreign), served at `GET /nodes/api/nodes/{node}/{images,volumes,configs,secrets}` (`qits nodes images|volumes|configs|secrets`).
+- **It carries interactive terminals** (`internal/agent/containers/terminals`, contract section 24.2): shells in running platform containers (`EXEC`) and machine load views (`GLANCES`) for browser operators, streamed over the agent's existing outbound HTTP/2 connection so relayed nodes need no public address and no extra TCP connection. Platform services (`qits:system`) cannot open, attach to, or close a terminal.
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.
 - **`uninstall`** removes the service, its state and that key. The containers run on, a relay too: `docker rm -f $(docker ps -aq --filter label=qits.nodes.relay)`.
@@ -411,12 +413,18 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   that agent in `/work/agent-build`, the same mark that is in the program. It looks for it in qits-artifacts at its start and
   every 5 minutes, takes the newest release with it, and has the programs in memory.
   - **So a release whose deployment is held or fails rolls out no agent,** and a machine that joins meanwhile gets the agent
-    of the service that runs. `qits release-request hold-deploy` holds back both.
+    of the service that runs. `qits release-request hold-deploy` holds back both. Not so for a revert while the service is
+    put back: see "When the service is put back" below.
   - **A release that changes the agent also deploys the service.** The image has no version in it, so a release that changes
     neither gives the same image, and qits-deployments keeps the running task. The script and `docs/openapi.yml` are part of
     the service.
   - **When the service is put back, no agent is changed:** those of the later release stay. To take an agent back,
     release its revert. So an agent has to work with the service before it.
+    - **Before a rollback,** look at `qits nodes update show`: not while a node is at `installing`. A service from before
+      2026.1229.25310 ends the watch of a runner over a new agent, and a bad one stays.
+    - **While it is put back,** publish a revert only when the nodes may change: it reaches them although its deployment is
+      held. To get the later agent back after that, release the later version anew.
+    - The reasons are in the [contract](docs/contract.md), section 12, "The limits of a rollback".
   - **When the store has no program with this build,** the service offers nothing, answers a join with `503`, and says so
     in one WARN; `qits nodes update show` says `unavailable`. It goes on by itself when the program is there. qits-artifacts
     keeps only the two newest releases, so this can happen after a restart behind two later releases. What is in memory stays.

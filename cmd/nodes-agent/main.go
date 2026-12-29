@@ -93,17 +93,18 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 		flags.StringVar(&audience, "audience", "", "")
 		flags.StringVar(&tokenFile, "token-file", "", "")
 	}
-	var installing, checking, trying bool
+	var installing, checking, trying, retrying bool
 	if command == "update" {
 		flags.BoolVar(&installing, "install", false, "")
 		flags.BoolVar(&checking, "check", false, "")
 		flags.BoolVar(&trying, "try", false, "")
+		flags.BoolVar(&retrying, "retry", false, "")
 	}
 	err := flags.Parse(args)
 	second := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "docker"
 	third := command == "unit" && flags.NArg() == 1 && flags.Arg(0) == "update"
 	useOff := command == "use" && flags.NArg() == 1 && flags.Arg(0) == "off"
-	if err != nil || flags.NArg() > 0 && !second && !third && !useOff || installing && checking || trying && (installing || checking) || command == "use" && !useOff {
+	if err != nil || flags.NArg() > 0 && !second && !third && !useOff || installing && checking || trying && (installing || checking) || retrying && !installing || command == "use" && !useOff {
 		if err == nil {
 			fmt.Fprint(errs, usage)
 		}
@@ -124,6 +125,8 @@ func run(args []string, in io.Reader, out, errs io.Writer, s service.Service) in
 	switch command {
 	case "update":
 		switch {
+		case installing && retrying:
+			err = installUpdaterRetry(ctx, errs, s)
 		case installing:
 			err = installUpdater(ctx, s, starting)
 		case checking:

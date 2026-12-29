@@ -111,6 +111,11 @@ func (p *Process) OpenService(w *control.WantedService) (ServiceSecrets, error) 
 	return p.key.openService(w)
 }
 
+// OpenLogin unseals a registry login sealed for this node (nil when sealed is nil).
+func (p *Process) OpenLogin(sealed, sealedFor *string) (*Login, error) {
+	return p.key.openLogin(sealed, sealedFor)
+}
+
 // Listed is when the control service last said what is wanted, or that nothing has changed: the loop has that list. It is zero before the first time since the start.
 func (p *Process) Listed() time.Time {
 	p.mu.Lock()

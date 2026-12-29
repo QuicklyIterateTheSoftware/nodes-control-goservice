@@ -352,8 +352,10 @@ func TestTheServiceIsAway(t *testing.T) {
 		}
 		// Of all that changes meanwhile only the newest arrives.
 		m.service.reports = nil
-		m.loop.set(control.StateExited)
-		m.loop.set(control.StateGone)
+		for _, state := range []string{control.StateExited, control.StateGone} {
+			m.loop.set(state)
+			synctest.Wait() // a report that is on its way arrives when the service comes back right then, and says what was so when it left
+		}
 		m.service.see(func() { m.service.status = 0 })
 		m.after(time.Minute)
 		if r := m.service.reports; len(r) == 0 || r[0].Containers[0].State != control.StateGone || m.status().Service != "ok" {

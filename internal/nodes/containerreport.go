@@ -137,6 +137,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err := cleanMirror(r.Mirror); err != nil {
 		return missing, err
 	}
+	if err := cleanManaged(r.Managed); err != nil {
+		return missing, err
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return missing, err
@@ -252,6 +255,9 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		return err
 	}
 	if err := n.takeSwarm(ctx, w, was, r); err != nil {
+		return err
+	}
+	if err := n.takeManaged(ctx, w, node, r.Managed); err != nil {
 		return err
 	}
 	return n.takeSubnets(ctx, w, was, r) // after the swarm, whose range it may have

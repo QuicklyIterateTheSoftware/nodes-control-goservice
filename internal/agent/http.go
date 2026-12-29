@@ -210,6 +210,9 @@ func (a *answers) RoundTrip(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
+			if r.Context().Err() == context.Canceled && res != nil && res.ProtoMajor == 2 {
+				return // canceling one multiplexed HTTP/2 stream does not mean the connection broke
+			}
 			lost()
 		} else if on != nil && a.l.answered(on.via) {
 			go a.back(t, *r.URL)

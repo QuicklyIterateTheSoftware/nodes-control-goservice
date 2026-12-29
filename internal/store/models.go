@@ -313,6 +313,15 @@ type NodeCleanup struct {
 	Networks []byte
 }
 
+type NodeManaged struct {
+	NodeID     string
+	Images     []byte
+	Volumes    []byte
+	Configs    []byte
+	Secrets    []byte
+	ReportedAt time.Time
+}
+
 type NodeMirror struct {
 	NodeID        string
 	Manager       string

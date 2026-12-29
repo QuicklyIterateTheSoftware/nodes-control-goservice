@@ -71,7 +71,7 @@ func builderRequest() map[string]any {
 // able has laptop's agent know what the builder needs.
 func (d *docker) able(t *testing.T) {
 	t.Helper()
-	d.member = map[string]any{"abilities": []any{"tmpfs", "swap", "process-sandbox"}}
+	d.member = map[string]any{"abilities": []any{"tmpfs", "swap", "process-sandbox", "terminal"}}
 	d.report(t)
 }
 
@@ -258,6 +258,11 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 	of := func(token string) map[string]any {
 		return map[string]any{"agentToken": token, "container": containerID, "question": questionID}
 	}
+	ofTerm := func(token string) map[string]any {
+		m := of(token)
+		m["terminal"] = noTerminal
+		return m
+	}
 	const byAgent = "containers, asked by the agent of their node"
 	return map[string]func() map[string]any{
 		"a node with Docker" + byAdmin:                               func() map[string]any { laptop(); return params(admin, "node", "laptop") },
@@ -409,24 +414,24 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			return map[string]any{"agentToken": agent, "etag": header.Get("ETag")}
 		},
 		byAgent + " with wrong values":                    func() map[string]any { running(); return of(agent) },
-		byAgent + " whose clock is ten minutes slow":      func() map[string]any { running(); return of(agentWrongClock) },
-		"no such container, asked by the agent of a node": func() map[string]any { laptop(); return of(agent) },
+		byAgent + " whose clock is ten minutes slow":      func() map[string]any { running(); return ofTerm(agentWrongClock) },
+		"no such container, asked by the agent of a node": func() map[string]any { laptop(); return ofTerm(agent) },
 		byAgent + " with a token that was used": func() map[string]any {
 			d := running()
 			token := d.headers(t)
 			e.Must(t, "", "GET", wantedPath, nil, nil, token...)
 			e.usedToken.Store(token[1])
-			return of(agentUsedToken)
+			return ofTerm(agentUsedToken)
 		},
 		"containers of a node that was removed, asked by its agent": func() map[string]any {
 			running()
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
-			return of(agent)
+			return ofTerm(agent)
 		},
 		"containers, asked too often by the agent of their node": func() map[string]any {
 			running()
 			e.now.Store(e.busy)
-			return of(agent)
+			return ofTerm(agent)
 		},
 	}
 }

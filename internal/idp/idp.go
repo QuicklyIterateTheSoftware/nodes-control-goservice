@@ -16,6 +16,11 @@ const (
 	maxAnswer = 1 << 20
 	// nodeMirror is the kind of client that qits-idp gives the rights of a mirror.
 	nodeMirror = "node-mirror"
+	// imagePull is the kind of token that qits-idp gives no role: the registry lets every valid token pull
+	// and none without qits:ci-run push (qits-5487).
+	imagePull = "image-pull"
+	// imagePullExpiry is how long a glances image-pull token lives if revocation fails, in seconds.
+	imagePullExpiry = 300
 )
 
 // Client calls qits-idp as this service's own client, which is all that these operations take.
@@ -48,6 +53,49 @@ func (c *Client) Decommission(ctx context.Context, id string) error {
 	status, _, err := c.call(ctx, http.MethodDelete, "/api/clients/"+url.PathEscape(id), nil)
 	if err == nil && status != http.StatusNoContent && status != http.StatusNotFound {
 		err = fmt.Errorf("qits-idp did not end the client %s: it answered %d", id, status)
+	}
+	return err
+}
+
+// CommissionImagePull commissions a short-lived zero-role token at qits-idp that can only pull
+// images from this platform's registry (qits-5487).
+func (c *Client) CommissionImagePull(ctx context.Context, contextID string) (id, token string, err error) {
+	body, err := json.Marshal(struct {
+		ContextKind string   `json:"contextKind"`
+		ContextID   string   `json:"contextId"`
+		GitRefs     []string `json:"gitRefs"`
+		ExpiresIn   int      `json:"expiresIn"`
+	}{
+		ContextKind: imagePull,
+		ContextID:   contextID,
+		GitRefs:     []string{},
+		ExpiresIn:   imagePullExpiry,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	status, answer, err := c.call(ctx, http.MethodPost, "/api/tokens", body)
+	if err != nil {
+		return "", "", err
+	}
+	var made struct {
+		TokenID string `json:"tokenId"`
+		Token   string `json:"token"`
+	}
+	if status != http.StatusCreated || json.Unmarshal(answer, &made) != nil || made.TokenID == "" || made.Token == "" {
+		return "", "", fmt.Errorf("qits-idp made no image-pull token: it answered %d", status) // never the answer, which may have the token
+	}
+	return made.TokenID, made.Token, nil
+}
+
+// RevokeToken ends a commissioned token. It is fine when the token is gone already (404).
+func (c *Client) RevokeToken(ctx context.Context, id string) error {
+	if id == "" {
+		return nil
+	}
+	status, _, err := c.call(ctx, http.MethodDelete, "/api/tokens/"+url.PathEscape(id), nil)
+	if err == nil && status != http.StatusNoContent && status != http.StatusNotFound {
+		err = fmt.Errorf("qits-idp did not revoke the token %s: it answered %d", id, status)
 	}
 	return err
 }
