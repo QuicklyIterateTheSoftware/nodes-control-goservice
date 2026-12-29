@@ -400,15 +400,14 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{
 			State: builder, OperationID: "getAgentContainers", Variant: "(with tmpfs, swap and the process sandbox)", ReadsHeaders: []string{"ETag"},
-			Consumes: []string{"version", "revision", "network", "services", "removals", "logs", "containers[].spec.tmpfs[].path", "containers[].spec.tmpfs[].sizeMb",
-				"containers[].spec.swapMb", "containers[].spec.imageBuilds", "containers[].spec.processSandbox"},
-			Exact: []string{"version"},
+			Consumes: []string{"version", "revision", "network", "services", "removals", "logs", "containers"},
+			Exact:    []string{"version"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				raw, _, err := client(base, op).Containers(ctx, "", 0)
 				if err != nil {
 					return err
 				}
-				l, err := control.ParseWanted(raw, laptop)
+				l, err := control.ParseWanted(raw, op.Params["node"])
 				if err != nil {
 					return err
 				}

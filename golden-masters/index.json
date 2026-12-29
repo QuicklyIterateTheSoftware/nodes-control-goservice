@@ -9091,7 +9091,7 @@
           },
           "status": 200,
           "responseHeaders": {
-            "ETag": "\"f669c10d3d66b308a02c3126fae7bec1\""
+            "ETag": "\"28f17d0ef6f8c2736f75eda369b76a52\""
           },
           "file": "a-builder-of-images-asked-by-the-agent-of-its-node/getAgentContainers.json",
           "frozen": {
