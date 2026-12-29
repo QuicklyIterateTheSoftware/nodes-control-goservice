@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // PTYStream is a live hijacked TTY stream into a container exec or attached container.
@@ -29,6 +30,9 @@ func (s *PTYStream) Read(p []byte) (int, error) { return s.br.Read(p) }
 
 // Write sends raw input bytes to the container's TTY.
 func (s *PTYStream) Write(p []byte) (int, error) { return s.conn.Write(p) }
+
+// SetWriteDeadline sets the write deadline on the underlying hijacked Docker socket.
+func (s *PTYStream) SetWriteDeadline(t time.Time) error { return s.conn.SetWriteDeadline(t) }
 
 // Resize changes the PTY dimensions.
 func (s *PTYStream) Resize(ctx context.Context, cols, rows int) error {

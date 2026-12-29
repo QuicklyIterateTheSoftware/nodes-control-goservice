@@ -71,6 +71,7 @@ func (m *Manager) ServeWebSocket(w http.ResponseWriter, r *http.Request, id, dom
 		return
 	}
 	defer conn.CloseNow()
+	conn.SetReadLimit(512 << 10)
 
 	sink := &wsSink{conn: conn, writeTimeout: m.writeTimeout}
 	handle := m.Attach(id, sink, func(exitCode int) {
@@ -120,7 +121,9 @@ func (m *Manager) ServeWebSocket(w http.ResponseWriter, r *http.Request, id, dom
 		}
 		switch frame.Type {
 		case "data":
-			handle.Input([]byte(frame.Data))
+			if !handle.Input(r.Context(), []byte(frame.Data)) {
+				return
+			}
 		case "resize":
 			handle.Resize(frame.Cols, frame.Rows)
 		}

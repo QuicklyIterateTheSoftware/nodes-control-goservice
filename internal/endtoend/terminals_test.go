@@ -40,22 +40,43 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 )
 
-type staticToken string
+type fakeImagePullTokens struct {
+	mu           sync.Mutex
+	commissioned []string
+	revoked      []string
+	next         int
+}
 
-func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
+func (f *fakeImagePullTokens) CommissionImagePull(_ context.Context, contextID string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next++
+	id := "img-pull-id-" + strings.ReplaceAll(contextID, " ", "-")
+	f.commissioned = append(f.commissioned, contextID)
+	return id, "glances-pull-jwt", nil
+}
+
+func (f *fakeImagePullTokens) RevokeToken(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revoked = append(f.revoked, id)
+	return nil
+}
 
 // TestTerminalsAndManagedListsEndToEnd proves ACs #1, #2, #3, #4, #5 end to end:
 // - AC #1: EXEC terminal into a container on a node with NO public address, behind a 2-connection
 //   relay (matching forward.go's forwardsPerNode=2) over multiplexed HTTP/2 TLS — zero listening
 //   ports on the node, zero extra TCP connections!
-// - AC #2: GLANCES load view pulls image with sealed oauth2 token, runs with host pid/net and
-//   docker.sock:ro, enforces per-node singleton (200 on second POST), and cleans up on DELETE!
+// - AC #2: GLANCES load view pulls image with sealed image-pull token (username "token") and revokes
+//   it right after OpenTerminal finishes, runs with host pid/net and docker.sock:ro, enforces
+//   per-node singleton (200 on second POST), and cleans up on DELETE!
 // - AC #3 & #4: Managed images, volumes, configs and secrets include ONLY platform objects, zero
 //   foreign objects leak, and secrets return ONLY {"name": "..."} with zero secret values anywhere!
 func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 	w := newWorld(t, "relayed")
 	w.Nodes.GlancesImage = config.GlancesImage(testkit.Domain)
-	w.Nodes.Tokens = staticToken("glances-pull-jwt")
+	pullTokens := &fakeImagePullTokens{}
+	w.Nodes.ImagePullTokens = pullTokens
 
 	// Start a TLS+HTTP/2 control server (like tlsserve.Serve in production) so the relayed node
 	// multiplexes WantedList, reports, AND terminal streams onto a single HTTP/2 TCP connection!
@@ -123,7 +144,7 @@ func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 	d.SetSwarm("manager")
 	d.Load("registry.qits.example.org/qits/app:1", enginetest.Image{})
 	d.Load("docker.io/library/foreign:latest", enginetest.Image{})
-	d.Publish(w.Nodes.GlancesImage, enginetest.Image{Login: &enginetest.Login{Username: "oauth2", Password: "glances-pull-jwt"}})
+	d.Publish(w.Nodes.GlancesImage, enginetest.Image{Login: &enginetest.Login{Username: "token", Password: "glances-pull-jwt"}})
 	cli := engine.New(d.Socket)
 	// Foreign container, volume, config, secret + platform config & secret.
 	if _, err := cli.CreateVolume(t.Context(), "foreign-vol", nil); err != nil {
@@ -410,9 +431,19 @@ func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 		t.Fatalf("singleton GLANCES IDs differ: %s vs %s", g1.ID, g2.ID)
 	}
 
-	// Verify glances pulled with sealed oauth2 token!
-	if login, pulled := d.PulledWith(w.Nodes.GlancesImage); !pulled || login.Username != "oauth2" || login.Password != "glances-pull-jwt" {
+	// Verify glances pulled with sealed zero-role image-pull token (username "token") AND revoked right after OpenTerminal!
+	if login, pulled := d.PulledWith(w.Nodes.GlancesImage); !pulled || login.Username != "token" || login.Password != "glances-pull-jwt" {
 		t.Fatalf("glances pull login = %+v, pulled=%v", login, pulled)
+	}
+	pullTokens.mu.Lock()
+	commissioned := append([]string(nil), pullTokens.commissioned...)
+	revoked := append([]string(nil), pullTokens.revoked...)
+	pullTokens.mu.Unlock()
+	if len(commissioned) == 0 || commissioned[0] != "glances relayed" {
+		t.Fatalf("expected glances image-pull token commissioned for %q, got %v", "glances relayed", commissioned)
+	}
+	if len(revoked) != len(commissioned) || revoked[0] != "img-pull-id-glances-relayed" {
+		t.Fatalf("expected glances image-pull token revoked immediately after OpenTerminal: commissioned=%v revoked=%v", commissioned, revoked)
 	}
 
 	// DELETE closes the GLANCES session and removes the ephemeral glances container!

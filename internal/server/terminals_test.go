@@ -2,15 +2,22 @@ package server_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/crypto/nacl/box"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -259,4 +266,251 @@ func TestTerminalValidationAndRefusals(t *testing.T) {
 	if code, _, raw := e.Call(t, testkit.Admin, "DELETE", "/nodes/api/terminals/00000000-0000-4000-8000-0000000000ff", nil); code != 404 || !strings.Contains(string(raw), "unknown-terminal") {
 		t.Fatalf("unknown terminal DELETE: %d %s", code, raw)
 	}
+}
+
+type stubImagePullTokens struct {
+	mu           sync.Mutex
+	next         int
+	commissioned []string
+	revoked      []string
+	fail         error
+}
+
+func (s *stubImagePullTokens) CommissionImagePull(_ context.Context, contextID string) (string, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail != nil {
+		return "", "", s.fail
+	}
+	s.next++
+	id := fmt.Sprintf("tok-%d", s.next)
+	s.commissioned = append(s.commissioned, contextID)
+	return id, fmt.Sprintf("pull-jwt-%d", s.next), nil
+}
+
+func (s *stubImagePullTokens) RevokeToken(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.revoked = append(s.revoked, id)
+	return nil
+}
+
+func (s *stubImagePullTokens) snapshot() (commissioned, revoked []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.commissioned...), append([]string(nil), s.revoked...)
+}
+
+func TestGlancesImagePullTokenLifecycle(t *testing.T) {
+	// Guard against ever re-introducing a control-service token source on nodes.Nodes.
+	if _, hasTokens := reflect.TypeOf(nodes.Nodes{}).FieldByName("Tokens"); hasTokens {
+		t.Fatal("nodes.Nodes must not carry a control-service Tokens field")
+	}
+
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.abilities = []string{"terminal"}
+	alpha.report(t)
+
+	pull := &stubImagePullTokens{}
+	e.Nodes.ImagePullTokens = pull
+	e.Nodes.Terminals = terminals.NewManager(terminals.Options{
+		StartTimeout: 250 * time.Millisecond,
+		Now:          e.Clock.Now,
+	})
+
+	type wantedTerm struct {
+		ID        string  `json:"id"`
+		Kind      string  `json:"kind"`
+		Image     *string `json:"image"`
+		Sealed    *string `json:"sealed"`
+		SealedFor *string `json:"sealedFor"`
+	}
+
+	// Controllable agent responder that captures each WantedTerminal and replies Ready, Error, or stalls.
+	var modeMu sync.Mutex
+	agentMode := "ready" // "ready" | "error" | "timeout"
+	var capturedMu sync.Mutex
+	var captured []wantedTerm
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		e.Nodes.Terminals.CloseAll()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		etag := ""
+		seen := map[string]bool{}
+		for ctx.Err() == nil {
+			req, _ := http.NewRequestWithContext(ctx, "GET", e.URL+wantedPath, nil)
+			if etag != "" {
+				req.Header.Set("If-None-Match", etag)
+				req.Header.Set("Prefer", "wait=1")
+			}
+			h := alpha.headers(t)
+			req.Header.Set(h[0], h[1])
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return
+			}
+			raw, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != 200 {
+				continue
+			}
+			etag = res.Header.Get("ETag")
+			var wl struct {
+				Terminals []wantedTerm `json:"terminals"`
+			}
+			_ = json.Unmarshal(raw, &wl)
+			for _, wt := range wl.Terminals {
+				if seen[wt.ID] {
+					continue
+				}
+				seen[wt.ID] = true
+				capturedMu.Lock()
+				captured = append(captured, wt)
+				capturedMu.Unlock()
+
+				modeMu.Lock()
+				mode := agentMode
+				modeMu.Unlock()
+				if mode == "timeout" {
+					continue
+				}
+				go func(id, m string) {
+					pr, pw := io.Pipe()
+					areq, _ := http.NewRequestWithContext(ctx, "POST", e.URL+"/nodes/api/agent/terminals/"+id, pr)
+					ah := alpha.headers(t)
+					areq.Header.Set(ah[0], ah[1])
+					ares, err := http.DefaultClient.Do(areq)
+					if err != nil {
+						_ = pw.Close()
+						return
+					}
+					defer ares.Body.Close()
+					defer pw.Close()
+					if m == "error" {
+						_ = terminals.WriteFrame(pw, terminals.FrameError, []byte("simulated pull error"))
+						return
+					}
+					_ = terminals.WriteFrame(pw, terminals.FrameReady, nil)
+					for {
+						f, err := terminals.ReadFrame(ares.Body)
+						if err != nil || f.Kind == terminals.FrameClose {
+							return
+						}
+					}
+				}(wt.ID, mode)
+			}
+		}
+	}()
+
+	// 1. Platform registry image on success: commissions image-pull token, seals username "token", revokes on return.
+	e.Nodes.GlancesImage = "registry.qits." + testkit.Domain + "/hub/nicolargo/glances:4.5.6-full"
+	code, _, raw := e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"})
+	if code != 201 {
+		t.Fatalf("POST GLANCES (success) = %d %s", code, raw)
+	}
+	var opened struct{ ID string }
+	_ = json.Unmarshal(raw, &opened)
+	commissioned, revoked := pull.snapshot()
+	if len(commissioned) != 1 || commissioned[0] != "glances alpha" || len(revoked) != 1 || revoked[0] != "tok-1" {
+		t.Fatalf("after success: commissioned=%v revoked=%v", commissioned, revoked)
+	}
+	capturedMu.Lock()
+	wt1 := captured[len(captured)-1]
+	capturedMu.Unlock()
+	if wt1.Sealed == nil || wt1.SealedFor == nil {
+		t.Fatalf("expected sealed login in WantedTerminal, got %+v", wt1)
+	}
+	cipher, err := base64.StdEncoding.DecodeString(*wt1.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, ok := box.OpenAnonymous(nil, cipher, alpha.public, alpha.private)
+	if !ok {
+		t.Fatal("could not unseal WantedTerminal login with node's sealing key")
+	}
+	var doc struct {
+		RegistryLogin struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		} `json:"registryLogin"`
+	}
+	if err := json.Unmarshal(plain, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.RegistryLogin.Username != "token" || doc.RegistryLogin.Password != "pull-jwt-1" {
+		t.Fatalf("unsealed login = %+v, want username=token password=pull-jwt-1", doc.RegistryLogin)
+	}
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/terminals/"+opened.ID, nil, nil)
+
+	// 2. Agent FrameError: token must STILL be revoked immediately!
+	modeMu.Lock()
+	agentMode = "error"
+	modeMu.Unlock()
+	if code, _, _ := e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"}); code != 503 {
+		t.Fatalf("POST GLANCES (agent error) = %d, want 503", code)
+	}
+	commissioned, revoked = pull.snapshot()
+	if len(commissioned) != 2 || len(revoked) != 2 || revoked[1] != "tok-2" {
+		t.Fatalf("after FrameError: commissioned=%v revoked=%v", commissioned, revoked)
+	}
+
+	// 3. Agent timeout: token must STILL be revoked immediately!
+	modeMu.Lock()
+	agentMode = "timeout"
+	modeMu.Unlock()
+	if code, _, _ := e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"}); code != 503 {
+		t.Fatalf("POST GLANCES (timeout) = %d, want 503", code)
+	}
+	commissioned, revoked = pull.snapshot()
+	if len(commissioned) != 3 || len(revoked) != 3 || revoked[2] != "tok-3" {
+		t.Fatalf("after timeout: commissioned=%v revoked=%v", commissioned, revoked)
+	}
+
+	// 4. Image outside registry.qits.<domain>/: NO token commissioned at all!
+	modeMu.Lock()
+	agentMode = "ready"
+	modeMu.Unlock()
+	e.Nodes.GlancesImage = "docker.io/nicolargo/glances:4.5.6-full"
+	code, _, raw = e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"})
+	if code != 201 {
+		t.Fatalf("POST GLANCES (external image) = %d %s", code, raw)
+	}
+	_ = json.Unmarshal(raw, &opened)
+	commissioned, revoked = pull.snapshot()
+	if len(commissioned) != 3 || len(revoked) != 3 {
+		t.Fatalf("external image must not commission a token: commissioned=%v revoked=%v", commissioned, revoked)
+	}
+	capturedMu.Lock()
+	wtExt := captured[len(captured)-1]
+	capturedMu.Unlock()
+	if wtExt.Sealed != nil || wtExt.SealedFor != nil {
+		t.Fatalf("external image must not seal any login, got %+v", wtExt)
+	}
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/terminals/"+opened.ID, nil, nil)
+
+	// 5. Commission failure: proceeds without login (in case image is cached locally).
+	e.Nodes.GlancesImage = "registry.qits." + testkit.Domain + "/hub/nicolargo/glances:4.5.6-full"
+	pull.mu.Lock()
+	pull.fail = errors.New("idp down")
+	pull.mu.Unlock()
+	code, _, raw = e.Call(t, testkit.Admin, "POST", "/nodes/api/nodes/alpha/terminals", map[string]any{"kind": "GLANCES"})
+	if code != 201 {
+		t.Fatalf("POST GLANCES (idp error fallback) = %d %s", code, raw)
+	}
+	_ = json.Unmarshal(raw, &opened)
+	capturedMu.Lock()
+	wtFallback := captured[len(captured)-1]
+	capturedMu.Unlock()
+	if wtFallback.Sealed != nil {
+		t.Fatalf("fallback without token must have nil Sealed, got %+v", wtFallback)
+	}
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/terminals/"+opened.ID, nil, nil)
 }

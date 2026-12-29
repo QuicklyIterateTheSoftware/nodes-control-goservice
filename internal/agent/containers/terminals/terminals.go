@@ -25,9 +25,11 @@ const (
 	labelRelay        = "qits.nodes.relay"
 	labelApplication  = "qits.platform.deployments.application"
 
-	glancesMemory  = 256 << 20
-	pingInterval   = 20 * time.Second
-	cleanupTimeout = 15 * time.Second
+	glancesMemory        = 256 << 20
+	pingInterval         = 20 * time.Second
+	cleanupTimeout       = 15 * time.Second
+	execCloseStepWait    = 150 * time.Millisecond
+	execCloseWriteExpiry = 100 * time.Millisecond
 )
 
 // Options configure the agent terminal runner.
@@ -44,8 +46,9 @@ func New(o Options) func(*containers.Process) containers.Terminals {
 
 // Runner executes terminal sessions against the local Docker Engine.
 type Runner struct {
-	docker *engine.Client
-	log    *slog.Logger
+	docker        *engine.Client
+	log           *slog.Logger
+	execCloseWait time.Duration // pause between SIGINT, EOF, and close on EXEC; defaults to execCloseStepWait
 
 	mu     sync.Mutex
 	active map[string]struct{}
@@ -165,13 +168,14 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 	}()
 
 	// Control -> PTY goroutine.
+	ptyDone := make(chan struct{})
 	ctrlDone := make(chan struct{})
 	go func() {
 		defer close(ctrlDone)
 		for {
 			frame, err := ReadFrame(res.Body)
 			if err != nil {
-				_ = pty.Close()
+				r.closePTY(w.Kind, pty, ptyDone)
 				cancel()
 				return
 			}
@@ -187,7 +191,7 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 					rcancel()
 				}
 			case FrameClose:
-				_ = pty.Close()
+				r.closePTY(w.Kind, pty, ptyDone)
 				cancel()
 				return
 			case FramePing:
@@ -208,6 +212,7 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 			break
 		}
 	}
+	close(ptyDone)
 
 	exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	code, _ := pty.ExitCode(exitCtx)
@@ -215,6 +220,52 @@ func (r *Runner) Serve(ctx context.Context, client *control.Client, openLogin fu
 	_ = send(FrameExit, EncodeExit(code))
 	_ = pw.Close()
 	<-ctrlDone
+}
+
+// closePTY ends the PTY session on control close or stream drop. For EXEC sessions whose PTY is
+// still open, it nudges canonical-mode foreground commands and shells with Ctrl-C then Ctrl-D
+// before closing the hijacked Docker socket; GLANCES containers are force-removed by cleanup().
+func (r *Runner) closePTY(kind string, pty *engine.PTYStream, ptyDone <-chan struct{}) {
+	if kind == control.TerminalKindExec {
+		r.nudgeExecClose(pty, ptyDone)
+	}
+	_ = pty.Close()
+}
+
+func (r *Runner) nudgeExecClose(pty *engine.PTYStream, ptyDone <-chan struct{}) {
+	select {
+	case <-ptyDone:
+		return
+	default:
+	}
+	wait := r.execCloseWait
+	if wait <= 0 {
+		wait = execCloseStepWait
+	}
+	// 1. Send Ctrl-C (SIGINT) to interrupt any canonical-mode foreground command (e.g. sleep 600).
+	_ = pty.SetWriteDeadline(time.Now().Add(execCloseWriteExpiry))
+	if _, err := pty.Write([]byte{0x03}); err != nil {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ptyDone:
+		return
+	case <-timer.C:
+	}
+	// 2. Send Ctrl-D (EOF) in a separate write after the pause (Linux termios flushes the input
+	// queue on SIGINT) so an idle shell exits cleanly.
+	_ = pty.SetWriteDeadline(time.Now().Add(execCloseWriteExpiry))
+	if _, err := pty.Write([]byte{0x04}); err != nil {
+		return
+	}
+	timer.Reset(wait)
+	select {
+	case <-ptyDone:
+		return
+	case <-timer.C:
+	}
 }
 
 func (r *Runner) startPTY(ctx context.Context, openLogin func(sealed, sealedFor *string) (*containers.Login, error), w control.WantedTerminal) (*engine.PTYStream, func(), error) {

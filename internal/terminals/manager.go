@@ -29,6 +29,7 @@ const (
 	DefaultWriteTimeout    = 5 * time.Second
 	DefaultPingInterval    = 30 * time.Second
 	agentPingInterval      = 20 * time.Second
+	maxFrameData           = 32 << 10
 )
 
 // Sentinel errors translated by nodes/server into API refusals.
@@ -51,8 +52,10 @@ type Handle struct {
 	onExit  func(int)
 }
 
-func (h *Handle) Input(data []byte)     { h.session.sendData(data) }
-func (h *Handle) Resize(cols, rows int) { h.session.sendResize(cols, rows) }
+func (h *Handle) Input(ctx context.Context, data []byte) bool {
+	return h.session.WriteInput(ctx, data)
+}
+func (h *Handle) Resize(cols, rows int) { h.session.Resize(cols, rows) }
 func (h *Handle) Detach()               { h.session.detach(h) }
 
 // OpenRequest describes a terminal to open on a node.
@@ -165,12 +168,16 @@ type Session struct {
 	createdBy string
 	scrollMax int
 	now       func() time.Time
+	log       *slog.Logger
 	onRemove  func(id string)
 
-	toAgent   chan Frame
-	readyCh   chan struct{}
-	readyOnce sync.Once
-	readyErr  error
+	toAgent      chan Frame
+	closing      chan struct{}
+	closeOnce    sync.Once
+	resizeNotify chan struct{}
+	readyCh      chan struct{}
+	readyOnce    sync.Once
+	readyErr     error
 
 	mu           sync.Mutex
 	connected    bool // agent HTTP stream has attached
@@ -178,9 +185,17 @@ type Session struct {
 	scrollback   []byte
 	lastActivity time.Time
 	lastDetached time.Time
+	pendingCols  int
+	pendingRows  int
+	resizeDirty  bool
 	closed       bool
 	exited       bool
 	exitCode     int
+	opened       bool
+	openedAt     time.Time
+	closedLogged bool
+	closeReason  string
+	closedBy     string
 }
 
 // View returns the API representation of the session.
@@ -212,6 +227,20 @@ func (s *Session) View() apigen.Terminal {
 	}
 }
 
+func (s *Session) containerRef() string {
+	if s.container != nil {
+		return s.container.ID
+	}
+	return ""
+}
+
+func (s *Session) shellName() string {
+	if s.shell != nil {
+		return *s.shell
+	}
+	return ""
+}
+
 func (s *Session) signalReady(err error) {
 	s.readyOnce.Do(func() {
 		s.readyErr = err
@@ -219,48 +248,114 @@ func (s *Session) signalReady(err error) {
 	})
 }
 
-func (s *Session) queueFrame(f Frame) {
+func (s *Session) markOpened() bool {
 	s.mu.Lock()
-	closed := s.closed || s.exited
+	now := s.now().UTC()
+	s.opened = true
+	s.openedAt = now
+	alreadyDone := s.exited || s.closed
+	reason, closedBy, exitCode := s.closeReason, s.closedBy, s.exitCode
+	shouldLogClose := false
+	if alreadyDone && !s.closedLogged {
+		s.closedLogged = true
+		shouldLogClose = true
+	}
 	s.mu.Unlock()
-	if closed {
+
+	s.log.Info("terminal opened",
+		"terminal", s.id,
+		"kind", s.kind.String(),
+		"node", s.nodeName,
+		"nodeId", s.nodeID,
+		"container", s.containerRef(),
+		"shell", s.shellName(),
+		"by", s.createdBy,
+	)
+	if shouldLogClose {
+		s.emitClosed(reason, closedBy, exitCode, 0)
+	}
+	return !alreadyDone
+}
+
+func (s *Session) emitClosed(reason, closedBy string, exitCode int, dur time.Duration) {
+	if dur < 0 {
+		dur = 0
+	}
+	s.log.Info("terminal closed",
+		"terminal", s.id,
+		"kind", s.kind.String(),
+		"node", s.nodeName,
+		"nodeId", s.nodeID,
+		"container", s.containerRef(),
+		"by", s.createdBy,
+		"closedBy", closedBy,
+		"reason", reason,
+		"exitCode", exitCode,
+		"duration", dur,
+	)
+}
+
+// WriteInput splits data into chunks of at most maxFrameData and queues every chunk for the agent
+// with backpressure (never silently dropping bytes mid-paste). Returns false if the session closes
+// or ctx is cancelled.
+func (s *Session) WriteInput(ctx context.Context, data []byte) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	if s.exited || s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	s.lastActivity = s.now().UTC()
+	s.mu.Unlock()
+
+	for len(data) > 0 {
+		chunk := data
+		if len(chunk) > maxFrameData {
+			chunk = data[:maxFrameData]
+		}
+		cp := make([]byte, len(chunk))
+		copy(cp, chunk)
+		select {
+		case s.toAgent <- Frame{Kind: FrameData, Payload: cp}:
+		case <-s.closing:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+		data = data[len(chunk):]
+	}
+	return true
+}
+
+// Resize stores the latest pending terminal dimensions and wakes the agent writer without blocking.
+// Rapid resizes coalesce so the agent always receives the final dimensions.
+func (s *Session) Resize(cols, rows int) {
+	s.mu.Lock()
+	if s.exited || s.closed {
+		s.mu.Unlock()
 		return
 	}
+	s.lastActivity = s.now().UTC()
+	s.pendingCols = cols
+	s.pendingRows = rows
+	s.resizeDirty = true
+	s.mu.Unlock()
 	select {
-	case s.toAgent <- f:
+	case s.resizeNotify <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Session) sendData(data []byte) {
+func (s *Session) takeResize() (cols, rows int, ok bool) {
 	s.mu.Lock()
-	if s.exited || s.closed {
-		s.mu.Unlock()
-		return
+	defer s.mu.Unlock()
+	if !s.resizeDirty {
+		return 0, 0, false
 	}
-	s.lastActivity = s.now().UTC()
-	s.mu.Unlock()
-	for len(data) > 0 {
-		chunk := data
-		if len(chunk) > MaxPayload {
-			chunk = data[:MaxPayload]
-		}
-		cp := make([]byte, len(chunk))
-		copy(cp, chunk)
-		s.queueFrame(Frame{Kind: FrameData, Payload: cp})
-		data = data[len(chunk):]
-	}
-}
-
-func (s *Session) sendResize(cols, rows int) {
-	s.mu.Lock()
-	if s.exited || s.closed {
-		s.mu.Unlock()
-		return
-	}
-	s.lastActivity = s.now().UTC()
-	s.mu.Unlock()
-	s.queueFrame(Frame{Kind: FrameResize, Payload: EncodeResize(cols, rows)})
+	s.resizeDirty = false
+	return s.pendingCols, s.pendingRows, true
 }
 
 func (s *Session) broadcast(text string) {
@@ -309,23 +404,34 @@ func (s *Session) detach(h *Handle) {
 	s.mu.Unlock()
 }
 
-func (s *Session) terminate() {
+func (s *Session) terminate(reason, closedBy string) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return
 	}
 	s.closed = true
+	if s.closeReason == "" {
+		s.closeReason = reason
+		s.closedBy = closedBy
+	}
 	targets := make([]*Handle, 0, len(s.sinks))
 	for h := range s.sinks {
 		targets = append(targets, h)
 	}
 	s.sinks = map[*Handle]struct{}{}
+	logClose := s.opened && !s.closedLogged
+	var dur time.Duration
+	if logClose {
+		s.closedLogged = true
+		dur = s.now().UTC().Sub(s.openedAt)
+	}
+	logReason, logClosedBy, logExitCode := s.closeReason, s.closedBy, s.exitCode
 	s.mu.Unlock()
 
-	select {
-	case s.toAgent <- Frame{Kind: FrameClose}:
-	default:
+	s.closeOnce.Do(func() { close(s.closing) })
+	if logClose {
+		s.emitClosed(logReason, logClosedBy, logExitCode, dur)
 	}
 	for _, h := range targets {
 		if h.onExit != nil {
@@ -334,7 +440,7 @@ func (s *Session) terminate() {
 	}
 }
 
-func (s *Session) finish(exitCode int) {
+func (s *Session) finish(exitCode int, reason string) {
 	s.mu.Lock()
 	if s.exited {
 		s.mu.Unlock()
@@ -342,13 +448,27 @@ func (s *Session) finish(exitCode int) {
 	}
 	s.exited = true
 	s.exitCode = exitCode
+	if s.closeReason == "" {
+		s.closeReason = reason
+	}
 	targets := make([]*Handle, 0, len(s.sinks))
 	for h := range s.sinks {
 		targets = append(targets, h)
 	}
 	s.sinks = map[*Handle]struct{}{}
+	logClose := s.opened && !s.closedLogged
+	var dur time.Duration
+	if logClose {
+		s.closedLogged = true
+		dur = s.now().UTC().Sub(s.openedAt)
+	}
+	logReason, logClosedBy := s.closeReason, s.closedBy
 	s.mu.Unlock()
 
+	s.closeOnce.Do(func() { close(s.closing) })
+	if logClose {
+		s.emitClosed(logReason, logClosedBy, exitCode, dur)
+	}
 	for _, h := range targets {
 		if h.onExit != nil {
 			go h.onExit(exitCode)
@@ -438,12 +558,16 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest, wake func()) (apige
 		createdBy:    req.CreatedBy,
 		scrollMax:    m.scrollbackBytes,
 		now:          m.now,
+		log:          m.log,
 		onRemove:     m.remove,
 		toAgent:      make(chan Frame, 64),
+		closing:      make(chan struct{}),
+		resizeNotify: make(chan struct{}, 1),
 		readyCh:      make(chan struct{}),
 		sinks:        map[*Handle]struct{}{},
 		lastActivity: now,
 		lastDetached: now,
+		exitCode:     -1,
 	}
 
 	m.reservedTotal++
@@ -464,7 +588,12 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest, wake func()) (apige
 		}
 		delete(m.pending, sess.id)
 		if ok {
-			m.sessions[sess.id] = sess
+			sess.mu.Lock()
+			alive := !sess.exited && !sess.closed
+			sess.mu.Unlock()
+			if alive {
+				m.sessions[sess.id] = sess
+			}
 		}
 		if glancesDone != nil {
 			delete(m.glancesStarting, req.NodeID)
@@ -489,18 +618,19 @@ func (m *Manager) Open(ctx context.Context, req OpenRequest, wake func()) (apige
 			}
 			return apigen.Terminal{}, false, fmt.Errorf("%w: %s", ErrUnavailable, sess.readyErr.Error())
 		}
-		settle(true)
+		stillLive := sess.markOpened()
+		settle(stillLive)
 		return sess.View(), true, nil
 	case <-timer.C:
 		settle(false)
-		sess.terminate()
+		sess.terminate("timeout", "")
 		if wake != nil {
 			wake()
 		}
 		return apigen.Terminal{}, false, fmt.Errorf("%w: the agent did not start the terminal in time", ErrUnavailable)
 	case <-ctx.Done():
 		settle(false)
-		sess.terminate()
+		sess.terminate("cancelled", "")
 		if wake != nil {
 			wake()
 		}
@@ -552,25 +682,61 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 	writerDone := make(chan struct{})
 
 	// Control -> Agent writer goroutine.
+	// Always checks sess.closing with priority so FrameClose is delivered even when toAgent is full.
+	sendClose := func() {
+		_ = WriteFrame(w, FrameClose, nil)
+		_ = rc.Flush()
+	}
 	go func() {
 		defer close(writerDone)
 		ticker := time.NewTicker(agentPingInterval)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-sess.closing:
+				sendClose()
+				return
+			default:
+			}
+			select {
+			case <-sess.closing:
+				sendClose()
+				return
 			case <-done:
 				return
 			case <-r.Context().Done():
 				return
+			case <-sess.resizeNotify:
+				select {
+				case <-sess.closing:
+					sendClose()
+					return
+				default:
+				}
+				if cols, rows, ok := sess.takeResize(); ok {
+					if err := WriteFrame(w, FrameResize, EncodeResize(cols, rows)); err != nil {
+						return
+					}
+					_ = rc.Flush()
+				}
 			case f := <-sess.toAgent:
+				select {
+				case <-sess.closing:
+					sendClose()
+					return
+				default:
+				}
 				if err := WriteFrame(w, f.Kind, f.Payload); err != nil {
 					return
 				}
 				_ = rc.Flush()
-				if f.Kind == FrameClose {
-					return
-				}
 			case <-ticker.C:
+				select {
+				case <-sess.closing:
+					sendClose()
+					return
+				default:
+				}
 				if err := WriteFrame(w, FramePing, nil); err != nil {
 					return
 				}
@@ -599,7 +765,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 			sess.signalReady(errors.New(msg))
 			close(done)
 			<-writerDone
-			sess.finish(-1)
+			sess.finish(-1, "error")
 			return true
 		case FrameData:
 			if len(frame.Payload) > 0 {
@@ -621,7 +787,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 			}
 			close(done)
 			<-writerDone
-			sess.finish(exitCode)
+			sess.finish(exitCode, "exited")
 			return true
 		case FramePing:
 		}
@@ -632,7 +798,7 @@ func (m *Manager) HandleAgentStream(w http.ResponseWriter, r *http.Request, node
 	}
 	close(done)
 	<-writerDone
-	sess.finish(exitCode)
+	sess.finish(exitCode, "agent-disconnected")
 	return true
 }
 
@@ -674,7 +840,7 @@ func (m *Manager) Attach(id string, sink OutputSink, onExit func(int)) *Handle {
 }
 
 // Close terminates a live session immediately. Returns false if unknown.
-func (m *Manager) Close(id string) bool {
+func (m *Manager) Close(id, closedBy string) bool {
 	m.mu.Lock()
 	s, ok := m.sessions[id]
 	if ok {
@@ -684,7 +850,7 @@ func (m *Manager) Close(id string) bool {
 	if !ok {
 		return false
 	}
-	s.terminate()
+	s.terminate("closed", closedBy)
 	return true
 }
 
@@ -696,8 +862,12 @@ func (m *Manager) remove(id string) {
 
 // Reap closes idle or unattached-past-linger sessions.
 func (m *Manager) Reap(now time.Time) {
+	type expiredSession struct {
+		session *Session
+		reason  string
+	}
 	m.mu.Lock()
-	var expired []*Session
+	var expired []expiredSession
 	for _, s := range m.sessions {
 		s.mu.Lock()
 		attached := len(s.sinks)
@@ -705,19 +875,19 @@ func (m *Manager) Reap(now time.Time) {
 		lastDet := s.lastDetached
 		s.mu.Unlock()
 		if attached == 0 && !lastDet.IsZero() && m.lingerTimeout > 0 && now.Sub(lastDet) >= m.lingerTimeout {
-			expired = append(expired, s)
+			expired = append(expired, expiredSession{session: s, reason: "linger"})
 			continue
 		}
 		if m.idleTimeout > 0 && now.Sub(lastAct) >= m.idleTimeout {
-			expired = append(expired, s)
+			expired = append(expired, expiredSession{session: s, reason: "idle"})
 		}
 	}
-	for _, s := range expired {
-		delete(m.sessions, s.id)
+	for _, e := range expired {
+		delete(m.sessions, e.session.id)
 	}
 	m.mu.Unlock()
-	for _, s := range expired {
-		s.terminate()
+	for _, e := range expired {
+		e.session.terminate(e.reason, "")
 	}
 }
 
@@ -750,7 +920,7 @@ func (m *Manager) CloseAll() {
 	m.mu.Unlock()
 	for _, s := range all {
 		s.signalReady(errors.New("control service shutting down"))
-		s.terminate()
+		s.terminate("shutdown", "")
 	}
 }
 

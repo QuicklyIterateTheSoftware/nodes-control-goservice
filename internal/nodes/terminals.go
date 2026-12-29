@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,10 +18,18 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
 )
 
-// TokenSource returns short-lived platform service tokens (satisfied by *auth.ClientCredentials).
-type TokenSource interface {
-	Token(ctx context.Context) (string, error)
+// ImagePullTokens commissions and revokes short-lived zero-role tokens at qits-idp for pulling
+// platform registry images (qits-5487). Satisfied by *idp.Client.
+type ImagePullTokens interface {
+	CommissionImagePull(ctx context.Context, contextID string) (id, token string, err error)
+	RevokeToken(ctx context.Context, id string) error
 }
+
+const (
+	imagePullUser       = "token"
+	imagePullCommission = 5 * time.Second
+	imagePullRevokeWait = 5 * time.Second
+)
 
 // Terminal refusals.
 var (
@@ -119,22 +128,13 @@ func (n *Nodes) OpenTerminal(ctx context.Context, target string, req apigen.Term
 		return apigen.Terminal{}, false, err
 	}
 
-	// For GLANCES, seal a short-lived registry pull login for the node's agent if Tokens and sealingKey are available.
-	if req.Kind == apigen.TerminalKindGlances && n.Tokens != nil && agent.SealingKey != nil && *agent.SealingKey != "" {
-		if tok, err := n.Tokens.Token(ctx); err != nil {
-			n.Log.WarnContext(ctx, "could not obtain registry token for glances pull; continuing without login", "node", node.ID, "error", err)
-		} else if tok != "" {
-			closed, err := closeFor(n.Random, *agent.SealingKey, struct {
-				RegistryLogin apigen.ContainerRegistryLogin `json:"registryLogin"`
-			}{RegistryLogin: apigen.ContainerRegistryLogin{Username: "oauth2", Password: tok}})
-			if err != nil {
-				n.Log.WarnContext(ctx, "could not seal registry login for glances pull", "node", node.ID, "error", err)
-			} else {
-				encoded := base64.StdEncoding.EncodeToString(closed.box)
-				wanted.Sealed = &encoded
-				wanted.SealedFor = closed.key
-			}
-		}
+	// For GLANCES, commission a short-lived zero-role image-pull token only for this platform's
+	// registry, seal it for the node's sealingKey, and always revoke it as soon as OpenTerminal finishes.
+	if req.Kind == apigen.TerminalKindGlances && wanted.Image != nil {
+		sealed, sealedFor, revoke := n.prepareGlancesLogin(ctx, node, agent.SealingKey, *wanted.Image)
+		defer revoke()
+		wanted.Sealed = sealed
+		wanted.SealedFor = sealedFor
 	}
 
 	view, freshSession, err := n.Terminals.Open(ctx, terminals.OpenRequest{
@@ -295,11 +295,53 @@ func (n *Nodes) GetTerminal(id string) (apigen.Terminal, error) {
 }
 
 // CloseTerminal closes a live terminal session by id.
-func (n *Nodes) CloseTerminal(id string) error {
-	if !n.Terminals.Close(id) {
+func (n *Nodes) CloseTerminal(id, closedBy string) error {
+	if !n.Terminals.Close(id, closedBy) {
 		return ErrUnknownTerminal
 	}
 	return nil
+}
+
+// prepareGlancesLogin commissions a short-lived zero-role image-pull token at qits-idp when the
+// image lives in this platform's registry, seals it for the node's sealingKey, and returns a
+// cleanup callback that always revokes the token once OpenTerminal finishes.
+func (n *Nodes) prepareGlancesLogin(ctx context.Context, node store.Node, sealingKey *string, image string) (sealed *string, sealedFor *string, revoke func()) {
+	noop := func() {}
+	if n.ImagePullTokens == nil || sealingKey == nil || *sealingKey == "" {
+		return nil, nil, noop
+	}
+	if n.Domain == "" || !strings.HasPrefix(image, n.registry()) {
+		return nil, nil, noop
+	}
+	cctx, cancel := context.WithTimeout(ctx, imagePullCommission)
+	tokID, tok, err := n.ImagePullTokens.CommissionImagePull(cctx, "glances "+node.TargetName)
+	cancel()
+	if err != nil {
+		n.Log.WarnContext(ctx, "could not commission image-pull token for glances; continuing without login", "node", node.ID, "error", err)
+		return nil, nil, noop
+	}
+	revoke = func() {
+		if tokID == "" {
+			return
+		}
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), imagePullRevokeWait)
+		defer rcancel()
+		if rerr := n.ImagePullTokens.RevokeToken(rctx, tokID); rerr != nil {
+			n.Log.WarnContext(rctx, "could not revoke glances image-pull token", "node", node.ID, "tokenId", tokID, "error", rerr)
+		}
+	}
+	if tok == "" {
+		return nil, nil, revoke
+	}
+	closed, cerr := closeFor(n.Random, *sealingKey, struct {
+		RegistryLogin apigen.ContainerRegistryLogin `json:"registryLogin"`
+	}{RegistryLogin: apigen.ContainerRegistryLogin{Username: imagePullUser, Password: tok}})
+	if cerr != nil {
+		n.Log.WarnContext(ctx, "could not seal registry login for glances pull", "node", node.ID, "error", cerr)
+		return nil, nil, revoke
+	}
+	encoded := base64.StdEncoding.EncodeToString(closed.box)
+	return &encoded, closed.key, revoke
 }
 
 // ServeTerminalWebSocket upgrades a browser WebSocket connection for terminal id.

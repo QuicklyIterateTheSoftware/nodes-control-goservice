@@ -119,6 +119,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 	defer events.Close()
 
+	idpClient := &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)}
 	network := nodes.New(&nodes.Nodes{
 		Pool:    pool,
 		Targets: &system.Client{Base: cfg.SystemURL, HTTP: systemHTTP(tokens)},
@@ -133,10 +134,10 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
 
-		MirrorVersion: config.MirrorVersion(),
-		MirrorClients: &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)},
-		GlancesImage:  cfg.GlancesImage,
-		Tokens:        tokens,
+		MirrorVersion:   config.MirrorVersion(),
+		MirrorClients:   idpClient,
+		GlancesImage:    cfg.GlancesImage,
+		ImagePullTokens: idpClient,
 	})
 	listeners := bus.Listeners(network, cfg.Environment, log)
 	if holder != nil {

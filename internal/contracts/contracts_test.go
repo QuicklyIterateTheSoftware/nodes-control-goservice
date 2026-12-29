@@ -672,6 +672,24 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	ends := func(ctx context.Context, c *idp.Client, op contracts.Operation) error {
 		return c.Decommission(ctx, op.Params["clientId"])
 	}
+	token := func(state, operation, variant string, body []byte, call func(context.Context, *idp.Client, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
+		kind := ""
+		if body != nil {
+			kind = "application/json"
+		}
+		return contracts.GoldenRow{
+			Trigger: contracts.OnOperation("openTerminal"), State: state, OperationID: operation, Variant: variant, Consumes: consumes, Client: "internal/idp.Client.call",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"}, Body: body, BodyType: kind,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r := http.Request{Header: http.Header{"Authorization": {op.Params["authorization"]}}}
+				id, secret, _ := r.BasicAuth()
+				return call(ctx, &idp.Client{Base: base + "/idp", ID: id, Secret: secret, HTTP: http.DefaultClient}, op)
+			},
+		}
+	}
+	revokeToken := func(ctx context.Context, c *idp.Client, op contracts.Operation) error {
+		return c.RevokeToken(ctx, op.Params["tokenId"])
+	}
 	list := row("a declared target", "listTargets", func(ctx context.Context, c *system.Client, _ contracts.Operation) error {
 		got, err := c.Targets(ctx)
 		if err == nil && (len(got) == 0 || got[0].ID == "" || got[0].Name == "") {
@@ -694,6 +712,14 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				}, "clientId", "secret"),
 			client("a commissioned client", "decommissionClient", "", nil, ends),
 			client("no commissioned client with the given id", "decommissionClient", "(gone already)", nil, ends),
+			token("a release step's token being commissioned to expire", "commissionToken", "(glances image-pull)",
+				[]byte(`{"contextKind":"image-pull","contextId":"glances laptop","gitRefs":[],"expiresIn":300}`),
+				func(ctx context.Context, c *idp.Client, _ contracts.Operation) error {
+					_, _, err := c.CommissionImagePull(ctx, "glances laptop")
+					return err
+				}, "tokenId", "token"),
+			token("a commissioned token", "deleteToken", "(glances image-pull)", nil, revokeToken),
+			token("no commissioned token with the given id", "deleteToken", "(glances image-pull, gone already)", nil, revokeToken),
 		),
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{

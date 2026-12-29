@@ -128,8 +128,8 @@ type Nodes struct {
 	MirrorClients MirrorClients
 	// GlancesImage is the pinned image for GLANCES terminals; empty uses config.GlancesImage(Domain).
 	GlancesImage string
-	// Tokens obtains short-lived platform JWTs for sealing registry pull credentials for GLANCES. Optional.
-	Tokens TokenSource
+	// ImagePullTokens commissions and revokes short-lived zero-role registry pull tokens for GLANCES. Optional.
+	ImagePullTokens ImagePullTokens
 	// Terminals manages live and pending interactive terminal sessions. Initialized by New if nil.
 	Terminals *terminals.Manager
 

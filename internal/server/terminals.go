@@ -92,7 +92,7 @@ func (d Deps) CloseTerminal(ctx context.Context, call apigen.CloseTerminalCall) 
 	if !isTerminalOperator(auth.ClaimsFrom(ctx)) {
 		return apigen.CloseTerminal403(), nil
 	}
-	if err := d.Nodes.CloseTerminal(call.Terminal()); err != nil {
+	if err := d.Nodes.CloseTerminal(call.Terminal(), by(ctx)); err != nil {
 		return refused(err, problems[apigen.CloseTerminalAnswer]{404: apigen.CloseTerminal404})
 	}
 	return apigen.CloseTerminal204(), nil
