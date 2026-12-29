@@ -606,6 +606,60 @@ func TestUninstallEndsTheUpdaterFirst(t *testing.T) {
 	}
 }
 
+// Both StopUpdater and Uninstall stop and reset the detached updater install helper, ignoring not-loaded errors.
+func TestUninstallAndStopUpdaterStopInstallHelper(t *testing.T) {
+	// StopUpdater stops the helper even when UpdateUnit is not installed yet (e.g. during retry backoff) and ignores not-loaded errors.
+	s, program, calls := updating(t)
+	ctl := s.Systemctl
+	s.Systemctl = func(args ...string) error {
+		_ = ctl(args...)
+		if slices.Contains(args, UpdateInstallUnit) {
+			return errors.New("Unit " + UpdateInstallUnit + " not loaded")
+		}
+		return nil
+	}
+	if err := s.StopUpdater(); err != nil {
+		t.Fatalf("StopUpdater without UpdateUnit: %v", err)
+	}
+	wantStop := []string{"stop " + UpdateInstallUnit, "reset-failed " + UpdateInstallUnit}
+	if !slices.Equal(*calls, wantStop) {
+		t.Fatalf("StopUpdater without UpdateUnit calls = %q, want %q", *calls, wantStop)
+	}
+
+	// StopUpdater with UpdateUnit installed stops the helper first, then disables UpdateUnit.
+	if err := s.Install(program); err != nil {
+		t.Fatal(err)
+	}
+	*calls = nil
+	if err := s.StopUpdater(); err != nil {
+		t.Fatalf("StopUpdater with UpdateUnit: %v", err)
+	}
+	wantWithUnit := append(slices.Clone(wantStop), "disable --now "+UpdateUnit)
+	if !slices.Equal(*calls, wantWithUnit) {
+		t.Fatalf("StopUpdater with UpdateUnit calls = %q, want %q", *calls, wantWithUnit)
+	}
+
+	// Uninstall stops and resets the helper after Unit is stopped, and succeeds even when the helper unit is not loaded.
+	*calls = nil
+	if err := s.Uninstall(); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	stopIdx := slices.Index(*calls, "stop "+UpdateInstallUnit)
+	resetIdx := slices.Index(*calls, "reset-failed "+UpdateInstallUnit)
+	unitIdx := slices.Index(*calls, "disable --now "+Unit)
+	if unitIdx < 0 || stopIdx <= unitIdx || resetIdx <= stopIdx {
+		t.Fatalf("expected UpdateInstallUnit stop+reset after Unit disable, got %q", *calls)
+	}
+
+	// Without systemd running, StopUpdater makes zero systemctl calls.
+	noSys := s
+	noSys.Root = t.TempDir()
+	*calls = nil
+	if err := noSys.StopUpdater(); err != nil || len(*calls) != 0 {
+		t.Fatalf("StopUpdater without systemd: err=%v calls=%q", err, *calls)
+	}
+}
+
 // What it may do, being root: more than this needs a reason.
 func TestTheRightsOfTheUpdateUnit(t *testing.T) {
 	text := "\n" + string(UpdateUnitFile())

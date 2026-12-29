@@ -23,6 +23,9 @@ import (
 // UpdateUnit is the third service, which updates the program of the other two (internal/agent/update). It runs a program of its own, the keeper.
 const UpdateUnit = "nodes-agent-update.service"
 
+// UpdateInstallUnit is the detached transient unit that installs or repairs the third service in the background.
+const UpdateInstallUnit = "nodes-agent-update-install.service"
+
 //go:embed nodes-agent-update.service
 var updateUnit []byte
 
@@ -428,9 +431,19 @@ func (s Service) InstallUpdater(program string) error {
 	return s.systemctl("restart", "--no-block", UpdateUnit)
 }
 
-// StopUpdater ends the third service for good, before the other two are taken off: it would bring them back.
+// stopUpdateInstall stops and clears the detached transient unit that installs or repairs the third service, ignoring errors when it is absent.
+func (s Service) stopUpdateInstall() {
+	_ = s.systemctl("stop", UpdateInstallUnit)
+	_ = s.systemctl("reset-failed", UpdateInstallUnit)
+}
+
+// StopUpdater ends the third service and any background install helper for good, before the other two are taken off: they would bring them back.
 func (s Service) StopUpdater() error {
-	if !s.systemdRuns() || !s.UpdaterInstalled() {
+	if !s.systemdRuns() {
+		return nil
+	}
+	s.stopUpdateInstall()
+	if !s.UpdaterInstalled() {
 		return nil
 	}
 	return s.systemctl("disable", "--now", UpdateUnit)

@@ -56,14 +56,13 @@ func runSystemctl(ctx context.Context, timeout time.Duration) func(args ...strin
 	}
 }
 
-func updaterInstallUnitArgs(pid int, program string) []string {
+func updaterInstallUnitArgs(program string) []string {
 	return []string{
 		"--quiet",
 		"--no-block",
 		"--collect",
-		fmt.Sprintf("--unit=nodes-agent-update-install-%d", pid),
+		"--unit=" + service.UpdateInstallUnit,
 		"--description=Install the updater of the qits nodes agent",
-		"-p", "PartOf=nodes-agent.service",
 		"-p", "KillMode=mixed",
 		"-p", "TimeoutStopSec=30",
 		"-p", "Environment=GOMEMLIMIT=32MiB",
@@ -71,16 +70,50 @@ func updaterInstallUnitArgs(pid int, program string) []string {
 	}
 }
 
+func updaterInstallActive(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, "systemctl", "is-active", service.UpdateInstallUnit)
+	cmd.WaitDelay = time.Second
+	out, _ := cmd.Output()
+	switch strings.TrimSpace(string(out)) {
+	case "active", "activating", "reloading":
+		return true
+	}
+	return false
+}
+
 func launchUpdaterInstall(ctx context.Context, program string) error {
 	path, err := exec.LookPath("systemd-run")
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, path, updaterInstallUnitArgs(os.Getpid(), program)...)
-	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemd-run: %w: %s", err, strings.TrimSpace(string(out)))
+	args := updaterInstallUnitArgs(program)
+	run := func() error {
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("systemd-run: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	err = run()
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if updaterInstallActive(ctx) {
+		return nil
+	}
+	reset := exec.CommandContext(ctx, "systemctl", "reset-failed", service.UpdateInstallUnit)
+	reset.WaitDelay = time.Second
+	_ = reset.Run()
+	if ctx.Err() != nil {
+		return err
+	}
+	if err2 := run(); err2 != nil {
+		if ctx.Err() == nil && updaterInstallActive(ctx) {
+			return nil
+		}
+		return err2
 	}
 	return nil
 }

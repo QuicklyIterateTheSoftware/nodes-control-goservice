@@ -243,6 +243,7 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 		want []string
 	}{
 		{"no tunnel device any more", "dev/net", []string{"disable --now nodes-agent-update.service", "revert nodes-agent-update.service", "disable --now nodes-agent.service", "revert nodes-agent.service",
+			"stop nodes-agent-update-install.service", "reset-failed nodes-agent-update-install.service",
 			"disable --now nodes-agent-docker.service", "revert nodes-agent-docker.service", "daemon-reload"}},
 		{"systemd is off, as in a WSL2", "run/systemd", nil},
 	} {
