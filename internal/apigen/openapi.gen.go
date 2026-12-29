@@ -3406,7 +3406,8 @@ type Service struct {
 	VersionBefore *ServiceVersion `json:"versionBefore"`
 	// The last report of the acting manager.
 	ReportedAt *time.Time `json:"reportedAt"`
-	// Those that are wanted, and the last ones that failed. Null in listServices.
+	// Those that are wanted, and the last ones that failed or ended with exit code 0, at most 5
+	// of these. Null in listServices.
 	Tasks []ServiceTask `json:"tasks"`
 	// Only in getService: docker service inspect, an object, with *** for each secret value. Null
 	// until it came.

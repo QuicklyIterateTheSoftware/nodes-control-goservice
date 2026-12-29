@@ -21,9 +21,11 @@ func unused(now time.Time) map[string]any {
 			thing("image", "sha256:2"+imageHash[1:], image+"other:7", "newest", 104857600, nil, 90000),
 			thing("image", "sha256:3"+imageHash[1:], image+"example:2", "previous", 734003200, 209715200, 604800),
 			thing("container", "4"+imageHash[1:], "nodes-"+otherID, "waiting", 4096, 4096, 1200),
+			thing("network", "n5tw0rk9m3c7r5b8n4d6f0ghw", "example-net", "in-use", nil, nil, 0),
 		},
 		"others": map[string]any{"mirrored": map[string]any{"count": 4, "sizeBytes": 1073741824}, "foreign": map[string]any{"count": 2, "sizeBytes": 536870912}},
 		"removals": []any{
+			map[string]any{"id": "0f000000-0000-4000-8000-000000000004", "kind": "network", "name": "removed-net", "at": now.Add(-30 * time.Minute), "freedBytes": nil, "problem": nil},
 			map[string]any{"id": "0f000000-0000-4000-8000-000000000003", "kind": "image", "name": image + "example:0", "at": now.Add(-time.Hour), "freedBytes": 209715200, "problem": nil},
 			map[string]any{"id": "0f000000-0000-4000-8000-000000000002", "kind": "container", "name": "nodes-" + containerID, "at": now.Add(-2 * time.Hour), "freedBytes": nil, "problem": nil},
 			map[string]any{"id": "0f000000-0000-4000-8000-000000000001", "kind": "image", "name": image + "another:1", "at": now.Add(-3 * time.Hour), "freedBytes": nil,

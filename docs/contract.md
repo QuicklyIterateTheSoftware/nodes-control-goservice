@@ -1262,7 +1262,8 @@ the node from the first one's state, and goes through another node as that does 
 
 ```json
 { "remove": false, "unusedForSeconds": 86400,
-  "imagePrefixes": ["registry.qits.example.org/qits/"], "registryPrefix": "registry.qits.example.org/" }
+  "imagePrefixes": ["registry.qits.example.org/qits/"], "registryPrefix": "registry.qits.example.org/",
+  "networks": ["example-net"] }
 ```
 
 | Field of `cleanup` | Meaning |
@@ -1271,8 +1272,9 @@ the node from the first one's state, and goes through another node as that does 
 | `unusedForSeconds` | how long something has to be unused before it is due, at least 60 |
 | `imagePrefixes` | an image is one of this platform when **all** its names begin with one of these |
 | `registryPrefix` | how the names of all images begin that came through the registry of this platform, those of others too |
+| `networks` | for the acting manager of a swarm: the names of the networks that the control service needs, `[]` for none. They are those in the definitions of the services of this swarm (also the version before, and the network of a `resolver`), in the requests of containers on any node of the swarm, and of all shares (section 19). `null`: the node acts for no swarm. Left out: a control service from before nodes-74. **With `null` or without it the agent neither looks for networks nor reports any,** also none that it removed before: a control service from before them refuses a report with a `kind` that it does not know |
 
-`cleanup` is the same for every node. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
+`cleanup` is the same for every node but for `networks`. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
 
 **Directories:** `spec.directories` has `source`, `path`, `readOnly` and `create` for each one, and is `[]` for none. The control service has
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
@@ -1342,9 +1344,9 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | Field of `cleanup` | Meaning |
 |---|---|
 | `lookedAt` | when the agent last looked through everything, by its own clock. `null`: not yet |
-| `found` | the images of this platform and the stopped containers that nobody knows, each once, by `state`, `name` and `id`. At most 1000: of more, those with the largest `ownBytes`. Section 20 has the states and the sizes |
+| `found` | the images of this platform, the stopped containers that nobody knows and, of the acting manager, the networks that an agent made, each once, by `state`, `name` and `id`. At most 1000: of more, those with the largest `ownBytes`. Section 20 has the states and the sizes |
 | `others` | how many other images there are, and their sizes: `mirrored`, whose names all begin with `registryPrefix`, and `foreign`, all the rest. **Only numbers: the name of such an image never leaves the machine.** `null`: not known yet |
-| `removals` | what was removed or could not be, at most 200, the newest first. `kind` is `image` or `container`, and `id` a UUID that the agent makes. A thing that cannot be removed keeps its `id`; `at` and `problem` are those of the last try. Once it is removed, `problem` is `null` |
+| `removals` | what was removed or could not be, at most 200, the newest first. `kind` is `image`, `container` or `network`, and `id` a UUID that the agent makes. A thing that cannot be removed keeps its `id`; `at` and `problem` are those of the last try. Once it is removed, `problem` is `null` |
 
 - **`memory`** is measured every 15 s, both numbers **at one moment**: `usedBytes` is `MemTotal` less `MemAvailable`, read before and after the containers, and `ownBytes` the sum of their usage
   without the file cache and the slabs that the kernel can take back. When a container starts or ends meanwhile, or the memory in use moves by more than 64 MiB, the agent measures again, up to three times. A running container
@@ -1401,7 +1403,7 @@ A consumer such as qits-deployments sends the complete definition of a service a
 | `DELETE /nodes/api/services/<id>` | removes it |
 | `POST /nodes/api/services/<id>/takeover` | takes over a service that somebody else started: section 16.5 |
 | `POST /nodes/api/services/<id>/handback` | leaves it alone again: section 16.5 |
-| `GET /nodes/api/swarms` | the swarms: nodes, acting manager, DNS servers, and services that nobody has taken over |
+| `GET /nodes/api/swarms` | the swarms: nodes, acting manager, DNS servers, and services that nobody has taken over, with what Swarm has of them (section 16.3) |
 | `GET /nodes/api/swarms/<swarm>/volumes?name=` | the nodes of the swarm that have a volume of this name |
 
 The roles are those of section 14: five may read, and only `qits:admin`, `qits:admin-agent` and `qits:desk-admin` may change something.
@@ -1438,7 +1440,8 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 - A request has at most 512 KiB.
 - `name` is the service's name in Docker and never changes: Docker cannot rename one. It has 1 to 63 letters, digits, `-` and `_`, with a letter or a digit
   at both ends. Docker takes no dot.
-- **Networks:** each has to be there, or has `create`: then the agent makes it, an attachable overlay. One that is there is used as it is. Networks are never removed.
+- **Networks:** each has to be there, or has `create`: then the agent makes it, an attachable overlay. One that is there is used as it is, so its subnet, encryption and labels are those of the first request.
+  A network that an agent made goes by itself once nothing has needed it for a day (section 20.1). One of somebody else never does.
 - **`dns`** is `{"servers": [...]}` or a `resolver`: the address of that service in that network, followed by the DNS servers of the acting manager's
   machine. While they cannot be found, an update keeps the servers that the service has. A new service gets none when the resolver is not there, and fails when only the
   machine's servers are missing.
@@ -1503,10 +1506,29 @@ no manager had heard of the service yet: it is unknown at once then.
 | `ending` | it is removed or handed back, and the manager has not confirmed it |
 | `swarm-away` | no manager has called for 60 s. `lastState` is the state of before. The service most probably runs |
 
-- **`tasks`:** those that are wanted and the last ones that failed: node, state, error, image, container, and from the agent of the task's node health,
+- **`tasks`:** those that are wanted and the last ones that failed or ended with exit code 0 (`complete`), at most 5 of these together: node, state, error, image, container, and from the agent of the task's node health,
   exit code and whether the memory ran out. There is no `docker inspect` of a task's container here.
 - **`inspect`** is `docker service inspect`. The values of `secrets` are `***`, also for an orphan, as a label has their names. Of a service without
   that label, such as one just taken over, **every** value of the environment is `***`.
+
+**`live` is what Swarm has of a service now,** also in `GET /nodes/api/services`, and for each of `unmanaged` in `GET /nodes/api/swarms`:
+
+```json
+{ "labels": { "qits.platform.deployments.application": "<env>:example" }, "image": "registry.qits.example.org/qits/example:1@sha256:<digest>", "replicas": 1,
+  "ports": [ { "published": 443, "target": 8443, "protocol": "tcp", "mode": "host" } ],
+  "networks": [ { "name": "example-net", "address": "10.0.3.2" } ], "dns": ["10.231.0.5"], "updatedAt": "2026-12-28T10:00:00.123456Z" }
+```
+
+- **It is of no generation.** While an update runs it is the new version, after a rollback the old one with its labels, and it is there before a new request is taken up. `image` beside it is that of the definition.
+- `labels` are only those that begin with `qits.platform.deployments.`. **There is no environment in it, not even a name, no command, no mounts and no other label.**
+- `replicas` is null for a global service. `published` is null when Docker chose the port and does not say it. The `name` of a network is null when it could not be read: the service has it all the same.
+  `address` is the virtual address of the service there, null when it has none or not yet.
+- **`live: null` means not known,** never that there is nothing: the agent is from before nodes-74, or it is more than 16 KiB of JSON, of which nothing is cut. A service is never left out for that.
+- A change in Docker is there within 5 s.
+- **`liveAt` of the swarm says how old it is:** when the acting manager last reported what Swarm has, by the clock of the control service. While Swarm does not answer or the node is away, the last facts stay and
+  `liveAt` stands still. `away` does not say it: an agent calls also while its Swarm is silent. Null: never, or an agent from before.
+- **`changedAt` of each of `nodes`** in `GET /nodes/api/swarms` is Docker's `UpdatedAt`: when anything of that machine changed, as when it was away and is there again. So the end of a task by a restart of its machine
+  is told apart from a crash. Null: not known.
 
 ### 16.4 Where it runs
 
@@ -1521,7 +1543,7 @@ somebody changes with Docker by hand stays until the next generation.
 
 **The agent touches only what has the label `qits.nodes.id`.** So nothing changes for the services of others until somebody takes them over, one by one:
 
-- `GET /nodes/api/swarms` has them in `unmanaged`: those with the label `qits.platform.deployments.application`, with its value, their name and image.
+- `GET /nodes/api/swarms` has them in `unmanaged`: those with the label `qits.platform.deployments.application`, with its value, their name and image, and `live` (section 16.3).
 - `takeover` with `{"consumer", "swarm", "application"}` and a new id (the same call again changes nothing): the agent adds its labels to the service, in an update that changes nothing else and
   restarts nothing. It waits for an update that is running, and shows the service as it is meanwhile, with the reason in `problem`. The result is `healthy` then, and `name` is the service's.
 - **From then on only this service here changes it.** A definition comes with the first `PUT`, with the same `name`. Restart and scale need none.
@@ -1597,6 +1619,7 @@ The agents are updated one after the other. `abilities` in `GET /nodes/api/swarm
 | `compare` | a comparison is refused with `agent-too-old` |
 | `image-here` | a version fails with `registry-refused` or `pull-failed` while the registry is away, and `imageLocal` is always null |
 | `healthy-since` | `healthySince` is always null, which does not say that the tasks are not healthy |
+| `live` | `live`, `liveAt` and `changedAt` are null, tasks that ended with exit code 0 are missing, and no network is removed |
 | `existing-secret` | a secret file without content works when the secret is there. When it is not, the version fails too, with another `reason` |
 
 A rollback needs no ability. An older agent can have removed a Docker secret of the version before: it is made again from the content that is kept sealed.
@@ -1651,18 +1674,23 @@ only comes to an agent with the ability `compare`, one at a time. The answer is 
 | `swarm` | null, but on a manager: see below |
 
 ```json
-{ "id": "<swarm id>", "managers": 1, "nodes": [ { "id": "...", "hostname": "...", "role": "manager", "state": "ready", "availability": "active" } ],
+{ "id": "<swarm id>", "managers": 1, "nodes": [ { "id": "...", "hostname": "...", "role": "manager", "state": "ready", "availability": "active", "changedAt": "..." } ],
   "upstreamDns": ["192.0.2.53"], "revision": 12,
-  "unmanaged": [ { "name": "dev-other", "application": "<env>:other", "image": "..." } ],
+  "unmanaged": [ { "name": "dev-other", "application": "<env>:other", "image": "...", "live": { } } ],
   "services": [ { "id": "<uuid>", "name": "dev-example", "consumer": "qits-deployments", "generation": 4, "state": "running", "problem": null,
     "image": "...", "replicas": 1, "running": 1, "update": { "state": "completed", "startedAt": "...", "message": "..." }, "inspectHash": "<sha256>",
     "tasks": [ { "id": "...", "slot": 1, "nodeId": "...", "wanted": "running", "state": "running", "since": "...", "error": null, "exitCode": null, "image": "...", "container": "..." } ],
-    "result": { "generation": 4, "outcome": "healthy", "kept": false, "reason": null, "problem": null, "failedTasks": [], "imageDigest": null, "at": "..." } } ] }
+    "result": { "generation": 4, "outcome": "healthy", "kept": false, "reason": null, "problem": null, "failedTasks": [], "imageDigest": null, "at": "..." },
+    "live": { } } ] }
 ```
 
 - `services` are all with the label, also orphans, and those of the wanted list that are not there, as `gone`. `generation` is the one that the report is about: the wanted one once the agent has taken it over.
 - `result` is there from the beginning of a generation, `pending` first, until the list has it as `settled`.
 - `abilities` of the swarm are the names of what this agent can do beyond the first version of these sections: section 16.9. Left out, the agent is one from before.
+- `live` is as in section 16.3, `null` when it is more than 16 KiB. An agent from before nodes-74 leaves it out, as well as `changedAt`. The control service takes facts that break a rule, as with a label that has
+  another beginning, for not known. Whoever sends `live` has the ability `live`.
+- `tasks` are those that are wanted, and the last 5 of those that failed, were rejected or ended with exit code 0.
+- While a takeover waits, its service has the name, the image, the tasks and the state of the one that is to be taken over, and `inspectHash` is `null`: no inspect document is sent of it.
 - `healthySince` and `imageLocal` of a result are as in section 16.2, also while it is `pending`. They are left out as long as there is nothing to say.
 - `revision` is the applied one for services: `ended`, `released` and the removals of services are carried out. It works as that of section 15.2, on its own.
 - `failedTasks` of a result: `id`, `nodeId`, `state`, `error`, `exitCode` and `log`. A longer text than the limits is cut here, not refused.
@@ -1897,7 +1925,7 @@ Both can be left out. What does not fit a setting is ignored.
 
 ## 20. What the agent cleans up
 
-Images of this platform and stopped containers pile up on the nodes. The second process of the agent looks for them every 10 minutes, the first time right after its
+Images of this platform, stopped containers and the networks of removed services pile up on the nodes. The second process of the agent looks for them every 10 minutes, the first time right after its
 start, and reports what it finds. **It removes something only when the control service says so.** The operator sets that for all nodes:
 
 | Setting of the control service | Meaning |
@@ -1906,7 +1934,7 @@ start, and reports what it finds. **It removes something only when the control s
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h` by default: how long something has to be unused before it is due |
 
 Both reach an agent with its wanted list (`cleanup`, section 15.1). After a change to `report` no further removal begins once the agent has the new
-list. An agent that cannot reach the control service goes on with its last list, so it also goes on removing images that are due; containers it does not remove then (20.1).
+list. An agent that cannot reach the control service goes on with its last list, so it also goes on removing images that are due; containers and networks it does not remove then (20.1).
 
 ### 20.1 What can go, and what never goes
 
@@ -1914,18 +1942,26 @@ list. An agent that cannot reach the control service goes on with its last list,
   name. One that has any other name too is not of this platform.
 - **A stopped container** with the label `qits.nodes.id` that is not in the wanted list at all, and is no task of Swarm. It goes only while the control service itself
   confirmed the list less than 5 minutes ago, never by the saved list alone. **Its volumes stay.**
+- **A network of a swarm that an agent made for a service.** Only the acting manager looks for them, and all of this has to be true:
+  - its label `qits.nodes.id` is the id that an agent calculates from the swarm and the name. A label that somebody copied does not fit another name;
+  - no service of the swarm has it, whoever's it is, also none with 0 replicas, and none had it before its last update;
+  - no container of the machine has it, running or not;
+  - the control service does not name it in `networks` (section 15.1).
 
-**Never:** a volume, a network, Docker's build cache, a container that runs, a container without the label, and any other image: neither one of the machine's owner nor one
+  Like a container it goes only while the control service itself confirmed the list less than 5 minutes ago, and without that no time counts either. Its subnet is free again then.
+  Nobody sees a stopped container on **another** machine of the swarm that somebody started without this service here: it cannot start again without its network.
+
+**Never:** a volume, a network of the machine or one that somebody else made, Docker's build cache, a container that runs, a container without the label, and any other image: neither one of the machine's owner nor one
 that came through the registry of this platform from elsewhere. The agent has no code to remove volumes with the cleanup, and never forces Docker.
 
 **An image is in use** while any container of the machine has it, running or not and whoever's it is, or a container of the wanted list that is not `ended`, or, on a manager, a
-service of the swarm. When the agent cannot read one of these, it neither counts nor removes anything in that look.
+service of the swarm. **A network is in use** while one of the conditions above is not true. When the agent cannot read one of these, it neither counts nor removes anything in that look.
 
 ### 20.2 The states, and how time counts
 
 | `state` | Meaning |
 |---|---|
-| `in-use` | something has the image |
+| `in-use` | something has the image or the network |
 | `previous` | it stays **for ever**, for a way back, see below |
 | `due` | unused for long enough. Only this is removed |
 | `newest` | the newest image of one of its repositories, see below, unused for less than seven times `unusedForSeconds` |
@@ -1951,9 +1987,10 @@ The first one that fits counts, from the top.
 ### 20.3 A removal, and the space that it frees
 
 - One thing goes at a time, with 10 seconds between two. Right before, everything is read and checked again.
-- **`freedBytes`** of an image is its size without the layers that it shares with others, as Docker says right before. Of a container it is what was written in it.
+- **`freedBytes`** of an image is its size without the layers that it shares with others, as Docker says right before. Of a container it is what was written in it, and of a network it is always `null`.
   `null`: Docker does not know it. `ownBytes` of a found thing is the same number before its removal, and `sizeBytes` of an image has the shared layers too. Images that share layers only
   with each other free more together than the sum says.
+- Nothing is forced. Docker refuses to remove a network that a service or a running container has, also on another machine, and that is a failure.
 - **A failure** has a `problem`, frees nothing, and is tried again with the next look. What is gone without the agent is no removal.
 - The agent keeps its notes in `cleanup.state` in its state directory. When it cannot write them, it removes nothing. When they are damaged, all time counts from 0 again,
   and no image is newer than another one without a version.

@@ -1902,7 +1902,7 @@ components:
         reportedAt: { type: [string, "null"], format: date-time, description: "The last report of the acting manager." }
         tasks:
           type: [array, "null"]
-          description: "Those that are wanted, and the last ones that failed. Null in listServices."
+          description: "Those that are wanted, and the last ones that failed or ended with exit code 0, at most 5 of these. Null in listServices."
           items: { $ref: "#/components/schemas/ServiceTask" }
         inspect:
           x-qits-raw: true
