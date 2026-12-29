@@ -17,7 +17,7 @@ The agent updates itself (contract, section 12.1). The other tests only pretend 
 - An amd64 machine with Debian 12, as in the containers of the agents, with Go, Python, curl and `dpkg-deb`. No root and no `/dev/kvm`.
 - **Memory:** one machine at a time, with 768 MiB. With QEMU and the control service that was at most 900 MiB. The build takes more, as any Go build.
 - **Disk:** about 1.5 GB. Nothing of it is committed.
-- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue about 8 hours. A host with other load makes it slower, and then a case can end as BROKEN.
+- **Time:** the machine is emulated, so a case takes 4 to 25 minutes, and the whole queue eight to nine hours. A host with other load makes it slower, and then a case can end as BROKEN.
 
 `update-build.sh` downloads QEMU, Docker and the image of Debian 13, about 400 MB, from `snapshot.debian.org` and `cloud.debian.org`. [vm-trial.sums](vm-trial.sums) has each address with its SHA-256, and a file with another one is refused.
 
@@ -28,7 +28,7 @@ docs/trials/update-build.sh <directory>
 BEFORE=<clone of the live version> docs/trials/update-build.sh <directory>   # also for before-* and live-*
 ```
 
-It takes some minutes, and the first time some more for the disk. **Build again after each change of the clone:** the trials run the programs of the last build, and the results name its commit (`-dirty` when something was not committed).
+It takes some minutes, and the first time some more for the disk. **Build again after each change of the clone:** the trials run the programs of the last build, and the results name its commit (`-dirty` when something was not committed; commit first, as all such builds have the same name).
 For another image, delete `<directory>/prepared.qcow2` first. `DOWNLOADS`, `QEMU`, and the clones for `today-*`, `old-*`, `next-*` and `runner-*` are in the head of the script.
 
 ## Run
