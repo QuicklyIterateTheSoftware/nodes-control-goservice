@@ -2701,8 +2701,10 @@ fight, and neither has to be updated first.
 - **A mirror that ends by itself** is noticed within 5 seconds. Reads fail until then.
 - **On the way back** the files are empty until the runner has a mirror that serves.
 - **When the agent ends between 2 and 4,** its next start goes on. The notes say that the files are empty, so a mirror of the runner that was not stopped after all gets its readers back.
-- **A shell that was open before keeps its addresses for Maven and Go,** as programs do that it has started. Its reads by these two fail from the stop until the new mirror listens. Only the image of the
-  workspaces can change that. A swap of the runner's own has the same limit.
+- **A shell that was open before keeps its addresses for Maven and Go,** as programs do that it has started. Its reads by these two fail from the stop until the new mirror listens ("connection refused",
+  at once). In a trial with a real Docker in a slow emulated machine that took 7 seconds at a switch to the agent, 17 at a swap of the image, and 88 on the way back, where the runner has to make its mirror
+  first. The address stays the same, so the same command works again once a mirror listens. An open shell only needs patience; a new login shell reads from the platform at once. When Maven says that it
+  remembers the failure, `-U` makes it ask again. Only the image of the workspaces can change this limit. A swap of the runner's own has it too.
 
 ---
 
