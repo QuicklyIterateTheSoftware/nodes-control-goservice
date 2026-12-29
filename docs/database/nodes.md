@@ -495,6 +495,8 @@ erDiagram
     uuid id PK, FK "not null"
     bytea document "not null"
     text hash "not null"
+    bigint memory_bytes
+    text memory_of
   }
   %% service_key: qits.wohlben.eu/nodes-control-goservice/internal/store.ServiceKey (service)
   service_key {
@@ -524,6 +526,8 @@ erDiagram
     text operation "not null"
     text outcome "not null"
     text problem
+    bigint ran_memory_bytes
+    integer ran_replicas
     text reason
     timestamptz requested_at "not null"
     text requested_by "not null"

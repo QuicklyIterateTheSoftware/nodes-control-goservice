@@ -170,7 +170,11 @@ type ServiceMemory struct {
 	// Percent is its allotment, of the usable memory of the node. Nil: it has none.
 	Percent    *int   `json:"percent"`
 	AllottedMb *int64 `json:"allottedMb"`
-	UsedMb     int64  `json:"usedMb"` // the limits of its containers there
+	UsedMb     int64  `json:"usedMb"` // the limits of its containers there, and of its swarm services
+	// ServicesMb is the part of its swarm services in UsedMb, and ServicesWithoutLimit how many of them have no limit and count as 0. Both are 0 from a
+	// nodes-control from before nodes-75, which does not count them.
+	ServicesMb           int64 `json:"servicesMb"`
+	ServicesWithoutLimit int   `json:"servicesWithoutLimit"`
 	// The largest new container of each kind that it can get now. Nil while the node takes none.
 	NewPermanentMb *int64 `json:"newPermanentMb"`
 	NewJobMb       *int64 `json:"newJobMb"`

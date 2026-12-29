@@ -15,6 +15,22 @@
 #   KEEP_FREE=<MiB>    memory of the container that is left to others: a machine starts only with 1200 MiB beside that. 2500 without it
 #   MOST_LOAD=<load>   a machine starts only below this load: the number of processors without it. When none runs, it waits for that at most ten minutes
 set -u
+classify() { # <exit code> <case> <most minutes> <log> <console>: prints "<result>\t<why>"
+  local code=$1 case=$2 most=$3 log=$4 console=$5 result why= crash=
+  if [ "$code" = 124 ] || [ "$code" = 137 ]; then result=BROKEN why="the time limit of $most minutes"
+  elif grep -q "^ *--- PASS: TestTheUpdateTrial/$case " "$log"; then
+    if grep -q 'PROOF: ' "$log"; then result=PASSED; else result=BROKEN why="it passed without a proof"; fi
+  elif grep -q 'BROKEN: ' "$log"; then result=BROKEN why=$(grep -m1 -o 'BROKEN: .*' "$log" | cut -c9-300)
+  elif grep -q "^ *--- FAIL: TestTheUpdateTrial/$case " "$log"; then
+    # The errors have no time in front of them, the notes do.
+    result=RED why=$(grep -E '^ +update_[a-z]+_test.go:[0-9]+: ' "$log" | grep -vE '_test.go:[0-9]+: [0-9]{2}:[0-9]{2}:[0-9]{2} ' | grep -v ' has failed, and the machine' | head -n 3 | sed 's/^ *//' | cut -c1-300 | tr '\n\t' '  ')
+  else result=BROKEN why="the case was not reached (exit $code)"; fi
+  if [ "$result" != PASSED ] && crash=$(grep -a -m1 -E 'Oops|kernel BUG' "$console" 2>/dev/null); then
+    result=BROKEN why=$(printf '%s' "$crash" | tr '\r\n\t' '   ' | sed 's/^ *//; s/ *$//' | cut -c1-300)
+  fi
+  printf '%s\t%s\n' "$result" "$why"
+}
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 usage() { echo "usage: $0 <directory> [-m <machines>] [<case> ...]"; exit 2; }
 [ $# -ge 1 ] || usage
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -87,14 +103,7 @@ one() { # <name> <machine> <how many run with it>: the name is a case, <case>#2 
   code=$?
   rest "$m"
   took=$(($(date +%s) - since))
-  if [ $code = 124 ] || [ $code = 137 ]; then result=BROKEN why="the time limit of $most minutes"
-  elif grep -q "^ *--- PASS: TestTheUpdateTrial/$case " "$log"; then
-    if grep -q 'PROOF: ' "$log"; then result=PASSED; else result=BROKEN why="it passed without a proof"; fi
-  elif grep -q 'BROKEN: ' "$log"; then result=BROKEN why=$(grep -m1 -o 'BROKEN: .*' "$log" | cut -c9-300)
-  elif grep -q "^ *--- FAIL: TestTheUpdateTrial/$case " "$log"; then
-    # The errors have no time in front of them, the notes do.
-    result=RED why=$(grep -E '^ +update_[a-z]+_test.go:[0-9]+: ' "$log" | grep -vE '_test.go:[0-9]+: [0-9]{2}:[0-9]{2}:[0-9]{2} ' | grep -v ' has failed, and the machine' | head -n 3 | sed 's/^ *//' | cut -c1-300 | tr '\n\t' '  ')
-  else result=BROKEN why="the case was not reached (exit $code)"; fi
+  IFS=$'\t' read -r result why < <(classify "$code" "$case" "$most" "$log" "$m/console.txt")
   { echo; echo "RESULT $result $why"; echo "peak of memory: $peak MiB"; echo; echo "==== inside the machine"; cat "$m/logs/$case.txt" 2>/dev/null; echo; echo "==== the console, its end"; tail -n 150 "$m/console.txt"; } >> "$log"
   printf '%s\t%s\t%s\t%s\n' "$result" "$took" "$peak" "$why" > "$m/result.new" && mv "$m/result.new" "$m/result"
 }

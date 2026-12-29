@@ -15894,6 +15894,519 @@
       ]
     },
     {
+      "name": "a swarm service past the allotment, asked by a service of the project qits",
+      "slug": "a-swarm-service-past-the-allotment-asked-by-a-service-of-the-project-qits",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 512,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "1"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-1"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 409,
+          "file": "a-swarm-service-past-the-allotment-asked-by-a-service-of-the-project-qits/putService.json",
+          "frozen": {
+            "ids": [
+              "$.node"
+            ],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putServiceReplicas",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}/replicas",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "replicas": 2,
+            "deployment": "scale-1"
+          },
+          "status": 409,
+          "file": "a-swarm-service-past-the-allotment-asked-by-a-service-of-the-project-qits/putServiceReplicas.json",
+          "frozen": {
+            "ids": [
+              "$.node"
+            ],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm service past the allotment whose manager answers what a definition would change, asked by a service of the project qits",
+      "slug": "a-swarm-service-past-the-allotment-whose-manager-answers-what-a-definition-would-change-asked-by-a-service-of-the-project-qits",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison?replaces=dev-example-old",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 1,
+            "image": "registry.example.org/example:2",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "memoryMb": 512,
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "2"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-2"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 200,
+          "file": "a-swarm-service-past-the-allotment-whose-manager-answers-what-a-definition-would-change-asked-by-a-service-of-the-project-qits/compareService.json",
+          "frozen": {
+            "ids": [
+              "$.room.node",
+              "$.service"
+            ],
+            "instants": [],
+            "strings": [
+              "$.room.message"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm service without a memory limit where the allotments apply, asked by a service of the project qits",
+      "slug": "a-swarm-service-without-a-memory-limit-where-the-allotments-apply-asked-by-a-service-of-the-project-qits",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-2",
+            "replicas": 2,
+            "image": "registry.example.org/example:1",
+            "node": "{node}",
+            "registryLogin": {
+              "username": "puller",
+              "password": "not-a-real-password"
+            },
+            "init": true,
+            "entrypoint": [
+              "/usr/bin/run"
+            ],
+            "command": [
+              "serve"
+            ],
+            "workingDirectory": "/srv",
+            "user": "1000:1000",
+            "groups": [
+              "44"
+            ],
+            "environment": {
+              "LOG_LEVEL": "info",
+              "VERSION": "1"
+            },
+            "secrets": {
+              "TOKEN": "not-a-real-token"
+            },
+            "labels": {
+              "app": "example"
+            },
+            "containerLabels": {
+              "deployment": "deployment-1"
+            },
+            "capabilities": [
+              "NET_ADMIN"
+            ],
+            "sysctls": {
+              "net.core.somaxconn": "1024"
+            },
+            "networks": [
+              {
+                "name": "example-net",
+                "aliases": [
+                  "example"
+                ],
+                "create": {
+                  "encrypted": true,
+                  "subnet": "10.231.0.0/20",
+                  "labels": {
+                    "app": "example"
+                  }
+                }
+              }
+            ],
+            "dns": {
+              "resolver": {
+                "service": "dev-dns",
+                "network": "example-net"
+              }
+            },
+            "ports": [
+              {
+                "target": 8080,
+                "published": 18080,
+                "protocol": "tcp",
+                "mode": "host"
+              }
+            ],
+            "volumes": [
+              {
+                "name": "example-data",
+                "path": "/data",
+                "readOnly": false
+              }
+            ],
+            "binds": [
+              {
+                "source": "/etc/ssl/certs",
+                "path": "/etc/ssl/certs",
+                "readOnly": true
+              }
+            ],
+            "secretFiles": [
+              {
+                "secret": "example-tls-1-key",
+                "path": "tls.key",
+                "content": "not-a-real-key",
+                "mode": 288,
+                "uid": "1000",
+                "gid": "1000",
+                "labels": {
+                  "app": "example"
+                }
+              }
+            ],
+            "health": {
+              "command": "curl -fsS http://localhost:8080/ready || exit 1",
+              "intervalSeconds": 3,
+              "timeoutSeconds": 5,
+              "retries": 3,
+              "startPeriodSeconds": 60
+            },
+            "update": {
+              "order": "start-first",
+              "monitorSeconds": 60
+            },
+            "stopGraceSeconds": 10,
+            "timeoutSeconds": 180,
+            "volatile": {
+              "environment": [
+                "VERSION"
+              ],
+              "containerLabels": [
+                "deployment"
+              ]
+            }
+          },
+          "status": 409,
+          "file": "a-swarm-service-without-a-memory-limit-where-the-allotments-apply-asked-by-a-service-of-the-project-qits/putService.json",
+          "frozen": {
+            "ids": [
+              "$.node"
+            ],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putServiceReplicas",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}/replicas",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "replicas": 2,
+            "deployment": "scale-1"
+          },
+          "status": 409,
+          "file": "a-swarm-service-without-a-memory-limit-where-the-allotments-apply-asked-by-a-service-of-the-project-qits/putServiceReplicas.json",
+          "frozen": {
+            "ids": [
+              "$.node"
+            ],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a healthy service in a swarm that is away, asked by an admin",
       "slug": "a-healthy-service-in-a-swarm-that-is-away-asked-by-an-admin",
       "params": {

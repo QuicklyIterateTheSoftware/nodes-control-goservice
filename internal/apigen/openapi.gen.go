@@ -1949,7 +1949,7 @@ type LiveNode struct {
 	// The allotments of the node decide what a service gets there. A service without a row in
 	// services then gets nothing.
 	AllotmentsApply bool `json:"allotmentsApply"`
-	// Each service that has an allotment or a container there.
+	// Each service that has an allotment, a container or a swarm service there.
 	Services []ServiceMemory `json:"services"`
 }
 
@@ -4051,6 +4051,21 @@ type ServiceComparison struct {
 	Problems []string `json:"problems"`
 	// Why there is no comparison, for people.
 	Problem *string `json:"problem"`
+	// Whether the allotments would let the request in now. Nothing is reserved. It is there also
+	// with a problem. Left out or null: not known, as from an older version.
+	Room *ServiceRoom `json:"room"`
+}
+
+// ServiceRoom is the document's schema.
+type ServiceRoom struct {
+	// False: putService would refuse the definition for its memory, with this code and message.
+	Free bool `json:"free"`
+	// no-space, or no-memory-limit. Null when it is free.
+	Code *string `json:"code"`
+	// For people. Null when it is free.
+	Message *string `json:"message"`
+	// The id of the node without room. Null when it is free.
+	Node *string `json:"node"`
 }
 
 // ServiceDns: Either servers or a resolver.
@@ -4090,7 +4105,7 @@ type ServiceHealth struct {
 type ServiceInspect = json.RawMessage
 
 // ServiceMemory: What one service has of the memory of one node, and what it can get there
-// now. In MiB, by the memory limits of its containers.
+// now. In MiB, by the memory limits of its containers and of the tasks of its swarm services.
 type ServiceMemory struct {
 	Node NodeRef `json:"node"`
 	// The subject of its token.
@@ -4098,12 +4113,13 @@ type ServiceMemory struct {
 	// The allotments of this node decide what a service gets there. False: they are only shown.
 	Applies bool `json:"applies"`
 	// Its allotment, in percent of the usable memory of the node. Null: it has none, and only
-	// containers there.
+	// containers or swarm services there.
 	Percent *int32 `json:"percent"`
 	// What that is. Null: without an allotment, or while the memory of the node was not measured.
 	AllottedMb *int64 `json:"allottedMb"`
-	// The memory limits of its containers there together, jobs included. It can be more than
-	// allottedMb.
+	// The memory limits of its containers there together, jobs included, and of its swarm
+	// services (servicesMb). It can be more than allottedMb. A new swarm service or a larger one
+	// can get allottedMb - usedMb, whatever is free there.
 	UsedMb int64 `json:"usedMb"`
 	// The largest permanent container that it can get there now, or how much more memory one that
 	// runs can get. Null: the node takes no container now.
@@ -4114,6 +4130,12 @@ type ServiceMemory struct {
 	// It was refused there for want of memory, below its allotment, in the last 3 minutes:
 	// services that have used up theirs get no new container there meanwhile.
 	Waits bool `json:"waits"`
+	// The part of usedMb that is of its swarm services: the limit of each task there, once while
+	// an update has two copies of it (docs/contract.md, section 16.10).
+	ServicesMb int64 `json:"servicesMb"`
+	// How many of its swarm services there have no memory limit, or none that is known. They
+	// count as 0 in usedMb.
+	ServicesWithoutLimit int32 `json:"servicesWithoutLimit"`
 }
 
 // ServiceNetwork: An overlay network. Without create it has to be there.
@@ -9100,6 +9122,19 @@ var OpCompareService = apicall.Operation{ID: "compareService", Pattern: "POST /n
 // CompareServiceCall is a call of compareService.
 type CompareServiceCall struct{ isCompareServiceCall apicall.Call }
 
+// Replaces is the query parameter replaces. Only for room of the answer: the names in Docker
+// of the services in this swarm that you remove before you request this one, with commas
+// between them. Their memory is not counted. A name that nobody has, or that counts for
+// nobody, changes nothing.
+func (c CompareServiceCall) Replaces() string {
+	return c.isCompareServiceCall.Text("query", "replaces")
+}
+
+// HasReplaces reports whether the call has the parameter replaces, be it empty.
+func (c CompareServiceCall) HasReplaces() bool {
+	return c.isCompareServiceCall.Given("query", "replaces")
+}
+
 // Body is the call's body, of at most limit bytes.
 func (c CompareServiceCall) Body(limit int64) (ServiceRequest, error) {
 	return apicall.Body[ServiceRequest](c.isCompareServiceCall, limit)
@@ -9238,7 +9273,9 @@ func PutService404(body Problem) PutServiceAnswer { return PutServiceAnswer{apic
 // name in this swarm; name-fixed: the name or the swarm of a service cannot change;
 // swarm-away: the request has secrets, and no manager of the swarm has ever reported a key
 // for them; too-large: the definitions in this swarm are together larger than its agent
-// reads; ended: it is removed or handed back
+// reads; no-space: the allotment of the service that requests it has not so much memory left
+// on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a
+// node whose allotments apply; ended: it is removed or handed back
 func PutService409(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(409, body)} }
 
 // OpRemoveService is the operation removeService.
@@ -9497,8 +9534,10 @@ func PutServiceReplicas404(body Problem) PutServiceReplicasAnswer {
 }
 
 // PutServiceReplicas409 answers 409. update-running: the generation before has no result yet;
-// name-fixed: its takeover failed, so there is nothing to scale; ended: it is removed or
-// handed back
+// name-fixed: its takeover failed, so there is nothing to scale; no-space: the allotment of
+// the service that it is of has no memory left on the node for more tasks; no-memory-limit:
+// it needs a memory limit for more tasks on a node whose allotments apply; ended: it is
+// removed or handed back
 func PutServiceReplicas409(body Problem) PutServiceReplicasAnswer {
 	return PutServiceReplicasAnswer{apicall.JSON(409, body)}
 }

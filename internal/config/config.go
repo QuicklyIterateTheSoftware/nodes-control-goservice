@@ -32,9 +32,19 @@ type Config struct {
 	OwnUpdates bool
 	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
 	UnusedImagesFor time.Duration
+	// CoreServices are the names in Docker of the swarm services whose memory is never a reason to refuse them, separated by commas: QITS_NODES_CORE_SERVICES
+	CoreServices string
 	// GlancesImage is the image that an agent runs for a machine's load view: QITS_NODES_GLANCES_IMAGE.
 	GlancesImage string
 }
+
+// core are the applications that everything else needs to be repaired: the way in, sign-in, names, databases, deployments and this service.
+var core = []string{"qits-gateway", "qits-idp-goservice", "qits-dns", "qits-oci-postgresql-private", "qits-deployments-goservice", "nodes-control"}
+
+var coreServices = regexp.MustCompile(`^[a-zA-Z0-9_-]+(,[a-zA-Z0-9_-]+)*$`)
+
+// Deployer is the service that runs the swarm services of the platform, as the subject of its token.
+func (c Config) Deployer() string { return c.Environment + "-qits-deployments-goservice" }
 
 //go:embed Dockerfile.pins
 var pins string
@@ -109,6 +119,13 @@ func Load() (Config, error) {
 	if c.UnusedImagesFor, err = time.ParseDuration(text("QITS_NODES_UNUSED_IMAGES_FOR", "24h")); err != nil ||
 		c.UnusedImagesFor < time.Minute || c.UnusedImagesFor%time.Second != 0 {
 		return Config{}, fmt.Errorf("QITS_NODES_UNUSED_IMAGES_FOR: want whole seconds and at least 1m, such as 24h")
+	}
+	var names []string
+	for _, name := range core {
+		names = append(names, c.Environment+"-"+name)
+	}
+	if c.CoreServices = text("QITS_NODES_CORE_SERVICES", strings.Join(names, ",")); !coreServices.MatchString(c.CoreServices) {
+		return Config{}, fmt.Errorf("QITS_NODES_CORE_SERVICES: want the names of swarm services with commas between them, and no spaces")
 	}
 	c.GlancesImage = text("QITS_NODES_GLANCES_IMAGE", GlancesImage(c.Domain))
 	return c, nil

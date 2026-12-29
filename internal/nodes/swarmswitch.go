@@ -165,7 +165,7 @@ func (f *subnetFacts) state(node string) apigen.NodeSubnetsState {
 	switch {
 	case !ok:
 		return apigen.NodeSubnetsStateMissing
-	case row.Complete && fresh(f.docker[node].LastCallAt, f.now):
+	case row.Complete && saysNow(f.docker[node], f.now):
 		return apigen.NodeSubnetsStateCurrent
 	}
 	return apigen.NodeSubnetsStateOutOfDate
@@ -181,6 +181,11 @@ func (f *subnetFacts) doubt(node string) string {
 		return "it has not reported them since it joined"
 	case !fresh(docker.LastCallAt, f.now):
 		return "its agent has not called since " + docker.LastCallAt.UTC().Format(time.RFC3339)
+	case !fresh(docker.ReportedAt, f.now):
+		if docker.ReportedAt == nil {
+			return "its agent has not reported since it joined"
+		}
+		return "its agent has not reported since " + docker.ReportedAt.UTC().Format(time.RFC3339)
 	case state != apigen.NodeSubnetsStateCurrent && docker.DockerVersion == nil:
 		return "its Docker does not answer"
 	case state != apigen.NodeSubnetsStateCurrent:

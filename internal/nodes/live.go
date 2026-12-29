@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,34 @@ type liveStream struct {
 	reads atomic.Int64
 
 	containers, services *liveRows
+
+	// taken is what the swarm services take of the nodes, for the rows of these: the read of the services leaves it here, so that the containers never wait for that one.
+	taking sync.Mutex
+	taken  []serviceLoad
+	taker  int64 // the read that it is of, 0 for none yet
+}
+
+func (l *liveStream) loads() []serviceLoad {
+	l.taking.Lock()
+	defer l.taking.Unlock()
+	return l.taken
+}
+
+// takes keeps what a read of the services found. Something new wakes the containers.
+func (l *liveStream) takes(rev int64, loads []serviceLoad) {
+	l.taking.Lock()
+	defer l.taking.Unlock()
+	if rev < l.taker {
+		return
+	}
+	news := !reflect.DeepEqual(l.taken, loads)
+	if l.taken, l.taker = loads, rev; !news {
+		return
+	}
+	select {
+	case l.containers.changed <- struct{}{}:
+	default:
+	}
 }
 
 // liveRows is one of them. A commit only wakes run, which reads everything and publishes it; the hub sends a connection only
@@ -64,7 +93,7 @@ func (n *Nodes) StartLive(ctx context.Context) {
 	}
 	l.containers, l.services = rows(liveContainer, liveGap, n.containerFrames), rows(liveService, serviceGap, n.serviceFrames)
 	l.hub = live.NewHub(ctx, live.Options{Log: n.Log, Look: func(ctx context.Context, _ time.Time) error {
-		return errors.Join(l.containers.read(ctx), l.services.read(ctx))
+		return errors.Join(l.services.read(ctx), l.containers.read(ctx))
 	}})
 	n.live.Store(l)
 	go l.containers.run(ctx)
@@ -97,11 +126,11 @@ func (n *Nodes) ServeLive(w http.ResponseWriter, r *http.Request, service string
 		Until: until,
 		Sees:  func(f live.Frame) bool { return f.Kind == liveNode || service == "" || f.Scope == service },
 		State: func(ctx context.Context) ([]live.Frame, error) {
-			containers, err := l.containers.state(ctx)
+			services, err := l.services.state(ctx) // first: the rows of the nodes have what it finds
 			if err != nil {
 				return nil, err
 			}
-			services, err := l.services.state(ctx)
+			containers, err := l.containers.state(ctx)
 			return append(containers, services...), err
 		},
 	})
@@ -171,9 +200,13 @@ func (r *liveRows) read(ctx context.Context) error {
 
 // serviceFrames reads every swarm service, as the read with the number rev.
 func (n *Nodes) serviceFrames(ctx context.Context, rev int64) (out []live.Frame, _ error) {
+	var loads []serviceLoad
 	err := n.read(ctx, func(q *store.Queries) error {
 		d, err := readServices(ctx, q, nil)
 		if err != nil {
+			return err
+		}
+		if loads, err = readServiceLoads(ctx, q); err != nil {
 			return err
 		}
 		for _, s := range d.services {
@@ -185,6 +218,9 @@ func (n *Nodes) serviceFrames(ctx context.Context, rev int64) (out []live.Frame,
 		}
 		return nil
 	})
+	if err == nil {
+		n.live.Load().takes(rev, loads)
+	}
 	return out, err
 }
 
@@ -218,10 +254,11 @@ func (n *Nodes) containerFrames(ctx context.Context, rev int64) (out []live.Fram
 			out = append(out, live.Frame{Kind: liveContainer, ID: c.ID, Row: liveView(v), Rev: rev, Scope: owner})
 		}
 		now := n.now()
-		shared, err := readAllotments(ctx, q, now)
+		shared, err := readPercents(ctx, q, now)
 		if err != nil {
 			return err
 		}
+		shared.swarm = n.live.Load().loads()
 		rooms := slices.SortedFunc(maps.Values(d.rooms), func(a, b store.ListRoomsRow) int { return cmp.Compare(a.ID, b.ID) })
 		if err := maintain(ctx, q, rooms, now); err != nil {
 			return err

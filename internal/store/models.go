@@ -494,10 +494,12 @@ type Service struct {
 }
 
 type ServiceInspect struct {
-	SwarmID  string
-	ID       string
-	Hash     string
-	Document []byte
+	SwarmID     string
+	ID          string
+	Hash        string
+	Document    []byte
+	MemoryBytes *int64
+	MemoryOf    *string
 }
 
 type ServiceKey struct {
@@ -515,22 +517,24 @@ type ServiceQuestion struct {
 }
 
 type ServiceResult struct {
-	ServiceID    string
-	Generation   int64
-	Operation    string
-	Deployment   *string
-	Outcome      string
-	Kept         bool
-	Reason       *string
-	Problem      *string
-	FailedTasks  []byte
-	ImageDigest  *string
-	RequestedAt  time.Time
-	RequestedBy  string
-	At           *time.Time
-	HealthySince *time.Time
-	ImageLocal   *bool
-	ReturnsTo    *int64
+	ServiceID      string
+	Generation     int64
+	Operation      string
+	Deployment     *string
+	Outcome        string
+	Kept           bool
+	Reason         *string
+	Problem        *string
+	FailedTasks    []byte
+	ImageDigest    *string
+	RequestedAt    time.Time
+	RequestedBy    string
+	At             *time.Time
+	HealthySince   *time.Time
+	ImageLocal     *bool
+	ReturnsTo      *int64
+	RanReplicas    *int32
+	RanMemoryBytes *int64
 }
 
 type ServiceSecret struct {

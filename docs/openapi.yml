@@ -1096,7 +1096,7 @@ components:
         allotmentsApply: { type: boolean, description: "The allotments of the node decide what a service gets there. A service without a row in services then gets nothing." }
         services:
           type: array
-          description: "Each service that has an allotment or a container there."
+          description: "Each service that has an allotment, a container or a swarm service there."
           items: { $ref: "#/components/schemas/ServiceMemory" }
     LoadOf:
       type: string
@@ -2345,6 +2345,19 @@ components:
           description: "For people: what would let the definition fail now, for example a secret that is not there, and what could not be seen."
           items: { type: string }
         problem: { type: [string, "null"], description: "Why there is no comparison, for people." }
+        room:
+          description: "Whether the allotments would let the request in now. Nothing is reserved. It is there also with a problem. Left out or null: not known, as from an older version."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceRoom"
+          - type: "null"
+    ServiceRoom:
+      type: object
+      required: [free, code, message, node]
+      properties:
+        free: { type: boolean, description: "False: putService would refuse the definition for its memory, with this code and message." }
+        code: { type: [string, "null"], description: "no-space, or no-memory-limit. Null when it is free." }
+        message: { type: [string, "null"], description: "For people. Null when it is free." }
+        node: { type: [string, "null"], description: "The id of the node without room. Null when it is free." }
     ServiceDns:
       type: object
       description: "Either servers or a resolver."
@@ -2383,18 +2396,20 @@ components:
       description: "Docker's inspect document, an object, with *** for each secret value."
     ServiceMemory:
       type: object
-      required: [node, service, applies, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits]
-      description: "What one service has of the memory of one node, and what it can get there now. In MiB, by the memory limits of its containers."
+      required: [node, service, applies, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits, servicesMb, servicesWithoutLimit]
+      description: "What one service has of the memory of one node, and what it can get there now. In MiB, by the memory limits of its containers and of the tasks of its swarm services."
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
         service: { type: string, description: "The subject of its token." }
         applies: { type: boolean, description: "The allotments of this node decide what a service gets there. False: they are only shown." }
-        percent: { type: [integer, "null"], format: int32, minimum: 0, maximum: 100, description: "Its allotment, in percent of the usable memory of the node. Null: it has none, and only containers there." }
+        percent: { type: [integer, "null"], format: int32, minimum: 0, maximum: 100, description: "Its allotment, in percent of the usable memory of the node. Null: it has none, and only containers or swarm services there." }
         allottedMb: { type: [integer, "null"], format: int64, minimum: 0, description: "What that is. Null: without an allotment, or while the memory of the node was not measured." }
-        usedMb: { type: integer, format: int64, minimum: 0, description: "The memory limits of its containers there together, jobs included. It can be more than allottedMb." }
+        usedMb: { type: integer, format: int64, minimum: 0, description: "The memory limits of its containers there together, jobs included, and of its swarm services (servicesMb). It can be more than allottedMb. A new swarm service or a larger one can get allottedMb - usedMb, whatever is free there." }
         newPermanentMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest permanent container that it can get there now, or how much more memory one that runs can get. Null: the node takes no container now." }
         newJobMb: { type: [integer, "null"], format: int64, minimum: 0, description: "The largest new job that it can get there now. A job that runs can get all the free memory instead. Null: the node takes no container now." }
         waits: { type: boolean, description: "It was refused there for want of memory, below its allotment, in the last 3 minutes: services that have used up theirs get no new container there meanwhile." }
+        servicesMb: { type: integer, format: int64, minimum: 0, description: "The part of usedMb that is of its swarm services: the limit of each task there, once while an update has two copies of it (docs/contract.md, section 16.10)." }
+        servicesWithoutLimit: { type: integer, format: int32, minimum: 0, description: "How many of its swarm services there have no memory limit, or none that is known. They count as 0 in usedMb." }
     ServiceNetwork:
       type: object
       required: [name]
@@ -4099,7 +4114,7 @@ paths:
     get:
       summary: How much memory of each node each service may use, and what it has
       description: >-
-        A row for each node and each service that has an allotment or a container there. On a node whose allotments apply, a service without a row
+        A row for each node and each service that has an allotment, a container or a swarm service there. On a node whose allotments apply, a service without a row
         gets nothing. A service finds in its own rows what it can get on each node now; the live stream has the same rows with each node.
       operationId: listAllotments
       tags: [Allotments]
@@ -4108,7 +4123,7 @@ paths:
         command: nodes allotments list
         summary: "List how much memory of each node each service may use, what it uses, and what it can get now."
         notes:
-        - "All memory is in MiB, and counts the memory limits of the containers, not what they use."
+        - "All memory is in MiB, and counts the memory limits of the containers and of the tasks of swarm services, not what they use. servicesMb is the part of the swarm services."
         - "newPermanentMb is the largest permanent container that the service can get there now, and newJobMb the largest job."
         - "While applies is false, the percentage decides nothing: compare allottedMb and usedMb to see what it would do."
         examples:
@@ -4118,7 +4133,7 @@ paths:
           node: { option: --node, completes: nodes list }
           service: { option: --service }
         output:
-          columns: &allotment [node.target, service, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits, applies]
+          columns: &allotment [node.target, service, percent, allottedMb, usedMb, newPermanentMb, newJobMb, waits, applies, servicesMb]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -6878,6 +6893,11 @@ paths:
       x-qits-no-action: "For consumers such as qits-deployments, not people: it takes the whole definition of a service."
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: replaces
+        in: query
+        description: "Only for room of the answer: the names in Docker of the services in this swarm that you remove before you request this one, with commas between them. Their memory is not counted. A name that nobody has, or that counts for nobody, changes nothing."
+        schema: { type: string }
       requestBody:
         required: true
         content:
@@ -7000,7 +7020,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; ended: it is removed or handed back"
+          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; no-space: the allotment of the service that requests it has not so much memory left on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a node whose allotments apply; ended: it is removed or handed back"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7268,7 +7288,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to scale; ended: it is removed or handed back"
+          description: "update-running: the generation before has no result yet; name-fixed: its takeover failed, so there is nothing to scale; no-space: the allotment of the service that it is of has no memory left on the node for more tasks; no-memory-limit: it needs a memory limit for more tasks on a node whose allotments apply; ended: it is removed or handed back"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

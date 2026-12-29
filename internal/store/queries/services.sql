@@ -257,15 +257,58 @@ ON CONFLICT (swarm_id, id) DO UPDATE SET name = excluded.name, consumer = exclud
 DELETE FROM reported_service WHERE swarm_id = $1 AND id <> ALL(sqlc.arg(keep)::uuid[]);
 
 -- name: ListMissingServiceInspects :many
--- Of the swarm that the node acts for.
+-- Of the swarm that the node acts for. One whose memory limit was never read counts as missing.
 SELECT r.id FROM reported_service r JOIN swarm s ON s.id = r.swarm_id LEFT JOIN service_inspect i ON i.swarm_id = r.swarm_id AND i.id = r.id
-WHERE s.acting_node = $1 AND r.inspect_hash IS NOT NULL AND r.inspect_hash IS DISTINCT FROM i.hash ORDER BY r.id;
+WHERE s.acting_node = $1 AND r.inspect_hash IS NOT NULL AND (r.inspect_hash IS DISTINCT FROM i.hash OR i.memory_of IS DISTINCT FROM i.hash) ORDER BY r.id;
 
 -- name: PutServiceInspect :execrows
-INSERT INTO service_inspect (swarm_id, id, hash, document)
-SELECT r.swarm_id, r.id, sqlc.arg(hash)::text, sqlc.arg(document)::bytea FROM reported_service r JOIN swarm s ON s.id = r.swarm_id
+INSERT INTO service_inspect (swarm_id, id, hash, document, memory_bytes, memory_of)
+SELECT r.swarm_id, r.id, sqlc.arg(hash)::text, sqlc.arg(document)::bytea, sqlc.narg(memory_bytes)::bigint, sqlc.arg(hash)::text FROM reported_service r JOIN swarm s ON s.id = r.swarm_id
 WHERE s.acting_node = $1 AND r.id = $2
-ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = excluded.document;
+ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = excluded.document, memory_bytes = excluded.memory_bytes, memory_of = excluded.memory_of;
+
+-- name: ListServiceLoads :many
+-- What decides how much memory each service takes, and where (nodes-75). ran is the last generation before this one that got healthy: by its result, and by the definition that would be put back
+-- when the result is older than that, as a version of this service from before nodes-75 writes none. docker_fresh: the memory is of the document that Docker has now.
+SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.operation, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
+  (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
+  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+  (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
+  (b.service_id IS NOT NULL)::boolean AS has_before, coalesce(ran.ran_replicas, CASE WHEN b.service_id IS NOT NULL THEN b.replicas END) AS ran_replicas,
+  coalesce(ran.ran_memory_bytes, CASE WHEN b.service_id IS NOT NULL THEN coalesce((b.spec->>'memoryMb')::bigint * 1048576, 0) END) AS ran_memory_bytes,
+  r.state, r.replicas AS docker_replicas, r.tasks, (r.live IS NOT NULL AND r.live->>'replicas' IS NULL)::boolean AS is_global, i.memory_bytes AS docker_memory_bytes,
+  coalesce(i.memory_of = r.inspect_hash, false)::boolean AS docker_fresh
+FROM service s
+LEFT JOIN service_result res ON res.service_id = s.id AND res.generation = s.generation
+LEFT JOIN service_version b ON b.service_id = s.id AND b.generation = (SELECT max(v.generation) FROM service_version v WHERE v.service_id = s.id)
+LEFT JOIN service_result ran ON ran.service_id = s.id AND ran.generation = (SELECT max(x.generation) FROM service_result x WHERE x.service_id = s.id AND x.ran_replicas IS NOT NULL)
+  AND ran.generation >= coalesce(b.generation, 0)
+LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id
+LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
+ORDER BY s.id;
+
+-- name: KeepWhatRan :exec
+-- Before the next generation of a service: what the present one ran with, if it got healthy. A restart or a scale after a definition that never did runs what Docker has, and only the scale
+-- has a number of tasks of its own. Nothing is kept while that is not known.
+UPDATE service_result res SET ran_replicas = x.replicas, ran_memory_bytes = x.bytes
+FROM (SELECT s.id, s.generation, CASE WHEN s.spec IS NOT NULL AND NOT s.spec_healthy AND s.operation = 'restart' THEN r.replicas ELSE s.replicas END AS replicas,
+    CASE WHEN s.spec_healthy THEN greatest(coalesce((s.spec->>'memoryMb')::bigint * 1048576, 0), CASE WHEN i.memory_of = r.inspect_hash THEN i.memory_bytes END)
+      WHEN s.spec IS NULL OR i.memory_of = r.inspect_hash THEN i.memory_bytes END AS bytes
+  FROM service s LEFT JOIN reported_service r ON r.swarm_id = s.swarm_id AND r.id = s.id LEFT JOIN service_inspect i ON i.swarm_id = s.swarm_id AND i.id = s.id
+  WHERE s.id = $1) x
+WHERE res.service_id = x.id AND res.generation = x.generation AND res.outcome = 'healthy' AND x.replicas IS NOT NULL AND x.bytes IS NOT NULL;
+
+-- name: ListWhatRan :many
+-- What a service ran healthy with before: by its results, and by the definitions that are kept, with the replicas that they came with and those that they had last.
+SELECT replicas, memory_bytes FROM (
+  SELECT e.ran_replicas::integer AS replicas, e.ran_memory_bytes::bigint AS memory_bytes FROM service_result e WHERE e.service_id = $1 AND e.ran_replicas IS NOT NULL
+  UNION SELECT v.replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1
+  UNION SELECT v.asked_replicas, coalesce((v.spec->>'memoryMb')::bigint * 1048576, 0)::bigint FROM service_version v WHERE v.service_id = $1) x
+ORDER BY 1, 2;
+
+-- name: GetReportedMemory :one
+-- The memory limit of a service in Docker, null when it is not known.
+SELECT i.memory_bytes FROM reported_service r LEFT JOIN service_inspect i ON i.swarm_id = r.swarm_id AND i.id = r.id WHERE r.swarm_id = $1 AND r.id = $2;
 
 -- name: GetServiceInspect :one
 SELECT document FROM service_inspect WHERE swarm_id = $1 AND id = $2;

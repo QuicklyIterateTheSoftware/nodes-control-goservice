@@ -458,6 +458,9 @@ func TestAServiceHearsOfItsDeployment(t *testing.T) {
 	s.until("it is given up", func(string) bool { return row().State == "ending" })
 	alpha.says(t, reportedService(cid(1), "example", 2, "gone", nil))
 	s.until("it is gone", func(string) bool { return s.gone[cid(1)] })
+	// The rows of the nodes say what the service takes there. They come by a read of their own, so before or after those of the service.
+	ready := slices.IndexFunc(s.said, func(frame string) bool { return strings.Contains(frame, `"kind":"ready"`) })
+	s.said = append(s.said[:ready+1:ready+1], slices.DeleteFunc(slices.Clone(s.said[ready+1:]), func(frame string) bool { return strings.Contains(frame, `"kind":"node"`) })...)
 	s.recorded(recordedServices)
 }
 

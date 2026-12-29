@@ -47,6 +47,12 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 )
 
+// Deployer is the service whose swarm service CoreService is one that no allotment holds up.
+const (
+	Deployer    = "dev-qits-deployments-goservice"
+	CoreService = "dev-core"
+)
+
 // Main runs a test package with the shared test Postgres.
 func Main(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
@@ -125,6 +131,7 @@ func StartLimited(t *testing.T, limits *server.Limits) *Env {
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
 		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
+		Core: nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
 	})
 	e.Reset(t)
 	e.Outside.service = e.Public(t, nil)

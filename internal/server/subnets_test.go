@@ -806,3 +806,22 @@ func TestTheWaitingAgentGetsTheSwitchAtOnce(t *testing.T) {
 		t.Error("the agent still waits")
 	}
 }
+
+func TestAReturningAgentCallingWantedBeforeReporting(t *testing.T) {
+	e, alpha, beta := twoNodes(t)
+	setSubnet(t, e, "alpha", "172.16.0.0/20")
+
+	e.Clock.Add(61 * time.Second)
+	alpha.report(t)
+	beta.Must(t, "", "GET", wantedPath, nil, nil, beta.headers(t)...)
+	if n := subnetsOf(t, e, "beta"); n.State != "out-of-date" {
+		t.Errorf("beta after wanted without report: %+v", n)
+	}
+	noSwitch(t, e, "alpha", "subnets-unknown", "beta (its agent has not reported since")
+
+	beta.uses(t, nil)
+	if n := subnetsOf(t, e, "beta"); n.State != "current" {
+		t.Errorf("beta after complete report: %+v", n)
+	}
+	toSwarm(t, e, "alpha")
+}

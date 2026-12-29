@@ -510,14 +510,18 @@ func (n *Nodes) PutServiceInspect(ctx context.Context, agent Agent, rawID, hash 
 	if err != nil {
 		return err
 	}
-	return n.signedBy(ctx, agent, func(q *store.Queries) error {
+	err = n.signedBy(ctx, agent, func(q *store.Queries) error {
 		if err := q.DockerCalled(ctx, store.DockerCalledParams{NodeID: agent.id, Now: n.now()}); err != nil {
 			return err
 		}
-		stored, err := q.PutServiceInspect(ctx, store.PutServiceInspectParams{ActingNode: &agent.id, ID: id, Hash: hash, Document: document})
+		stored, err := q.PutServiceInspect(ctx, store.PutServiceInspectParams{ActingNode: &agent.id, ID: id, Hash: hash, Document: document, MemoryBytes: memoryLimitOf(document)})
 		if err == nil && stored == 0 {
 			return ErrUnknownService
 		}
 		return err
 	})
+	if err == nil {
+		n.tellLive() // the memory limit in it counts for the allotment
+	}
+	return err
 }
