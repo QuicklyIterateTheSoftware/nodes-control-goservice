@@ -1094,8 +1094,12 @@ func TestNeverWaitsDuringTryRollbackOrResume(t *testing.T) {
 }
 
 func TestDefaultBusySkipsSocketWhenDockerServiceInactive(t *testing.T) {
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "docker.sock")
+	dir, err := os.MkdirTemp("", "nu-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
