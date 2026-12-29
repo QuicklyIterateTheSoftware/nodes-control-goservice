@@ -1079,7 +1079,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
   - **A limit** counts whole, from the answer to the request on until the node says that the container has ended, whatever the container uses. A larger `memoryMb` counts from
-    its answer on. **With a lower one the larger limit counts until the lower one is in force** (section 14.4), also while nobody knows which one is, as after a start of the agent. The same holds for a new generation with less, while the old
+    its answer on. **With a lower one the larger limit counts until the lower one is in force** (section 14.4), also while nobody knows which one is, as after a start of the agent. A raise that is taken back before it was in force counts until the agent has read that, and says which limit is in force. The same holds for a new generation with less, while the old
     container still runs. An agent from before nodes-68 never says what is in force: there the lower one counts from its answer on.
   - **Everything else** is the machine itself, Swarm's tasks, and containers that are not from here. It is measured: `memory` of section 15.2. For an agent that does not send that, it is
     `memory.usedBytes` of section 4.6 less the `memoryUsedBytes` of its containers, which are not of the same moment.
@@ -1094,7 +1094,8 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **`no-space`, "no space available",** means that no fit node has so much free memory. The message says how much the best one has,
 and when the setting for the usable memory of a node is the reason: without it, the container would have got its place there.
 With 0 MiB there is perhaps no fit node at all: look at `GET /nodes/api/nodes`. Nothing is queued and nothing is stored: the
-caller tries again, once a node has what `freeMemoryNeededMb` of the refusal says (section 14.10). **It also comes when the allotment of the service is the reason**, without that number (section 14.11).
+caller tries again, once a node has what `freeMemoryNeededMb` of the refusal says (section 14.10). **When only some nodes can take the container at all,** the refusal names them, and only their memory counts:
+the others have no `/dev/kvm`, or their agent does not know `directories` or something of section 14.12. When no node at all can, the answer is `node-unfit`: there is nothing to wait for. **`no-space` also comes when the allotment of the service is the reason**, without that number (section 14.11).
 
 A container that is stopped, has exited or has failed takes no memory, and nobody keeps its place in the memory. So `start` can be
 refused with `no-space`.
@@ -1285,14 +1286,27 @@ data:{"kind":"container","id":"<id>","gone":true}
 - **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
 - **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
   refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
-- **What to compare it with:** the refusal has `freeMemoryNeededMb`, and `node` when only that one can take it. Make the same call again once `freeMemoryMb` of the node, or of any node without `node`,
-  is not lower. **Never compare it with the wanted limit:** `freeMemoryMb` is free for a new container, and what a container has already is not in it. A container with 2048 that is to get 6000 needs 3952, and a
+- **What to compare it with:** the refusal has `freeMemoryNeededMb`. Make the same call again once `freeMemoryMb` of a node that counts is not lower. **Which nodes count:**
+  - each of `nodes`, when that is there: several nodes can take it, and not all.
+  - else only `node`, when that is there.
+  - else any node.
+
+  With `nodes`, `node` is the first of them, the one where the memory is most likely to come. So a reader that does not know `nodes` waits for that one, which is right and can take longer, and does not ask again and again because of a node that
+  can never take it. **Free memory on a node that does not count means nothing:** a request with `/dev/kvm` never fits on a node without it. The list is of the moment of the refusal: a node can join, or its agent can be updated. So ask again every few minutes, too.
+- **Never compare it with the wanted limit:** `freeMemoryMb` is free for a new container, and what a container has already is not in it. A container with 2048 that is to get 6000 needs 3952, and a
   node may never have 6000 free. Each refusal has the number as it is then, so take the last one. Look at the last `node` frames too when the refusal comes: there is no new frame for what was free before.
-- **Without `freeMemoryNeededMb`** the allotment of the service is the reason, or the turn of another one, and no free memory helps: look at the row of the service in `services` (section 14.11).
+- **Without `freeMemoryNeededMb`** the allotment of the service is the reason, or the turn of another one, and no free memory helps: look at the row of the service in `services` (section 14.11), of the nodes that count.
 
 ```json
 { "code": "no-space", "message": "no space available: 6000 MiB were asked for, and the most that a fitting node has free is 3048 MiB",
   "node": "<node>", "freeMemoryNeededMb": 3952 }
+```
+
+A new container of 6000 MiB with `/dev/kvm`, which two of four nodes have:
+
+```json
+{ "code": "no-space", "message": "no space available: 6000 MiB were asked for, and the most that a fitting node has free is 3048 MiB",
+  "node": "<laptop>", "nodes": ["<laptop>", "<workstation>"], "freeMemoryNeededMb": 6000 }
 ```
 
 - **A service gets the containers that it requested itself**, by the subject of its token, whatever `consumer` says. People and agents get all. Everybody
@@ -1302,7 +1316,7 @@ data:{"kind":"container","id":"<id>","gone":true}
 - **The stream can end at any time**: with the token, with a task of this service, on the way. Connect again: the whole state comes first, so nothing is lost. `503` with `unavailable` means the same.
   During a deployment two tasks serve streams, and each tells what is written through the other.
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
-  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`.
+  containers that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`, with `Refusal.Counts` for the nodes.
 
 ### 14.11 How much memory a service may use
 
@@ -1348,7 +1362,7 @@ node ws-proof is the reason: 55 %, which is 22528 MiB, and its other containers 
   "usedMb": 21504, "newPermanentMb": 1024, "newJobMb": 15000, "waits": false }
 ```
 
-- **`newPermanentMb` and `newJobMb`** are the largest container of each kind that it can get there now. After a refusal without `freeMemoryNeededMb`, ask again when that is enough: for a new container or
+- **`newPermanentMb` and `newJobMb`** are the largest container of each kind that it can get there now. After a refusal without `freeMemoryNeededMb`, ask again when that is enough on a node that counts (`node` and `nodes` of the refusal, section 14.10): for a new container or
   a start the whole limit, and for more memory of a permanent container that runs only what is more than it has: it gets up to `newPermanentMb` more. For a job that runs: up to `freeMemoryMb` more. Both numbers are `null` while the node takes no container.
 - **Without a row** a service has neither an allotment nor a container there. Then it gets nothing where `allotmentsApply`, and `freeMemoryMb` elsewhere.
 - While `applies` is `false`, both numbers are the free memory. `allottedMb` and `usedMb` then show what the allotment would do.
@@ -1371,8 +1385,8 @@ names what is missing. That holds for `PUT` and for `start`, also while the node
 | `processSandbox: true` | `process-sandbox` |
 | `directories` | none: `directories` of the report |
 
-- **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. For
-  `directories` alone it is `no-space`.
+- **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. The same holds
+  when no node at all has an agent that knows `directories`, or `/dev/kvm`. When only some have, and these lack the memory or are away, it is `no-space`, and names them (section 14.10).
 - An agent updates itself, so the same request works soon. A request without these fields needs no ability.
 
 ## 15. Containers: what the agent calls
@@ -1457,7 +1471,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `revision` | the **applied revision**, see below |
 | `docker` | version, role in a swarm, `/dev/kvm` and architecture. `null` while Docker does not answer |
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
-| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
+| `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.12). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |

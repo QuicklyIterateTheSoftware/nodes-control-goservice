@@ -52,8 +52,9 @@ type Refusal struct {
 	Code, Message string
 	// Conflicts are those of a subnet-conflict.
 	Conflicts []apigen.SubnetConflict
-	// Node and FreeMemoryNeededMb say for a no-space what to wait for.
+	// Node, Nodes and FreeMemoryNeededMb say for a no-space what to wait for.
 	Node               string
+	Nodes              []string
 	FreeMemoryNeededMb *int64
 }
 

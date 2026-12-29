@@ -1349,16 +1349,19 @@ func (q *Queries) ReplaceContainer(ctx context.Context, arg ReplaceContainerPara
 }
 
 const setContainerMemory = `-- name: SetContainerMemory :exec
-UPDATE container SET memory_mb = $2, memory_change = memory_change + 1 WHERE id = $1
+UPDATE container SET memory_mb = $2, memory_change = memory_change + 1,
+  changed_revision = CASE WHEN wanted = 'running' THEN $3::bigint ELSE changed_revision END WHERE id = $1
 `
 
 type SetContainerMemoryParams struct {
 	ID       string
 	MemoryMb int32
+	Revision int64
 }
 
+// The revision is for the limit that is held (HoldLimit): once the node has a list with the change, a change of before cannot come any more.
 func (q *Queries) SetContainerMemory(ctx context.Context, arg SetContainerMemoryParams) error {
-	_, err := q.db.Exec(ctx, setContainerMemory, arg.ID, arg.MemoryMb)
+	_, err := q.db.Exec(ctx, setContainerMemory, arg.ID, arg.MemoryMb, arg.Revision)
 	return err
 }
 

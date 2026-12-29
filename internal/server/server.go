@@ -190,7 +190,7 @@ func refused[A any](err error, answers map[int]func(apigen.Problem) A) (none A, 
 		return none, err
 	}
 	return answer(apigen.Problem{Code: refusal.Code, Message: refusal.Message, Conflicts: refusal.Conflicts,
-		Node: refusal.Node, FreeMemoryNeededMb: refusal.FreeMemoryNeededMb}), nil
+		Node: refusal.Node, Nodes: refusal.Nodes, FreeMemoryNeededMb: refusal.FreeMemoryNeededMb}), nil
 }
 
 type problems[A any] = map[int]func(apigen.Problem) A

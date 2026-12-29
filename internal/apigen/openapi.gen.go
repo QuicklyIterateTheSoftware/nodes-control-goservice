@@ -2992,13 +2992,19 @@ type Problem struct {
 	Code string `json:"code"`
 	// The same for people.
 	Message string `json:"message"`
-	// With no-space, the id of the only node that can take it. Left out when any node can.
+	// With no-space, the id of the node to wait for: the only one that can take it, or the first
+	// of nodes. Left out when any node can.
 	Node string `json:"node,omitempty"`
-	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any
-	// node when there is no node here, before the same call can succeed. Of a container that has
-	// memory already it is only what is more than that. Left out when the allotment of the
-	// service is the reason, or the turn of another one: then its row in listAllotments says when
-	// to ask again.
+	// With no-space, the ids of the nodes that can take it, when that are several and not all:
+	// the others lack /dev/kvm, or their agent does not know something that the request has. Only
+	// the memory of these counts, and any of them will do. Left out when node is the only one,
+	// and when any node can.
+	Nodes []string `json:"nodes,omitempty"`
+	// With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any of
+	// nodes, or any node at all when there is neither here, before the same call can succeed. Of
+	// a container that has memory already it is only what is more than that. Left out when the
+	// allotment of the service is the reason, or the turn of another one: then its row in
+	// listAllotments for these nodes says when to ask again.
 	FreeMemoryNeededMb *int64 `json:"freeMemoryNeededMb,omitempty"`
 	// With clock-skew, the time here.
 	ServerTime *time.Time `json:"serverTime,omitempty"`
@@ -7439,7 +7445,8 @@ func PutContainer404(body Problem) PutContainerAnswer {
 // requests on each node with the memory are together larger than its agent reads, so waiting
 // for memory does not help; node-unfit: the named node, or the one that it is on, is away or
 // has no Docker or no /dev/kvm, or the request has directories and the agent there is from
-// before them; ended: a container with this id was given up, take another id
+// before them, or no node at all can take such a request; ended: a container with this id was
+// given up, take another id
 func PutContainer409(body Problem) PutContainerAnswer {
 	return PutContainerAnswer{apicall.JSON(409, body)}
 }
