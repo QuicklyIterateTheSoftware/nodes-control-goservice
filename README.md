@@ -50,6 +50,10 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Allotments** (`allotment.go`, contract section 14.11): the percentage of the usable memory of a node that a service may use, set with `qits nodes allotments set`. A permanent container never takes its
   service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
   `--state off` goes back. Set every percentage first: a service without one gets nothing there. `memory_turn` keeps whose turn it is, and is written by refusals only.
+- **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`.
+  While one holds, the node gets nothing new. That is worked out from the clock with each placement (`maintain`), and nothing has to run for it. `TendMaintenance`, every second, only stops and starts
+  the containers where a window says so, and tells of it. It can be late or done twice. Swarm services are not touched.
+  - **Before this service goes back to a version from before nodes-19,** end every window: that version knows none, gives such nodes work, and never starts what a window has stopped (`qits nodes containers start` does).
 - **Directories** of a node below `/srv/<project>` can be mounted into containers, by services of that project only (`mayMount` in
   `containerrequest.go`, contract section 14.7). Nothing here deletes one.
 - **Tmpfs, swap and the process sandbox** (contract, sections 14.9 and 14.12) are only given to agents that report the ability for them (`needsOf` in `placement.go`, `ContainerAbilities` in
@@ -386,10 +390,13 @@ to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDAT
 - **Its log:** `sudo journalctl -u nodes-agent-update`. It says only what is new.
 - **Its rights:** root, with `/usr/local/bin`, `/etc/systemd/system` and its own directory to write to, systemd's socket, and one capability, to read the files of the others.
 - **Not** in the container of `docker/agent.Dockerfile`, and not where SELinux lets systemd start nothing from `/var/lib`.
+- **Running release steps come first.** Before exchanging the binary, the updater waits for running release steps and image builds to finish (polling every 15 s, up to 2 hours, persisted in `state.json`) and reports the waiting reason and start time to `qits nodes update show`. Rollback, `--try`, and cut-off recovery never wait.
 - **Its tests** end it at each write, renaming and command and start it anew (`internal/agent/update/cut_test.go`), on a machine that is only pretended.
+  `docs/trials/update-trial.sh` shows it on a real systemd and Docker, in a virtual machine: run it before a release that changes the updater, its start line or a unit of the agent. It takes hours.
 
 [docs/first-machines.md](docs/first-machines.md) is the plan for the first four machines, with the way back.
 [docs/shared-networks.md](docs/shared-networks.md) is the design of the shared networks, with the trials on the first machines.
+[docs/trials/update-trial.md](docs/trials/update-trial.md) says how to run the trials of the updates, which cases a change needs, and how to read them.
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which installs the three systemd services, says whether the node works, and compares the machine before and

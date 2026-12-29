@@ -261,6 +261,9 @@ func readForAllotments(ctx context.Context, q *store.Queries, now time.Time) (ro
 	if rooms, err = q.ListRooms(ctx); err != nil {
 		return
 	}
+	if err = maintain(ctx, q, rooms, now); err != nil {
+		return
+	}
 	if all, err = q.ListLoads(ctx); err != nil {
 		return
 	}

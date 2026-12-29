@@ -57,6 +57,8 @@ type Refusal struct {
 	Node               string
 	Nodes              []string
 	FreeMemoryNeededMb *int64
+	// Maintenance are the nodes whose maintenance is a reason for a no-space.
+	Maintenance []apigen.NodeInMaintenance
 }
 
 func (e *Refusal) Error() string { return e.Message }
@@ -257,10 +259,11 @@ type details struct {
 	tokens    map[string]store.ListJoinTokensRow
 	reported  map[string][]store.ReportedAddress
 	docker    map[string]store.DockerAgent
+	windows   map[string]windows
 }
 
 func readDetails(ctx context.Context, q *store.Queries) (details, error) {
-	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}, map[string]store.DockerAgent{}}
+	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}, map[string]store.DockerAgent{}, nil}
 	addresses, err := publicAddresses(ctx, q)
 	if err != nil {
 		return d, err
@@ -293,6 +296,10 @@ func readDetails(ctx context.Context, q *store.Queries) (details, error) {
 	for _, a := range agents {
 		d.docker[a.NodeID] = a
 	}
+	if err != nil {
+		return d, err
+	}
+	d.windows, err = readWindows(ctx, q)
 	return d, err
 }
 
@@ -350,7 +357,8 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
-		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, AllotmentsApply: node.AllotmentsApply, Proxy: node.Proxy, Report: nil,
+		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, AllotmentsApply: node.AllotmentsApply, Maintenance: d.windows[node.ID].at(n.Now()).view(),
+		Proxy: node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
 	}
 	if node.NameProblem != nil {

@@ -36,6 +36,12 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdateWait struct {
+	NodeID string
+	Reason string
+	Since  time.Time
+}
+
 type AgentUpdaterQuestion struct {
 	NodeID  string
 	AskedAt time.Time
@@ -226,6 +232,38 @@ type LogQuestion struct {
 	Lines       int32
 	AskedAt     time.Time
 	Answer      []byte
+}
+
+type MaintenanceSchedule struct {
+	ID         string
+	NodeID     string
+	Days       []int16
+	StartTime  string
+	EndTime    string
+	Zone       string
+	Reason     *string
+	Containers string
+	CreatedBy  string
+	CreatedAt  time.Time
+}
+
+type MaintenanceStop struct {
+	ContainerID string
+	Revision    int64
+}
+
+type MaintenanceTold struct {
+	NodeID string
+}
+
+type MaintenanceWindow struct {
+	NodeID     string
+	StartsAt   time.Time
+	EndsAt     *time.Time
+	Reason     *string
+	Containers string
+	SetBy      string
+	SetAt      time.Time
 }
 
 type MemoryTurn struct {

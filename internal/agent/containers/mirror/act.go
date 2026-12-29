@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/steps"
 )
 
 // work brings the mirror a step nearer to what is wanted. Its error is for people, and the next look goes on from what is there then.
@@ -626,7 +627,8 @@ func (l *Loop) takenBack(p part) bool {
 // reset empties a part, once nothing is in its way.
 //
 // A container for releases that mounts the part is not in its way: that of the preparer does for as long as its lease runs. Once no step runs in it, or none had an end in time, it
-// is removed after the part was emptied, and the runner of qits-system makes it anew, which then has the new repositories (qits-5511). What ran in it runs again. Whatever else mounts
+// is removed after the part was emptied, and the runner of qits-system makes it anew, which then has the new repositories (qits-5511). What ran in it runs again. The same goes for those
+// that qits-release has requested of the control service, and requests again (nodes-114). Whatever else mounts
 // the part, such as a workspace, would go on with what is gone, so it is waited for, without holding up anything.
 //
 // The mirror starts while that container still runs, so the directory of the repositories stays the same one (emptyGitScript): Docker has a volume mounted once for all containers, and
@@ -641,7 +643,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	var old mounters
 	blocked := func() (bool, error) {
-		m, err := l.mounting(ctx, one.volume, one.volume == o.git, v)
+		m, err := l.mounting(ctx, one.volume, one.volume == o.git, v, nil)
 		if err != nil {
 			waits(err.Error())
 			return true, err
@@ -686,7 +688,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	if failed == nil {
 		// Whoever mounts it from here on has the new one.
-		if m, err := l.mounting(ctx, one.volume, one.volume == o.git, v); err == nil {
+		if m, err := l.mounting(ctx, one.volume, one.volume == o.git, v, old.again); err == nil {
 			old = m
 		}
 		// From here on it is empty, and no later look empties it again.
@@ -825,7 +827,7 @@ func (l *Loop) renewed(ctx context.Context, o objects, c *engine.Container, serv
 	var left []old
 	var failed error
 	for _, r := range e.Before {
-		l.log.Warn("a container for releases is removed for a reset of the mirror: the runner of qits-system makes it anew, and what ran in it runs again", "container", r.Name)
+		l.log.Warn("a container for releases is removed for a reset of the mirror: whoever has made it, the runner of qits-system or qits-release, makes it anew, and what ran in it runs again", "container", r.Name)
 		if gone := l.docker.Remove(ctx, r.ID, engine.Removal{Force: true, AnonymousVolumes: true}); gone != nil && !engine.IsNoContainer(gone) && !engine.IsConflict(gone) {
 			left, failed = append(left, r), errors.Join(failed, gone)
 		}
@@ -868,8 +870,8 @@ type mounters struct {
 	again []old
 }
 
-// mounting finds who mounts a volume, or with the repositories their directory itself.
-func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v view) (m mounters, err error) {
+// mounting finds who mounts a volume, or with the repositories their directory itself. Those of again before are known already, so that what Docker says of them now changes nothing.
+func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v view, before []old) (m mounters, err error) {
 	all, err := l.docker.Containers(ctx)
 	if err != nil {
 		return m, err
@@ -891,7 +893,8 @@ func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v
 		}) {
 			continue
 		}
-		again := runner && c.Labels[labelLease] != "" && c.Labels[labelSlotType] == slotRelease
+		requested := c.Labels[labelLease] == "" && c.Labels[labelNode] != "" && c.Labels[labelConsumer] == releases
+		again := requested || runner && c.Labels[labelLease] != "" && c.Labels[labelSlotType] == slotRelease
 		if again { // without its image the node would be without it until the pull is done
 			if _, err := l.docker.Image(ctx, d.Image); err != nil {
 				if !engine.IsNotFound(err) {
@@ -899,6 +902,16 @@ func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v
 				}
 				again = false
 			}
+		}
+		if again && requested && !slices.Contains(before, old{ID: d.ID, Name: d.Name}) {
+			forSteps, err := steps.ForSteps(ctx, l.docker, d.ID)
+			switch {
+			case engine.IsNoContainer(err):
+				continue
+			case err != nil: // also when it does not run right now: Docker may start it again
+				return m, fmt.Errorf("it is not known what runs in %s, which mounts it: %w", d.Name, err)
+			}
+			again = forSteps
 		}
 		if again {
 			m.again = append(m.again, old{ID: d.ID, Name: d.Name})

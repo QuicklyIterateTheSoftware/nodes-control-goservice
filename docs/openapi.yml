@@ -33,6 +33,15 @@ x-qits-action-groups:
     - "A service is the client that it signs in as, for example dev-qits-release: `qits service-clients list` has the names."
     - "The allotments of a node decide nothing until they are switched on there. Until then they are only shown."
     - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
+  nodes maintenance:
+    summary: "The maintenance windows of a node: while one holds, the node gets no new container and starts no stopped one."
+    notes:
+    - "The containers that run keep running, or a window stops them when it starts and starts them again when the maintenance ends: that is chosen for each window."
+    - "Swarm services are not touched. Drain the machine in its swarm for them, `docker node update --availability drain <machine>`."
+    - "Reading is open to qits:agent and qits:desk. Everything else needs qits:admin, qits:admin-agent or qits:desk-admin."
+    - "`qits targets maintenance` is about the targets of qits-system: other windows, which nothing here heeds."
+  nodes maintenance schedule:
+    summary: "The recurring maintenance windows of a node: on some days of the week, from a start to an end in a time zone. They begin and end by themselves."
   nodes orphans:
     summary: "Containers, volumes and swarm services on the nodes that nobody has a place for."
   nodes cleanups:
@@ -224,12 +233,21 @@ components:
         failed:
           description: The offer that the updater could not carry out, as long as it has no other
           anyOf: [{ $ref: "#/components/schemas/AgentUpdateFailure" }, { type: "null" }]
+        waiting:
+          description: What the updater waits for before installing the offered build, and since when; null or omitted when it does not wait.
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdateWait" }, { type: "null" }]
     AgentUpdateFailure:
       type: object
       required: [offeredAt, reason]
       properties:
         offeredAt: { type: string, format: date-time, description: The offer. }
         reason: { type: string, minLength: 1, maxLength: 200, description: "For people: one line of printable characters." }
+    AgentUpdateWait:
+      type: object
+      required: [reason, since]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 200, description: "What holds up the update, for people: one line of printable characters." }
+        since: { type: string, format: date-time, description: When this wait began. }
     AgentRollout:
       type: object
       required: [state, version, build, stoppedBy, nodes, summary]
@@ -247,7 +265,7 @@ components:
         summary: { type: string, description: "The state of the whole in words, for people: with the release and its build, and why it has stopped." }
     AgentRolloutNode:
       type: object
-      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt]
+      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt, waiting]
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
         state: { $ref: "#/components/schemas/AgentRolloutNodeState" }
@@ -258,6 +276,9 @@ components:
           description: "Who updates the agent of this node now. Only that one gets offers, and none while it does not ask. null: neither has begun to."
           anyOf: [{ $ref: "#/components/schemas/AgentUpdater" }, { type: "null" }]
         updaterAskedAt: { type: [string, "null"], format: date-time, description: "When the agent's own updater last asked, also while the runner updates the node. It asks every 5 minutes, except during an update. null: never." }
+        waiting:
+          description: "What the updater of this node waits for before installing the offered build, and since when; null when it does not wait."
+          anyOf: [{ $ref: "#/components/schemas/AgentUpdateWait" }, { type: "null" }]
     AgentRolloutNodeState:
       type: string
       enum: [current, waiting, installing, skipped, unknown]
@@ -484,6 +505,7 @@ components:
         consumer: { type: string, description: "Who requested it." }
         reference: { type: [string, "null"], description: "What it is for the consumer, for people." }
         job: { type: boolean, description: "True: it was requested as a job. Left out for a permanent one." }
+        stoppedByMaintenance: { type: boolean, description: "True: a maintenance of its node has stopped it, and it starts again by itself when that ends. Its memory stays reserved. A stop or a request of anybody else ends that. Left out otherwise." }
         node: { $ref: "#/components/schemas/NodeRef" }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB. There is no other limit." }
         generation: { type: integer, format: int64, minimum: 1, description: "Rises with each request that makes a new container in the place of the old one, and with each start." }
@@ -1007,6 +1029,7 @@ components:
         reference: { type: [string, "null"] }
         node: { $ref: "#/components/schemas/NodeRef" }
         generation: { type: integer, format: int64, minimum: 1 }
+        stoppedByMaintenance: { type: boolean }
         wanted: { $ref: "#/components/schemas/ContainerWanted" }
         state: { $ref: "#/components/schemas/ContainerState" }
         lastState:
@@ -1066,7 +1089,10 @@ components:
       properties:
         id: { type: string }
         target: { type: string, description: "The target's name in qits-system." }
-        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. A refusal without that number is because of allotments: then the row of the service in services says it. Nothing is kept for anybody. Null: the node takes no container now." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. A refusal without that number is because of allotments: then the row of the service in services says it. Nothing is kept for anybody. Null: the node takes no container now, as while maintenance is there." }
+        maintenance:
+          description: "What holds now. Left out when no maintenance window of the node holds: the row that comes without it says that the node takes work again."
+          allOf: [{ $ref: "#/components/schemas/Maintenance" }]
         allotmentsApply: { type: boolean, description: "The allotments of the node decide what a service gets there. A service without a row in services then gets nothing." }
         services:
           type: array
@@ -1135,6 +1161,80 @@ components:
         container: { type: string }
         cursor: { type: [string, "null"], description: "nextCursor of the page before. Null: from the first line that there is." }
         limit: { type: integer, format: int32, minimum: 1, maximum: 1000 }
+    MaintainedContainer:
+      type: object
+      required: [id, consumer, reference, memoryMb]
+      properties:
+        id: { type: string }
+        consumer: { type: string, description: "Who requested it." }
+        reference: { type: [string, "null"], description: "What it is for the consumer, for people." }
+        memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576 }
+    Maintenance:
+      type: object
+      required: [since, until, reason, containers]
+      description: "The maintenance that holds. Windows that overlap or follow one another without a gap are one maintenance."
+      properties:
+        since: { type: string, format: date-time, description: "The earliest start of the windows that hold now." }
+        until: { type: [string, "null"], format: date-time, description: "When the last one of them ends. Null: when somebody ends it." }
+        reason: { type: [string, "null"], description: "That of the window by hand, or else of the first recurring one that holds." }
+        containers: { $ref: "#/components/schemas/MaintenanceContainers", description: "stop when any window that holds says so." }
+    MaintenanceContainers:
+      type: string
+      enum: [keep, stop]
+      description: "What becomes of the containers that run when a window starts. keep: they run on. stop: they are stopped, and start again when the maintenance ends."
+    MaintenanceSchedule:
+      type: object
+      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, nextStartsAt]
+      description: "A recurring window."
+      properties:
+        id: { type: string }
+        days:
+          type: array
+          description: "The days on which it starts, in the order of the week."
+          items: { $ref: "#/components/schemas/Weekday" }
+        start: { type: string, description: "HH:MM in local time, with :SS when that is not 0." }
+        end: { type: string, description: "Likewise. At or before start it is on the next day; equal is a whole day." }
+        zone: { type: string, description: "The time zone, by its name in the IANA database." }
+        reason: { type: [string, "null"] }
+        containers: { $ref: "#/components/schemas/MaintenanceContainers" }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        holds: { type: boolean, description: "It holds now." }
+        nextStartsAt: { type: string, format: date-time, description: "When it starts next, after now." }
+    MaintenanceScheduleRequest:
+      type: object
+      required: [start, end, zone]
+      properties:
+        days:
+          type: array
+          x-qits-raw: true
+          maxItems: 7
+          description: "The days on which it starts, in any case, also by their first three letters. Left out or empty: every day."
+          items: { type: string, enum: [MON, TUE, WED, THU, FRI, SAT, SUN, MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY] }
+        start: { type: string, description: "When it starts, HH:MM in the local time of the zone." }
+        end: { type: string, description: "When it ends, likewise. At or before start it ends on the next day, so 22:00 to 06:00 goes over midnight; equal is a whole day." }
+        zone: { type: string, description: "The time zone by its name in the IANA database, such as Europe/Berlin." }
+        reason: { type: string, maxLength: 1024, description: "Why, for people." }
+        containers: { $ref: "#/components/schemas/MaintenanceContainers", description: "What becomes of the containers that run when it starts. Left out, it is keep." }
+    MaintenanceWindow:
+      type: object
+      required: [startsAt, until, reason, containers, setBy, setAt, holds]
+      description: "The one window by hand of a node, while it holds or is still to start."
+      properties:
+        startsAt: { type: string, format: date-time }
+        until: { type: [string, "null"], format: date-time, description: "Null: until somebody ends it." }
+        reason: { type: [string, "null"] }
+        containers: { $ref: "#/components/schemas/MaintenanceContainers" }
+        setBy: { type: string }
+        setAt: { type: string, format: date-time }
+        holds: { type: boolean, description: "It holds now. False: it is still to start." }
+    MaintenanceWindowRequest:
+      type: object
+      properties:
+        startsAt: { type: string, description: "When it starts: a time such as 2026-12-31T22:00:00Z, or a duration from now such as 30m, 2h, 1d or PT2H. Left out: now, or, when the window that it replaces holds already, when that one started." }
+        until: { type: string, description: "When it ends by itself: a time after its start and after now, or a duration, which counts from its start, or from now when it has started already. Left out: when somebody ends it." }
+        reason: { type: string, maxLength: 1024, description: "Why, for people. Whoever is refused because of the window reads it." }
+        containers: { $ref: "#/components/schemas/MaintenanceContainers", description: "What becomes of the containers that run when it starts. Left out, it is keep." }
     MemoryInForce:
       type: object
       required: [memoryMb, change]
@@ -1216,7 +1316,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, proxy, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, proxy, report, capabilities]
       description: A target of qits-system as a node of the network, joined or not.
       properties:
         id: { type: string, description: The id of its target. It stays after a rename. }
@@ -1240,6 +1340,11 @@ components:
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use." }
         usableMemoryMb: { type: [integer, "null"], format: int32, minimum: 1, description: "The memory of the machine in MiB that containers may use, as an admin set it. Null: no setting. listNodeResources has what that comes to." }
         allotmentsApply: { type: boolean, description: "The allotments of the services decide what they get there. False: they are only shown. listAllotments has them." }
+        maintenance:
+          description: "The maintenance that holds now. Null: none does. getNodeMaintenance has the windows."
+          oneOf:
+          - $ref: "#/components/schemas/Maintenance"
+          - type: "null"
         proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
@@ -1407,6 +1512,43 @@ components:
         since: { type: string, format: date-time }
         problem: { type: [string, "null"], description: "What is wrong with the way, for people: why a direct connection that is defined is not in use, or that large packets do not get through." }
         seenAt: { type: [string, "null"], description: "The outside address the peer has, as this node sees it. Gateways report it." }
+    NodeInMaintenance:
+      type: object
+      required: [node, until, reason]
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        until: { type: [string, "null"], format: date-time, description: "When it ends by itself. It can be ended sooner, or be made longer. Null: when somebody ends it." }
+        reason: { type: [string, "null"], description: "Why, for people." }
+    NodeMaintenance:
+      type: object
+      required: [node, holds, maintenance, nextStartsAt, window, schedules, running, stopped]
+      description: "The maintenance windows of a node, and what they do now."
+      properties:
+        node: { $ref: "#/components/schemas/NodeRef" }
+        holds: { type: boolean, description: "A window holds now: the node gets nothing new." }
+        maintenance:
+          description: "What holds now. Null: nothing does."
+          oneOf:
+          - $ref: "#/components/schemas/Maintenance"
+          - type: "null"
+        nextStartsAt: { type: [string, "null"], format: date-time, description: "When the next window starts, after now. Null: none is to come." }
+        window:
+          description: "The window by hand. Null: there is none."
+          oneOf:
+          - $ref: "#/components/schemas/MaintenanceWindow"
+          - type: "null"
+        schedules:
+          type: array
+          description: "The recurring windows, the oldest first."
+          items: { $ref: "#/components/schemas/MaintenanceSchedule" }
+        running:
+          type: array
+          description: "The containers that run there now or are on their way. **A window with stop would stop these**, so look before you set one: the desk and the workspaces are containers of nodes, too."
+          items: { $ref: "#/components/schemas/MaintainedContainer" }
+        stopped:
+          type: array
+          description: "The containers that the maintenance has stopped. They start again when it ends."
+          items: { $ref: "#/components/schemas/MaintainedContainer" }
     NodeRef:
       type: object
       required: [id, target]
@@ -1644,6 +1786,10 @@ components:
         node: { type: string, description: "With no-space, the id of the node to wait for: the only one that can take it, or the first of nodes. Left out when any node can." }
         nodes: { type: array, items: { type: string }, description: "With no-space, the ids of the nodes that can take it, when that are several and not all: the others lack /dev/kvm, or their agent does not know something that the request has. Only the memory of these counts, and any of them will do. Left out when node is the only one, and when any node can." }
         freeMemoryNeededMb: { type: integer, format: int64, minimum: 1, description: "With no-space, how much freeMemoryMb the node has to show in GET /nodes/api/live, or any of nodes, or any node at all when there is neither here, before the same call can succeed. Of a container that has memory already it is only what is more than that. Left out when the allotment of the service is the reason, or the turn of another one: then its row in listAllotments for these nodes says when to ask again." }
+        maintenance:
+          type: array
+          description: "With no-space, the nodes that can take it once their maintenance has ended, the first to end first. Ask again when it ends: freeMemoryMb of the node in GET /nodes/api/live is null until then. Left out when no maintenance is a reason."
+          items: { $ref: "#/components/schemas/NodeInMaintenance" }
         serverTime: { type: string, format: date-time, description: "With clock-skew, the time here." }
         conflicts:
           type: array
@@ -3243,6 +3389,9 @@ components:
           items: { $ref: "#/components/schemas/ContainerTmpfs" }
         swapMb: { type: integer, format: int32, minimum: 1, description: "The swap beside memoryMb. Left out: none." }
         processSandbox: { type: boolean, description: "Left out: false." }
+    Weekday:
+      type: string
+      enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
 paths:
   /join/nodes-agent/{platform}:
     get:
@@ -3470,7 +3619,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.until, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -3510,7 +3659,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, report.agentVersion, joinTokenExpiresAt, id]
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.since, maintenance.until, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:
@@ -4143,6 +4292,280 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/maintenance:
+    get:
+      summary: The maintenance windows of a node, whether one holds, and which containers it is about
+      description: >-
+        running are the containers that a window with stop would stop now. docs/contract.md, section 14.13, has the rules.
+      operationId: getNodeMaintenance
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance show
+        summary: "Show the maintenance windows of a node, whether one holds and until when, and the containers that one would stop."
+        notes:
+        - "running are the containers that `qits nodes maintenance start --containers stop` would stop now. The desk and the workspaces can be among them."
+        - "`qits nodes list` has maintenance.since and maintenance.until of every node."
+        examples:
+        - qits nodes maintenance show --node buildbox
+        - qits nodes maintenance show --node buildbox -o json
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: &maintenance [node.target, holds, maintenance.since, maintenance.until, maintenance.reason, maintenance.containers, nextStartsAt, window.startsAt, window.until, window.setBy, schedules, running, stopped]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The windows"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      summary: "Put a node in maintenance: set its window by hand"
+      description: >-
+        From startsAt, or now, the node gets no new container and starts no stopped one, until the time until or until somebody ends it. What runs keeps its memory and
+        can get more. With stop the running containers are stopped, those that the window finds and no others, and start again when the maintenance ends. Their places,
+        volumes and memory stay theirs. A node has one such window: another one takes its place, so this also makes it longer or shorter. Swarm services are not touched.
+      operationId: putNodeMaintenance
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance start
+        summary: "Put a node in maintenance, now or from --starts-at, until --until or until `qits nodes maintenance end`: it gets no new container and starts no stopped one."
+        notes:
+        - "**With --containers stop every container there is stopped, the desk and the workspaces too.** `qits nodes maintenance show --node <node>` has them before: running. They start again when the maintenance ends."
+        - "Without it they run on. A release that runs there can go on and get more memory, but no new container."
+        - "--starts-at and --until take a time (2026-12-31T22:00:00Z, or with an offset) or a duration (2h, 90m, 1d, 1h30m, PT2H). A duration in --until counts from --starts-at, or from now when the window has started."
+        - "A node has one window by hand. Starting another one replaces it, all of it: give the reason and --containers again to make it longer."
+        - "Swarm services stay where they are: `docker node update --availability drain <machine>` moves them."
+        examples:
+        - qits nodes maintenance start --node buildbox --until 2h --reason "kernel upgrade"
+        - qits nodes maintenance start --node buildbox --starts-at 2026-12-31T22:00:00Z --until 4h --containers stop
+        args:
+          node: { option: --node, completes: nodes list }
+          body.until: { option: --until }
+          body.startsAt: { option: --starts-at }
+          body.reason: { option: --reason }
+          body.containers: { option: --containers }
+        output:
+          columns: *maintenance
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceWindowRequest" }
+      responses:
+        "200":
+          description: "The windows as they are now. When it holds already, its containers are told to stop, and are in stopped"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      summary: End the window by hand of a node, also before it has started
+      description: >-
+        Its recurring windows stay. Unless one of them holds, the containers that the maintenance has stopped start again. Without such a window it changes nothing.
+      operationId: endNodeMaintenance
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance end
+        summary: "End the maintenance window by hand of a node, also before it has started. What it has stopped starts again."
+        notes:
+        - "A recurring window goes on: `qits nodes maintenance schedule remove` removes one."
+        - "Without a window by hand it changes nothing and answers the same."
+        examples:
+        - qits nodes maintenance end --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: *maintenance
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The windows as they are now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/maintenance/schedules:
+    get:
+      summary: The recurring maintenance windows of a node
+      operationId: listMaintenanceSchedules
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance schedule list
+        summary: "List the recurring maintenance windows of a node, the oldest first, with when each starts next."
+        examples:
+        - qits nodes maintenance schedule list --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          columns: &schedule [id, days, start, end, zone, containers, reason, holds, nextStartsAt, createdBy]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The recurring windows, the oldest first"
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/MaintenanceSchedule" } }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    post:
+      summary: Add a recurring maintenance window to a node
+      description: >-
+        On each of the days from start to end, in the local time of the zone, so it keeps its hour over daylight saving time. It begins and ends by itself. A node has 32 at most.
+      operationId: addMaintenanceSchedule
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance schedule add
+        summary: "Add a recurring maintenance window to a node: on --days, or every day, from --start to --end in --zone. It begins and ends by itself."
+        notes:
+        - "An --end at or before --start is on the next day, so 22:00 to 06:00 goes over midnight. Equal is a whole day."
+        - "--days takes MON to SUN or the whole names, in any case."
+        - "With --containers stop every container there is stopped at each start, the desk and the workspaces too, and starts again at its end."
+        examples:
+        - qits nodes maintenance schedule add --node buildbox --days SAT,SUN --start 22:00 --end 06:00 --zone Europe/Berlin --reason "backups"
+        - qits nodes maintenance schedule add --node buildbox --start 03:00 --end 04:00 --zone UTC
+        args:
+          node: { option: --node, completes: nodes list }
+          body.days: { option: --days }
+          body.start: { option: --start }
+          body.end: { option: --end }
+          body.zone: { option: --zone }
+          body.reason: { option: --reason }
+          body.containers: { option: --containers }
+        output:
+          columns: *schedule
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceScheduleRequest" }
+      responses:
+        "201":
+          description: "The new window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceSchedule" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/maintenance/schedules/{schedule}:
+    delete:
+      summary: Remove a recurring maintenance window of a node
+      description: >-
+        When it holds now, it ends with that, and the containers that the maintenance has stopped start again, unless another window holds.
+      operationId: removeMaintenanceSchedule
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance schedule remove
+        summary: "Remove a recurring maintenance window of a node. When it holds now, it ends."
+        examples:
+        - qits nodes maintenance schedule remove --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
+        args:
+          node: { option: --node, completes: nodes list }
+          schedule: { option: --schedule, completes: nodes maintenance schedule list }
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: schedule
+        in: path
+        required: true
+        description: The id of the recurring window.
+        schema: { type: string }
+      responses:
+        "204": { description: It is gone }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -6019,7 +6442,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them, or no node at all can take such a request; ended: a container with this id was given up, take another id"
+          description: "no-space: no node has so much free memory, and the message says how much there is, and freeMemoryNeededMb how much there has to be; when a maintenance is the reason, maintenance says of which node and until when; too-large: the requests on each node with the memory are together larger than its agent reads, so waiting for memory does not help; node-unfit: the named node, or the one that it is on, is away or has no Docker or no /dev/kvm, or the request has directories and the agent there is from before them, or no node at all can take such a request; ended: a container with this id was given up, take another id"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -6106,7 +6529,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
+          description: "no-space: its node has not so much free memory, and freeMemoryNeededMb says how much there has to be, or a maintenance of its node does not let it start, and maintenance says until when; node-unfit: its node is away, or has no Docker, or the request has directories and the agent there is from before them; secrets-lost: the node has another key than the one that the secrets were sealed with, so request it again with putContainer; ended: it was given up"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

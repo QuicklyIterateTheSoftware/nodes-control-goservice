@@ -122,6 +122,13 @@ func Register(mux Mux, d Deps) {
 		apigen.OpDeleteAllotment:    writers,
 		apigen.OpPutAllotmentsState: writers,
 
+		apigen.OpGetNodeMaintenance:        readers,
+		apigen.OpPutNodeMaintenance:        writers,
+		apigen.OpEndNodeMaintenance:        writers,
+		apigen.OpListMaintenanceSchedules:  readers,
+		apigen.OpAddMaintenanceSchedule:    writers,
+		apigen.OpRemoveMaintenanceSchedule: writers,
+
 		apigen.OpStreamLive:            readers,
 		apigen.OpListContainers:        readers,
 		apigen.OpGetContainer:          readers,
@@ -159,6 +166,7 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterAllotments(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterMaintenance(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterServices(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	// Each looks itself whose devices the caller may have: a person has their own ones without any role.
@@ -177,7 +185,7 @@ var (
 
 // status is the status of each refusal.
 var status = map[string]int{
-	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404,
+	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404, "unknown-schedule": 404,
 	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409, "outside-unavailable": 409,
 	"directory-refused": 403, "unknown-container": 404, "unknown-volume": 404, "unknown-orphan": 404, "unknown-question": 404,
 	"no-space": 409, "ended": 409, "node-unfit": 409, "secrets-lost": 409, "volume-in-use": 409, "node-away": 503, "no-answer": 504,
@@ -202,7 +210,7 @@ func refused[A any](err error, answers map[int]func(apigen.Problem) A) (none A, 
 		return none, err
 	}
 	return answer(apigen.Problem{Code: refusal.Code, Message: refusal.Message, Conflicts: refusal.Conflicts,
-		Node: refusal.Node, Nodes: refusal.Nodes, FreeMemoryNeededMb: refusal.FreeMemoryNeededMb}), nil
+		Node: refusal.Node, Nodes: refusal.Nodes, FreeMemoryNeededMb: refusal.FreeMemoryNeededMb, Maintenance: refusal.Maintenance}), nil
 }
 
 type problems[A any] = map[int]func(apigen.Problem) A

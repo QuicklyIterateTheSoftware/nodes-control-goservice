@@ -23,6 +23,7 @@ const (
 	changePaths       change = "paths"
 	changeConnections change = "direct-connections"
 	changeSuggestions change = "suggestions"
+	changeMaintenance change = "maintenance"
 )
 
 // Changes are what is new about one node.

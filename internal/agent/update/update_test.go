@@ -1,11 +1,13 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/service"
 )
 
@@ -908,4 +911,227 @@ func TestNothingRemovedDuringProof(t *testing.T) {
 			t.Errorf("expected cleanup after step cleared: dirty=%v\n%s", u.dirty, w.log.String())
 		}
 	})
+}
+
+func TestWaitForReleaseStepsReportsWaitingAndProceedsWhenIdle(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	start := w.now
+	// Busy for 12 minutes from when the offer is first picked up, then idle.
+	var busyUntil time.Time
+	w.busy = func() string {
+		if busyUntil.IsZero() {
+			busyUntil = w.now.Add(12 * time.Minute)
+		}
+		if w.now.Before(busyUntil) {
+			return "a step runs in rel-1"
+		}
+		return ""
+	}
+	w.live(3)
+	if !w.rests(3) || w.failure() != "" || w.loads != 1 {
+		t.Fatalf("did not finish cleanly: failure=%q loads=%d\n%s", w.failure(), w.loads, w.log.String())
+	}
+	// While busy past 5m, round() asked with Waiting populated (reason + since), and cleared it once installed.
+	var waited []control.UpdateQuestion
+	for _, q := range w.asked {
+		if q.Waiting != nil {
+			waited = append(waited, q)
+		}
+	}
+	if len(waited) < 2 {
+		t.Fatalf("expected at least 2 waiting reports during 12m busy window, got %d (%+v)", len(waited), w.asked)
+	}
+	for _, q := range waited {
+		if q.Waiting.Reason != "a step runs in rel-1" {
+			t.Errorf("unexpected wait reason %q", q.Waiting.Reason)
+		}
+		if q.Waiting.Since.Before(start) || !q.Waiting.Since.Equal(waited[0].Waiting.Since) {
+			t.Errorf("inconsistent waitSince: %v vs %v", q.Waiting.Since, waited[0].Waiting.Since)
+		}
+	}
+	if last := w.asked[len(w.asked)-1]; last.Waiting != nil || last.Installed != buildOf(3) {
+		t.Errorf("expected waiting cleared after install, got %+v", last)
+	}
+	// Wait message is logged once, not on every 15s poll.
+	if n := strings.Count(w.log.String(), "the update of the agent waits for release steps to end"); n != 1 {
+		t.Errorf("expected wait logged once, got %d\n%s", n, w.log.String())
+	}
+}
+
+func TestWaitForReleaseStepsIsBounded(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	// Unresponsive Docker error counts as busy inside the same 2h cap and logs once.
+	w.busy = func() string { return "it is not known what runs: dial unix /var/run/docker.sock: i/o timeout" }
+	before := w.now
+	w.live(3)
+	if !w.rests(3) || w.failure() != "" || w.loads != 1 {
+		t.Fatalf("did not proceed after 2h cap: failure=%q loads=%d\n%s", w.failure(), w.loads, w.log.String())
+	}
+	if elapsed := w.now.Sub(before); elapsed < busyWait {
+		t.Fatalf("proceeded too early: elapsed=%s < %s", elapsed, busyWait)
+	}
+	if n := strings.Count(w.log.String(), "the update of the agent waits for release steps to end"); n != 1 {
+		t.Errorf("expected wait logged once across 2h, got %d", n)
+	}
+	if !strings.Contains(w.log.String(), "the update of the agent goes on although a release step runs") {
+		t.Errorf("expected warning when cap elapsed\n%s", w.log.String())
+	}
+}
+
+func TestWaitSincePersistsAcrossUpdaterRestart(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	w.busy = func() string { return "a step runs in rel-long" }
+	start := w.now
+	// Run for 40 minutes, then kill the updater and restart it.
+	w.cutWhen = func(op string) bool { return w.now.Sub(start) >= 40*time.Minute && op == "sleep" }
+	w.idle = 3
+	if !w.once() {
+		t.Fatal("expected cut while waiting")
+	}
+	var j journal
+	if err := json.Unmarshal([]byte(w.read(w.s.Journal())), &j); err != nil || j.WaitSince == nil {
+		t.Fatalf("expected waitSince persisted in journal, got %+v (%v)", j, err)
+	}
+	savedSince := *j.WaitSince
+	// Restart without resetting the 2h cap: it should proceed at savedSince + 2h, not restart + 2h.
+	w.cutWhen, w.cut = nil, -1
+	var downloadedAt time.Time
+	w.load = func(to io.Writer) error {
+		downloadedAt = w.now
+		_, err := io.WriteString(to, programOf(3))
+		return err
+	}
+	w.live(3)
+	if !w.rests(3) || downloadedAt.IsZero() {
+		t.Fatalf("expected update to finish after persisted cap: downloadedAt=%v\n%s", downloadedAt, w.log.String())
+	}
+	if delta := downloadedAt.Sub(savedSince); delta < busyWait || delta > busyWait+time.Minute {
+		t.Errorf("download happened %s after original waitSince (want ~%s)", delta, busyWait)
+	}
+}
+
+func TestStepStartingDuringDownloadIsNotCut(t *testing.T) {
+	w := newWorld(t)
+	w.offers = 3
+	stepActive := false
+	stepStarted := false
+	w.busy = func() string {
+		if stepActive {
+			return "a step runs in rel-during-download"
+		}
+		return ""
+	}
+	w.load = func(to io.Writer) error {
+		if !stepStarted {
+			stepStarted = true
+			stepActive = true
+			// Step finishes 2 minutes after download began.
+			w.events[w.now.Sub(w.begin)+2*time.Minute] = func() { stepActive = false }
+		}
+		_, err := io.WriteString(to, programOf(3))
+		return err
+	}
+	w.live(3)
+	if !w.rests(3) || w.failure() != "" {
+		t.Fatalf("did not finish cleanly: failure=%q\n%s", w.failure(), w.log.String())
+	}
+	if w.loads < 2 {
+		t.Errorf("expected exchange to abort on busy recheck and download again after idle; loads=%d", w.loads)
+	}
+}
+
+func TestNeverWaitsDuringTryRollbackOrResume(t *testing.T) {
+	t.Run("try never calls busy", func(t *testing.T) {
+		w := newWorld(t)
+		w.write(w.s.Staged(), programOf(2))
+		busyCalls := 0
+		err := Try(t.Context(), Options{
+			Service: w.s, Version: version(2), Log: slog.New(slog.NewTextHandler(&w.log, nil)),
+			Disk: w, Systemctl: w.systemctl, Program: w.program,
+			Door: func() (Door, func(), error) { return w, func() {}, nil },
+			Now:  func() time.Time { return w.now },
+			Busy: func(context.Context) string { busyCalls++; return "a step runs" },
+		})
+		if err != nil {
+			t.Fatalf("Try failed: %v", err)
+		}
+		if busyCalls != 0 {
+			t.Errorf("Try called Busy %d times, want 0", busyCalls)
+		}
+	})
+
+	t.Run("rollback and cut-off resume never wait for busy", func(t *testing.T) {
+		w := newWorld(t)
+		w.offers, w.kind[3] = 3, "silent"
+		busy := false
+		w.busy = func() string {
+			if busy {
+				return "a step runs in rel-never-blocks-rollback"
+			}
+			return ""
+		}
+		// Cut right after exchange enters proving, then turn busy ON before resuming!
+		w.when, w.idle = "before", 3
+		w.cutWhen = func(op string) bool { return op == "sleep" && versionIn(w.read(w.s.Binary())) == 3 }
+		if !w.once() {
+			t.Fatal("expected cut in proving")
+		}
+		busy = true
+		w.cutWhen, w.cut = nil, -1
+		before := w.now
+		w.live(2)
+		if !w.rests(2) || w.failure() == "" {
+			t.Fatalf("expected immediate rollback: failure=%q\n%s", w.failure(), w.log.String())
+		}
+		// Must not have waited the 2h busyWait cap during resume/rollback.
+		if elapsed := w.now.Sub(before); elapsed >= 30*time.Minute {
+			t.Errorf("rollback/resume waited %s while busy", elapsed)
+		}
+	})
+}
+
+func TestDefaultBusySkipsSocketWhenDockerServiceInactive(t *testing.T) {
+	dir, err := os.MkdirTemp("", "nu-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	dialed := make(chan struct{}, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			_ = conn.Close()
+			dialed <- struct{}{}
+		}
+	}()
+
+	w := newWorld(t)
+	u := &updater{Options: Options{Service: w.s, Systemctl: w.systemctl, Log: slog.New(slog.NewTextHandler(&w.log, nil))}.withDefaults()}
+	docker := &engine.Client{Socket: sock, Timeout: time.Second}
+
+	// docker.service is inactive in w.procs: socket must NEVER be touched.
+	if got := u.defaultBusy(t.Context(), docker); got != "" {
+		t.Fatalf("got %q, want empty when docker.service is inactive", got)
+	}
+	select {
+	case <-dialed:
+		t.Fatal("docker.sock was dialed even though docker.service is inactive")
+	default:
+	}
+
+	// When docker.service is active and Docker does not answer (closed socket), it counts as busy.
+	_ = ln.Close()
+	w.procs["docker.service"] = &proc{name: "docker.service", active: "active", pid: 42}
+	if got := u.defaultBusy(t.Context(), docker); !strings.HasPrefix(got, "it is not known what runs:") {
+		t.Fatalf("got %q, want busy error when docker.service is active but unreachable", got)
+	}
 }

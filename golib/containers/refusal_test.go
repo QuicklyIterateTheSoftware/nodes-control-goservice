@@ -51,3 +51,23 @@ func TestOnlySomeNodesCount(t *testing.T) {
 		t.Error("without a number only Counts says something")
 	}
 }
+
+// A node in maintenance has no free memory for anybody, so who waits as ever neither asks again and again nor gives up.
+func TestMayFitAfterAMaintenance(t *testing.T) {
+	raw, err := os.ReadFile("../../golden-masters/a-node-in-maintenance-asked-by-an-admin/putContainer.json")
+	if err != nil {
+		t.Skip("no recordings here: ", err)
+	}
+	var r Refusal
+	if err := json.Unmarshal(raw, &r); err != nil || r.Code != CodeNoSpace || r.FreeMemoryNeededMb == nil || len(r.Maintenance) != 1 || r.Maintenance[0].Until == nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	free := int64(4096)
+	at := r.Maintenance[0].Node.ID
+	if r.MayFit(Node{ID: at, Maintenance: &Maintenance{}}) {
+		t.Error("it does not fit while the maintenance holds")
+	}
+	if !r.MayFit(Node{ID: at, FreeMemoryMb: &free}) {
+		t.Error("it fits when the maintenance has ended")
+	}
+}

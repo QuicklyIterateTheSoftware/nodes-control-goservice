@@ -844,6 +844,7 @@ do not need it.
 | `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
 | `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
 | `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
+| `maintenance` | a maintenance window was set, ended, added or removed, or a maintenance starts or ends (section 14.13) |
 
 `lastContactAt`, `reportedAt` and `dockerReportedAt` change all the time and are not told. **Containers are not told either:** read
 them again (section 14).
@@ -977,8 +978,8 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
 - `proven` is `true` when no update is going on and the installed program is the keeper: only then `installed` is a build that stays.
 - A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
   service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
-- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. That can take
-  longer than 15 minutes. So the service calls it failed after 15 minutes without a question, or after an hour with them.
+- An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. An offer also waits up to 2 hours while a release step or image build runs on the node, asking every 5 minutes meanwhile with `waiting` (`reason` and `since`). So the service calls an update failed after 15 minutes without a question, or after 3 hours with them (`atMost`).
+- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
 both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
@@ -1100,6 +1101,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 | `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
 | `GET /nodes/api/allotments?node=&service=` | shows what each service may use on each node, and what it can still get: section 14.11 |
 | `GET /nodes/api/live` | a stream that tells each change at once: section 14.10 |
+| `GET /nodes/api/nodes/<name or id>/maintenance` | shows the maintenance windows of a node: section 14.13 |
 | `DELETE /nodes/api/containers/<id>/volumes/<name>` | removes one of its volumes |
 | `DELETE /nodes/api/containers/<id>` | gives it up |
 | `GET /nodes/api/orphans`, `DELETE /nodes/api/orphans/<node>/<kind>/<id>` | section 14.7 |
@@ -1186,7 +1188,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **The only limit is memory.** `memoryMb` is the most that the container may use, with what is in its `tmpfs`. Swap comes on top, only with `swapMb`, and does not count here (section 14.9). There is no limit of processors.
 
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
-  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12.
+  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12. A node in maintenance is never fit: section 14.13.
 - **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
@@ -1210,7 +1212,7 @@ caller tries again, once a node has what `freeMemoryNeededMb` of the refusal say
 the others have no `/dev/kvm`, or their agent does not know `directories` or something of section 14.12. When no node at all can, the answer is `node-unfit`: there is nothing to wait for. **`no-space` also comes when the allotment of the service is the reason**, without that number (section 14.11).
 
 A container that is stopped, has exited or has failed takes no memory, and nobody keeps its place in the memory. So `start` can be
-refused with `no-space`.
+refused with `no-space`. Only one that a maintenance has stopped keeps its memory (section 14.13).
 
 ### 14.4 Changing one
 
@@ -1398,7 +1400,7 @@ data:{"kind":"container","id":"<id>","gone":true}
 ```
 
 - **`container`** has the fields of section 14.2 but for the pull, the memory that it uses, the volumes and `inspect`: they change all the time or are large.
-- **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now. **Who was
+- **`node`** says how much memory is free there for a new container, as section 14.3 counts it, or `null` when the node takes none now, as in a maintenance: then `maintenance` is there and says until when. **Who was
   refused with `no-space` waits for this**, and asks again. Nothing is kept for it: another one can be faster.
 - **`service`** is a swarm service (section 16) and how its deployment goes, from nodes-73 on: `id`, `consumer`, `swarm`, `name`, `application`, `generation`, `wanted`, `state`, `lastState`, `stateSince`, `problem`, `image`,
   `replicas`, `running`, and `result` of the present generation with `healthySince` and `failedTasks`. Each is that of section 16.3. The rest is in `GET /nodes/api/services/<id>`: the tasks, `live`, the
@@ -1509,6 +1511,69 @@ names what is missing. That holds for `PUT` and for `start`, also while the node
 - **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. The same holds
   when no node at all has an agent that knows `directories`, or `/dev/kvm`. When only some have, and these lack the memory or are away, it is `no-space`, and names them (section 14.10).
 - An agent updates itself, so the same request works soon. A request without these fields needs no ability.
+
+### 14.13 Maintenance
+
+A node can have **maintenance windows**: one by hand, from a time until a time or until somebody ends it, and up to 32 that recur on days of the week. While at least one holds, the node is in maintenance.
+A machine that is only switched off needs none: it is away, and gets nothing (section 14.3).
+
+| Call | What it does |
+|---|---|
+| `GET /nodes/api/nodes/<name or id>/maintenance` | the windows, whether one holds and until when, and the containers that one is about. For every reader of section 14 |
+| `PUT` of the same path, `{"startsAt": "2026-12-31T22:00:00Z", "until": "4h", "reason": "kernel upgrade", "containers": "stop"}` | sets the window by hand, in the place of the one before. Every field can be left out |
+| `DELETE` of the same path | ends it, also before it has started |
+| `GET`, `POST` `.../maintenance/schedules` `{"days": ["SAT", "SUN"], "start": "22:00", "end": "06:00", "zone": "Europe/Berlin", "reason": "backups", "containers": "keep"}` | the recurring ones, and another one |
+| `DELETE .../maintenance/schedules/<id>` | removes one. It ends when it holds |
+
+The writes are for the admin roles. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
+
+**When it holds.**
+
+- `startsAt` and `until` are a time or a duration, such as `2h`, `1d` or `PT90M`. `until` as a duration counts from the start of the window, or from now when it has started. Without `startsAt` it starts now; when the present one
+  holds already, its start stays, so the same call makes it longer or shorter. The new window replaces all of the old one: give `reason` and `containers` again.
+- A recurring window starts on its `days` (none: every day) at `start` and ends at `end`, in the local time of `zone`, so it keeps its hours over daylight saving time. An `end` at or before `start` is on the next day; an equal one makes a whole day. The day is
+  the one on which it starts. A time that the clocks leave out in spring is the moment at which they are put forward, and one that they show twice in autumn is one of the two, always the same in a zone.
+- A window by hand starts and ends at most ten years from now. One without `until` lasts until somebody ends it.
+- **Windows that overlap or follow one another without a gap are one maintenance**, with one start and one end: `until` is when the last one ends. These are the rules of the windows of targets in qits-system.
+- It holds by the clock, from the first moment to the last. Nobody has to call, and this service may be down when it starts or ends.
+
+**While it holds:**
+
+- The node gets no new container, starts no stopped one, and makes none anew with more memory. A new generation of a container that runs, with as much memory as before or less, is taken.
+- **A container that runs can still get more memory** with `PUT .../memory`, if the node has it free, so that a release that runs there can finish what it does in its container. What it would request anew there waits.
+- **Swarm services are not touched** (sections 16 and 17), nor are the relays, the mirror, the cleanup and the updates of the agent (section 12) of the node. A machine that is switched off in the middle of
+  an update of its agent holds up those of the others, in a maintenance as ever: `qits nodes update retry --skip`. Swarm goes on starting tasks there. Who needs them away from the machine drains it in its swarm, `docker node update --availability drain <machine>`, and sets it to
+  `active` afterwards. A service that can run on that machine only, for a volume or a constraint, is down for that time, or is scaled to 0 before with `PUT /nodes/api/services/<id>/replicas`.
+
+**The refusal** is `no-space`, also when the request names the node or its container has its place there: it is worth to wait. It has `maintenance`, the nodes that can take it once that has ended, the first to end first:
+
+```json
+{ "code": "no-space", "message": "no space available: 3000 MiB were asked for, and the most that a fitting node has free is 400 MiB. The node ws-proof is in maintenance until 18:00Z (kernel upgrade)",
+  "freeMemoryNeededMb": 3000, "maintenance": [ { "node": {"id": "<node>", "target": "ws-proof"}, "until": "2026-12-29T18:00:00Z", "reason": "kernel upgrade" } ] }
+```
+
+- **When to ask again** is as ever: when `freeMemoryMb` of a node that counts is not lower than `freeMemoryNeededMb` (section 14.10). It is `null` during the maintenance and a number right after it, so a reader that does not know `maintenance` neither asks in vain all the time nor gives up. Without the
+  stream, ask at `until`, or every few minutes when that is `null`. It can also end sooner.
+- `node`, `nodes` and the missing `freeMemoryNeededMb` of an allotment mean what they always do. When the node can never take it, the answer is `node-unfit`, in a maintenance too.
+- `maintenance` has each node in maintenance that can take it at all and whose usable memory is enough. Whether so much is free there is not looked at: before the end that helps nobody.
+- **The live stream** has `maintenance` in the row of the node, with `since`, `until`, `reason` and `containers`. When it ends, a row without it comes, with `freeMemoryMb`: normally within a second, and within 5 at most.
+- **Turns** (section 14.11) that a service has on the node stay, as long as it asks again within 3 minutes as always. Nobody gets a turn because of a maintenance, and whoever gets its memory on another node gives up the one here.
+
+**A service that chooses the node itself** leaves out a node whose `maintenance` is not `null` in `GET /nodes/api/nodes`, or is there in its row of the live stream. In `GET /nodes/api/allotments`, `newPermanentMb` and `newJobMb` are `null` then, as when the
+node is away. **`GET /nodes/api/resources` does not tell:** its `freeBytes` and its load are those of the machine, in a maintenance too. Between the look and the request a window can start, so the refusal decides.
+
+**What becomes of the containers that run** is chosen for each window: `keep`, which is the default, or `stop`.
+
+- **`keep`:** they run on. One that ends by itself does not start again before the end, but for what its restart policy does.
+- **`stop`:** every container that runs or is on its way there is stopped, as with a stop of section 14.4, within a second of the start. **That includes the desk and the workspaces when they are on this node.** So look before: `running` of `GET .../maintenance` has exactly those that would be stopped now.
+- `stoppedByMaintenance` of a container is `true` then, and `stopped` of `GET .../maintenance` has all of them. **When the maintenance ends, these start again, and no others**, with a new generation, also one that somebody has removed from the machine meanwhile, as with `docker container prune`: the first moment without any window, also when only the first of two windows said `stop`.
+- **Their place, volumes and memory stay theirs.** Their limits count for the node meanwhile, so nobody else gets that memory, and nothing is checked when they start.
+- **What a person does meanwhile counts:** one that is given up is gone, and one that is stopped, although it is stopped already, stays stopped. It cannot be started before the end. Another memory is taken, and counts.
+- One that had ended by itself before its node heard of the stop is not started again, and loses `stoppedByMaintenance` and its memory when the node says so. One that had been stopped before was never touched.
+- With another PUT, `keep` instead of `stop` starts nothing before the end, and `stop` instead of `keep` stops at once.
+- When this service is down at the start or the end, that is done when it is back. After a window that passed meanwhile nothing is done.
+- A node that is away does its part when it is back. When it was away until after the end, it never heard of the stop: its containers run on, with the same generation.
+- When the node is removed, its windows stay, as they are about the machine. They go with its target.
 
 ## 15. Containers: what the agent calls
 
@@ -2528,8 +2593,9 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on. The repositories were only put aside until then, and are deleted now, for 10 minutes at most:
    what is left then is no failure, and the next helper of the agent goes on with it.
 4. The mirror starts, and fills the part from the platform.
-5. **Once it serves, containers of release leases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes them anew within about 30 seconds, now with the
-   repositories; one that is made while no mirror serves does not get them.
+5. **Once it serves, containers for releases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes those of its leases anew within about 30 seconds, now
+   with the repositories; one that is made while no mirror serves does not get them. Those that qits-release has requested of this service (qits-5342) are `gone` then: it starts its preparer again, and requests
+   the container of a release request again under another id, both once the mirror serves.
 6. Steps begin again. What ran in those containers runs again.
 
 - **The mirror serves when all three parts are ready,** which for git is when it holds every repository (nodes-105): 88 seconds for 79 of them on qits-laptop. There is no fixed time for that. Until then
@@ -2549,8 +2615,11 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
   One that runs on makes it, and its steps wait by `release-waits`.
 - **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
 - **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
-- **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
-  does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
+- **A container of this service is one for releases** (nodes-114) only when all of this is so: its `consumer` is `qits-release`, its command is the step daemon (`docker top`), and its image is on the node. The
+  runner need not run for it. The image builder of qits-release has a step daemon too, but not as its command. `consumer` is what the request says, so nobody else may use that word for a container that is to stay.
+- **Whatever else mounts the part,** such as a workspace or any other container of this service, is waited for without a limit: it would go on with repositories that are gone. So is the container of a lease while the
+  runner does not run, and one for releases while its image is not on the node. When Docker does not say what runs in a container that may be one for releases, nothing is stopped or removed, and the next look
+  asks again. Releases go on meanwhile, and `resetWaits` has the names.
 - **Only a reset that could not empty the part** is tried again, with a stop of the mirror each time: after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
 - **A reset that waits or failed can be taken back** (section 23.1), also while no step begins for it. Once the mirror is stopped for it, it goes to its end. A switch to the runner takes back every one.
 
