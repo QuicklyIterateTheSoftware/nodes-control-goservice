@@ -42,6 +42,12 @@ const (
 	minUploadMbit    = 10
 	maxUploadMbit    = 10000
 	maxUploadSeconds = 86400
+
+	automaticBy     = "automatic"
+	autoKindPending = "pending"
+	autoKindTrial   = "trial"
+	autoKindFailed  = "failed"
+	autoKindOff     = "off"
 )
 
 var (
@@ -110,6 +116,15 @@ func readShares(ctx context.Context, q *store.Queries) (shares []store.NodeShare
 	return shares, uses, err
 }
 
+// readSharesAll are all shares, active uses, and automatic enrollment / opt-out rows.
+func readSharesAll(ctx context.Context, q *store.Queries) (shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto, err error) {
+	if shares, uses, err = readShares(ctx, q); err != nil {
+		return nil, nil, nil, err
+	}
+	autos, err = q.ListShareUseAutos(ctx)
+	return shares, uses, autos, err
+}
+
 func shareOf(shares []store.NodeShare, node string) *store.NodeShare {
 	for i := range shares {
 		if shares[i].NodeID == node {
@@ -117,6 +132,38 @@ func shareOf(shares []store.NodeShare, node string) *store.NodeShare {
 		}
 	}
 	return nil
+}
+
+func useOf(uses []store.ShareUse, node, sharer string) *store.ShareUse {
+	for i := range uses {
+		if uses[i].NodeID == node && uses[i].SharerID == sharer {
+			return &uses[i]
+		}
+	}
+	return nil
+}
+
+func autoOf(autos []store.ShareUseAuto, node, sharer string) *store.ShareUseAuto {
+	for i := range autos {
+		if autos[i].NodeID == node && autos[i].SharerID == sharer {
+			return &autos[i]
+		}
+	}
+	return nil
+}
+
+func derefInt32(p *int32) int32 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func derefTime(p *time.Time) time.Time {
+	if p == nil {
+		return time.Time{}
+	}
+	return *p
 }
 
 // overlapping are the networks of the other nodes, and the other shares, that a share overlaps with. Its own network is none, which
@@ -157,7 +204,7 @@ func (m subnetMap) overlapping(s store.NodeShare, shares []store.NodeShare) []ap
 	return out
 }
 
-func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store.NodeShare, uses []store.ShareUse) (out apigen.Share, err error) {
+func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto) (out apigen.Share, err error) {
 	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy, UploadLimit: uploadLimit(s, now),
 		State: nil, Services: s.Services, Check: s.CheckAt, Problem: s.Problem, ReportedAt: s.ReportedAt, Uses: []apigen.ShareUse{}, Conflicts: f.all.overlapping(s, shares)}
 	if s.State != nil {
@@ -167,10 +214,12 @@ func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store
 		}
 		out.State = &state
 	}
+	seen := map[string]bool{}
 	for _, u := range uses {
 		if u.SharerID != s.NodeID {
 			continue
 		}
+		seen[u.NodeID] = true
 		v := apigen.ShareUse{Node: f.all.ref(u.NodeID)[0], Setting: apigen.ShareUseSetting{}, Trial: u.ID, Seconds: u.Seconds, RequestedAt: u.RequestedAt, RequestedBy: u.RequestedBy,
 			State: nil, Problem: u.SaidProblem, StateSince: u.SaidAt}
 		if v.Setting, err = apigen.ParseShareUseSetting(u.State); err != nil {
@@ -178,6 +227,21 @@ func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store
 		}
 		if u.SaidState != nil {
 			state, err := apigen.ParseShareUseState(*u.SaidState)
+			if err != nil {
+				return out, err
+			}
+			v.State = &state
+		}
+		out.Uses = append(out.Uses, v)
+	}
+	for _, a := range autos {
+		if a.SharerID != s.NodeID || seen[a.NodeID] || a.Kind != autoKindFailed && a.Kind != autoKindOff {
+			continue
+		}
+		v := apigen.ShareUse{Node: f.all.ref(a.NodeID)[0], Setting: apigen.ShareUseSettingOff, Trial: deref(a.TrialID), Seconds: derefInt32(a.Seconds),
+			RequestedAt: derefTime(a.RequestedAt), RequestedBy: deref(a.RequestedBy), State: nil, Problem: a.SaidProblem, StateSince: a.SaidAt}
+		if a.SaidState != nil {
+			state, err := apigen.ParseShareUseState(*a.SaidState)
 			if err != nil {
 				return out, err
 			}
@@ -197,12 +261,12 @@ func (n *Nodes) Shares(ctx context.Context) (apigen.ShareList, error) {
 		if err != nil {
 			return err
 		}
-		shares, uses, err := readShares(ctx, q)
+		shares, uses, autos, err := readSharesAll(ctx, q)
 		if err != nil {
 			return err
 		}
 		for _, s := range shares {
-			v, err := f.viewShare(s, n.now(), shares, uses)
+			v, err := f.viewShare(s, n.now(), shares, uses, autos)
 			if err != nil {
 				return err
 			}
@@ -215,7 +279,7 @@ func (n *Nodes) Shares(ctx context.Context) (apigen.ShareList, error) {
 }
 
 // changeShare is a write about what a node shares, which ends with that as it is then. It has both locks, as changeSubnets has.
-func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, store.Node, *subnetFacts, []store.NodeShare, []store.ShareUse) error) (out apigen.Share, err error) {
+func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, store.Node, *subnetFacts, []store.NodeShare, []store.ShareUse, []store.ShareUseAuto) error) (out apigen.Share, err error) {
 	err = n.write(ctx, func(t *tx) error {
 		if err := t.lockWorkload(ctx); err != nil {
 			return err
@@ -228,18 +292,18 @@ func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, sto
 		if err != nil {
 			return err
 		}
-		shares, uses, err := readShares(ctx, t.Queries)
+		shares, uses, autos, err := readSharesAll(ctx, t.Queries)
 		if err != nil {
 			return err
 		}
-		if err := do(t, node, f, shares, uses); err != nil {
+		if err := do(t, node, f, shares, uses, autos); err != nil {
 			return err
 		}
-		if shares, uses, err = readShares(ctx, t.Queries); err != nil {
+		if shares, uses, autos, err = readSharesAll(ctx, t.Queries); err != nil {
 			return err
 		}
 		if s := shareOf(shares, node.ID); s != nil {
-			out, err = f.viewShare(*s, n.now(), shares, uses)
+			out, err = f.viewShare(*s, n.now(), shares, uses, autos)
 		}
 		return err
 	})
@@ -274,7 +338,7 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 	if err != nil {
 		return none, err
 	}
-	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse, _ []store.ShareUseAuto) error {
 		row.NodeID, row.SetAt, row.SetBy = node.ID, n.now(), by
 		before := shareOf(shares, node.ID)
 		used, err := isUsed(ctx, t.Queries, uses, node.ID)
@@ -345,7 +409,7 @@ func (n *Nodes) shareChanged(ctx context.Context, t *tx, node string) error {
 
 // DeleteShare ends a share that nobody uses.
 func (n *Nodes) DeleteShare(ctx context.Context, target, by string) error {
-	_, err := n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+	_, err := n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, uses []store.ShareUse, _ []store.ShareUseAuto) error {
 		if shareOf(shares, node.ID) == nil {
 			return ErrNoShare
 		}
@@ -371,7 +435,7 @@ func (n *Nodes) LimitUploads(ctx context.Context, target string, r apigen.Upload
 	case r.Seconds != nil && (*r.Seconds < 1 || *r.Seconds > maxUploadSeconds):
 		return none, Invalid("seconds is %d, not between 1 and %d", *r.Seconds, maxUploadSeconds)
 	}
-	return n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, _ []store.ShareUse) error {
+	return n.changeShare(ctx, target, func(t *tx, node store.Node, _ *subnetFacts, shares []store.NodeShare, _ []store.ShareUse, _ []store.ShareUseAuto) error {
 		if shareOf(shares, node.ID) == nil {
 			return ErrNoShare
 		}
@@ -409,7 +473,7 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 	case r.ID != "" && r.State != apigen.ShareUseSettingOn:
 		return none, Invalid("id is that of the trial that has passed, and goes with on only")
 	}
-	return n.changeShare(ctx, sharer, func(t *tx, from store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse) error {
+	return n.changeShare(ctx, sharer, func(t *tx, from store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto) error {
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
 			return err
@@ -418,20 +482,37 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 		if share == nil {
 			return ErrNoShare
 		}
-		var use *store.ShareUse
-		for i := range uses {
-			if uses[i].NodeID == node.ID && uses[i].SharerID == from.ID {
-				use = &uses[i]
-			}
-		}
+		use := useOf(uses, node.ID, from.ID)
+		auto := autoOf(autos, node.ID, from.ID)
 		switch r.State {
 		case apigen.ShareUseSettingOff:
-			if use == nil {
+			if use == nil && auto != nil && auto.Kind == autoKindOff {
 				return nil
 			}
-			_, err = t.DeleteShareUse(ctx, store.DeleteShareUseParams{NodeID: node.ID, SharerID: from.ID})
+			var trialID string
+			trialSeconds := int32(defaultTrial)
+			switch {
+			case use != nil:
+				trialID, trialSeconds = use.ID, use.Seconds
+				if _, err := t.DeleteShareUse(ctx, store.DeleteShareUseParams{NodeID: node.ID, SharerID: from.ID}); err != nil {
+					return err
+				}
+			case auto != nil && auto.TrialID != nil && auto.Seconds != nil:
+				trialID, trialSeconds = *auto.TrialID, *auto.Seconds
+			default:
+				if trialID, err = n.newID(); err != nil {
+					return err
+				}
+			}
+			now := n.now()
+			err = t.PutShareUseAuto(ctx, store.PutShareUseAutoParams{
+				NodeID: node.ID, SharerID: from.ID, Kind: autoKindOff,
+				TrialID: &trialID, Seconds: &trialSeconds, RequestedAt: &now, RequestedBy: &by,
+			})
 		case apigen.ShareUseSettingTrial:
-			err = n.tryShare(ctx, t, node, from, f, *share, shares, use, seconds, by)
+			if err = n.tryShare(ctx, t, node, from, f, *share, shares, use, seconds, by); err == nil {
+				err = t.DeleteShareUseAuto(ctx, store.DeleteShareUseAutoParams{NodeID: node.ID, SharerID: from.ID})
+			}
 		default:
 			if use == nil || r.ID != "" && r.ID != use.ID {
 				return ErrNoTrial
@@ -442,7 +523,9 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 			if !confirmable(*use, n.now()) {
 				return ErrNoTrial
 			}
-			err = t.ConfirmTrial(ctx, store.ConfirmTrialParams{NodeID: node.ID, SharerID: from.ID, RequestedAt: n.now(), RequestedBy: by})
+			if err = t.ConfirmTrial(ctx, store.ConfirmTrialParams{NodeID: node.ID, SharerID: from.ID, RequestedAt: n.now(), RequestedBy: by}); err == nil {
+				err = t.DeleteShareUseAuto(ctx, store.DeleteShareUseAutoParams{NodeID: node.ID, SharerID: from.ID})
+			}
 		}
 		if err != nil {
 			return err
@@ -488,7 +571,7 @@ func notUsed(said *string) bool {
 // confirmable reports whether on may follow: the agent said of this very trial that it passed, and still runs it. The agent began it
 // later than it was requested, so its time ends later than here.
 func confirmable(u store.ShareUse, now time.Time) bool {
-	return deref(u.SaidState) == apigen.ShareUseStatePassed.String() && now.Before(u.RequestedAt.Add(time.Duration(u.Seconds)*time.Second))
+	return u.State == apigen.ShareUseSettingTrial.String() && deref(u.SaidState) == apigen.ShareUseStatePassed.String() && now.Before(u.RequestedAt.Add(time.Duration(u.Seconds)*time.Second))
 }
 
 // addShares puts the shared networks into the peer list of a node. Without any the list is what it was before there were shares.
@@ -583,9 +666,39 @@ func cleanShares(r *apigen.AgentReport) error {
 	return nil
 }
 
-// takeShares takes over what the agent of a node says of its share and of its uses. It never makes or changes one.
+// queueAutoShares queues an automatic trial for each existing share when a node joins,
+// unless an admin switched it off or the same machine rejoined while already on.
+func (n *Nodes) queueAutoShares(ctx context.Context, t *tx, node store.Node, keys Keys) error {
+	shares, uses, autos, err := readSharesAll(ctx, t.Queries)
+	if err != nil {
+		return err
+	}
+	sameKey := deref(node.PublicKey) == keys.Tunnel
+	for _, s := range shares {
+		if auto := autoOf(autos, node.ID, s.NodeID); auto != nil && auto.Kind == autoKindOff {
+			continue
+		}
+		use := useOf(uses, node.ID, s.NodeID)
+		if sameKey && use != nil && use.State == apigen.ShareUseSettingOn.String() {
+			continue
+		}
+		if use != nil {
+			if _, err := t.DeleteShareUse(ctx, store.DeleteShareUseParams{NodeID: node.ID, SharerID: s.NodeID}); err != nil {
+				return err
+			}
+		}
+		if err := t.PutShareUseAuto(ctx, store.PutShareUseAutoParams{
+			NodeID: node.ID, SharerID: s.NodeID, Kind: autoKindPending,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takeShares takes over what the agent of a node says of its share and of its uses, and advances automatic share enrollment.
 func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.AgentReport) error {
-	shares, uses, err := readShares(ctx, t.Queries)
+	shares, uses, autos, err := readSharesAll(ctx, t.Queries)
 	if err != nil {
 		return err
 	}
@@ -611,7 +724,44 @@ func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.Age
 			if err := t.SetShareReport(ctx, store.SetShareReportParams{NodeID: node, State: &state, Services: &said.Services, CheckAt: check, Problem: said.Problem, ReportedAt: &now}); err != nil {
 				return err
 			}
+			s.CheckAt = check
 			break
+		}
+	}
+	for _, a := range autos {
+		if a.NodeID != node || a.Kind != autoKindPending {
+			continue
+		}
+		s := shareOf(shares, a.SharerID)
+		if s == nil || s.CheckAt == nil {
+			continue
+		}
+		if useOf(uses, node, a.SharerID) != nil {
+			if err := t.DeleteShareUseAuto(ctx, store.DeleteShareUseAutoParams{NodeID: node, SharerID: a.SharerID}); err != nil {
+				return err
+			}
+			continue
+		}
+		id, err := n.newID()
+		if err != nil {
+			return err
+		}
+		now, seconds, by := n.now(), int32(defaultTrial), automaticBy
+		if err := t.PutTrial(ctx, store.PutTrialParams{NodeID: node, SharerID: s.NodeID, ID: id, Seconds: seconds, RequestedAt: now, RequestedBy: by}); err != nil {
+			return err
+		}
+		if err := t.PutShareUseAuto(ctx, store.PutShareUseAutoParams{
+			NodeID: node, SharerID: s.NodeID, Kind: autoKindTrial,
+			TrialID: &id, Seconds: &seconds, RequestedAt: &now, RequestedBy: &by,
+		}); err != nil {
+			return err
+		}
+		n.Log.InfoContext(ctx, "an automatic trial of a shared network begins", "node", node, "sharer", s.NodeID, "subnet", s.Subnet, "trial", id)
+		if _, err := t.change(ctx); err != nil {
+			return err
+		}
+		if err := t.tell(ctx, changeSettings, node, s.NodeID); err != nil {
+			return err
 		}
 	}
 	for _, u := range uses {
@@ -627,6 +777,57 @@ func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.Age
 			since := n.now()
 			if deref(u.SaidState) == state {
 				since = *u.SaidAt
+			}
+			auto := autoOf(autos, node, u.SharerID)
+			isAutoTrial := u.State == apigen.ShareUseSettingTrial.String() && auto != nil && auto.Kind == autoKindTrial && deref(auto.TrialID) == u.ID
+			if isAutoTrial {
+				updated := u
+				updated.SaidState, updated.SaidProblem, updated.SaidAt = &state, said.Problem, &since
+				switch {
+				case said.State == apigen.ShareUseStatePassed && confirmable(updated, n.now()):
+					if err := t.SetShareUseReport(ctx, store.SetShareUseReportParams{NodeID: node, SharerID: u.SharerID, SaidState: &state, SaidProblem: said.Problem, SaidAt: &since}); err != nil {
+						return err
+					}
+					if err := t.ConfirmTrial(ctx, store.ConfirmTrialParams{NodeID: node, SharerID: u.SharerID, RequestedAt: n.now(), RequestedBy: automaticBy}); err != nil {
+						return err
+					}
+					if err := t.DeleteShareUseAuto(ctx, store.DeleteShareUseAutoParams{NodeID: node, SharerID: u.SharerID}); err != nil {
+						return err
+					}
+					n.Log.InfoContext(ctx, "an automatic trial of a shared network passed and is now on", "node", node, "sharer", u.SharerID, "subnet", subnet, "trial", u.ID)
+					if _, err := t.change(ctx); err != nil {
+						return err
+					}
+					if err := t.tell(ctx, changeSettings, node, u.SharerID); err != nil {
+						return err
+					}
+					break
+				case said.State == apigen.ShareUseStateFailed || said.State == apigen.ShareUseStateExpired || said.State == apigen.ShareUseStateStopped:
+					if _, err := t.DeleteShareUse(ctx, store.DeleteShareUseParams{NodeID: node, SharerID: u.SharerID}); err != nil {
+						return err
+					}
+					if err := t.PutShareUseAuto(ctx, store.PutShareUseAutoParams{
+						NodeID: node, SharerID: u.SharerID, Kind: autoKindFailed,
+						TrialID: &u.ID, Seconds: &u.Seconds, RequestedAt: &u.RequestedAt, RequestedBy: &u.RequestedBy,
+						SaidState: &state, SaidProblem: said.Problem, SaidAt: &since,
+					}); err != nil {
+						return err
+					}
+					n.Log.InfoContext(ctx, "an automatic trial of a shared network did not pass", "node", node, "sharer", u.SharerID, "subnet", subnet, "trial", u.ID, "state", state, "problem", orNone(said.Problem))
+					if _, err := t.change(ctx); err != nil {
+						return err
+					}
+					if err := t.tell(ctx, changeSettings, node, u.SharerID); err != nil {
+						return err
+					}
+					break
+				default:
+					if err := t.SetShareUseReport(ctx, store.SetShareUseReportParams{NodeID: node, SharerID: u.SharerID, SaidState: &state, SaidProblem: said.Problem, SaidAt: &since}); err != nil {
+						return err
+					}
+					news = true
+				}
+				break
 			}
 			if err := t.SetShareUseReport(ctx, store.SetShareUseReportParams{NodeID: node, SharerID: u.SharerID, SaidState: &state, SaidProblem: said.Problem, SaidAt: &since}); err != nil {
 				return err
@@ -648,6 +849,9 @@ func (t *tx) forgetShares(ctx context.Context, node string) error {
 		return err
 	}
 	if err := t.DeleteTrialsWith(ctx, node); err != nil {
+		return err
+	}
+	if err := t.DeleteAutoTrialsWith(ctx, node); err != nil {
 		return err
 	}
 	return t.ForgetShareUseReports(ctx, node)

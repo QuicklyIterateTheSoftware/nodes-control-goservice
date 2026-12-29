@@ -272,7 +272,7 @@ func (w *world) rests() {
 	calls, since := -1, time.Now()
 	w.until("nothing more happens", func() bool {
 		w.r.mu.Lock()
-		busy := w.r.asked > 0 || w.r.clearing
+		busy := w.r.asked > 0 || w.r.looking || w.r.clearing
 		for _, it := range w.r.items {
 			busy = busy || it.busy
 		}

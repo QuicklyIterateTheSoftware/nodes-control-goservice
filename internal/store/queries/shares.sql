@@ -46,3 +46,28 @@ UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHER
 
 -- name: SetUploadLimit :exec
 UPDATE node_share SET upload_mbit = $2, upload_until = $3 WHERE node_id = $1;
+
+-- name: ListShareUseAutos :many
+SELECT * FROM share_use_auto;
+
+-- name: PutShareUseAuto :exec
+INSERT INTO share_use_auto (node_id, sharer_id, kind, trial_id, seconds, requested_at, requested_by, said_state, said_problem, said_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (node_id, sharer_id) DO UPDATE SET
+  kind = excluded.kind,
+  trial_id = excluded.trial_id,
+  seconds = excluded.seconds,
+  requested_at = excluded.requested_at,
+  requested_by = excluded.requested_by,
+  said_state = excluded.said_state,
+  said_problem = excluded.said_problem,
+  said_at = excluded.said_at;
+
+-- name: DeleteShareUseAuto :exec
+DELETE FROM share_use_auto WHERE node_id = $1 AND sharer_id = $2;
+
+-- name: DeleteShareUseAutosOf :exec
+DELETE FROM share_use_auto WHERE node_id = $1;
+
+-- name: DeleteAutoTrialsWith :exec
+DELETE FROM share_use_auto WHERE sharer_id = $1 AND kind = 'trial';

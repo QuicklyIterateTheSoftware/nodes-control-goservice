@@ -871,6 +871,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"device_entrance_lost":    entitydocs.Domain("getDeviceEntrance"),
 			"deleted_person":          entitydocs.Technical("Who was deleted at qits-idp, so that nobody adds a device for them"),
 			"share_use":               entitydocs.Domain("listShares", "getAgentPeers"),
+			"share_use_auto":          entitydocs.Domain("listShares"),
 			"service_question":        entitydocs.Technical("a definition that somebody waits to have compared, for seconds, with its secrets sealed for the agent that compares it"),
 			"log_question":            entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},

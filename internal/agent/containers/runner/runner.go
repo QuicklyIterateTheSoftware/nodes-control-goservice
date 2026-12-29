@@ -110,6 +110,7 @@ type Runner struct {
 	silent    bool // Docker did not answer the last time
 	everUp    bool
 	listening bool
+	looking   bool
 	asked     int // for a look: 1 a short one, 2 a whole one
 	looks     containers.Looks
 	measured  time.Time
@@ -266,6 +267,14 @@ func (r *Runner) turn(ctx context.Context) {
 		asked = 2
 	}
 	r.asked = 0
+	if asked > 0 {
+		r.looking = true
+		defer func() {
+			r.mu.Lock()
+			r.looking = false
+			r.mu.Unlock()
+		}()
+	}
 	r.mu.Unlock()
 	if asked > 0 {
 		r.look(ctx, asked == 2)

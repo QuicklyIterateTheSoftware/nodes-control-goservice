@@ -245,6 +245,9 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	if err := t.forget(ctx, node.ID); err != nil {
 		return err
 	}
+	if err := n.queueAutoShares(ctx, t, node, keys); err != nil {
+		return err
+	}
 	if err := t.tell(ctx, changeJoined, node.ID); err != nil {
 		return err
 	}

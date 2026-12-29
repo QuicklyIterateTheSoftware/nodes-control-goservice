@@ -454,6 +454,9 @@ func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, err
 		if err := t.DeleteShareUsesOf(ctx, node.ID); err != nil { // another trial has to show that the machine that comes can do it
 			return err
 		}
+		if err := t.DeleteShareUseAutosOf(ctx, node.ID); err != nil {
+			return err
+		}
 		if node.Address != nil {
 			if _, err := t.change(ctx); err != nil {
 				return err

@@ -32,6 +32,15 @@ func (q *Queries) ConfirmTrial(ctx context.Context, arg ConfirmTrialParams) erro
 	return err
 }
 
+const deleteAutoTrialsWith = `-- name: DeleteAutoTrialsWith :exec
+DELETE FROM share_use_auto WHERE sharer_id = $1 AND kind = 'trial'
+`
+
+func (q *Queries) DeleteAutoTrialsWith(ctx context.Context, sharerID string) error {
+	_, err := q.db.Exec(ctx, deleteAutoTrialsWith, sharerID)
+	return err
+}
+
 const deleteShare = `-- name: DeleteShare :exec
 DELETE FROM node_share WHERE node_id = $1
 `
@@ -56,6 +65,29 @@ func (q *Queries) DeleteShareUse(ctx context.Context, arg DeleteShareUseParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteShareUseAuto = `-- name: DeleteShareUseAuto :exec
+DELETE FROM share_use_auto WHERE node_id = $1 AND sharer_id = $2
+`
+
+type DeleteShareUseAutoParams struct {
+	NodeID   string
+	SharerID string
+}
+
+func (q *Queries) DeleteShareUseAuto(ctx context.Context, arg DeleteShareUseAutoParams) error {
+	_, err := q.db.Exec(ctx, deleteShareUseAuto, arg.NodeID, arg.SharerID)
+	return err
+}
+
+const deleteShareUseAutosOf = `-- name: DeleteShareUseAutosOf :exec
+DELETE FROM share_use_auto WHERE node_id = $1
+`
+
+func (q *Queries) DeleteShareUseAutosOf(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteShareUseAutosOf, nodeID)
+	return err
 }
 
 const deleteShareUsesOf = `-- name: DeleteShareUsesOf :exec
@@ -93,6 +125,41 @@ UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHER
 func (q *Queries) ForgetShareUseReports(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, forgetShareUseReports, nodeID)
 	return err
+}
+
+const listShareUseAutos = `-- name: ListShareUseAutos :many
+SELECT node_id, sharer_id, kind, trial_id, seconds, requested_at, requested_by, said_state, said_problem, said_at FROM share_use_auto
+`
+
+func (q *Queries) ListShareUseAutos(ctx context.Context) ([]ShareUseAuto, error) {
+	rows, err := q.db.Query(ctx, listShareUseAutos)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareUseAuto
+	for rows.Next() {
+		var i ShareUseAuto
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.SharerID,
+			&i.Kind,
+			&i.TrialID,
+			&i.Seconds,
+			&i.RequestedAt,
+			&i.RequestedBy,
+			&i.SaidState,
+			&i.SaidProblem,
+			&i.SaidAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listShareUses = `-- name: ListShareUses :many
@@ -197,6 +264,49 @@ func (q *Queries) PutShare(ctx context.Context, arg PutShareParams) error {
 		arg.SetAt,
 		arg.SetBy,
 		arg.CheckAt,
+	)
+	return err
+}
+
+const putShareUseAuto = `-- name: PutShareUseAuto :exec
+INSERT INTO share_use_auto (node_id, sharer_id, kind, trial_id, seconds, requested_at, requested_by, said_state, said_problem, said_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (node_id, sharer_id) DO UPDATE SET
+  kind = excluded.kind,
+  trial_id = excluded.trial_id,
+  seconds = excluded.seconds,
+  requested_at = excluded.requested_at,
+  requested_by = excluded.requested_by,
+  said_state = excluded.said_state,
+  said_problem = excluded.said_problem,
+  said_at = excluded.said_at
+`
+
+type PutShareUseAutoParams struct {
+	NodeID      string
+	SharerID    string
+	Kind        string
+	TrialID     *string
+	Seconds     *int32
+	RequestedAt *time.Time
+	RequestedBy *string
+	SaidState   *string
+	SaidProblem *string
+	SaidAt      *time.Time
+}
+
+func (q *Queries) PutShareUseAuto(ctx context.Context, arg PutShareUseAutoParams) error {
+	_, err := q.db.Exec(ctx, putShareUseAuto,
+		arg.NodeID,
+		arg.SharerID,
+		arg.Kind,
+		arg.TrialID,
+		arg.Seconds,
+		arg.RequestedAt,
+		arg.RequestedBy,
+		arg.SaidState,
+		arg.SaidProblem,
+		arg.SaidAt,
 	)
 	return err
 }
