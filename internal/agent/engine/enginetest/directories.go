@@ -37,6 +37,34 @@ func (e *Engine) addPath(path string, mode fs.FileMode) {
 	}
 }
 
+// ReplaceDirectory is a directory that was moved away or removed, with another one made at its path. What is mounted already stays on the old one.
+func (e *Engine) ReplaceDirectory(path string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.addPath(path, fs.ModeDir)
+	e.replaced[path]++
+}
+
+// mountDirectory mounts the directory that a volume is, for a container that starts. Docker does that once for all containers: while another one runs with the volume, the mount of that
+// one is used, and when its directory is gone, the start fails. The lock is held.
+func (e *Engine) mountDirectory(v *volume, c *container) error {
+	device := v.options["device"]
+	if device == "" {
+		return nil
+	}
+	for _, id := range e.mounting(v.name) {
+		if other := e.containers[id]; other != c && other.state.Running && !other.state.Restarting {
+			if v.mounted != e.replaced[device] {
+				return refuse(400, "failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: "+
+					"error during container init: error mounting \"/var/lib/docker/volumes/%s/_data\": no such file or directory", v.name)
+			}
+			return nil
+		}
+	}
+	v.mounted = e.replaced[device]
+	return nil
+}
+
 // Directories are the paths of all directories of the machine, sorted.
 func (e *Engine) Directories() []string {
 	e.mu.Lock()

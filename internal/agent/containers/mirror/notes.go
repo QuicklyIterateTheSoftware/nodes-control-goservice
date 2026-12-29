@@ -31,8 +31,23 @@ type notes struct {
 	// Resets are those that are done, ResetFailed the last one that was tried and is not.
 	Resets      control.MirrorResets `json:"resets"`
 	ResetFailed *resetFailed         `json:"resetFailed"`
+	// Emptied is a reset whose part is empty, and which is not at its end.
+	Emptied *emptied `json:"emptied"`
 	// Wait is the one for an idle moment.
 	Wait *wait `json:"wait"`
+}
+
+// emptied is a part that was emptied at At for the reset Asked, with the containers for releases that still have what was in it before.
+type emptied struct {
+	Part   string    `json:"part"`
+	Asked  int64     `json:"asked"`
+	At     time.Time `json:"at"`
+	Before []old     `json:"before"`
+}
+
+type old struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // wait is since when For waits for an idle moment. For names the image, the switch or the reset, so that no other one goes on with it.

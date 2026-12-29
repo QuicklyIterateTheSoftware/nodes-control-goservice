@@ -39,6 +39,19 @@ type MirrorResets struct {
 	Images   int64 `json:"images"`
 }
 
+// Of is the count of a part: git, packages or images.
+func (r MirrorResets) Of(part string) int64 {
+	switch part {
+	case "git":
+		return r.Git
+	case "packages":
+		return r.Packages
+	case "images":
+		return r.Images
+	}
+	return 0
+}
+
 // parseMirror gives nil for one that is not there or cannot be used: then the agent goes on with what runs, and changes nothing.
 func parseMirror(raw json.RawMessage) *WantedMirror {
 	var m *WantedMirror

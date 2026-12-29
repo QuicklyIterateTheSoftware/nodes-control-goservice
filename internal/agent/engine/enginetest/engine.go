@@ -57,6 +57,7 @@ type Engine struct {
 	noSwapLimit bool
 	devices     map[string]bool
 	paths       map[string]fs.FileMode // see SetPath
+	replaced    map[string]int         // see ReplaceDirectory
 	containers  map[string]*container
 	volumes     map[string]*volume
 	networks    map[string]*network
@@ -104,7 +105,7 @@ func New(t testing.TB, options ...Option) *Engine {
 	e := &Engine{Socket: filepath.Join(dir, "docker.sock"), t: t, now: time.Now, restarts: 10 * time.Millisecond, gate: make(chan struct{}),
 		swarm: "none", swarmID: SwarmID, local: LocalNode, cluster: newSwarm(), addresses: []string{"192.0.2.1 on eth0", "100.97.0.2 on nodes0"}, security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
 		devices: map[string]bool{"/dev/kvm": true, "/dev/fuse": true, "/dev/net/tun": true}, paths: map[string]fs.FileMode{"/srv": fs.ModeDir},
-		containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
+		replaced: map[string]int{}, containers: map[string]*container{}, volumes: map[string]*volume{}, networks: map[string]*network{}, images: map[string]*image{},
 		nameless: map[*image]bool{}, registry: map[string]*image{}, pulls: map[string]*pullRule{}, logins: map[string]Login{}, listeners: map[*listener]bool{}}
 	close(e.gate)
 	e.setVersion("29.1.0", "1.52")

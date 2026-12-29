@@ -21,6 +21,7 @@ type volume struct {
 	paths        map[string]bool
 	anonymous    bool
 	options      map[string]string
+	mounted      int // which of the directories at its path it was last mounted on (Engine.replaced)
 }
 
 func (v *volume) document() map[string]any {

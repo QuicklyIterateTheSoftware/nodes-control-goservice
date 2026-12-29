@@ -49,22 +49,23 @@ exec 9> mirror/.lock
 flock 9
 rm -rf mirror/.githost.gone
 `
-	// prepareScript makes the directory of the repositories. 10001 is the user of the mirror.
-	prepareScript = lockScript + `[ ! -d mirror/githost ] || exit 0
-rm -rf mirror/.githost.part
+	// makeScript makes the directory of the repositories. 10001 is the user of the mirror.
+	makeScript = `rm -rf mirror/.githost.part
 mkdir -p mirror/.githost.part
 chown 10001:10001 mirror/.githost.part
 chmod 0755 mirror/.githost.part
 mv -T mirror/.githost.part mirror/githost
 `
-	// emptyGitScript ends the repositories at once for whoever looks, and makes the directory anew. What a workspace has linked stays with it.
-	emptyGitScript = lockScript + `[ ! -d mirror/githost ] || mv -T mirror/githost mirror/.githost.gone
-rm -rf mirror/.githost.part
-mkdir -p mirror/.githost.part
-chown 10001:10001 mirror/.githost.part
-chmod 0755 mirror/.githost.part
-mv -T mirror/.githost.part mirror/githost
-rm -rf mirror/.githost.gone
+	prepareScript = lockScript + `[ ! -d mirror/githost ] || exit 0
+` + makeScript
+	// emptyGitScript ends the repositories, each at once for whoever looks. What a workspace has linked stays with it. The directory itself stays too, as a container that runs keeps
+	// Docker's mount of it: on another one of that name, the mirror could not start beside that container (nodes-96). What cannot be deleted then, the next helper tries.
+	emptyGitScript = lockScript + `if [ ! -d mirror/githost ]; then
+` + makeScript + `fi
+mkdir mirror/.githost.gone
+find mirror/githost -mindepth 1 -maxdepth 1 -exec mv {} mirror/.githost.gone/ ';'
+[ -z "$(ls -A mirror/githost)" ]
+rm -rf mirror/.githost.gone || :
 `
 	emptyScript = "set -eu\nfind " + toldTarget + " -mindepth 1 -maxdepth 1 -exec rm -rf {} +\n"
 
@@ -106,8 +107,9 @@ func (l *Loop) tell(ctx context.Context, o objects, image, reason string, until 
 	return nil
 }
 
-// keepTold has the steps wait while the mirror does not serve, and go on once it does.
+// keepTold has the steps wait while the mirror does not serve or a reset is not at its end, and go on then.
 func (l *Loop) keepTold(ctx context.Context, o objects, image string, serves bool) error {
+	serves = serves && l.notes.Emptied == nil
 	now, reason, until := l.host.Now(), "", time.Time{}
 	if !serves {
 		reason, until = notServedText, now.Add(notServedFor)
