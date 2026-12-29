@@ -35,7 +35,10 @@ type situation struct {
 
 	live  *engine.Service // the one with the ID in its label, nil when Swarm says that there is none
 	tasks []engine.Task   // of live
-	local bool            // the image is not from the registry this time, but was here
+	// found are the services that a takeover could mean, as long as it is not done, and foundTasks those of the first one.
+	found      []engine.Service
+	foundTasks []engine.Task
+	local      bool // the image is not from the registry this time, but was here
 }
 
 // kick lets the worker of a service look, soon. forced does not wait for the end of a pause. The lock is held.
@@ -122,6 +125,9 @@ func (l *Loop) step(ctx context.Context, id string, it *item) (res result) {
 	if err := l.observe(ctx, &s); err != nil {
 		return l.blame(ctx, &s, "it cannot be looked at", err)
 	}
+	if err := l.search(ctx, &s); err != nil {
+		return l.blame(ctx, &s, "the service cannot be looked for", err)
+	}
 	l.show(&s, "")
 	return l.decide(ctx, &s)
 }
@@ -166,6 +172,26 @@ func (l *Loop) observe(ctx context.Context, s *situation) error {
 	}
 }
 
+// search looks for the service that is to be taken over. It has no label of this network yet, so observe does not find it.
+func (l *Loop) search(ctx context.Context, s *situation) (err error) {
+	w := s.want
+	if s.live != nil || w == nil || w.Wanted != control.WantedRunning || w.Operation != control.OperationTakeover || w.Settled || s.note.Generation == w.Generation && s.note.Result != nil {
+		return nil
+	}
+	all, err := l.docker.Services(ctx, labelApplication+"="+w.Application)
+	if err != nil {
+		return err
+	}
+	s.found = slices.DeleteFunc(all, func(o engine.Service) bool { return o.Labels[labelApplication] != w.Application })
+	if len(s.found) == 1 && s.found[0].Labels[labelID] == "" {
+		s.foundTasks, err = l.docker.Tasks(ctx, s.found[0].ID)
+		if engine.IsNotFound(err) { // it went away in between
+			s.found, err = nil, nil
+		}
+	}
+	return err
+}
+
 // generation is that of the label, 0 without one.
 func generation(s *engine.Service) int64 {
 	if s == nil {
@@ -197,7 +223,11 @@ func (l *Loop) decide(ctx context.Context, s *situation) result {
 		}
 		return l.note(ctx, s, next)
 	case n.open():
-		return l.finish(ctx, s)
+		res := l.finish(ctx, s)
+		if w.Wanted == control.WantedReleased && !res.more && res.trouble == "" {
+			res.trouble = l.notYet(s)
+		}
+		return res
 	case w.Wanted == control.WantedReleased:
 		return l.release(ctx, s)
 	case generation(s.live) > w.Generation:
@@ -206,7 +236,9 @@ func (l *Loop) decide(ctx context.Context, s *situation) result {
 		if s.live == nil && l.comesBack(s) {
 			return l.recreate(ctx, s)
 		}
-		return l.idle(s)
+		res := l.idle(s)
+		res.trouble = l.otherImage(ctx, s)
+		return res
 	case s.live != nil && generation(s.live) == w.Generation, w.Begun && w.Operation != control.OperationTakeover, n.Generation == w.Generation:
 		// Somebody began it, here or on another manager. What became of it is in Swarm; it is not begun again.
 		return l.adopt(ctx, s)

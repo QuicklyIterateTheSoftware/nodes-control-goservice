@@ -44,6 +44,8 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 			why = "Swarm has put the version before back"
 		}
 		return l.broken(ctx, s, control.OutcomeRolledBack, control.ReasonUnhealthy, why, false)
+	case n.Operation == control.OperationDeploy && n.Image != "" && s.live.Image != n.Image: // whatever its tasks do, they are not of this version
+		return l.fails(ctx, s, control.ReasonRefused, "somebody else has changed it meanwhile: "+dockerHas(s.live.Image, n.Image))
 	case state == engine.UpdatePaused, state == engine.UpdateRollbackPaused:
 		return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, message, false)
 	case n.Operation == control.OperationTakeover: // its tasks are the ones of before, good or not

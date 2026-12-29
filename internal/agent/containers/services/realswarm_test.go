@@ -262,7 +262,7 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 			compared := func(kind, when string) control.ServiceComparison {
 				t.Helper()
 				out := l.Compare(ctx, control.ServiceQuestion{ID: "q", Service: asks[kind]})
-				if out.Problem != nil || !out.Found || out.ReplacesTasks || len(out.Problems) > 0 {
+				if out.Problem != nil || !out.Found || out.ReplacesTasks || !onlyThePort(*asks[kind].Definition, out.Problems) {
 					t.Errorf("%s, %s: %q, replaces %v, problem %q, problems %q", kind, when, said(out), out.ReplacesTasks, text(out.Problem), out.Problems)
 				}
 				return out

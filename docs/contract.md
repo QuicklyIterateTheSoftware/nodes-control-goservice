@@ -1523,10 +1523,15 @@ somebody changes with Docker by hand stays until the next generation.
 
 - `GET /nodes/api/swarms` has them in `unmanaged`: those with the label `qits.platform.deployments.application`, with its value, their name and image.
 - `takeover` with `{"consumer", "swarm", "application"}` and a new id (the same call again changes nothing): the agent adds its labels to the service, in an update that changes nothing else and
-  restarts nothing. It waits for an update that is running. The result is `healthy` then, and `name` is the service's.
+  restarts nothing. It waits for an update that is running, and shows the service as it is meanwhile, with the reason in `problem`. The result is `healthy` then, and `name` is the service's.
 - **From then on only this service here changes it.** A definition comes with the first `PUT`, with the same `name`. Restart and scale need none.
 - **A takeover that failed** is not tried again. Hand it back, and take the service over with a new id.
-- `handback` takes the labels off again, which restarts nothing either, and the service is unknown here.
+- `handback` takes the labels off again, which restarts nothing either, and the service is unknown here. While Swarm updates the service it waits: the state is `ending`, and `problem` says what it waits for. An
+  update whose new task cannot start never ends, and with it this waiting: give the service the old image as below, and the handback goes on.
+- **The way back by hand, without this service here, is `docker service update --image <old image> <name>`.** `docker service rollback` is not: it goes back by one update, and right after a takeover that is the
+  one that brought the labels of this service here. So it takes only them away, and the image stays.
+- **Somebody else can still change it in Docker.** When its image is not the one that the agent gave it, `problem` says so, with both images. `image` in the answer stays that of the definition. Nothing is
+  changed back by itself: the next definition does that. When it happens while a new version comes, that one is `failed` with `refused`.
 - A request for a name that a service without the label has is `failed` with `refused`: take it over first.
 
 ### 16.6 When something is away
@@ -1558,6 +1563,10 @@ somebody changes with Docker by hand stays until the next generation.
 - **`replacesTasks`** of the whole says whether the tasks that run now would be replaced. With `false` they run on, also when `changes` is not empty.
 - **`problems`** are what would let the definition fail now, and what could not be seen. An image that is not on the node of the acting manager is not pulled for this, so whether it has the same content is not known, and
   it counts as another one.
+- **A port of the machine with `start-first`** is in `problems` when the tasks take each node where one can run, as with a single node: the new task waits for the port that the old one has until the time is over.
+  The first definition of a service works, and so does one that replaces no tasks, but no update after it.
+- **`added docker.RollbackConfig.Monitor`, or `changed`, is harmless.** A service that comes from elsewhere shows it although its definition says the same: this service here always writes down how long Swarm
+  watches a rollback, and Docker's own value is 5 s. No task is replaced for it.
 - `problem` says why there is no comparison. `found` and `replacesTasks` are null then: not known is not the same as no.
 
 | Status | Code | Meaning |

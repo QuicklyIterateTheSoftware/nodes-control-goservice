@@ -27,11 +27,16 @@ func (l *Loop) show(s *situation, state string) {
 		return
 	}
 	r := control.ReportedService{ID: s.id, Generation: l.shownGeneration(s), Tasks: []control.ReportedTask{}, Result: l.shownResult(s)}
-	docker := ""
+	docker, own := "", s
+	if s.live == nil && len(s.found) == 1 && s.found[0].Labels[labelID] == "" {
+		// It is there, and waits to be taken over.
+		other := *s
+		other.live, other.tasks = &s.found[0], s.foundTasks
+		s = &other
+	}
 	if s.live == nil {
 		r.State, r.Name, r.Consumer = control.StateGone, w.Name, some(w.Consumer)
 	} else {
-		docker = s.live.ID
 		hide := l.redactor(s)
 		r.Name, r.Consumer, r.Image, r.Replicas = s.live.Name, some(s.live.Labels[labelConsumer]), s.live.Image, int(min(s.live.Replicas, 1<<20))
 		if !s.live.Replicated {
@@ -50,7 +55,11 @@ func (l *Loop) show(s *situation, state string) {
 		}
 		r.State = stateOf(s, r)
 		r.Tasks = tasksOf(s, hide)
-		r.InspectHash = l.hashOf(s)
+		if own.live != nil {
+			docker, r.InspectHash = s.live.ID, l.hashOf(s)
+		} else {
+			r.Consumer = some(w.Consumer)
+		}
 	}
 	if state != "" {
 		r.State = state
