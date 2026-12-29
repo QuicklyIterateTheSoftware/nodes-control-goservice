@@ -2654,7 +2654,7 @@ There is one mirror at a time: it writes its volumes, and containers have its ad
 1. The image is pulled, and the container `<name>-next` is made. The old one serves meanwhile.
 2. The agent waits until **no step of a release and no image build runs on the node**, in leases of qits-system and in containers of this service alike. It asks Docker which processes
    run beside a step daemon. When it cannot find out, it waits.
-3. It tells the steps to wait, looks once more, stops the old mirror and starts the new one. That takes a few seconds.
+3. It tells the steps to wait, looks once more, leads workspaces past the mirror (section 23.7), stops the old one and starts the new one. The old one is away for a few seconds.
 4. When all three parts are ready, the old container is removed. When they are not within 90 seconds, **the old one comes back**, and that image is tried again after an hour.
 
 Something always runs on a busy node. So after 2 hours, or 10 minutes when more than the image changes, no further step begins until those that run have ended, for 10 minutes at most.
@@ -2675,7 +2675,7 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 
 **A reset** does the same with one part. It waits an hour for an idle moment, then no step begins for 10 minutes at most. Then, in this order (nodes-96):
 
-1. The steps are told, and the mirror is stopped.
+1. Workspaces are led past the mirror (section 23.7), the steps are told, and the mirror is stopped.
 2. The part is emptied. **Of the repositories only the content goes, and the directory `/srv/qits/mirror/githost` stays the same one.** Docker mounts the volume that names it once for all containers, and a preparer
    that runs keeps that mount: on another directory of that name the mirror could not start beside it. What a workspace has linked from the repositories stays intact.
 3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on. The repositories were only put aside until then, and are deleted now, for 10 minutes at most:
@@ -2701,7 +2701,7 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 - **The hold for image builds** ends 15 minutes ahead at most, as the runner believes no later one, and is moved on when 12 are left. After a longer suspend one can begin before the agent has written it again.
 - **A runner that begins anew while the mirror is not full** makes no preparer until it is: a container that reads through the mirror is made once that serves (seen in the trial of nodes-105).
   One that runs on makes it, and its steps wait by `release-waits`.
-- **A workspace does not wait.** Its git goes to the mirror also while that fills, and is told that a repository does not exist until the mirror holds it (read in the code of the runner, not tried).
+- **A workspace does not wait.** It reads from the platform until the mirror is full (section 23.7).
 - **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. The 10 minutes and the hour begin again with a new process.
 - **A container of this service is one for releases** (nodes-114) only when all of this is so: its `consumer` is `qits-release`, its command is the step daemon (`docker top`), and its image is on the node. The
   runner need not run for it. The image builder of qits-release has a step daemon too, but not as its command. `consumer` is what the request says, so nobody else may use that word for a container that is to stay.
@@ -2725,11 +2725,9 @@ The names, volumes, addresses and ports are those of the runner, so nothing on t
   `2026.1228.193210` never answers: the mirror stays with it.
 - **To give back,** the agent stops its mirror in an idle moment and removes its containers. The runner sees that within 15 seconds and starts its own. While no runner runs there, the agent keeps it.
 - What has the name of the mirror and is of neither is left alone.
-- The runner still makes the two networks and the git settings of its leases, also on a switched node.
-- **Git, npm and Maven in a workspace fail during a swap** (nodes-89, read in the code of both, not tried on a node). They read their addresses from `gitconfig` and `artifacts.env` in the volume
-  `qits-system-runner-node-git-<id8>`, which the runner writes. Before a swap of its own it empties both, so they go to the platform. While the hold of the agent is there it leaves them as they are, so
-  they go to the stopped mirror and get no connection, from its stop until the new one listens: seconds, or up to 90 seconds with an image that does not serve. Git does not try another address by itself.
-  The same command works afterwards. Steps of releases wait instead, and a push never goes to the mirror. The claim and the hold cannot make the runner empty the files; that needs a change in the runner.
+- **The two networks** whose gateways the mirror listens on are `qits-system-runner-leases-<id8>` and `qits-system-runner-build-<id8>` (nodes-80). Whichever of the two sides needs one that is
+  not there makes it, with the same options; one that is there stays as it is, whoever made it. The rules are in section 23.6.
+- **What leads workspaces to the mirror** is written by whoever has the mirror, and by nobody else. See section 23.7.
 
 ### 23.5 To switch a node, and the way back
 
@@ -2750,7 +2748,53 @@ One node at a time: qits-laptop, then workstation, then ws-proof. Each only when
 `docker rm -f $(docker ps -aq --filter label=qits.nodes.mirror)`. The runner has its mirror back within 15 seconds. Steps that run then can fail. Switch the node to `runner` before you
 start the agent again, or it takes the mirror once more.
 
-**Switch back first** before you put an older runner on the node, decommission its runner, or uninstall the agent.
+**Switch back first** before you put an older runner on the node or uninstall the agent. The runner of a switched node can be decommissioned: that takes both networks, and the agent makes them again
+with the same addresses within seconds.
+
+**A machine that never had the runner** is switched by step 3 alone. `show` says `none` and `absent` before that.
+
+### 23.6 The networks of the mirror
+
+The mirror listens on the gateways of two bridges, and containers have these addresses in their environment. So the agent never removes a network, and never changes one:
+
+- **One that is missing** is made, for a node whose mirror the agent has or is to take. It is made again with the subnet and the gateway that it had when the agent last saw it (`networks` in `mirror/notes.json`).
+  The first time, Docker chooses them. When something else has that subnet by now, nothing is made and `problem` says so.
+- **One with another address than the one that the mirror listens on** is left alone, and so is the mirror. The agent does not take over such a mirror. `problem` names both addresses. Workspaces read from the
+  platform meanwhile, and steps wait, as nobody reaches the mirror. A person decides:
+  - to have the address back, end the containers on that network and remove it with `docker network rm`: the agent makes it as it was;
+  - to take the network as it is, remove the container of the mirror with `docker rm -f`: the agent makes one that listens on the new address. Containers for releases that run have the old one.
+- **The shared network** of the image builders (`qits-system-runner-shared-<id8>`) is not one that the mirror listens on. Only the runner makes it.
+
+### 23.7 How workspaces are led to the mirror, and past it
+
+A workspace mounts the volume `qits-system-runner-node-git-<id8>` at `/run/qits-node`. Two files in it lead its reads to the mirror. Empty or missing, they lead to the platform:
+
+| File | Read by | When |
+|---|---|---|
+| `gitconfig` | git | each command. Only reads: a push always goes to the platform |
+| `artifacts.env` | npm, npx, pnpm | each command |
+| `artifacts.env` | Maven, Go | **the start of a login shell**, which puts the addresses into its environment |
+
+**Who writes them:** the agent, from the moment at which the runner has answered its claim until its last container is gone; else the runner. The contents are the same to the byte. The containers of the agent
+have the label `qits.nodes.mirror.routes` for that. A runner from before nodes-80 does not know the label and goes on writing: the same contents, and nothing while the hold is there. So the two do not
+fight, and neither has to be updated first.
+
+**Before the agent stops the mirror**, in a switch, a swap, a reset and on the way back:
+
+1. The hold is there, and no step begins.
+2. It empties both files. New commands read from the platform from here on.
+3. It waits until nobody has been connected to the mirror for 2 seconds, for 5 seconds at least and a minute at most, so that commands that have begun come to their end. When a runner from before has written the
+   files meanwhile, it empties them once more.
+4. It stops the mirror. When the new one serves with all its parts, or the old one again, it fills the files.
+
+- **They are empty too** while the mirror does not serve or Docker calls it unhealthy, and while it fills after a reset. When a reset has ended without all repositories, only git goes past it until they are there.
+- **A mirror that ends by itself** is noticed within 5 seconds. Reads fail until then.
+- **On the way back** the files are empty until the runner has a mirror that serves.
+- **When the agent ends between 2 and 4,** its next start goes on. The notes say that the files are empty, so a mirror of the runner that was not stopped after all gets its readers back.
+- **A shell that was open before keeps its addresses for Maven and Go,** as programs do that it has started. Its reads by these two fail from the stop until the new mirror listens ("connection refused",
+  at once). In a trial with a real Docker in a slow emulated machine that took 7 seconds at a switch to the agent, 17 at a swap of the image, and 88 on the way back, where the runner has to make its mirror
+  first. The address stays the same, so the same command works again once a mirror listens. An open shell only needs patience; a new login shell reads from the platform at once. When Maven says that it
+  remembers the failure, `-U` makes it ask again. Only the image of the workspaces can change this limit. A swap of the runner's own has it too.
 
 ---
 

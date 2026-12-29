@@ -89,6 +89,8 @@ type Options struct {
 	Tick, Poll time.Duration
 	// Ready asks the mirror whether a part of it is ready, and why not.
 	Ready func(ctx context.Context, url string) (ok bool, why string)
+	// Readers counts the connections to the mirror at an address.
+	Readers func(at netip.Addr) int
 	// Stale takes the place of staleAfter.
 	Stale time.Duration
 }
@@ -121,7 +123,15 @@ type Loop struct {
 	nextLook time.Time
 	notes    *notes
 	told     told
-	held     bool // there may be a volume that holds builds
+	// routed is what leads workspaces, nil when this process has not written it or somebody else may have.
+	routed *routes
+	// g is where the mirror of this look listens, and env the environment of the container that was read last.
+	g   gateways
+	env struct {
+		id     string
+		values map[string]string
+	}
+	held bool // there may be a volume that holds builds
 	// heldUntil is the end of a hold of this process.
 	heldUntil time.Time
 	// unready is why the mirror was not ready when it was last asked.
@@ -148,6 +158,9 @@ func newLoop(h Host, o Options) *Loop {
 	}
 	if o.Ready == nil {
 		o.Ready = ready
+	}
+	if o.Readers == nil {
+		o.Readers = readers
 	}
 	o.Tick, o.Poll, o.Stale = cmp.Or(o.Tick, time.Second), cmp.Or(o.Poll, 100*time.Millisecond), cmp.Or(o.Stale, staleAfter)
 	doubt := time.AfterFunc(o.Stale, h.Changed)

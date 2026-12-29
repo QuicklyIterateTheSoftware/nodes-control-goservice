@@ -110,7 +110,7 @@ func (l *Loop) tell(ctx context.Context, o objects, image, reason string, until 
 }
 
 // keepTold has the steps wait while the mirror does not serve or a reset is not at its end, and go on then.
-func (l *Loop) keepTold(ctx context.Context, o objects, image string, serves bool) error {
+func (l *Loop) keepTold(ctx context.Context, o objects, c *engine.Container, serves bool) error {
 	serves = serves && l.notes.Emptied == nil
 	now, reason, until := l.host.Now(), "", time.Time{}
 	ahead, least := notServedFor, notServedFor/2
@@ -123,7 +123,7 @@ func (l *Loop) keepTold(ctx context.Context, o objects, image string, serves boo
 	if l.told.known && l.told.reason == reason && (serves || l.told.until.Sub(now) > least) {
 		return nil
 	}
-	return l.tell(ctx, o, image, reason, until, false)
+	return l.tell(ctx, o, c.ImageID, reason, until, false)
 }
 
 // holdRefill is hold for a reset: the steps wait until the mirror is full again, however long this process is away meanwhile, up to refillHold.
@@ -157,8 +157,8 @@ func (l *Loop) holdBuilds(ctx context.Context, o objects, until time.Time) error
 }
 
 // staysHeld has steps and image builds wait on while the mirror fills after a reset. The runner knows a mirror that served before as one that still does, so its builds need the volume.
-func (l *Loop) staysHeld(ctx context.Context, o objects, image string) error {
-	err := l.keepTold(ctx, o, image, false)
+func (l *Loop) staysHeld(ctx context.Context, o objects, c *engine.Container) error {
+	err := l.keepTold(ctx, o, c, false)
 	if now := l.host.Now(); l.heldUntil.Sub(now) <= buildsLeast {
 		err = errors.Join(err, l.holdBuilds(ctx, o, now.Add(buildsHold)))
 	}

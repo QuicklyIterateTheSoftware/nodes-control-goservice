@@ -523,6 +523,12 @@ func (e *Engine) listContainers(c call) error {
 		status := one.status()
 		text := map[string]string{"running": "Up 3 minutes", "created": "Created", "removing": "Removal In Progress",
 			"restarting": fmt.Sprintf("Restarting (%d) 1 second ago", one.state.ExitCode), "exited": fmt.Sprintf("Exited (%d) 3 minutes ago", one.state.ExitCode)}[status]
+		if status == "running" && one.state.Health != "" {
+			text += map[string]string{"starting": " (health: starting)"}[one.state.Health]
+			if one.state.Health != "starting" {
+				text += " (" + one.state.Health + ")"
+			}
+		}
 		labels := one.config.Labels
 		if labels == nil {
 			labels = map[string]string{}

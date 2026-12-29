@@ -27,6 +27,8 @@ const (
 	labelUntil    = "qits.nodes.mirror.until"
 	labelData     = "qits.nodes.mirror.data"
 	labelClient   = "qits.nodes.mirror.client"
+	// labelRoutes says to the runner of qits-system that the agent writes what leads workspaces to the mirror (routes.go), so that the runner does not as long as a container with it is there.
+	labelRoutes = "qits.nodes.mirror.routes"
 	// labelClaim is on the volume with which the runner answers, beside labelRunnerVersion.
 	labelClaim = "qits.nodes.mirror.claim"
 	// labelNode is on what the agent makes for others, containers of the control service.
@@ -59,6 +61,7 @@ type objects struct {
 	told                    string // the volume with what steps are told
 	guest, hold             string // the volumes with the runner's answer and the agent's hold
 	leases, build, helperOf string
+	writer                  string // begins the names of the helpers with which the runner writes the files of routes.go
 }
 
 func objectsOf(node string) objects {
@@ -66,7 +69,7 @@ func objectsOf(node string) objects {
 	name := func(purpose string) string { return "qits-system-runner-" + purpose + "-" + id }
 	base := name("mirror")
 	return objects{base: base, next: base + "-next", before: base + "-before", git: name("mirror-git"), packages: name("mirror-artifacts"), images: name("mirror-images"),
-		told: name("node-git"), guest: name("mirror-guest"), hold: name("mirror-hold"), leases: name("leases"), build: name("build"), helperOf: base + "-helper-"}
+		told: name("node-git"), guest: name("mirror-guest"), hold: name("mirror-hold"), leases: name("leases"), build: name("build"), helperOf: base + "-helper-", writer: name("node-git-write")}
 }
 
 // gateways are the addresses of this machine that the mirror listens on: containers of every network reach them.
@@ -135,7 +138,7 @@ func (l *Loop) made(w *control.WantedMirror, o objects, secrets map[string]strin
 	raw, _ := json.Marshal(s) // the secrets are in it, so only its hash is shown
 	m := made{spec: s, image: w.Image, settings: hash(string(raw))}
 	m.stamp = hash(m.settings, w.Image)
-	m.spec.Image, m.spec.Labels = w.Image, map[string]string{label: m.stamp, labelSettings: m.settings, labelClient: env[control.MirrorEnvironment+"CLIENT_ID"]}
+	m.spec.Image, m.spec.Labels = w.Image, map[string]string{label: m.stamp, labelSettings: m.settings, labelClient: env[control.MirrorEnvironment+"CLIENT_ID"], labelRoutes: "agent"}
 	return m
 }
 

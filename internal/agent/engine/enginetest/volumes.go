@@ -291,6 +291,25 @@ func (e *Engine) createNetwork(c call) error {
 		n.IPAM = plan(n.subnet.String())
 		n.Options["com.docker.network.driver.overlay.vxlanid_list"] = strconv.Itoa(4096 + len(e.networks))
 	}
+	if n.Driver == "bridge" {
+		overlaps := func(p netip.Prefix) bool {
+			for _, other := range e.networks {
+				if other.subnet.IsValid() && other.subnet.Overlaps(p) {
+					return true
+				}
+			}
+			return false
+		}
+		if !n.subnet.IsValid() { // Docker takes the next free one of its pools
+			for i := 18; !n.subnet.IsValid() || overlaps(n.subnet); i++ {
+				n.subnet = netip.PrefixFrom(netip.AddrFrom4([4]byte{172, byte(i), 0, 0}), 16)
+			}
+			n.IPAM = plan(n.subnet.String())
+		} else if overlaps(n.subnet) {
+			e.mu.Unlock()
+			return refuse(403, "invalid pool request: Pool overlaps with other one on this address space")
+		}
+	}
 	e.networks[n.ID] = n
 	e.emit("network", "create", n.ID, map[string]string{"name": n.Name, "type": n.Driver})
 	e.mu.Unlock()

@@ -64,6 +64,12 @@ type world struct {
 	stale      time.Duration
 	// The mirror lacks so many of its 79 repositories.
 	lacks int
+	// at is the address at which the mirror answers.
+	at string
+	// files are what workspaces read, lost each time that they led to a mirror that did not run, and connected how many are connected to it.
+	files     routes
+	lost      []string
+	connected int
 }
 
 func (w *world) Write(p []byte) (int, error) { w.mu.Lock(); defer w.mu.Unlock(); return w.log.Write(p) }
@@ -97,7 +103,7 @@ func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), sick: map[string]bool{bad: true, ends: true}, helped: map[string]bool{}, end: func() {}}
+	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), sick: map[string]bool{bad: true, ends: true}, at: "172.30.0.1", files: throughMirror, helped: map[string]bool{}, end: func() {}}
 	w.c = engine.New(w.d.Socket)
 	w.d.AddNetwork("qits-system-runner-leases-a1b2c3d4", "172.30.0.0/16")
 	w.d.AddNetwork("qits-system-runner-build-a1b2c3d4", "172.31.0.0/16")
@@ -107,7 +113,7 @@ func newWorld(t *testing.T) *world {
 		w.d.Publish(image, enginetest.Image{Login: &enginetest.Login{Username: "me", Password: "hush-hush"}})
 	}
 	w.runs("runner", "app:1", map[string]string{labelRunnerProcess: node, labelRunnerVersion: "v1"})
-	w.runs(base, one, map[string]string{labelRunnerMirror: "0123"})
+	w.runnersMirror()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.lives(ctx) }()
@@ -125,7 +131,19 @@ func (w *world) must(err error) {
 
 func (w *world) runs(name, image string, labels map[string]string, mounts ...engine.Mount) string {
 	w.t.Helper()
-	id, _, err := w.c.Create(w.t.Context(), engine.Spec{Name: name, Image: image, Labels: labels, Mounts: mounts})
+	return w.runsSpec(engine.Spec{Name: name, Image: image, Labels: labels, Mounts: mounts})
+}
+
+// runnersMirror is that of the runner of qits-system, with its environment as Environment there makes it.
+func (w *world) runnersMirror() string {
+	w.t.Helper()
+	return w.runsSpec(engine.Spec{Name: base, Image: one, Labels: map[string]string{labelRunnerMirror: "0123"}, Env: []string{"QITS_MIRROR_NODE_GITHOST_URL=https://githost.example/git",
+		"QITS_MIRROR_NODE_BIND_ADDRESS=172.30.0.1", "QITS_MIRROR_NODE_GIT=true", "QITS_MIRROR_NODE_ARTIFACTS=true", "QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS=172.31.0.1"}})
+}
+
+func (w *world) runsSpec(spec engine.Spec) string {
+	w.t.Helper()
+	id, _, err := w.c.Create(w.t.Context(), spec)
 	w.must(err)
 	_, err = w.c.Start(w.t.Context(), id)
 	w.must(err)
@@ -162,6 +180,12 @@ func (w *world) lives(ctx context.Context) {
 				}
 				w.scripts = append(w.scripts, c.Config.Entrypoint[2])
 				for _, e := range c.Config.Env {
+					if text, ok := strings.CutPrefix(e, "GITCONFIG="); ok && code == 0 {
+						w.files.git = text
+					}
+					if text, ok := strings.CutPrefix(e, "ARTIFACTS="); ok && code == 0 {
+						w.files.artifacts = text
+					}
 					if text, ok := strings.CutPrefix(e, "WAITS="); ok {
 						w.told = append(w.told, text)
 					}
@@ -179,7 +203,11 @@ func (w *world) lives(ctx context.Context) {
 				w.d.Exit(c.ID, code)
 			}
 		}
+		all := w.d.Containers()
 		w.mu.Lock()
+		if w.files != (routes{}) && !slices.ContainsFunc(all, func(c enginetest.Container) bool { return c.Name == base && c.State.Running }) {
+			w.lost = append(w.lost, "a workspace reads through a mirror that does not run")
+		}
 		w.most = max(w.most, mirrors)
 		w.mu.Unlock()
 	}
@@ -214,7 +242,7 @@ func (w *world) ready(_ context.Context, url string) (bool, string) {
 	c, ok := w.d.Container(base)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !ok || !c.State.Running || w.sick[c.Config.Image] || !strings.HasPrefix(url, "http://172.30.0.1:47380/ready/") {
+	if !ok || !c.State.Running || w.sick[c.Config.Image] || !strings.HasPrefix(url, "http://"+w.at+":47380/ready/") {
 		return false, "it does not answer"
 	}
 	if w.lacks > 0 && strings.HasSuffix(url, "/git") {
@@ -224,7 +252,7 @@ func (w *world) ready(_ context.Context, url string) (bool, string) {
 }
 
 func (w *world) start() {
-	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready, Stale: w.stale})
+	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready, Readers: w.readers, Stale: w.stale})
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func(l *Loop) { defer close(ended); _ = l.Run(ctx) }(w.l)
@@ -235,7 +263,7 @@ func (w *world) restart() { w.end(); w.start() }
 
 func wanted(manager, image string) *control.WantedMirror {
 	sealed := "c2VhbGVk"
-	return &control.WantedMirror{Manager: manager, Image: image, Environment: map[string]string{"QITS_MIRROR_NODE_CLIENT_ID": "me", "QITS_MIRROR_NODE_PORT": "1"},
+	return &control.WantedMirror{Manager: manager, Image: image, Environment: map[string]string{"QITS_MIRROR_NODE_GITHOST_URL": "https://githost.example/git", "QITS_MIRROR_NODE_CLIENT_ID": "me", "QITS_MIRROR_NODE_PORT": "1"},
 		SecretNames: []string{"QITS_MIRROR_NODE_CLIENT_SECRET"}, Sealed: &sealed, SealedFor: &sealed}
 }
 
