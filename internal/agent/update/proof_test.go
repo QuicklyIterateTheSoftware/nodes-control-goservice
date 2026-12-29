@@ -25,6 +25,10 @@ func TestTheStartLineInTheProof(t *testing.T) {
 		"no life.json":          func(w *world) { _ = os.Remove(w.s.LifeFile()) },
 		"the keeper is damaged": func(w *world) { w.write(w.s.Keeper(), "x") },
 		"the keeper is gone":    func(w *world) { _ = os.Remove(w.s.Keeper()) },
+		"the copy of the old one is damaged, and no life.json": func(w *world) {
+			w.write(service.Back(w.s.Binary()), "x")
+			_ = os.Remove(w.s.LifeFile())
+		},
 	} {
 		w := newWorld(t)
 		if err := os.MkdirAll(filepath.Join(w.s.Root, "run/systemd/system"), 0o755); err != nil {
@@ -171,5 +175,113 @@ func TestAFailedOfferStaysAfterAReplacement(t *testing.T) {
 	w.live(4)
 	if !w.rests(2) || w.loads != loads || w.failure() == "" {
 		t.Errorf("%d downloads, %q\n%s", w.loads-loads, w.failure(), w.log.String())
+	}
+}
+
+// lateDocker is a machine that has just started: systemd starts the process for containers only when Docker is there, after so long, or never with 0. The
+// network has contact.
+func lateDocker(t *testing.T, w *world, after time.Duration) {
+	t.Helper()
+	w.start(service.Unit)
+	p := w.procs[service.DockerUnit]
+	p.active, p.job, p.pid, p.restarts = "inactive", 7, 0, 0
+	_ = os.Remove(filepath.Join(w.s.DockerRuntimeDir(), "status.json"))
+	w.pass(time.Minute)
+	if after != 0 {
+		w.events[w.now.Sub(w.begin)+after] = func() { w.start(service.DockerUnit) }
+	}
+}
+
+// Before the start of the process for containers nobody can say whether it worked, so no offer is taken: else a new agent whose own does not work is kept.
+func TestALateDockerBeforeTheUpdate(t *testing.T) {
+	for _, after := range []time.Duration{5 * time.Second, 40 * time.Second, 90 * time.Second, 200 * time.Second, 20 * time.Minute} {
+		for kind, v := range map[string]int{"docker ends": 2, "docker silent": 2, "": 3} {
+			w := newWorld(t)
+			w.offers, w.kind[3] = 3, kind
+			lateDocker(t, w, after)
+			w.live(12)
+			if !w.rests(v) || (w.failure() != "") != (v == 2) {
+				t.Errorf("%s, %q: %q\n%s", after, kind, w.failure(), w.log.String())
+			}
+		}
+	}
+}
+
+// Without that process the machine updates all the same: at once where systemd has nothing to start, and after half an hour where the start never comes.
+func TestAnUpdateWithoutTheProcessForContainers(t *testing.T) {
+	for name, c := range map[string]struct {
+		do          func(*world)
+		least, most time.Duration
+	}{
+		"no unit": {func(w *world) {
+			_ = os.Remove(w.s.UnitPath(service.DockerUnit))
+			delete(w.procs, service.DockerUnit)
+			w.reload()
+		}, 0, 5 * time.Minute},
+		"masked": {func(w *world) {
+			_ = os.Remove(w.s.UnitPath(service.DockerUnit))
+			_ = os.Symlink("/dev/null", w.s.UnitPath(service.DockerUnit))
+			w.stop(service.DockerUnit)
+			w.reload()
+		}, 0, 5 * time.Minute},
+		"switched off":  {func(w *world) { w.stop(service.DockerUnit) }, 0, 5 * time.Minute},
+		"never started": {func(w *world) { lateDocker(t, w, 0) }, late, late + 15*time.Minute},
+		"never started, and the clock is set": {func(w *world) {
+			lateDocker(t, w, 0)
+			w.events[12*time.Minute] = func() { w.now = w.now.Add(1000 * time.Hour) }
+		}, 1000*time.Hour + late - 2*every, 1000*time.Hour + late + 15*time.Minute},
+	} {
+		w := newWorld(t)
+		w.offers = 3
+		c.do(w)
+		begin, took := w.now, time.Duration(0)
+		w.cutWhen = func(string) bool {
+			if took == 0 && versionIn(w.read(w.s.Keeper())) == 3 {
+				took = w.now.Sub(begin)
+			}
+			return false
+		}
+		w.live(14)
+		if took == 0 || took < c.least || took > c.most || w.failure() != "" {
+			t.Errorf("%s: kept after %s, %q\n%s", name, took, w.failure(), w.log.String())
+		}
+	}
+}
+
+// The machine starts in the proof, and Docker is late or never comes. The network alone has to work then, as fast as ever, and the process for containers has
+// its own time once it starts: a good agent is not blamed, and a bad one is not kept.
+func TestALateDockerInTheProof(t *testing.T) {
+	for _, after := range []time.Duration{100 * time.Second, 200 * time.Second, 300 * time.Second, 500 * time.Second, 20 * time.Minute, 0} {
+		for kind, v := range map[string]int{"": 3, "docker ends": 2, "docker silent": 2, "silent": 2} {
+			if after == 0 && strings.HasPrefix(kind, "docker") {
+				continue // nobody can know
+			}
+			w := newWorld(t)
+			w.offers, w.kind[3] = 3, kind
+			w.events[11*time.Minute] = func() {
+				lateDocker(t, w, after)
+				w.cancel()
+			}
+			kept := false
+			w.cutWhen = func(string) bool {
+				if !kept && versionIn(w.read(w.s.Keeper())) == 3 {
+					kept = true
+					if ran := w.now.Sub(w.procs[service.DockerUnit].since); after != 0 && ran < through {
+						t.Errorf("%s: kept %s after the start of its process for containers", after, ran)
+					}
+				}
+				return false
+			}
+			w.events[17*time.Minute] = func() {
+				if kind == "silent" && versionIn(w.read(w.s.Binary())) != 2 {
+					t.Errorf("%s: a network that does not work waits for Docker", after)
+				}
+			}
+			w.live(12)
+			// Where it never comes, its status and its unit are of nobody.
+			if is := versionIn(w.read(w.s.Binary())); is != v || versionIn(w.read(w.s.Keeper())) != v || after != 0 && !w.rests(v) || (w.failure() != "") != (v == 2) || w.loads != 1 {
+				t.Errorf("%s, %q: version %d, %q\n%s", after, kind, is, w.failure(), w.log.String())
+			}
+		}
 	}
 }

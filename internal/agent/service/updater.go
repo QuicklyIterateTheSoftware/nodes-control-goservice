@@ -260,7 +260,7 @@ func (s Service) try() error {
 
 // inProof reports whether program is the installed one and has not proven itself: the one before is still beside it, and neither that one nor the keeper is
 // the same. Then the updater is there to put the one before back, and program may not take its place. When the keeper is broken, it comes back from the one
-// before, which is a copy of it, and goes on where it was.
+// before, which is a copy of it unless the journal names another sum, and goes on where it was.
 func (s Service) inProof(program string) (bool, error) {
 	is, err := os.Stat(program)
 	if err != nil {
@@ -285,6 +285,12 @@ func (s Service) inProof(program string) (bool, error) {
 	if _, ran := s.Lives(); ran || keeper == before {
 		return true, nil
 	}
+	var j struct {
+		Old string `json:"old"`
+	}
+	if raw, err := statefile.Read(s.Journal(), 1<<20); err == nil && json.Unmarshal(raw, &j) == nil && j.Old != "" && j.Old != before {
+		return true, nil // that copy is the damaged one
+	}
 	if err := replace(s.Keeper(), back, 0o755); err != nil {
 		return true, err
 	}
@@ -307,7 +313,7 @@ func (s Service) handOver(program string) error {
 	raw, err := statefile.Read(s.Journal(), 1<<20)
 	if err == nil && json.Unmarshal(raw, &j) == nil && json.Unmarshal(raw, &known) == nil && known.Version == JournalVersion &&
 		known.Offer.SHA256 != "" && known.Offer.SHA256 != is { // when it is the offered one, that has worked after all
-		for _, name := range []string{"step", "units", "reason"} {
+		for _, name := range []string{"step", "units", "reason", "old"} {
 			delete(j, name)
 		}
 		if raw, err = json.Marshal(j); err != nil {

@@ -27,8 +27,10 @@ type journal struct {
 	// Offer is the last one that was taken, also when nothing is going on: Cuts and Tries belong to it.
 	Offer *control.UpdateOffer `json:"offer,omitempty"`
 	// Units are the SHA-256 of the units of the offer, by name.
-	Units  map[string]string `json:"units,omitempty"`
-	Before before            `json:"before"`
+	Units map[string]string `json:"units,omitempty"`
+	// Old is the SHA-256 of the program before it, the keeper: which copy of it is a whole one (service.inProof).
+	Old    string `json:"old,omitempty"`
+	Before before `json:"before"`
 	// Cuts is how often it was cut off, and Tries how often it failed and nobody knows whether the new program was the reason.
 	Cuts  int `json:"cuts,omitempty"`
 	Tries int `json:"tries,omitempty"`

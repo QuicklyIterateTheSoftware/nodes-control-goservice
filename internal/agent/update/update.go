@@ -46,6 +46,9 @@ const (
 	// patient is how long putting the old agent back waits for the lock, once. Then it goes on without: an agent that works is worth more than the order of
 	// two who write, and each file is whole at every moment. All who take the lock by right have it for some seconds.
 	patient = time.Minute
+	// late is how long the update of a machine waits for the start of its process for containers, which comes after Docker's. Then nobody asks for that process:
+	// a Docker that never starts would hold up each update.
+	late = 30 * time.Minute
 	// calm is how long the updater has to run until its starts before do not count any more.
 	calm = time.Hour
 )
@@ -126,9 +129,11 @@ type updater struct {
 	gone  int  // looks in a row that found no agent
 	own   bool // the unit of this one was looked at
 
-	locked bool
-	alone  bool         // it has waited for the lock long enough
-	life   service.Life // of this run
+	locked  bool
+	waiting time.Time     // the last look that found the process for containers waiting for its start, zero when it did not
+	waits   time.Duration // for how long it has
+	alone   bool          // it has waited for the lock long enough
+	life    service.Life  // of this run
 }
 
 // lock is Service.Lock, which this program can take while it has it.
@@ -357,7 +362,7 @@ func (u *updater) warn(what string, err error) {
 
 // rest ends an update, whatever came of it.
 func (u *updater) rest() {
-	u.j.Step, u.j.Units, u.j.Reason = "", nil, ""
+	u.j.Step, u.j.Units, u.j.Reason, u.j.Old = "", nil, "", ""
 	u.note()
 	u.clean()
 }
@@ -619,6 +624,11 @@ func (u *updater) take(ctx context.Context, door Door) (done bool) {
 	if u.paused(ctx) {
 		return false
 	}
+	// Before its start nobody can say whether that process worked, and a new agent whose own does not work would be kept.
+	if p, err := u.look(ctx, service.DockerUnit); err == nil && u.waited(p) {
+		u.say("the update of the agent waits for the start of the process for containers")
+		return false
+	}
 	now, ok := u.notes(ctx)
 	switch {
 	case !ok:
@@ -668,6 +678,21 @@ var (
 	errOther  = errors.New("the downloaded program is not the offered one")
 	errNotNow = errors.New("something else is at the agent")
 )
+
+// waited reports whether the process for containers still waits for its start, but not longer than late. One that nobody starts, as its unit is not there, is
+// switched off or is masked, does not wait.
+func (u *updater) waited(p process) bool {
+	if !p.waits() {
+		u.waiting, u.waits = time.Time{}, 0
+		return false
+	}
+	now := u.Now()
+	if !u.waiting.IsZero() { // a machine without a clock of its own gets the right time some while after its start, and one that slept has not waited
+		u.waits += min(max(0, now.Sub(u.waiting)), 2*every)
+	}
+	u.waiting = now
+	return u.waits < late
+}
 
 // paused reports whether the old VPN is paused: then this machine is reached through the agent alone, and nothing is exchanged.
 func (u *updater) paused(ctx context.Context) bool {
@@ -780,7 +805,7 @@ func (u *updater) exchange(ctx context.Context, files map[string][]byte) (why st
 	if ctx.Err() != nil { // the last moment to end
 		return "", false, errNotNow
 	}
-	u.j.Step, u.j.Reason, u.j.Units = exchanging, "", map[string]string{}
+	u.j.Step, u.j.Reason, u.j.Units, u.j.Old = exchanging, "", map[string]string{}, u.keeper.sum
 	for _, unit := range units[:exchanged] {
 		u.j.Units[unit.name] = sumOf(files[unit.name])
 	}

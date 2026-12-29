@@ -72,6 +72,19 @@ func (u *updater) prove(ctx context.Context, want before, version, sum string) (
 			if want.Runs && d.stopped() {
 				want.Runs, want.Docker = false, false
 			}
+			// After a start of the machine its process for containers comes when Docker does. Until then the network alone has to work.
+			ask := want
+			switch was := !u.waiting.IsZero(); {
+			case !want.Runs:
+			case u.waited(d):
+				ask.Runs, ask.Docker = false, false
+			case d.waits():
+				u.Log.Warn("the process for containers still waits for its start, so nobody asks for it", "after", late)
+				want.Runs, want.Docker = false, false
+				ask = want
+			case was: // it has started, and has its own time
+				begin, known = now, false
+			}
 			if known {
 				crashed, again := gone(net, n)
 				if crashed {
@@ -91,9 +104,11 @@ func (u *updater) prove(ctx context.Context, want before, version, sum string) (
 			if !known {
 				net, docker, known = n, d, true
 			}
-			why = u.lacks(want, version, n, d, begin, now)
-			if why == "" {
+			why = u.lacks(ask, version, n, d, begin, now)
+			if why == "" && ask == want {
 				return good, ""
+			} else if why == "" {
+				begin = now // the network has to go on like that
 			}
 		}
 		if now.Sub(begin) >= proof {

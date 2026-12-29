@@ -974,6 +974,11 @@ What did not work before is not asked for. A process that ends by itself is acte
 **without a question to anybody**, and is watched in the same way: only when that one does better has the offer failed. While systemd has not started the network process yet, as at a slow start of the machine, the time does not begin: nobody has
 stopped it.
 
+**A late Docker.** systemd starts the process for containers only after Docker. While that start still waits (`Job` of its unit), the updater takes no offer, as nobody could say later whether
+that process had worked. After half an hour it takes the offer all the same, and does not ask for that process: a Docker that never comes holds up no update. A unit that is not there, disabled or masked waits
+for nothing. When the machine starts during a proof, the network alone has to work within the 3 minutes, and the process for containers gets 3 minutes of its own from its start, for which the updater waits half an hour as well.
+After 15 minutes without a question the service shows the update as failed, until the next question.
+
 **The trial of the new updater** comes last, before the new program is kept. systemd runs it once from `/var/lib/nodes-agent-update/new` as `update --try`, in
 `nodes-agent-update-trial.service`: that is the unit that the new program prints, without its `After=` and `Before=`, as `Type=oneshot` with at most 30 seconds. It does all that a
 round does except to ask, and changes nothing. When it fails three times, the old version comes back, and the offer has failed. A program whose trial fails writes why into `/var/lib/nodes-agent-update/trial`,
@@ -983,12 +988,13 @@ back too, but that is not the fault of the new one: the offer is tried again, an
 **An updater that does not work is replaced** by `join`, by `install` and at each start of the network process, with the program that does this. That program has to pass the same trial
 first; else nothing changes. An updater works when `/var/lib/nodes-agent-update/life.json` names the SHA-256 of its program (`keeper`) and of its unit (`unit`) as they are now, and has fewer than 5 `starts`: those since it
 last ran for an hour, or ended because it had to. The updater writes that file at its start. One that works is left alone, and one that is disabled or masked, too, whatever its state.
+**The address of the control service** is in `/etc/nodes-agent/control.json`, which the updater only reads. On a node from before that file the start of the network process writes it, before the trial.
 The one that comes takes the last offer over from the journal, and that it has failed: so that offer is not installed once more.
 
 **During a proof the new version cannot replace the updater**, which is there to put the old one back. The start of the network process runs with the installed program, so it leaves the updater alone while
 `/usr/local/bin/nodes-agent.back` is there and neither that file nor the keeper is the installed program. `install` with the installed program does the same. Only another program that a person installs may replace an updater that does not work.
 **When the updater itself fails during a proof:** systemd starts it again and again, and it goes on from its journal; after three cuts it puts the old version back. When its program is damaged or gone, the next start of the network process
-copies it from `nodes-agent.back`, which is the same program, and it goes on. Until then the new version runs without a proof. Not mended by itself: a damaged unit, one that somebody has removed, or a new version that does not even
+copies it from `nodes-agent.back`, which is the same program, and it goes on. (Where `old` in the journal names another SHA-256, that copy is the damaged one, and nothing is copied.) Until then the new version runs without a proof. Not mended by itself: a damaged unit, one that somebody has removed, or a new version that does not even
 get to its start line at the same time. Then a person has to `install` a good one.
 
 **The lock** is an flock on `/var/lib/nodes-agent-update/lock`, for everybody who changes the programs or the units: the updater, `join`, `install` and `uninstall`. Old and new programs share it, so it

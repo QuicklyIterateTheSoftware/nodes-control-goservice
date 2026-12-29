@@ -169,6 +169,14 @@ func TestTheUpdaterStaysInAProof(t *testing.T) {
 		"the unit is another one": {func(s Service) { _ = os.WriteFile(s.UnitPath(UpdateUnit), []byte("x"), 0o644) }, nil, "one"},
 		"the program is dead":     {func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("x"), 0o755) }, []string{"restart --no-block " + UpdateUnit}, "one"},
 		"the copy is dead":        {func(s Service) { _ = os.WriteFile(Back(s.Binary()), []byte("x"), 0o755) }, nil, "one"},
+		"the copy and the note are dead": {func(s Service) {
+			_ = os.WriteFile(Back(s.Binary()), []byte("x"), 0o755)
+			_ = os.Remove(s.LifeFile())
+		}, nil, "one"},
+		"the program and the note are dead": {func(s Service) {
+			_ = os.WriteFile(s.Keeper(), []byte("x"), 0o755)
+			_ = os.Remove(s.LifeFile())
+		}, []string{"restart --no-block " + UpdateUnit}, "one"},
 		// It was kept a moment ago, and the copy of the one before is still there.
 		"the proof is over": {func(s Service) { _ = os.WriteFile(s.Keeper(), []byte("two"), 0o755) }, installing, "two"},
 		// Only the copy was made yet, or the one before is back.
@@ -179,7 +187,8 @@ func TestTheUpdaterStaysInAProof(t *testing.T) {
 			t.Fatal(err)
 		}
 		lived(t, s, 0)
-		const journal = `{"version":1,"step":"proof"}`
+		old, _ := sum(program)
+		journal := `{"version":1,"step":"proof","old":"` + old + `"}`
 		_ = os.WriteFile(s.Journal(), []byte(journal), 0o600)
 		_ = os.WriteFile(Back(program), []byte("one"), 0o755)
 		_ = os.WriteFile(program, []byte("two"), 0o755)
