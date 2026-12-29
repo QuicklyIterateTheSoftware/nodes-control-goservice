@@ -24,7 +24,7 @@ const starting = 20 * time.Second
 
 // installLaunchTimeout bounds checking/stopping a stale helper and launching the detached transient unit
 // so a slow or hanging systemctl/systemd-run never holds up the network start for the full starting budget.
-var installLaunchTimeout = 5 * time.Second
+var installLaunchTimeout = 15 * time.Second
 
 // retryCallTimeout is the per-systemctl timeout used by `update --install --retry` inside its detached transient unit.
 // It exceeds TrialUnit's TimeoutStartSec (30s) so slow machines are not cut off mid-trial.
@@ -120,19 +120,21 @@ func updaterInstallStale(ctx context.Context, wantDesc string) bool {
 }
 
 func launchUpdaterInstall(ctx context.Context, program string) error {
-	return launchUpdaterInstallWithTimeout(ctx, program, installLaunchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, installLaunchTimeout)
+	defer cancel()
+	return launchUpdaterInstallContext(ctx, program, "", false)
 }
 
-func launchUpdaterInstallWithTimeout(ctx context.Context, program string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+func launchUpdaterInstallContext(ctx context.Context, program, hash string, stale bool) error {
 	path, err := exec.LookPath("systemd-run")
 	if err != nil {
 		return err
 	}
-	hash, err := service.FileSHA256(program)
-	if err != nil {
-		return err
+	if hash == "" {
+		hash, err = service.FileSHA256(program)
+		if err != nil {
+			return err
+		}
 	}
 	wantDesc := updaterInstallDescription(hash)
 	args := updaterInstallUnitArgs(program, hash)
@@ -145,39 +147,46 @@ func launchUpdaterInstallWithTimeout(ctx context.Context, program string, timeou
 		}
 		return nil
 	}
-	err = run()
-	if err == nil {
-		return nil
-	}
-	if ctx.Err() != nil {
-		return errors.Join(err, ctx.Err())
-	}
-	if updaterInstallActive(ctx) {
-		if ctx.Err() != nil {
-			return errors.Join(err, ctx.Err())
-		}
-		desc, descErr := updaterInstallUnitDescription(ctx)
-		if ctx.Err() != nil {
-			return errors.Join(err, ctx.Err())
-		}
-		if descErr == nil && desc == wantDesc {
+	var firstErr error
+	stopUnit := stale
+	if !stale {
+		firstErr = run()
+		if firstErr == nil {
 			return nil
 		}
-		if descErr != nil {
-			return err
+		if ctx.Err() != nil {
+			return errors.Join(firstErr, ctx.Err())
 		}
+		if updaterInstallActive(ctx) {
+			if ctx.Err() != nil {
+				return errors.Join(firstErr, ctx.Err())
+			}
+			desc, descErr := updaterInstallUnitDescription(ctx)
+			if ctx.Err() != nil {
+				return errors.Join(firstErr, ctx.Err())
+			}
+			if descErr == nil && desc == wantDesc {
+				return nil
+			}
+			if descErr != nil {
+				return firstErr
+			}
+			stopUnit = true
+		}
+	}
+	if stopUnit {
 		stop := exec.CommandContext(ctx, "systemctl", "stop", service.UpdateInstallUnit)
 		stop.WaitDelay = time.Second
 		_ = stop.Run()
 	}
 	if ctx.Err() != nil {
-		return errors.Join(err, ctx.Err())
+		return errors.Join(firstErr, ctx.Err())
 	}
 	reset := exec.CommandContext(ctx, "systemctl", "reset-failed", service.UpdateInstallUnit)
 	reset.WaitDelay = time.Second
 	_ = reset.Run()
 	if ctx.Err() != nil {
-		return errors.Join(err, ctx.Err())
+		return errors.Join(firstErr, ctx.Err())
 	}
 	if err2 := run(); err2 != nil {
 		if ctx.Err() == nil && updaterInstallMatches(ctx, wantDesc) {
@@ -212,11 +221,7 @@ func installUpdater(ctx context.Context, s service.Service, most time.Duration) 
 }
 
 func installUpdaterOnce(ctx context.Context, deadline time.Time, launchTimeout time.Duration, s service.Service, launch func(ctx context.Context, program string) error) error {
-	if launch == nil && s.Systemctl == nil {
-		launch = func(ctx context.Context, program string) error {
-			return launchUpdaterInstallWithTimeout(ctx, program, launchTimeout)
-		}
-	}
+	useDefaultLaunch := launch == nil && s.Systemctl == nil
 	// The updater reads the address of the control service from a file of root, which its unit may not write. On a node that has joined before there was one, only
 	// the second process would write it, and that starts later than this.
 	_, unwritten := agent.EnsureControl(s.StateDir(), s.ControlFile())
@@ -225,7 +230,7 @@ func installUpdaterOnce(ctx context.Context, deadline time.Time, launchTimeout t
 		// Someone holds s.Lock (an exchange, uninstall, or an active install helper). Only hand off to launch
 		// when UpdateInstallUnit is actively running for a different binary so a new good binary replaces a stale
 		// helper that is mid-try, without ever disturbing a same-binary helper or racing with uninstall.
-		if launch == nil {
+		if !useDefaultLaunch && launch == nil {
 			return nil
 		}
 		program, err := os.Executable()
@@ -241,7 +246,12 @@ func installUpdaterOnce(ctx context.Context, deadline time.Time, launchTimeout t
 		if !updaterInstallStale(launchCtx, updaterInstallDescription(hash)) {
 			return nil
 		}
-		if err := launch(launchCtx, program); err != nil && !errors.Is(err, exec.ErrNotFound) {
+		if useDefaultLaunch {
+			err = launchUpdaterInstallContext(launchCtx, program, hash, true)
+		} else {
+			err = launch(launchCtx, program)
+		}
+		if err != nil && !errors.Is(err, exec.ErrNotFound) {
 			return errors.Join(err, unwritten)
 		}
 		return nil
@@ -261,10 +271,14 @@ func installUpdaterOnce(ctx context.Context, deadline time.Time, launchTimeout t
 	}
 
 	// Launch a detached transient unit so slow systemctl calls never hold up ExecStartPre or the network start.
-	if launch != nil {
+	if useDefaultLaunch || launch != nil {
 		launchCtx, cancel := context.WithTimeout(ctx, launchTimeout)
 		defer cancel()
-		err = launch(launchCtx, program)
+		if useDefaultLaunch {
+			err = launchUpdaterInstallContext(launchCtx, program, "", false)
+		} else {
+			err = launch(launchCtx, program)
+		}
 		if err == nil {
 			return nil
 		}
