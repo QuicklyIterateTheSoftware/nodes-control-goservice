@@ -354,6 +354,7 @@ erDiagram
     bigint generation "not null"
     text image "not null"
     text inspect_hash
+    json live
     text name "not null"
     text problem
     integer replicas "not null"
@@ -511,6 +512,7 @@ erDiagram
   swarm {
     text id PK "not null"
     uuid acting_node FK
+    timestamptz live_at
     integer managers "not null"
     integer network_size
     text[] subnets
@@ -520,6 +522,7 @@ erDiagram
     text swarm_id PK, FK "not null"
     text id PK "not null"
     text availability "not null"
+    timestamptz changed_at
     text hostname "not null"
     text role "not null"
     text state "not null"
@@ -562,6 +565,7 @@ erDiagram
     text name PK "not null"
     text application "not null"
     text image "not null"
+    json live
   }
   %% untold: qits.wohlben.eu/nodes-control-goservice/internal/store.Untold (service)
   untold {
