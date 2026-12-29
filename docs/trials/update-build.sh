@@ -124,7 +124,29 @@ agent impatient "$repo" $updates '	late = 30 * time.Minute' '	late = 2 * time.Mi
 UPDATES='/^ReadWritePaths=/d' agent updunit "$repo"
 agent updends "$repo" $updates '	u.lives(u.life.Starts + 1)' '	u.lives(u.life.Starts + 1)
 	os.Exit(3)'
-seeds="base good peer ends updbad updends impatient"
+# Those that say in the journal when they are tried as the updater. The try of two of them takes 20 s after its look at the installed program, of 30 that it has.
+says=('	if u.keeper, err = identify(u.staged()); err != nil {' '	fmt.Fprintln(os.Stderr, "A TRY BEGINS OF "+u.Build)
+	if u.keeper, err = identify(u.staged()); err != nil {'
+  '	return ctx.Err()
+}
+
+// nothing is a disk' '	fmt.Fprintln(os.Stderr, "A TRY ENDS WELL OF "+u.Build)
+	return ctx.Err()
+}
+
+// nothing is a disk')
+rest='	u.own, u.Disk, u.Door = true, nothing{},'
+waits='	fmt.Fprintln(os.Stderr, "A TRY WAITS OF "+u.Build)
+	time.Sleep(20 * time.Second)'
+agent trygood "$repo" $updates "${says[@]}"
+agent tryslow "$repo" $updates "${says[@]}" "$rest" "$waits
+$rest"
+agent tryfails "$repo" $updates "${says[@]}" "$rest" "$waits
+	if true {
+		return errors.New(\"this try fails, as it has to\")
+	}
+$rest"
+seeds="base good peer ends updbad updends impatient trygood tryslow tryfails"
 [ -z "${BEFORE:-}" ] || { agent beforeends "$(cd "$BEFORE" && pwd)" $main "$starts" "$starts; os.Exit(3)"; seeds="$seeds beforeends"; }
 [ -z "${TODAY:-}" ] || { agent today "$(cd "$TODAY" && pwd)"; seeds="$seeds today"; }
 [ -z "${OLD:-}" ] || { agent old "$(cd "$OLD" && pwd)"; seeds="$seeds old"; }
