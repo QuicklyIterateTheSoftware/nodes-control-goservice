@@ -2280,11 +2280,12 @@ they agree through Docker (section 23.4). Whoever runs it, the agent says how it
 | `GET /nodes/api/nodes/<node>/mirror` | `qits nodes mirrors show --node <node>` | that of one. `404` `unknown-node` |
 | `PUT /nodes/api/nodes/<node>/mirror` `{"manager": "agent", "version": null}` | `qits nodes mirrors switch --node <node> --manager agent` | the same, after the switch. `version` is another release of the mirror than the one that this service has, only with `agent`. `409` `no-mirror`: the agent there has not said how the mirror is, so it cannot run it |
 | `POST /nodes/api/nodes/<node>/mirror/resets` `{"part": "git"}` | `qits nodes mirrors reset --node <node> --part git` | empties `git`, `packages` or `images` once. `409` `not-managed`: the runner has it, use `qits targets reset-mirror` |
+| `DELETE /nodes/api/nodes/<node>/mirror/resets/git` | `qits nodes mirrors cancel-reset --node <node> --part git` | takes back a reset that waits or failed, whoever has the mirror. Without one it changes nothing. `409` `no-mirror`: the agent there has not said which resets are done |
 | `GET /nodes/api/pins/images` | | the images that the agents run or are to run, for the clean-up of the registry |
 
-Whoever may read nodes may read these. Only the admin roles may switch and reset.
+Whoever may read nodes may read these. Only the admin roles may switch, reset and take a reset back.
 
-**For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has called within the last minute, and `reported.addresses` has `git`,
+**For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has reported so within the last minute (it repeats its report every 30 seconds), and `reported.addresses` has `git`,
 `packages` and `images`. Containers on the node reach them from every Docker network: they are the gateways of two networks of that machine. `reported.statusVolume` is the volume of
 section 23.3, `reported.directory` the bare repositories. `manager` is who is to run the mirror, and `reported.manager` who does: `runner`, `agent`, `foreign` or `none`.
 `NodesChanged` says `report` when the addresses, who runs it, or what it serves change.
@@ -2299,7 +2300,7 @@ A mirror of its own that is there all the same runs on as it is.
 | `manager` | `agent`: it runs the mirror. `runner`: it gives back what it has |
 | `image`, `environment` | of the container. The agent adds the addresses, ports and directories, which only it knows |
 | `secretNames`, `sealed`, `sealedFor` | as for a container (section 15.4). In it are the secret of a client at qits-idp, and the login for the registry. `sealed` is `null` until there is a client: the mirror that is there runs on |
-| `resets` | how often each part was to be emptied. The agent empties a part when the number is higher than the one it has noted |
+| `resets` | how often each part was to be emptied. The agent empties a part when the number is higher than the one it has noted. A reset is taken back by the number that the agent last reported as done |
 
 `mirror` in the report (section 15.2) has the last look: `manager`, `state` (`serves`, `partly`, `starting`, `down`, `absent`, `unknown`), the image, `client`, the addresses, `serves` for each part,
 `replacement` (what a change waits for, and until when at most), `failed` (an image that did not serve), `resets`, `resetWaits` and `problem`. An agent from before leaves it out.
@@ -2334,13 +2335,24 @@ Then the mirror is replaced, and a step that this cuts off runs again. A mirror 
 | `release-waits` | empty, or `{"reason": "<text>", "until": "<RFC 3339>"}`: no step begins until then |
 | `mirror-stopped` | when the mirror was last stopped: a step that ran then and failed runs again |
 
-**A reset** does the same with one part. It waits an hour for an idle moment, then no step begins for 10 minutes at most.
+**An image that ends at once** is not waited for: after its third restart by Docker, a few seconds, the old mirror comes back.
 
-- **Containers of release leases that mount the part,** the preparer among them, are removed once it is empty and the mirror serves again. The runner of qits-system makes them anew within about 30
-  seconds, and no step begins before they are gone. What ran in them runs again.
-- **Whatever else mounts it,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
+**A reset** does the same with one part. It waits an hour for an idle moment, then no step begins for 10 minutes at most. Then, in this order (nodes-96):
+
+1. The steps are told, and the mirror is stopped.
+2. The part is emptied. **Of the repositories only the content goes, and the directory `/srv/qits/mirror/githost` stays the same one.** Docker mounts the volume that names it once for all containers, and a preparer
+   that runs keeps that mount: on another directory of that name the mirror could not start beside it. What a workspace has linked from the repositories stays intact.
+3. The agent notes that the part is empty. No later try empties it again, whatever goes wrong from here on.
+4. The mirror starts, and fills the part from the platform.
+5. **Once it serves, containers of release leases that mount the part** and are from before, the preparer among them, are removed. The runner of qits-system makes them anew within about 30 seconds, now with the
+   repositories; one that is made while no mirror serves does not get them. When the mirror does not serve within 90 seconds, they are removed all the same: the runner has seen it by then, and waits.
+6. Steps begin again. What ran in those containers runs again.
+
+- **When the agent ends in between,** or the mirror does not serve, the next look goes on with step 4. `resetWaits` says so, and no step begins until the reset is done, for 5 minutes at most while the mirror serves.
+- **Whatever else mounts the part,** such as a workspace or a container of this service, is waited for without a limit: it would go on with repositories that are gone. So is a release container while the runner
   does not run, or while its image is not on the node. Releases go on meanwhile, and `resetWaits` has the names.
-- **A reset that fails** is tried again after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
+- **Only a reset that could not empty the part** is tried again, with a stop of the mirror each time: after a minute, then after 2, 4 and so on, up to an hour. A new one is tried at once.
+- **A reset that waits or failed can be taken back** (section 23.1), also while no step begins for it. Once the mirror is stopped for it, it goes to its end. A switch to the runner takes back every one.
 
 ### 23.4 The agreement with the runner of qits-system
 

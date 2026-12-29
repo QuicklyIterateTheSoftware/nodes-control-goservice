@@ -2460,9 +2460,10 @@ type NodeMirror struct {
 	Version *string `json:"version"`
 	// The last switch. Null: never.
 	SwitchedAt *time.Time `json:"switchedAt"`
-	// How often each part was to be emptied by the agent. reported.resets is what is done.
+	// How often each part was to be emptied by the agent. reported.resets is what is done: a
+	// reset waits or goes on while that is less.
 	Resets MirrorResets `json:"resets"`
-	// All parts are ready, and the agent said so within the last minute.
+	// All parts are ready, and the agent said so in a report of the last minute.
 	Serves bool `json:"serves"`
 	// When the agent for Docker of the node last called.
 	LastCallAt *time.Time `json:"lastCallAt"`
@@ -6848,6 +6849,61 @@ func ResetNodeMirror409(body Problem) ResetNodeMirrorAnswer {
 	return ResetNodeMirrorAnswer{apicall.JSON(409, body)}
 }
 
+// OpDeleteMirrorReset is the operation deleteMirrorReset.
+var OpDeleteMirrorReset = apicall.Operation{ID: "deleteMirrorReset", Pattern: "DELETE /nodes/api/nodes/{node}/mirror/resets/{part}"}
+
+// DeleteMirrorResetCall is a call of deleteMirrorReset.
+type DeleteMirrorResetCall struct{ isDeleteMirrorResetCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c DeleteMirrorResetCall) Node() string { return c.isDeleteMirrorResetCall.Text("path", "node") }
+
+// Part is the path parameter part. The part that is not to be emptied: git, packages or
+// images.
+func (c DeleteMirrorResetCall) Part() (MirrorPart, error) {
+	return apicall.Required(c.isDeleteMirrorResetCall, "path", "part", ParseMirrorPart)
+}
+
+// DeleteMirrorResetAnswer is an answer of deleteMirrorReset. Only the functions below make one.
+type DeleteMirrorResetAnswer struct{ isDeleteMirrorResetAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteMirrorResetAnswer) With(name, value string) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{a.isDeleteMirrorResetAnswer.With(name, value)}
+}
+
+// DeleteMirrorReset200 answers 200. The node with its mirror, without an open reset of the
+// part
+func DeleteMirrorReset200(body NodeMirror) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteMirrorReset400 answers 400. invalid-request: there is no such part
+func DeleteMirrorReset400(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(400, body)}
+}
+
+// DeleteMirrorReset401 answers 401. Not signed in
+func DeleteMirrorReset401() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(401)}
+}
+
+// DeleteMirrorReset403 answers 403. The caller has none of the roles
+func DeleteMirrorReset403() DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.Empty(403)}
+}
+
+// DeleteMirrorReset404 answers 404. unknown-node: no such target
+func DeleteMirrorReset404(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteMirrorReset409 answers 409. no-mirror: the agent of the node says nothing of its
+// mirror, so nobody knows which resets are done
+func DeleteMirrorReset409(body Problem) DeleteMirrorResetAnswer {
+	return DeleteMirrorResetAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutSwarmSubnet is the operation putSwarmSubnet.
 var OpPutSwarmSubnet = apicall.Operation{ID: "putSwarmSubnet", Pattern: "PUT /nodes/api/nodes/{node}/swarm-subnet"}
 
@@ -9126,6 +9182,9 @@ type NodesEndpoints interface {
 	// ResetNodeMirror answers POST /nodes/api/nodes/{node}/mirror/resets.
 	// Empty a part of the mirror of a node
 	ResetNodeMirror(ctx context.Context, call ResetNodeMirrorCall) (ResetNodeMirrorAnswer, error)
+	// DeleteMirrorReset answers DELETE /nodes/api/nodes/{node}/mirror/resets/{part}.
+	// Take back a reset of the mirror of a node
+	DeleteMirrorReset(ctx context.Context, call DeleteMirrorResetCall) (DeleteMirrorResetAnswer, error)
 	// PutSwarmSubnet answers PUT /nodes/api/nodes/{node}/swarm-subnet.
 	// Say which subnet a swarm of this node is to have
 	PutSwarmSubnet(ctx context.Context, call PutSwarmSubnetCall) (PutSwarmSubnetAnswer, error)
@@ -9262,6 +9321,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpResetNodeMirror.Pattern, gate(OpResetNodeMirror, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ResetNodeMirror(ctx, ResetNodeMirrorCall{c})
 		return a.isResetNodeMirrorAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteMirrorReset.Pattern, gate(OpDeleteMirrorReset, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteMirrorReset(ctx, DeleteMirrorResetCall{c})
+		return a.isDeleteMirrorResetAnswer, err
 	}, options...)))
 	mux.Handle(OpPutSwarmSubnet.Pattern, gate(OpPutSwarmSubnet, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutSwarmSubnet(ctx, PutSwarmSubnetCall{c})

@@ -90,6 +90,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetNodeMirror:        readers,
 		apigen.OpPutNodeMirror:        writers,
 		apigen.OpResetNodeMirror:      writers,
+		apigen.OpDeleteMirrorReset:    writers,
 		apigen.OpListImagePins:        readers,
 		apigen.OpPutSwarmSubnet:       writers,
 		apigen.OpCreateNodeSwarm:      writers,
