@@ -69,7 +69,7 @@ func TestTheCleanup(t *testing.T) {
 
 func TestWhoUpdatesTheAgents(t *testing.T) {
 	required(t)
-	for value, own := range map[string]bool{"": false, "runner": false, "agent": true} {
+	for value, own := range map[string]bool{"": true, "runner": false, "agent": true} {
 		t.Setenv("QITS_NODES_AGENT_UPDATES", value)
 		if c, err := Load(); err != nil || c.OwnUpdates != own {
 			t.Errorf("%q: %+v, %v", value, c, err)

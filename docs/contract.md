@@ -945,8 +945,7 @@ that the oldest supported release reads (`internal/agent/oldstate_test.go`).
 
 `nodes-agent-update.service` runs `nodes-agent update` from a file of its own, the **keeper**: a copy of the last program that has proven
 itself (`internal/agent/update`). The start of the network process installs it where it is missing or does not work. It is there from the first release that has it, and does
-nothing until the control service offers it something: that service's first release with this door leaves the offers to the runner, and a small release
-of its own switches to the updaters.
+nothing until the control service offers it something. By default that service offers new builds to the updaters, and with `QITS_NODES_AGENT_UPDATES=runner` to the runners (12.2).
 
 **The question.** Every 5 minutes, signed as in 4.1: `POST /nodes/api/agent/update`
 
@@ -1008,7 +1007,8 @@ updater: the place of the lock, and `life.json`.
 
 ### 12.2 Who gets the offers
 
-`QITS_NODES_AGENT_UPDATES` says who is to update the agents: `runner`, the default, or `agent`. For each node the service notes which of the two does it
+`QITS_NODES_AGENT_UPDATES` says who is to update the agents: `agent`, the default, or `runner`. The way back to the runners is the revert
+of the release that made `agent` the default: neither of the two changes the agent, so no node restarts it for them. For each node the service notes which of the two does it
 now, and **only that one gets offers**. The other one gets `wait` (the runner `current`, when it has the newest build). It changes hands
 
 - with a question of the one that does it now, when the other one is wanted. Whoever asks is at no update, and is told to wait in the same moment. A runner
@@ -1018,7 +1018,7 @@ now, and **only that one gets offers**. The other one gets `wait` (the runner `c
 - when only the other one has asked for an hour without a pause of 15 minutes, as when somebody has switched the updater off. No update takes that long.
 
 An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
-new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing until the switch.
+new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing then.
 
 **Who it is, and whether the updater runs,** is in `GET /nodes/api/agent-rollout` and `qits nodes update show`, for each node: `updatedBy` is the one that updates it now, and
 `updaterAskedAt` is when its own updater last asked, also with `runner` and without a release to offer. Every question of an updater counts for that, also one that is not `proven`.

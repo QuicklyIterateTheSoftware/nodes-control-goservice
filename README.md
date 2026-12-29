@@ -174,7 +174,7 @@ token.
 | `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
 | `QITS_NODES_CLEANUP` | `remove`: the agents report what is unused, and remove it for ever once it is due. `report`: they only report it. This turns the removing off without a release: store it as a setting of the application in qits-deployments and redeploy. Empty is the default, and with another value the service does not start |
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long (contract, section 20.2). Whole seconds in Go's form, at least `1m`; with another value the service does not start |
-| `QITS_NODES_AGENT_UPDATES` | `runner`: the runners of qits-system get the offers of a new agent, as before. `agent`: the agents update themselves, and the runners wait (contract, section 12.2). The switch is a release that changes this default and nothing of the agent, and its revert is the way back. With another value the service does not start |
+| `QITS_NODES_AGENT_UPDATES` | `agent`: the agents update themselves, and the runners wait; a node whose updater does not ask stays with its runner (contract, section 12.2). `runner`: the runners of qits-system get the offers of a new agent. The way back to `runner` is the revert of the release that made `agent` the default; it changes nothing of the agent. With another value the service does not start |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
 `QITS_PUBLIC_ENDPOINT_HOST` and `QITS_PUBLIC_ENDPOINT_PORT` come from the deployer with `endpoints.yml`; without them
@@ -366,8 +366,8 @@ tried on 2026-12-26 (nodes-14).
 ### The third process: updates
 
 `nodes-agent update` runs as `nodes-agent-update.service`. It exchanges the program of the other two when the control service offers another build,
-watches the new one for up to 3 minutes, and puts the old one back by itself ([contract](docs/contract.md), section 12.1). In the first release that has it, the service offers it nothing: the
-runner goes on, and a small release of its own switches over.
+watches the new one for up to 3 minutes, and puts the old one back by itself ([contract](docs/contract.md), section 12.1). The service offers new builds to it, and
+to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDATES`, section 12.2).
 
 - **It runs another file:** `/var/lib/nodes-agent-update/nodes-agent`, the last program that has proven itself. So a bad agent cannot take it along.
   `state.json` beside it is its journal, written before each step: after a power cut the next start goes on or puts back.
