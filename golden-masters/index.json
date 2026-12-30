@@ -11413,7 +11413,8 @@
             "Nodes-Agent-Token": "{agentToken}"
           },
           "body": {
-            "node": null
+            "node": null,
+            "containers": "none"
           },
           "status": 400,
           "file": "containers-asked-by-the-agent-of-their-node-with-wrong-values/putAgentContainerUsage.json",
