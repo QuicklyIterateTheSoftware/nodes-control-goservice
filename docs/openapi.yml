@@ -271,7 +271,7 @@ components:
         summary: { type: string, description: "The state of the whole in words, for people: with the release and its build, and why it has stopped." }
     AgentRolloutNode:
       type: object
-      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt, waiting]
+      required: [node, state, agentVersion, installed, askedAt, updatedBy, updaterAskedAt, waiting, behindSince]
       properties:
         node: { $ref: "#/components/schemas/NodeRef" }
         state: { $ref: "#/components/schemas/AgentRolloutNodeState" }
@@ -285,6 +285,7 @@ components:
         waiting:
           description: "What the updater of this node waits for before installing the offered build, and since when; null when it does not wait."
           anyOf: [{ $ref: "#/components/schemas/AgentUpdateWait" }, { type: "null" }]
+        behindSince: { type: [string, "null"], format: date-time, description: "Since when this node has been behind the offered build, persisting across releases until it becomes current; null when current or not yet asked." }
     AgentRolloutNodeState:
       type: string
       enum: [current, waiting, installing, skipped, unknown]
@@ -4313,7 +4314,7 @@ paths:
         - qits nodes update show -o json
         output:
           rows: nodes
-          columns: &rollout [node.target, state, agentVersion, updatedBy, askedAt, updaterAskedAt]
+          columns: &rollout [node.target, state, agentVersion, updatedBy, askedAt, updaterAskedAt, behindSince]
           text: summary
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]

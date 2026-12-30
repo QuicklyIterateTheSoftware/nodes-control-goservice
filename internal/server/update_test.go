@@ -16,6 +16,19 @@ type update struct {
 	Reason                  *string
 }
 
+type rolloutNode struct {
+	Node           ref
+	State          string
+	AskedAt        *time.Time
+	UpdatedBy      *string
+	UpdaterAskedAt *time.Time
+	Waiting        *struct {
+		Reason string
+		Since  time.Time
+	}
+	BehindSince *time.Time
+}
+
 type rolling struct {
 	State     string
 	Version   *string
@@ -25,17 +38,7 @@ type rolling struct {
 		Installed string
 		Reason    string
 	}
-	Nodes []struct {
-		Node           ref
-		State          string
-		AskedAt        *time.Time
-		UpdatedBy      *string
-		UpdaterAskedAt *time.Time
-		Waiting        *struct {
-			Reason string
-			Since  time.Time
-		}
-	}
+	Nodes   []rolloutNode
 	Summary string
 }
 
@@ -143,7 +146,7 @@ func TestTheNodesUpdateOneAfterTheOther(t *testing.T) {
 	m.reports("laptop", before) // the old agent, at its usual time
 	m.updates("laptop")
 	m.wants("platform", "wait", "turn of nas")
-	if r := m.rollout(); r.State != "running" || r.StoppedBy != nil || r.Nodes[0].State != "current" || r.Nodes[1].State != "waiting" {
+	if r := m.rollout(); r.State != "running" || r.StoppedBy != nil || r.Nodes[0].Node.Target != "nas" || r.Nodes[0].State != "waiting" || r.Nodes[2].Node.Target != "laptop" || r.Nodes[2].State != "current" {
 		t.Errorf("%+v", r)
 	}
 	m.updates("nas")
@@ -193,12 +196,13 @@ func TestTheFirstFailureStopsAll(t *testing.T) {
 	m.updates("laptop")
 	m.wants("nas", "install", "")
 
-	// Another build goes on by itself.
+	// Another build goes on by itself; nas is on an older version than laptop, so nas goes first (nodes-155).
 	m.failed["nas"] = map[string]any{"offeredAt": m.ask("nas").OfferedAt, "reason": "no"}
 	m.ask("nas")
 	m.wants("platform", "wait", "nas was told")
 	m.Store.Release("2026.1226.1")
-	m.wants("laptop", "install", "")
+	m.wants("laptop", "wait", "turn of nas")
+	m.wants("nas", "install", "")
 }
 
 func TestAnUpdateWithoutAWordStopsAllToo(t *testing.T) {
@@ -334,7 +338,7 @@ func TestTheOthersGoOnWithoutASkippedNode(t *testing.T) {
 	m.wants("laptop", "wait", "nas was told")
 	m.updates("nas")
 	m.ask("platform")
-	m.shows("running: nas current, platform installing, laptop skipped")
+	m.shows("running: platform installing, nas current, laptop skipped")
 	m.wants("laptop", "wait", "platform was told")
 	m.Clock.Add(14 * 24 * time.Hour)
 	m.updates("platform")
@@ -452,7 +456,7 @@ func TestAProblemOfASilentNodeStopsAllToo(t *testing.T) {
 		t.Error("confirmed with a problem, after a report")
 	}
 	m.wants("nas", "wait", "laptop was told")
-	m.shows("stopped: laptop installing, nas waiting, platform unknown")
+	m.shows("stopped: nas waiting, laptop installing, platform unknown")
 	m.Must(t, admin, "POST", "/nodes/api/agent-rollout/retry", nil, nil)
 	if u := m.wants("laptop", "current", ""); !u.Confirmed {
 		t.Error("not confirmed")
