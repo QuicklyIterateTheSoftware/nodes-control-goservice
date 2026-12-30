@@ -205,6 +205,8 @@ erDiagram
     text[] container_networks
     boolean directories "not null"
     text docker_version
+    jsonb health
+    timestamptz health_since
     boolean kvm "not null"
     timestamptz last_call_at
     bigint memory_others_bytes

@@ -302,6 +302,13 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/maintenance", map[string]any{"until": "4h", "reason": "kernel upgrade", "containers": "stop"}, nil)
 			return params(admin, "node", "laptop", "other", otherID, "schedule", added.ID)
 		},
+		"a node whose health check fails" + byAdmin: func() map[string]any {
+			d := running()
+			d.member = map[string]any{"health": []any{map[string]any{"check": "disk",
+				"problem": "the disk of /var/lib/docker has 3 GiB free. Below 5 GiB it takes nothing new, until it has 8 GiB again"}}}
+			d.report(t)
+			return params(admin, "node", "laptop")
+		},
 		"a node whose recurring maintenance holds" + byAdmin:                                recurring,
 		"a node whose recurring maintenance holds" + byAdmin + " for this occurrence":       recurring,
 		"a node whose recurring maintenance holds" + byAdmin + " for the occurrence before": recurring,
