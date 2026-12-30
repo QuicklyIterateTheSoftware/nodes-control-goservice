@@ -63,7 +63,8 @@ ORDER BY node.id;
 
 -- name: ListLoads :many
 -- What decides how much memory each container still takes.
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner,
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
+  coalesce(r.pull_failed, false)::boolean AS pull_failed, c.owner,
   (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
 LEFT JOIN maintenance_stop m ON m.container_id = c.id AND m.revision = c.changed_revision AND c.wanted = 'stopped';
@@ -154,13 +155,13 @@ SELECT * FROM reported_container WHERE node_id = $1 ORDER BY id;
 
 -- name: PutReportedContainer :exec
 INSERT INTO reported_container (node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory,
-  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change, pull_failed)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (node_id, id) DO UPDATE SET generation = excluded.generation, consumer = excluded.consumer, state = excluded.state,
   state_since = excluded.state_since, health = excluded.health, started_at = excluded.started_at, finished_at = excluded.finished_at,
   exit_code = excluded.exit_code, out_of_memory = excluded.out_of_memory, image_digest = excluded.image_digest,
   memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash,
-  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change;
+  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change, pull_failed = excluded.pull_failed;
 
 -- name: HoldLimit :exec
 -- The wanted limit before has not come into force, and still can: until its node says more the larger of the two may be there. 0 is the

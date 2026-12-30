@@ -119,9 +119,13 @@ func (l *Loop) settle() time.Duration {
 	return min(l.o.Pause, lookSettle)
 }
 
-// nextLookLocked returns when the next look is due, or immediate=true before the first look.
+// nextLookLocked returns when the next look is due, or immediate=true before the first look. Without a wanted list there is
+// none: only that names the prefixes of the platform's images, and a look without them would report a part of the images as all.
 // Caller must hold l.mu.
 func (l *Loop) nextLookLocked() (at time.Time, immediate bool) {
+	if l.list == nil {
+		return l.host.Now().Add(lookEvery), false
+	}
 	if l.lookedAt.IsZero() {
 		return time.Time{}, true
 	}

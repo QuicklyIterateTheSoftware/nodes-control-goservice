@@ -13,7 +13,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 )
 
-const ownNodes = "V0038__own_nodes.sql"
+const ownNodes = "V0039__own_nodes.sql"
 
 // The nodes of today go through the update as they are.
 func TestTheUpdateKeepsTheNodes(t *testing.T) {

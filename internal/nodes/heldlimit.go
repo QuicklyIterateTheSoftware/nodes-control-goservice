@@ -67,7 +67,7 @@ func keepLimit(was store.ReportedContainer, row *store.ReportedContainer, last i
 
 // memoryWaits is why a container still has a larger limit than the wanted one, nil when it has not or when its agent has not said why.
 func memoryWaits(c store.Container, r store.ReportedContainer) *apigen.MemoryWaits {
-	if r.LimitMb == nil || *r.LimitMb <= c.MemoryMb || r.Problem == nil || c.Wanted != apigen.ContainerWantedRunning.String() {
+	if r.PullFailed || r.LimitMb == nil || *r.LimitMb <= c.MemoryMb || r.Problem == nil || c.Wanted != apigen.ContainerWantedRunning.String() {
 		return nil
 	}
 	return &apigen.MemoryWaits{CountedMb: *r.LimitMb, Reason: *r.Problem}

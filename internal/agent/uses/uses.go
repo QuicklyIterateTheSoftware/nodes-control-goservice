@@ -91,6 +91,9 @@ type Options struct {
 	Ask func(ctx context.Context, inside bool) (*control.List, error)
 	// Changed is called when Report is another.
 	Changed func()
+	// Open lets the devices of people into a network while the node with this key shares it, and "" closes it: it is open only for a use that is
+	// on, and while its routes are there. It is called with no lock but must not wait for one that somebody in Apply can have.
+	Open func(subnet netip.Prefix, key string)
 	// Routes is called right before routes are made, when Routed says so already.
 	Routes func()
 }
@@ -113,11 +116,12 @@ type Uses struct {
 	until map[netip.Prefix]time.Time // when the routes have to be gone; zero for a use that is on
 }
 
-// due sets when the routes have to be gone.
+// due sets when the routes have to be gone. The network is closed to devices with that, until somebody opens it.
 func (u *Uses) due(subnet netip.Prefix, until time.Time) {
 	u.times.Lock()
-	defer u.times.Unlock()
 	u.until[subnet] = until
+	u.times.Unlock()
+	u.o.Open(subnet, "")
 }
 
 type said struct{ state, problem string }
@@ -505,6 +509,7 @@ func (u *Uses) try(ctx context.Context, w control.Use, routed *bool) bool {
 			return fail(control.UseFailed, err.Error())
 		}
 		u.due(w.Subnet, time.Time{})
+		u.o.Open(w.Subnet, key)
 		u.says(w.ID, control.UseOn, "")
 		return true
 	}
@@ -538,6 +543,7 @@ func (u *Uses) keep(ctx context.Context, w control.Use, routed *bool) {
 			u.says(w.ID, control.UseWaiting, err.Error())
 			return false
 		}
+		u.o.Open(w.Subnet, u.key(w.ID))
 		*routed, withdrawn, said, good, bad, lost, changed = true, false, false, 0, 0, 0, time.Now()
 		next = changed.Add(p.Check)
 		u.says(w.ID, control.UseOn, "")

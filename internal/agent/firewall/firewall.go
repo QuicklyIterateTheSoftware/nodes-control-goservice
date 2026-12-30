@@ -95,6 +95,18 @@ func (f *Firewall) ForgetNetwork(subnet netip.Prefix) {
 	}
 }
 
+// ForgetTCP ends one TCP conversation.
+func (f *Firewall) ForgetTCP(peer [4]byte, local, remote uint16) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.flows, flow{true, peer, local, remote})
+}
+
+// Knows reports whether this machine has a TCP conversation with a peer.
+func (f *Firewall) Knows(peer [4]byte, local, remote uint16, now time.Time) bool {
+	return f.knows(flow{true, peer, local, remote}, now)
+}
+
 // Dropped is how many packets were not let in.
 func (f *Firewall) Dropped() uint64 { return f.dropped.Load() }
 

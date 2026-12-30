@@ -12,6 +12,9 @@ import (
 // Devices is the network of the phones and WireGuard clients of people. It is none of the nodes', so none can pass as a node.
 var Devices = wire.Devices
 
+// DeviceRoute is what a device sends into its tunnel, by its config. A network outside of it is none for devices.
+var DeviceRoute = netip.MustParsePrefix("10.231.0.0/16")
+
 const maxDevices = 254
 
 // Device is a phone or a WireGuard client that comes in at this node, the entrance.

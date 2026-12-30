@@ -1654,7 +1654,7 @@
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Untold",
       "table": "untold",
       "marking": "technical",
-      "reason": "which nodes changed since the last NodesChanged, until the next one",
+      "reason": "which nodes changed since the live stream was last told, until the next time",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

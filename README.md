@@ -31,7 +31,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Agents measure** their machine's memory, processors, load and file systems, and send them every 15 s
   (`internal/nodes/resources.go`). `GET /nodes/api/resources` has the last values of each node, `current` up to 60 s,
   then `out-of-date`, or `missing`. Only the newest are kept, in the table `node_resources`, and they tell nobody
-  anything: no `NodesChanged`. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
+  anything, also not the live stream of the nodes. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
   is of the machine, of the container that the node is, or of that container's host. Placement does not read it.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
@@ -46,7 +46,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit wakes one read of the containers and of the free memory of the nodes, and another one
   of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
-  With `of=nodes` it only says which nodes changed, for pages (`changesstream.go`, contract section 11.1): at the same moments as `NodesChanged`.
+  With `of=nodes` it only says which nodes changed, for pages (`changes.go` and `changesstream.go`, contract section 11): at most once in 5
+  seconds, and at most once a minute while only agents report something. What has to wait is in the table `untold`.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -69,7 +70,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.
 - **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform, stopped containers that nobody
   knows and networks that an agent made and nothing needs, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
-  stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
+  stays and why, and what was removed in the last 30 days. It tells nobody anything.
 - **Mirrors** (`mirror.go`, contract section 23): the agent of a node can run its mirror for git, packages and images in the place of the runner of qits-system.
   **That is off for every node until an admin switches it** with `qits nodes mirrors switch`; section 23.5 has the steps, and the way back. `internal/config/Dockerfile.pins` has the
   release of the mirror, which qits-maintenance raises. Each such mirror gets a client of its own at qits-idp (`internal/idp`).
@@ -100,10 +101,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **Three events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
-  address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
-  seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
-  `DeviceRemoved` comes for each removed device, and is tried again until it is published. qits-events keeps them for 30 days.
+- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+  address, and `DeviceRemoved` for each removed device, which is tried again until it is published. qits-events keeps them for 30 days.
+  Only what somebody acts on may be an event: `internal/bus/allowedevents_test.go` lists each with who does. What a page shows goes on the live stream.
 
 ## What is public
 
@@ -339,12 +339,17 @@ The test of the kernel's part needs a network namespace and `/dev/net/tun`, and 
 
 Only the node that is the entrance has devices in its list (contract, section 21.4). `mesh/devices.go` makes each a peer of the outside tunnel:
 
-- **What a device sends goes to the relay of the node's own share or nowhere**, and only TCP 443 and DNS. `arrived` takes its packets out before anything
-  looks up a node, so none comes to the kernel, to a node or to another device. `sudo nodes-agent status` says how many there are and are connected.
+- **What a device sends goes to the relay of the node's own share**, only TCP 443 and DNS, **to that of another node** (below), or nowhere. `arrived` takes its packets out before anything
+  looks up a node, so none comes to the kernel, to a node itself or to another device. `sudo nodes-agent status` says how many there are and are connected.
 - **Their packets have a third of the buffers of the other nodes**, one device at most half of that. So they cannot starve the nodes.
 - **The relay gives all devices together a quarter of its connections**, one at most half of that, and closes none of a node for them (`internal/relay/forward/limit.go`).
 - `devices.json` in the state directory has the place where each was last. An agent that starts calls them there.
   It also has when the control service was last heard: after 24 hours without a word the entrance lets no device in until it answers.
+- **The network of another node** (nodes-137, `mesh/passing.go`): the entrance puts its own address and port in place of the device's, for TCP 443 only, and the device's back into the answers.
+  A network is closed until `internal/agent/uses` says that the use is on and with which key (`Mesh.Open`), and each packet is checked anew in both directions. **The table must never mix with
+  the machine's own connections:** the firewall (`internal/agent/firewall`) notes a connection of the machine first, and only then the machine looks into this table; a device's looks into the firewall under the table's lock.
+  A machine's connection with a port that a device has there gets a reset. After a start the table is empty.
+  To close it at once: `qits nodes shares use --node <the entrance> --share <the node that shares> --state off`, which also ends the use of the machine itself.
 
 ### The proxy
 
@@ -370,11 +375,11 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), stopped containers with the label that are in no
   list, and networks that it made for services and nothing needs. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network that somebody else made or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
-  its notes are in `cleanup.state` (contract, section 20). `qits nodes cleanups run --node <name>` has it look at once with a shorter time, as a dry run unless `--no-dry-run` is given (`run.go`, section 20.5).
+  its notes are in `cleanup.state`, and `cleanup.reserve` keeps 1 MiB for them on a full disk (contract, section 20). `qits nodes cleanups run --node <name>` has it look at once with a shorter time, as a dry run unless `--no-dry-run` is given (`run.go`, section 20.5).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
   only while no release step runs, and takes one back that does not serve. It makes the two networks whose addresses the mirror listens on, and leads workspaces past the mirror while that is away
   (sections 23.6 and 23.7). Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.
-- **It reports what it manages of the platform** (`internal/agent/containers/managed`, contract section 24.1): the platform's images, volumes, Swarm configs and Swarm secret names (never values, and nothing foreign), served at `GET /nodes/api/nodes/{node}/{images,volumes,configs,secrets}` (`qits nodes images|volumes|configs|secrets`).
+- **It reports what it manages of the platform** (`internal/agent/containers/managed`, contract section 24.1): the platform's images, volumes, Swarm configs and Swarm secret names (never values, and nothing foreign), served at `GET /nodes/api/nodes/{node}/{images,volumes,configs,secrets}` (`qits nodes images|volumes|configs|secrets`). The first look waits for the wanted list, the saved one or that of the service: only the list says which images are the platform's.
 - **It carries interactive terminals** (`internal/agent/containers/terminals`, contract section 24.2): shells in running platform containers (`EXEC`) and machine load views (`GLANCES`) for browser operators, streamed over the agent's existing outbound HTTP/2 connection so relayed nodes need no public address and no extra TCP connection. Platform services (`qits:system`) cannot open, attach to, or close a terminal.
 - **It keeps** the last list, its notes about what ran already and the key for secrets in `/var/lib/nodes-agent-docker`. So after a
   reboot it needs no control service. Without that key the containers with secrets have to be requested again.

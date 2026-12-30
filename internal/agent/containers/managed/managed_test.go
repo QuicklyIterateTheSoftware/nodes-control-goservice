@@ -239,6 +239,7 @@ func TestFollowIgnoresExecAndHealthEvents(t *testing.T) {
 	pause := 50 * time.Millisecond
 	host := &fakeHost{}
 	loop := newLoop(host, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: pause})
+	loop.Take(&control.WantedList{Version: 1})
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- loop.Run(loopCtx) }()
@@ -469,6 +470,7 @@ func TestTakeBurstCoalescesAndReflectsFinalState(t *testing.T) {
 	pause := 150 * time.Millisecond
 	host := &fakeHost{}
 	loop := newLoop(host, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: pause})
+	loop.Take(&control.WantedList{Version: 1})
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- loop.Run(loopCtx) }()
@@ -506,5 +508,42 @@ func TestTakeBurstCoalescesAndReflectsFinalState(t *testing.T) {
 	time.Sleep(pause + 50*time.Millisecond)
 	if got := countCalls(d.Calls(), "GET /containers/json") - base; got != 1 {
 		t.Errorf("Take burst GET /containers/json calls = %d, want 1", got)
+	}
+}
+
+// The loops start before the saved wanted list is loaded. A look before that would miss the images that no container has.
+func TestTheFirstLookWaitsForTheWantedList(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	d := enginetest.New(t)
+	cli := engine.New(d.Socket)
+	d.Load("registry.qits.example.org/qits/previous:1.0", enginetest.Image{})
+
+	loop := newLoop(&fakeHost{}, Options{Docker: cli, Tick: 10 * time.Millisecond, Pause: 50 * time.Millisecond})
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- loop.Run(loopCtx) }()
+	t.Cleanup(func() {
+		stopLoop()
+		<-done
+	})
+	managed := func() *control.ReportedManaged {
+		var r control.ContainersReport
+		loop.Add(&r)
+		return r.Managed
+	}
+
+	d.WaitListening(1)
+	d.EmitEvent("image", "pull", "registry.qits.example.org/qits/previous:1.0", nil)
+	time.Sleep(200 * time.Millisecond)
+	if n := countCalls(d.Calls(), "GET /images/json"); n != 0 || managed() != nil {
+		t.Fatalf("looked %d times without a wanted list, and reports %+v", n, managed())
+	}
+
+	loop.Take(&control.WantedList{Version: 1, Cleanup: &control.WantedCleanup{ImagePrefixes: []string{"registry.qits.example.org/qits/"}}})
+	waitUntil(t, 2*time.Second, "the first look", func() bool { return managed() != nil })
+	if got := managed().Images; len(got) != 1 || got[0].Repository != "registry.qits.example.org/qits/previous" {
+		t.Errorf("the first look has %+v", got)
 	}
 }

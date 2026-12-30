@@ -577,7 +577,7 @@ func TestWhatTheAgentsSayOfAShare(t *testing.T) {
 	}
 }
 
-// Somebody who shows this reads it again after NodesChanged, and a report that repeats the last one tells of nothing.
+// Somebody who shows this reads it again when the live stream names the node, and a report that repeats the last one tells of nothing.
 func TestChangesOfSharesAreTold(t *testing.T) {
 	e, alpha, beta, _ := sharing(t)
 	alpha.tells(t, nil)

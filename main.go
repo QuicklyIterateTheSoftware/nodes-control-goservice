@@ -159,7 +159,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	if err != nil {
 		return err
 	}
-	network.Announce, network.Changed, network.DeviceRemoved = bus.Announce(stream, log), bus.Changed(stream, log), bus.Removed(stream)
+	network.Announce, network.DeviceRemoved = bus.Announce(stream, log), bus.Removed(stream)
 	issuer, err := newIssuer(ctx, network)
 	if err != nil {
 		return fmt.Errorf("the key of the download keys: %w", err)

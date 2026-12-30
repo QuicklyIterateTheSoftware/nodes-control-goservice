@@ -234,7 +234,30 @@ func (w *world) settled(id string) {
 // halt stops the clock: from now on only later moves it, however long the test takes.
 func (w *world) halt() { w.mu.Lock(); w.stands = time.Now(); w.mu.Unlock() }
 
-func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
+// later moves the clock. One that stands still moves only while no worker is busy: a step that is under way would judge what it has read by the new time, or begin a pause by it that never ends.
+func (w *world) later(d time.Duration) {
+	w.t.Helper()
+	w.mu.Lock()
+	stands := !w.stands.IsZero()
+	w.mu.Unlock()
+	if !stands {
+		w.move(d)
+		return
+	}
+	w.until("no worker is busy", func() bool {
+		w.l.mu.Lock() // no worker begins before the clock has moved
+		defer w.l.mu.Unlock()
+		for _, it := range w.l.items {
+			if it.busy {
+				return false
+			}
+		}
+		w.move(d)
+		return true
+	})
+}
+
+func (w *world) move(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 
 // until waits until something is so.
 func (w *world) until(what string, is func() bool) {
