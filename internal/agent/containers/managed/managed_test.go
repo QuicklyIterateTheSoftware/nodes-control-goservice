@@ -556,3 +556,52 @@ func TestTheFirstLookWaitsForTheWantedList(t *testing.T) {
 		t.Errorf("the first look has %+v", got)
 	}
 }
+
+func TestAnImageHasAllItsNamesAndTheReportItsTime(t *testing.T) {
+	const at = "registry.qits.example.org/qits/"
+	d := enginetest.New(t)
+	digest := d.Load(at+"app:1", enginetest.Image{})
+	d.Tag(at+"app:1", at+"app:2")
+	d.Tag(at+"app:1", at+"other:1")
+
+	start := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	host := &fakeHost{now: start}
+	loop := newLoop(host, Options{Docker: engine.New(d.Socket)})
+	loop.Take(&control.WantedList{Version: 1, Cleanup: &control.WantedCleanup{ImagePrefixes: []string{at}}})
+	look := func(now time.Time) *control.ReportedManaged {
+		t.Helper()
+		host.mu.Lock()
+		host.now = now
+		host.mu.Unlock()
+		loop.look(t.Context())
+		var r control.ContainersReport
+		loop.Add(&r)
+		return r.Managed
+	}
+	got := look(start)
+	if len(got.Images) != 1 {
+		t.Fatalf("%+v", got.Images)
+	}
+	if im := got.Images[0]; !slices.Equal(im.Tags, []string{at + "app:1", at + "app:2", at + "other:1"}) || !slices.Contains(im.Digests, at+"app@"+digest) {
+		t.Errorf("tags %q, digests %q", im.Tags, im.Digests)
+	}
+	if got.LookedAt == nil || !got.LookedAt.Equal(start) {
+		t.Errorf("looked at %v", got.LookedAt)
+	}
+	// Another look that finds the same has a new time, and is no change that hurries.
+	if got = look(start.Add(time.Minute)); !got.LookedAt.Equal(start.Add(time.Minute)) || host.changes != 1 {
+		t.Errorf("looked at %v, %d changes", got.LookedAt, host.changes)
+	}
+	// One that fails is none.
+	d.Fail("GET", "/images/json", 500, "broken")
+	if got = look(start.Add(time.Hour)); !got.LookedAt.Equal(start.Add(time.Minute)) || len(got.Images) != 1 {
+		t.Errorf("looked at %v", got.LookedAt)
+	}
+}
+
+func TestANamePulledByItsDigestIsNoTag(t *testing.T) {
+	im := engine.ListedImage{RepoTags: []string{"b/app@sha256:22", "b/app:1"}, RepoDigests: []string{"b/app@sha256:22", "a/app@sha256:11"}}
+	if tags, digests := namesWith(im, false), namesWith(im, true); !slices.Equal(tags, []string{"b/app:1"}) || !slices.Equal(digests, []string{"a/app@sha256:11", "b/app@sha256:22"}) {
+		t.Errorf("tags %q, digests %q", tags, digests)
+	}
+}

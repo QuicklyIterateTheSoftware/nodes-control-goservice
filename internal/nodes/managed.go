@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,6 +18,10 @@ import (
 const (
 	maxManagedItems = 10000
 	maxManagedUsers = 1000
+	// managedLooksWithin: an agent looks every minute. When its last look is that much older than its report, the looks fail.
+	managedLooksWithin = 20 * time.Minute
+	// removedImagesFor is how long the images of a machine count as in use after its node was removed. The machine mostly runs on.
+	removedImagesFor = 24 * time.Hour
 )
 
 // cleanManaged checks and sanitises what a node's agent reports of the platform objects it manages.
@@ -34,6 +39,9 @@ func cleanManaged(m *apigen.ReportedManaged) error {
 
 	for i := range m.Images {
 		im := &m.Images[i]
+		if len(im.Tags) > maxManagedItems || len(im.Digests) > maxManagedItems { // none is left out in silence: the registry would delete it
+			return Invalid("managed image %s has more than %d names", shortened(im.ID, 64), maxManagedItems)
+		}
 		if im.SizeBytes < 0 || im.Containers < 0 {
 			return Invalid("managed image %s has a negative number", shortened(im.ID, 64))
 		}
@@ -42,6 +50,7 @@ func cleanManaged(m *apigen.ReportedManaged) error {
 		im.Tag = shortened(im.Tag, 255)
 		im.Digest = oneLine(im.Digest, 512)
 		im.CreatedAt = moment(im.CreatedAt)
+		im.Tags, im.Digests = cleanNames(im.Tags), cleanNames(im.Digests)
 	}
 	slices.SortFunc(m.Images, func(a, b apigen.ManagedImage) int {
 		return cmp.Or(strings.Compare(a.Repository, b.Repository), strings.Compare(a.Tag, b.Tag), strings.Compare(a.ID, b.ID))
@@ -88,6 +97,17 @@ func cleanManaged(m *apigen.ReportedManaged) error {
 	return nil
 }
 
+func cleanNames(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, name := range in {
+		if name = shortened(name, 512); name != "" {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 func cleanUsers(in []string) []string {
 	out := make([]string, 0, min(len(in), maxManagedUsers))
 	for _, u := range in {
@@ -102,9 +122,26 @@ func cleanUsers(in []string) []string {
 	return slices.Compact(out)
 }
 
-func (n *Nodes) takeManaged(ctx context.Context, w *work, node string, m *apigen.ReportedManaged) error {
+// looked takes the time of the agent's look out of a report, so that it alone makes no new one of it. A clock that is ahead does not make a look younger than the report.
+func (n *Nodes) looked(m *apigen.ReportedManaged) *time.Time {
 	if m == nil {
-		return w.DeleteNodeManaged(ctx, node)
+		return nil
+	}
+	at := moment(m.LookedAt)
+	if now := n.now(); at != nil && at.After(now) {
+		at = &now
+	}
+	m.LookedAt = nil
+	return at
+}
+
+// takeManaged takes the lists of a report. before is when the report before it came.
+func (n *Nodes) takeManaged(ctx context.Context, w *work, node string, m *apigen.ReportedManaged, looked, before *time.Time) error {
+	if m == nil { // an agent that has not looked yet, or one from before: what the node had, it mostly still has
+		if before == nil {
+			before = new(n.now())
+		}
+		return w.SetManagedSilent(ctx, store.SetManagedSilentParams{NodeID: node, Since: *before})
 	}
 	images, err := json.Marshal(m.Images)
 	if err != nil {
@@ -129,30 +166,61 @@ func (n *Nodes) takeManaged(ctx context.Context, w *work, node string, m *apigen
 		Configs:    configs,
 		Secrets:    secrets,
 		ReportedAt: n.now(),
+		LookedAt:   looked,
 	})
 }
 
 // NodeImages lists the platform Docker images last reported on target.
 func (n *Nodes) NodeImages(ctx context.Context, target string) (apigen.NodeImageList, error) {
-	out := apigen.NodeImageList{Images: []apigen.ManagedImage{}}
+	out := apigen.NodeImageList{LookedAt: nil, RemovedAt: nil, Images: []apigen.ManagedImage{}}
 	err := n.read(ctx, func(q *store.Queries) error {
 		node, err := find(ctx, q, target)
 		if err != nil {
 			return err
 		}
-		row, err := q.GetNodeManaged(ctx, node.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		row, err := q.GetNodeImages(ctx, node.ID)
+		if err == nil {
+			out.LookedAt = &row.LookedAt
+			out.Images, err = imagesOf(row.Images)
 			return err
 		}
-		return json.Unmarshal(row.Images, &out.Images)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if node.Address != nil { // it has not said yet what it has, and what the machine of before had is no answer
+			return nil
+		}
+		removed, err := q.ListRemovedImages(ctx, store.ListRemovedImagesParams{Since: n.now().Add(-removedImagesFor), Node: &node.ID})
+		if err != nil || len(removed) == 0 {
+			return err
+		}
+		out.LookedAt, out.RemovedAt = &removed[0].LookedAt, &removed[0].RemovedAt
+		out.Images, err = imagesOf(removed[0].Images)
+		return err
 	})
-	if out.Images == nil {
-		out.Images = []apigen.ManagedImage{}
-	}
 	return out, err
+}
+
+// imagesOf reads a list of images, and gives those of an agent from before, which names one tag and one digest, their full names too.
+func imagesOf(raw []byte) ([]apigen.ManagedImage, error) {
+	out := []apigen.ManagedImage{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		im := &out[i]
+		im.Tags, im.Digests = list(im.Tags), list(im.Digests)
+		if im.Repository == "" || im.Repository == "<none>" {
+			continue
+		}
+		if len(im.Tags) == 0 && im.Tag != "" && im.Tag != "<none>" {
+			im.Tags = []string{im.Repository + ":" + im.Tag}
+		}
+		if len(im.Digests) == 0 && deref(im.Digest) != "" {
+			im.Digests = []string{im.Repository + "@" + *im.Digest}
+		}
+	}
+	return list(out), nil
 }
 
 // NodeVolumes lists the platform Docker volumes last reported on target.

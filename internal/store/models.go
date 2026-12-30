@@ -382,12 +382,14 @@ type NodeLost struct {
 }
 
 type NodeManaged struct {
-	NodeID     string
-	Images     []byte
-	Volumes    []byte
-	Configs    []byte
-	Secrets    []byte
-	ReportedAt time.Time
+	NodeID      string
+	Images      []byte
+	Volumes     []byte
+	Configs     []byte
+	Secrets     []byte
+	ReportedAt  time.Time
+	LookedAt    *time.Time
+	SilentSince *time.Time
 }
 
 type NodeMirror struct {
@@ -468,6 +470,14 @@ type PublicAddress struct {
 	NodeID  string
 	Address netip.Addr
 	Port    int32
+}
+
+type RemovedNodeImage struct {
+	NodeID     string
+	TargetName string
+	Images     []byte
+	LookedAt   time.Time
+	RemovedAt  time.Time
 }
 
 type ReportedAddress struct {
@@ -559,6 +569,7 @@ type Service struct {
 	ChangedAt       time.Time
 	ChangedRevision int64
 	Owner           *string
+	LeftImage       *string
 }
 
 type ServiceInspect struct {

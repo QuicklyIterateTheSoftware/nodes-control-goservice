@@ -340,7 +340,7 @@ components:
       required: [image, version, targets]
       properties:
         image: { type: string, description: "Without the registry of this platform: qits/qits-mirror-node-go. One of another registry has its whole name." }
-        version: { type: string, description: "The tag, or the digest of an image that was named by it. Without either it is latest." }
+        version: { type: string, description: "The tag, or the digest of an image that was named by it. One that was named by both has an entry for each. Without either it is latest." }
         targets:
           type: array
           description: The nodes that need it, by name
@@ -353,8 +353,10 @@ components:
         reason: { $ref: "#/components/schemas/ImagePinReason" }
     ImagePinReason:
       type: string
-      enum: [PINNED, RUNNING]
-      description: "PINNED: the node is to run it. RUNNING: its agent last said that it does."
+      enum: [PINNED, RUNNING, ROLLBACK, REMOVED]
+      description: >-
+        PINNED: the node is to run it, also when it has not pulled it yet. RUNNING: its agent last said that it does. ROLLBACK: a service can go back to it, also after a rollback that fails.
+        REMOVED: the machine had it when its node was removed, deleted or joined again, less than 24 hours ago.
     AgentReport:
       type: object
       required: [agentVersion, port, wsl2Nat, addresses, paths]
@@ -3483,6 +3485,16 @@ components:
         repository: { type: string, maxLength: 512 }
         tag: { type: string, maxLength: 255 }
         digest: { type: [string, "null"], maxLength: 512 }
+        tags:
+          type: array
+          maxItems: 10000
+          description: "Every tag of the image, as a full name: registry.example.org/qits/example:1. repository and tag are one of them. Left out when it has none, and by an agent from before nodes-154 in its report."
+          items: { type: string, maxLength: 512 }
+        digests:
+          type: array
+          maxItems: 10000
+          description: "Every digest of the image, as a full name: registry.example.org/qits/example@sha256:... digest is that of one of them. Left out when it has none, and by an agent from before nodes-154 in its report."
+          items: { type: string, maxLength: 512 }
         sizeBytes: { type: integer, format: int64, minimum: 0 }
         createdAt: { type: [string, "null"], format: date-time }
         containers: { type: integer, format: int32, minimum: 0, description: "How many platform containers on this node use this image." }
@@ -3518,8 +3530,18 @@ components:
           items: { $ref: "#/components/schemas/ManagedConfig" }
     NodeImageList:
       type: object
-      required: [images]
+      required: [images, lookedAt, removedAt]
       properties:
+        lookedAt:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When the agent last looked at its Docker with success, by the clock of the machine: the images are those of then. For an agent that does not say it, the older of its last
+            report with the list and the last look of its clean-up. Null: there is no list yet, so nobody knows what the node has. With a time and no images it has none.
+        removedAt:
+          type: [string, "null"]
+          format: date-time
+          description: "Not null: the node was removed then, and these are the images that its machine had. They are told for 24 hours."
         images:
           type: array
           items: { $ref: "#/components/schemas/ManagedImage" }
@@ -3542,6 +3564,7 @@ components:
       required: [images, volumes, configs, secrets]
       description: "The platform's images, volumes, configs and secrets on a node, as its agent last saw them. Nothing of somebody else is in it, and a secret has only its name."
       properties:
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent began the look that found this, by the clock of the machine. Without it the agent is from before nodes-154." }
         images:
           type: array
           maxItems: 10000
@@ -4198,7 +4221,7 @@ paths:
       summary: The images that the agents run
       description: >-
         For the clean-up of the registry, which must keep them: the images of the mirrors, containers and services that the agents run or are to run,
-        also while a node is away. The runners of qits-system have others, in GET /system/api/pins.
+        also while a node is away, those that a service can go back to, the agent that a node was told to install, and for 24 hours what a machine had whose node was removed. The runners of qits-system have others, in GET /system/api/pins.
       operationId: listImagePins
       tags: [Nodes]
       x-qits-no-action: "Only the clean-up of the registry reads it. `qits nodes mirrors list`, `qits nodes containers list` and `qits nodes services list` show the images."
@@ -6698,7 +6721,8 @@ paths:
     get:
       summary: The platform images on a node
       description: >-
-        The images of the platform on this node, as its agent last reported them. Images that belong to somebody else are not listed.
+        The images of the platform on this node, as its agent last reported them, and when it looked. Images that belong to somebody else are not listed.
+        After an agent has started, the list is that of before until it has looked again. For 24 hours after a node was removed it is what its machine had.
       operationId: listNodeImages
       tags: [Nodes]
       x-qits-action:
