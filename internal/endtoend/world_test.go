@@ -302,12 +302,22 @@ type node struct {
 	free int64 // MiB
 }
 
+// nodeDir makes a directory for a node's files in /dev/shm so statefile fsyncs stay on tmpfs, falling back to t.TempDir.
+func nodeDir(t *testing.T) string {
+	t.Helper()
+	if dir, err := os.MkdirTemp("/dev/shm", "nodes-e2e-*"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	return t.TempDir()
+}
+
 // join makes the machine of a target a node with so much free memory, and starts the second process there. prepare changes its Docker before that.
 func (w *world) join(target string, freeMb int64, prepare ...func(*enginetest.Engine)) *node {
 	w.t.Helper()
 	own := len(w.nodes) + 1
 	ids := enginetest.WithSwarmIDs(fmt.Sprintf("%s%d", enginetest.SwarmID[:24], own), fmt.Sprintf("%s%d", enginetest.LocalNode[:24], own))
-	n := &node{w: w, name: target, dir: w.t.TempDir(), local: fmt.Sprintf("192.168.%d.0/24", own), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now), ids),
+	n := &node{w: w, name: target, dir: nodeDir(w.t), local: fmt.Sprintf("192.168.%d.0/24", own), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now), ids),
 		line: newLine(w.t, strings.TrimPrefix(w.URL, "http://"))}
 	// Without a gateway is the network of the machine, 192.168.<own>.0/24; the numbers are little-endian.
 	if err := os.WriteFile(n.path("route"), fmt.Appendf(nil, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
