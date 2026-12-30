@@ -90,6 +90,10 @@ func (e *Engine) HoldRollback(service string) (release func()) {
 	return e.holdSwarm("rollback", service)
 }
 
+// HastyRollback has Swarm complete a rollback without a look at the tasks of the old version, which are starting until release is called: as the real one does when the restart policy has made them
+// before the rollback begins. One that fails afterwards does not pause it.
+func (e *Engine) HastyRollback(service string) (release func()) { return e.holdSwarm("hasty", service) }
+
 // HoldEnd lets the tasks of a service that is removed go on until release is called: they are in the list, with the desired state remove. Without it they end at once.
 func (e *Engine) HoldEnd(service string) (release func()) { return e.holdSwarm("end", service) }
 

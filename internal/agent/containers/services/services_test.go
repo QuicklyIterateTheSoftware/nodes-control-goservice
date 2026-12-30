@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -86,6 +87,7 @@ func TestAServiceFromItsBeginningToItsEnd(t *testing.T) {
 func TestABrokenVersionIsTriedOnce(t *testing.T) {
 	w := newWorld(t)
 	w.runs(of(one, 1, "app:1"))
+	w.later(time.Minute) // the old task has run for long
 	w.d.Break("app:2", "starting", "cannot open the store")
 	hold := w.d.HoldRollback("dev-one")
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
@@ -218,6 +220,116 @@ func TestAPausedRollbackWhoseOldVersionStaysDown(t *testing.T) {
 	w.settled(one)
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:1b" })
 	w.gets(one, control.OutcomeHealthy, 3)
+}
+
+// oldTasks are the states of the tasks of app:1 that Swarm wants.
+func (w *world) oldTasks() (states []string) {
+	for _, task := range w.d.Tasks("dev-one") {
+		if task.Image == "app:1" && (task.Desired == "running" || task.Desired == "ready") {
+			states = append(states, task.State)
+		}
+	}
+	return states
+}
+
+// rollsBackHastily deploys a version that fails over some tasks of app:1. Swarm says that its rollback is completed, and the new task of the old version does not run before release is called.
+func (w *world) rollsBackHastily(replicas int) (release func()) {
+	w.t.Helper()
+	first := of(one, 1, "app:1")
+	first.Definition.Update.Order = "stop-first"
+	first.Replicas, first.Definition.Replicas = &replicas, replicas
+	w.runs(first)
+	w.later(time.Minute) // the old tasks have run for long
+	w.d.Break("app:2", "cannot open the store")
+	release = w.d.HastyRollback("dev-one")
+	back := w.d.HoldRollback("dev-one")
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
+	w.until("it is rolling back", func() bool { return w.l.notes.get(one).Message != "" })
+	back()
+	w.until("the rollback is completed", func() bool { return w.service("dev-one").Update == "rollback_completed" })
+	return release
+}
+
+// Swarm completes its rollback also while the old version is only starting.
+func TestACompletedRollbackWhoseOldVersionIsStarting(t *testing.T) {
+	for _, replicas := range []int{1, 3} {
+		t.Run(fmt.Sprint(replicas), func(t *testing.T) {
+			w := newWorld(t)
+			release := w.rollsBackHastily(replicas)
+			w.until("the old version is starting", func() bool {
+				states := w.oldTasks()
+				return len(states) == replicas && slices.Contains(states, "starting")
+			})
+			w.pending("while it starts")
+			release()
+			w.until("all run", func() bool { return w.report(one).Running == replicas })
+			w.pending("one only runs since now")
+			w.later(6 * time.Second)
+			r := w.gets(one, control.OutcomeRolledBack, 2)
+			if text(r.Reason) != control.ReasonUnhealthy || !strings.Contains(text(r.Problem), "update rolled back") || strings.Contains(text(r.Problem), "old version") || len(r.FailedTasks) != 1 ||
+				!strings.Contains(text(r.FailedTasks[0].Log), "cannot open the store") {
+				t.Errorf("%s", w.show())
+			}
+		})
+	}
+}
+
+// And it says so when the old version never runs again.
+func TestACompletedRollbackWhoseOldVersionStaysDown(t *testing.T) {
+	for name, c := range map[string]struct{ fails, says string }{
+		"it fails each time":  {"app:1", "is failed: task: non-zero exit"},
+		"it only ever starts": {"", "is starting: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			release := w.rollsBackHastily(1)
+			if c.fails != "" {
+				w.d.Break(c.fails, "no")
+				release()
+			}
+			w.pending("it is tried")
+			w.later(181 * time.Second)
+			w.until("it gets the time once more", func() bool { return w.l.notes.get(one).Longer })
+			w.pending("in that time")
+			w.later(181 * time.Second)
+			r := w.gets(one, control.OutcomeFailed, 2)
+			problem := text(r.Problem)
+			if text(r.Reason) != control.ReasonUnhealthy || !strings.HasPrefix(problem, "update rolled back") || !strings.Contains(problem, "; the old version did not come back either; task ") ||
+				!strings.Contains(problem, c.says) || strings.Contains(problem, "rollback completed") {
+				t.Errorf("%s", w.show())
+			}
+			if len(r.FailedTasks) != 1 || !strings.Contains(text(r.FailedTasks[0].Log), "cannot open the store") || strings.Contains(problem, r.FailedTasks[0].ID+" is") {
+				t.Errorf("the failed tasks are those of the new version: %s", w.show())
+			}
+		})
+	}
+}
+
+// There is nothing to wait for when the old version ran all the time.
+func TestACompletedRollbackWithoutANewTask(t *testing.T) {
+	w := newWorld(t)
+	w.runs(of(one, 1, "app:1")) // start-first
+	w.later(time.Minute)
+	w.d.Break("app:2")
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
+	begun, clock := w.Now(), time.Now()
+	r := w.gets(one, control.OutcomeRolledBack, 2)
+	if took := r.At.Sub(begun); took > 4*time.Second && time.Since(clock) < 10*time.Second { // the monitoring time is 5 s, and a busy machine proves nothing
+		t.Errorf("it took %s", took)
+	}
+	if n := w.d.TasksStarted("dev-one"); n != 2 {
+		t.Errorf("%d tasks", n)
+	}
+}
+
+func TestAServiceThatIsRemovedAfterItsRollback(t *testing.T) {
+	w := newWorld(t)
+	defer w.rollsBackHastily(1)()
+	w.pending("while it starts")
+	w.d.RemoveService("dev-one")
+	if r := w.gets(one, control.OutcomeFailed, 2); text(r.Reason) != control.ReasonNotFound {
+		t.Errorf("%s", w.show())
+	}
 }
 
 func TestANewServiceThatNeverGetsHealthy(t *testing.T) {
@@ -895,6 +1007,7 @@ func TestTheNotes(t *testing.T) {
 func TestWhatAnotherManagerBegan(t *testing.T) {
 	w := newWorld(t)
 	w.runs(of(one, 1, "app:1"))
+	w.later(time.Minute) // the old task has run for long
 	w.d.Break("app:2", "no good")
 	tasks, back := w.d.HoldTasks("dev-one"), w.d.HoldRollback("dev-one")
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
@@ -1010,6 +1123,39 @@ func TestWhatSwarmSaysIsDone(t *testing.T) {
 	} {
 		s := &situation{note: c.note, tasks: c.tasks, live: &engine.Service{Replicated: true, Replicas: c.replicas, Update: c.update}}
 		if got := (&Loop{}).done(s); got != c.done {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// The same holds for a rollback that Swarm has completed. When it says anything else, only the templates tell the versions apart.
+func TestWhatSwarmSaysCameBack(t *testing.T) {
+	now := time.Now()
+	task := engine.Task{ID: "t1", State: engine.TaskRunning, DesiredState: "running", At: now.Add(-time.Minute), Spec: []byte(`{"ContainerSpec":{"Image":"written otherwise"}}`)}
+	starting, young, ended := task, task, task
+	starting.State, young.At = "starting", now.Add(-time.Second)
+	ended.State, ended.DesiredState = engine.TaskFailed, "shutdown"
+	for name, c := range map[string]struct {
+		update   string
+		tasks    []engine.Task
+		replicas uint64
+		came     bool
+	}{
+		"completed":            {engine.UpdateRollbackCompleted, []engine.Task{ended, task}, 1, true},
+		"one is starting":      {engine.UpdateRollbackCompleted, []engine.Task{task, starting}, 1, false},
+		"one runs since now":   {engine.UpdateRollbackCompleted, []engine.Task{task, young}, 2, false},
+		"too few":              {engine.UpdateRollbackCompleted, []engine.Task{task}, 2, false},
+		"no task yet":          {engine.UpdateRollbackCompleted, []engine.Task{ended}, 1, false},
+		"none is wanted":       {engine.UpdateRollbackCompleted, []engine.Task{ended}, 0, true},
+		"paused":               {engine.UpdateRollbackPaused, []engine.Task{task}, 1, false},
+		"Swarm says nothing":   {"", []engine.Task{task}, 1, false},
+		"nothing, none wanted": {"", nil, 0, true},
+	} {
+		s := &situation{note: note{Monitor: 5 * time.Second}, tasks: c.tasks, live: &engine.Service{Replicated: true, Replicas: c.replicas, Spec: engine.ServiceDocument(`{"TaskTemplate":{"ContainerSpec":{"Image":"app:1"}}}`)}}
+		if c.update != "" {
+			s.live.Update = &engine.UpdateStatus{State: c.update}
+		}
+		if got := (&Loop{}).cameBack(s, now); got != c.came {
 			t.Errorf("%s: %v", name, got)
 		}
 	}

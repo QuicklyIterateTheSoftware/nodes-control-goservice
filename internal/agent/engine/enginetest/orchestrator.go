@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
@@ -391,7 +392,7 @@ func (e *Engine) advance(s *service, t *task) (changed bool) {
 		e.set(t, "starting", "starting", "")
 		return true
 	case "starting":
-		if e.held("tasks", s.spec.Name) {
+		if e.held("tasks", s.spec.Name) || e.held("hasty", s.spec.Name) && strings.HasPrefix(s.state, "rollback_") {
 			return false
 		}
 		if log, broken := e.brokenBy(t); broken {
@@ -527,6 +528,18 @@ func (e *Engine) progress(s *service) (changed bool) {
 	}
 	w := e.cluster
 	live := w.live(s)
+	if u.rollback && e.held("hasty", s.spec.Name) && !e.held("rollback", s.spec.Name) {
+		for _, tasks := range live {
+			for _, t := range tasks {
+				if e.dirty(s, t) {
+					e.shutDown(t)
+				}
+			}
+		}
+		s.state, s.message, s.completedAt, s.update = "rollback_completed", "rollback completed", e.now().UTC(), nil
+		e.touch(s)
+		return true
+	}
 	if !u.begun {
 		u.begun, u.active = true, map[int]*task{}
 		for _, slot := range slices.Sorted(maps.Keys(live)) {

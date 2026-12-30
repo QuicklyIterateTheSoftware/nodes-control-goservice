@@ -1856,7 +1856,7 @@ no manager had heard of the service yet: it is unknown at once then.
 |---|---|
 | `pending` | not begun, or not decided yet |
 | `healthy` | all tasks run this version, and are healthy where it has a health check. `kept` says that they are the old ones |
-| `rolled-back` | Swarm has put the version before back. That one runs |
+| `rolled-back` | Swarm has put the version before back. That one runs, and has for `update.monitorSeconds` |
 | `failed` | it was not applied, or did not get healthy in time. `problem` says why. What there is of it stays |
 | `superseded` | the next request came before this one was begun |
 
@@ -1868,8 +1868,10 @@ no manager had heard of the service yet: it is unknown at once then.
 - **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
 - It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
   check may take. When Swarm is rolling back at that moment, the agent waits as long once more.
-- **When Swarm pauses its rollback,** as it does at the first task of the old version that fails, the agent goes on watching for the same time, as Swarm still starts tasks again. The result is `rolled-back` once all tasks of the
-  old version have run for `update.monitorSeconds`. When the time is over without that, it is `failed`, and `problem` says that the old version did not come back either. Until then it is `pending`.
+- **What Swarm says of its rollback is not the result.** It pauses it at the first task of the old version that fails, and still starts tasks again. And it can say `rollback_completed` while a task of the old
+  version is only starting, or never starts. So the agent goes on watching for the same time. The result is `rolled-back` once all tasks of the old version have run for `update.monitorSeconds`: at once when they ran
+  all along. When the time is over without that, it is `failed` with the reason `unhealthy`, and `problem` says that the old version did not come back either, with the state and the error of
+  its task. `failedTasks` are those of the new version. Until then it is `pending`.
 
 ### 16.3 What a service shows
 

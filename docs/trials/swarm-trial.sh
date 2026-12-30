@@ -2,7 +2,7 @@
 # The promise of nodes-72 with a real Swarm: a service of qits-deployments keeps its tasks when the agent takes it over and gets the same definition. It runs
 # TestARealSwarmKeepsTheTasks (internal/agent/containers/services) in a virtual machine with a Docker of its own. It needs no root and no /dev/kvm, and says PASS or FAIL.
 #
-#   docs/trials/swarm-trial.sh <directory> [created|updated|networks]
+#   docs/trials/swarm-trial.sh <directory> [created|updated|networks|rollback]
 #
 # Each half takes a few minutes: services as they were created, and services that had a second version. Without a second argument it is both. A half that
 # takes longer than ten minutes is ended.
@@ -10,15 +10,20 @@
 # networks is another trial (nodes-74), TestARealSwarmLetsNetworksGo (internal/agent/containers/cleanup): the cleanup removes a network that nobody uses, and none that a service or a
 # container of somebody else has, also a stopped one.
 #
+# rollback is a third one (nodes-140), TestARealSwarmRollsBack (internal/agent/containers/services): versions that fail, stop-first, with one task and with three. At each `rolled-back` the old
+# version runs, and one that cannot start again gives `failed`. The log says how often Swarm completed its rollback before the old version ran: that is a race, and 0 is no fault.
+# It may take twenty minutes.
+#
 # The directory keeps the downloads for the next time, the same as those of vm-trial.sh. It needs Go, curl, dpkg-deb, 2 GB of memory and an amd64 machine with
 # Debian 12, as in the containers of the agents.
 set -u
 
-case "${2:-}" in ''|created|updated|networks) ;; *) set -- ;; esac
-[ $# = 1 ] || [ $# = 2 ] || { echo "usage: $0 <directory for the downloads> [created|updated|networks]"; exit 2; }
+case "${2:-}" in ''|created|updated|networks|rollback) ;; *) set -- ;; esac
+[ $# = 1 ] || [ $# = 2 ] || { echo "usage: $0 <directory for the downloads> [created|updated|networks|rollback]"; exit 2; }
 half=${2:-.*}
 package=services trial=TestARealSwarmKeepsTheTasks run="^TestARealSwarmKeepsTheTasks\$/^$half\$"
 [ "${2:-}" != networks ] || package=cleanup trial=TestARealSwarmLetsNetworksGo run='^TestARealSwarmLetsNetworksGo$'
+[ "${2:-}" != rollback ] || trial=TestARealSwarmRollsBack run='^TestARealSwarmRollsBack$'
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1" && dir=$(cd "$1" && pwd) || exit 2
 while read -r sum part url; do
@@ -45,7 +50,7 @@ export LD_LIBRARY_PATH=$work/qemu/usr/lib/x86_64-linux-gnu:$work/qemu/lib/x86_64
 
 mkdir -p "$work/shell" "$work/seed"
 cat > "$work/shell/main.go" <<'EOF'
-// The only program of the images: as `sh -c` it succeeds at once, as each health check, and else it waits until it has to stop.
+// The only program of the images: as `sh -c` it succeeds at once, as each health check, with FAIL in its environment it fails, and else it waits until it has to stop.
 package main
 
 import (
@@ -57,6 +62,10 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-c" {
 		return
+	}
+	if os.Getenv("FAIL") != "" {
+		println("this version fails")
+		os.Exit(1)
 	}
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, syscall.SIGTERM, os.Interrupt)
@@ -93,7 +102,7 @@ EOF
   -drive "file.driver=vvfat,file.dir=$work/seed,file.label=CIDATA,format=raw,if=virtio,read-only=on" -nic user,model=virtio > "$work/qemu.log" 2>&1 &
 machine=$!
 echo "The machine starts: $work/log"
-(sleep $([ $# = 2 ] && echo 600 || echo 1200) && kill $machine) 2>/dev/null &
+(sleep $([ $# = 2 ] && [ "$2" != rollback ] && echo 600 || echo 1200) && kill $machine) 2>/dev/null &
 clock=$!
 wait $machine
 machine=

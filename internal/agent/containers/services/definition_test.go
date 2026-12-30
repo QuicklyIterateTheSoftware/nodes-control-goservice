@@ -328,6 +328,7 @@ func TestEvidenceHasNoSecret(t *testing.T) {
 	w.mu.Lock()
 	w.secrets[one] = containers.ServiceSecrets{Secrets: containers.Secrets{Values: map[string]string{"TOKEN": "hush-two"}}}
 	w.mu.Unlock()
+	w.later(time.Minute) // the old task has run for long
 	w.d.Break("app:2", slices.Concat(slices.Repeat([]string{strings.Repeat("a long line of the log ", 5)}, 300), []string{"with hush-one", "and with hush-two", "password: qwertz-uiop", "the last line"})...)
 	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
 	r := w.gets(one, control.OutcomeRolledBack, 2)

@@ -86,9 +86,10 @@ func newRegistry(t *testing.T, program []byte) *registry {
 	return r
 }
 
-// TestARealSwarmKeepsTheTasks is TestAServiceOfQitsDeploymentsKeepsItsTasks with the Swarm of a real Docker. docs/trials/swarm-trial.sh runs it in a virtual machine; it makes and
-// removes services, so it is for nothing else. NODES_REAL_SWARM is the program for the images.
-func TestARealSwarmKeepsTheTasks(t *testing.T) {
+// realSwarm is the Docker of the virtual machine, a manager without any service, with the registry that it pulls from. Without one the test is skipped. NODES_REAL_SWARM is the program for the
+// images.
+func realSwarm(t *testing.T) (*registry, *engine.Client, engine.Info) {
+	t.Helper()
 	path := os.Getenv("NODES_REAL_SWARM")
 	if path == "" {
 		t.Skip("NODES_REAL_SWARM is not set: see docs/trials/swarm-trial.sh")
@@ -97,17 +98,151 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRegistry(t, program)
-	const socket = "/var/run/docker.sock"
-	c, ctx := engine.New(socket), t.Context()
-	info, err := c.Info(ctx)
+	c := engine.New(dockerSocket)
+	info, err := c.Info(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if there, err := c.Services(ctx); err != nil || len(there) > 0 {
+	if there, err := c.Services(t.Context()); err != nil || len(there) > 0 {
 		t.Fatalf("this is no swarm for trials: %d services, %v", len(there), err)
 	}
+	return newRegistry(t, program), c, info
+}
 
+// runsFor lets a loop work on the real Docker until stop is called, with a control service that answers all the time.
+func (w *world) runsFor(ctx context.Context, l *Loop) (stop func()) {
+	w.l = l
+	run, cancel := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = l.Run(run) }()
+	go func() {
+		for run.Err() == nil {
+			w.contact()
+			time.Sleep(time.Second)
+		}
+	}()
+	return func() { cancel(); <-ended }
+}
+
+// TestARealSwarmRollsBack finds a running task of the old version at each `rolled-back`, and `failed` when the old version cannot start again. docs/trials/swarm-trial.sh runs it in a virtual
+// machine, as the one below. That Swarm completes its rollback too early is a race: the log says how often it did.
+func TestARealSwarmRollsBack(t *testing.T) {
+	_, c, info := realSwarm(t)
+	ctx := t.Context()
+	w := &world{t: t, d: &enginetest.Engine{Socket: dockerSocket}, dir: filepath.Join(t.TempDir(), "state"), secrets: map[string]containers.ServiceSecrets{}, want: map[string]control.WantedService{},
+		patience: 5 * time.Minute}
+	defer w.runsFor(ctx, newLoop(w, Options{Docker: c, Servers: func() []string { return []string{"192.0.2.53"} }}))()
+	w.tell()
+	w.until("the loop knows the swarm", func() bool { w.l.mu.Lock(); defer w.l.mu.Unlock(); return w.l.facts.swarm != "" && w.l.notes != nil })
+
+	// old are the tasks of the old version that Swarm wants, and since when all of them run: nil while one does not.
+	old := func(s engine.Service, replicas int) (all []engine.Task, since *time.Time, err error) {
+		list, err := c.Tasks(ctx, s.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, last := 0, time.Time{}
+		for _, one := range list {
+			if !wanted(one) || strings.Contains(string(one.Spec), "FAIL=") {
+				continue
+			}
+			all = append(all, one)
+			if one.State == engine.TaskRunning {
+				n++
+			}
+			if one.At.After(last) {
+				last = one.At
+			}
+		}
+		if n < replicas || n < len(all) {
+			return all, nil, nil
+		}
+		return all, &last, nil
+	}
+	// watch reports whether Swarm said that its rollback is completed while the old version did not run.
+	watch := func(name string, replicas int) (early func() bool) {
+		run, cancel := context.WithCancel(ctx)
+		began := time.Now() // else it could be the rollback of the round before
+		found := make(chan bool, 1)
+		go func() {
+			is := false
+			for run.Err() == nil && !is {
+				if s, err := c.Service(run, name); err == nil && s.Update != nil && s.Update.State == engine.UpdateRollbackCompleted && s.Update.StartedAt.After(began) {
+					_, since, err := old(s, replicas)
+					is = err == nil && since == nil
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			found <- is
+		}()
+		return func() bool { cancel(); return <-found }
+	}
+	fails := func(_ *control.WantedService, d *control.ServiceDefinition) {
+		d.Environment["FAIL"], d.Binds = "yes", nil
+	}
+	first := func(id string, replicas int) control.WantedService {
+		s := of(id, 1, "127.0.0.1:5000/example:1")
+		s.Replicas, s.Definition.Replicas, s.Definition.Swarm, s.Definition.Update.Order = &replicas, replicas, info.Swarm.Cluster.ID, engine.StopFirst
+		return s
+	}
+
+	early, rounds := 0, 0
+	for _, replicas := range []int{1, 3} {
+		id := map[int]string{1: one, 3: two}[replicas]
+		w.runs(first(id, replicas))
+		name := w.want[id].Name
+		for range map[int]int{1: 6, 3: 2}[replicas] {
+			was := watch(name, replicas)
+			w.next(id, control.OperationDeploy, fails)
+			generation := w.want[id].Generation
+			r := w.gets(id, control.OutcomeRolledBack, generation)
+			s, err := c.Service(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tasks, since, err := old(s, replicas)
+			if err != nil || since == nil || r.At == nil || r.At.Sub(*since) < 5*time.Second {
+				t.Errorf("%s, generation %d is rolled back at %v, and the old version runs since %v: %v, %v", name, generation, r.At, since, tasks, err)
+			}
+			rounds++
+			hasty := was()
+			if hasty {
+				early++
+			}
+			t.Logf("%s, generation %d: rolled back at %s, Swarm says %s, too early %v: %s", name, generation, r.At, s.Update.State, hasty, text(r.Problem))
+			w.settled(id)
+		}
+	}
+	t.Logf("%d rollbacks, and Swarm completed %d of them while the old version did not run", rounds, early)
+
+	// An old version that cannot start again, as its directory is gone.
+	const third = "11111111-0000-4000-8000-000000000003"
+	needed := filepath.Join(t.TempDir(), "needed")
+	if err := os.Mkdir(needed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := first(third, 1)
+	s.Name, s.Definition.Name, s.Definition.TimeoutSeconds = "dev-three", "dev-three", 60
+	s.Definition.Binds = []control.ServiceBind{{Source: needed, Path: "/needed"}}
+	w.runs(s)
+	if err := os.Rename(needed, needed+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	begun := time.Now()
+	w.next(third, control.OperationDeploy, fails)
+	r := w.gets(third, control.OutcomeFailed, 2)
+	took := time.Since(begun)
+	if !strings.Contains(text(r.Problem), "the old version did not come back either") || !strings.Contains(text(r.Problem), "bind source path does not exist") || took > 3*time.Minute {
+		t.Errorf("after %s: %s", took, w.show())
+	}
+	t.Logf("the old version stays down, after %s: %s", took, text(r.Problem))
+}
+
+// TestARealSwarmKeepsTheTasks is TestAServiceOfQitsDeploymentsKeepsItsTasks with the Swarm of a real Docker. docs/trials/swarm-trial.sh runs it in a virtual machine; it makes and
+// removes services, so it is for nothing else.
+func TestARealSwarmKeepsTheTasks(t *testing.T) {
+	r, c, info := realSwarm(t)
+	ctx := t.Context()
 	all := deployed(t)
 	group, ok := groupOf(dockerSocket)()
 	if !ok {
@@ -195,7 +330,7 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 	for round, updated := range []bool{false, true} {
 		kinds := slices.DeleteFunc(slices.Sorted(maps.Keys(all)), func(kind string) bool { return strings.HasSuffix(kind, "-updated") != updated })
 		t.Run([]string{"created", "updated"}[round], func(t *testing.T) {
-			w := &world{t: t, d: &enginetest.Engine{Socket: socket}, dir: filepath.Join(t.TempDir(), "state"), secrets: map[string]containers.ServiceSecrets{}, want: map[string]control.WantedService{},
+			w := &world{t: t, d: &enginetest.Engine{Socket: dockerSocket}, dir: filepath.Join(t.TempDir(), "state"), secrets: map[string]containers.ServiceSecrets{}, want: map[string]control.WantedService{},
 				patience: 2 * time.Minute}
 			docs, noTask, before, number, id := map[string]engine.ServiceDocument{}, map[string]bool{}, map[string][]string{}, map[string]int{}, map[string]string{}
 			for i, kind := range kinds {
@@ -238,17 +373,8 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 			}
 
 			l := newLoop(w, Options{Docker: c, Servers: func() []string { return []string{"192.0.2.53"} }})
-			w.l = l
-			run, stop := context.WithCancel(ctx)
-			ended := make(chan struct{})
-			go func() { defer close(ended); _ = l.Run(run) }()
-			defer func() { stop(); <-ended }()
-			go func() { // the control service answers all the time
-				for run.Err() == nil {
-					w.contact()
-					time.Sleep(time.Second)
-				}
-			}()
+			stop := w.runsFor(ctx, l)
+			defer stop()
 			asks := map[string]control.WantedService{}
 			for _, kind := range kinds {
 				d, secrets := w.asked(docs[kind])
@@ -333,7 +459,6 @@ func TestARealSwarmKeepsTheTasks(t *testing.T) {
 			}
 			w.quiet("resource-password", "setting-token")
 			stop()
-			<-ended
 			for _, kind := range kinds {
 				s, err := c.Service(ctx, docs[kind].Name())
 				if err == nil {
