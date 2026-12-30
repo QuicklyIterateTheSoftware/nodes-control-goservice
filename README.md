@@ -51,7 +51,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
   `--state off` goes back. Set every percentage first: a service without one gets nothing there. Swarm services count too, for the service that defined them or took them over
   (`servicememory.go`, contract section 16.10), usually qits-deployments; its core services are never refused. `memory_turn` keeps whose turn it is, and is written by refusals only.
-- **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`.
+- **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`. `qits nodes maintenance schedule end` ends a recurring one for this time only.
   While one holds, the node gets nothing new. That is worked out from the clock with each placement (`maintain`), and nothing has to run for it. `TendMaintenance`, every second, only stops and starts
   the containers where a window says so, and tells of it. It can be late or done twice. Swarm services are not touched.
   - **Before this service goes back to a version from before nodes-19,** end every window: that version knows none, gives such nodes work, and never starts what a window has stopped (`qits nodes containers start` does).

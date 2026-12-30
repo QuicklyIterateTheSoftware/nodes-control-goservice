@@ -1184,7 +1184,7 @@ components:
       description: "What becomes of the containers that run when a window starts. keep: they run on. stop: they are stopped, and start again when the maintenance ends."
     MaintenanceSchedule:
       type: object
-      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, nextStartsAt]
+      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, endedAt, nextStartsAt]
       description: "A recurring window."
       properties:
         id: { type: string }
@@ -1200,6 +1200,7 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         holds: { type: boolean, description: "It holds now." }
+        endedAt: { type: [string, "null"], format: date-time, description: "It would hold now, and somebody ended it for this time at that moment. Null otherwise." }
         nextStartsAt: { type: string, format: date-time, description: "When it starts next, after now." }
     MaintenanceScheduleRequest:
       type: object
@@ -4504,7 +4505,7 @@ paths:
         command: nodes maintenance end
         summary: "End the maintenance window by hand of a node, also before it has started. What it has stopped starts again."
         notes:
-        - "A recurring window goes on: `qits nodes maintenance schedule remove` removes one."
+        - "A recurring window goes on: `qits nodes maintenance schedule end` ends one for this time, and `qits nodes maintenance schedule remove` removes it."
         - "Without a window by hand it changes nothing and answers the same."
         examples:
         - qits nodes maintenance end --node buildbox
@@ -4638,6 +4639,8 @@ paths:
         version: 1
         command: nodes maintenance schedule remove
         summary: "Remove a recurring maintenance window of a node. When it holds now, it ends."
+        notes:
+        - "`qits nodes maintenance schedule end` ends it for this time only."
         examples:
         - qits nodes maintenance schedule remove --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
         args:
@@ -4662,6 +4665,59 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence:
+    delete:
+      summary: End a recurring maintenance window that holds, for this time only
+      description: >-
+        It ends now and starts again when it would anyway. Unless another window holds, the containers that the maintenance has stopped start again. Once it was ended, the
+        same call changes nothing until its planned end.
+      operationId: endMaintenanceOccurrence
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance schedule end
+        summary: "End a recurring maintenance window that holds now, for this time only. What it has stopped starts again, and the window comes again as planned."
+        notes:
+        - "It is refused when the window does not hold now."
+        - "When another window holds, the node stays in maintenance."
+        examples:
+        - qits nodes maintenance schedule end --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
+        args:
+          node: { option: --node, completes: nodes list }
+          schedule: { option: --schedule, completes: nodes maintenance schedule list }
+        output:
+          columns: *maintenance
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: schedule
+        in: path
+        required: true
+        description: The id of the recurring window.
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The windows as they are now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-holding: the window does not hold now"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7061,7 +7117,7 @@ paths:
     put:
       summary: "Request a service"
       description: >-
-        The caller chooses the id, so the same call can be made again after a lost answer: it changes nothing, also when the version has failed. Another registryLogin alone makes no other request, another deployment does. A deployment whose definition has a result other than pending is not tried again, whatever else the request says: the answer is the service as it is, and results?deployment= has the result. Only one that was healthy is taken again while the newest definition is failed. The definition is complete: what it does not state, the service has no longer after the update. Swarm replaces one task after the other, and puts the version before back when the new one does not get healthy. The result says what came of it.
+        The caller chooses the id, so the same call can be made again after a lost answer: it changes nothing, also when the version has failed. Another registryLogin alone makes no other request, another deployment does. A deployment whose definition has a result other than pending is not tried again, whatever else the request says: the answer is the service as it is, and results?deployment= has the result. Only the last one that was healthy is taken again while the newest definition is failed. The definition is complete: what it does not state, the service has no longer after the update. Swarm replaces one task after the other, and puts the version before back when the new one does not get healthy. The result says what came of it.
       operationId: putService
       tags: [Services]
       x-qits-no-action: "For consumers such as qits-deployments, not people: they request their services with the whole definition."

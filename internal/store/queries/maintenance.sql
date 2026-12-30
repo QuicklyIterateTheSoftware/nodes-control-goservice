@@ -21,6 +21,9 @@ SELECT * FROM maintenance_schedule ORDER BY created_at, id;
 INSERT INTO maintenance_schedule (id, node_id, days, start_time, end_time, zone, reason, containers, created_by, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
 
+-- name: EndMaintenanceOccurrence :exec
+UPDATE maintenance_schedule SET ended_at = sqlc.arg(at)::timestamptz WHERE id = $1 AND node_id = $2;
+
 -- name: DeleteMaintenanceSchedule :execrows
 DELETE FROM maintenance_schedule WHERE id = $1 AND node_id = $2;
 

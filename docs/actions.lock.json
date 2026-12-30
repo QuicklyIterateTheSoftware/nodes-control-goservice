@@ -405,6 +405,24 @@
         }
       ]
     },
+    "nodes maintenance schedule end": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--schedule"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes maintenance schedule list": {
       "args": [
         {

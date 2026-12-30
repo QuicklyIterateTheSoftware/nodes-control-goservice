@@ -2150,6 +2150,8 @@ type MaintenanceSchedule struct {
 	CreatedAt  time.Time             `json:"createdAt"`
 	// It holds now.
 	Holds bool `json:"holds"`
+	// It would hold now, and somebody ended it for this time at that moment. Null otherwise.
+	EndedAt *time.Time `json:"endedAt"`
 	// When it starts next, after now.
 	NextStartsAt time.Time `json:"nextStartsAt"`
 }
@@ -7016,6 +7018,56 @@ func RemoveMaintenanceSchedule404(body Problem) RemoveMaintenanceScheduleAnswer 
 	return RemoveMaintenanceScheduleAnswer{apicall.JSON(404, body)}
 }
 
+// OpEndMaintenanceOccurrence is the operation endMaintenanceOccurrence.
+var OpEndMaintenanceOccurrence = apicall.Operation{ID: "endMaintenanceOccurrence", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence"}
+
+// EndMaintenanceOccurrenceCall is a call of endMaintenanceOccurrence.
+type EndMaintenanceOccurrenceCall struct{ isEndMaintenanceOccurrenceCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c EndMaintenanceOccurrenceCall) Node() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("path", "node")
+}
+
+// Schedule is the path parameter schedule. The id of the recurring window.
+func (c EndMaintenanceOccurrenceCall) Schedule() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("path", "schedule")
+}
+
+// EndMaintenanceOccurrenceAnswer is an answer of endMaintenanceOccurrence. Only the functions below make one.
+type EndMaintenanceOccurrenceAnswer struct{ isEndMaintenanceOccurrenceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a EndMaintenanceOccurrenceAnswer) With(name, value string) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{a.isEndMaintenanceOccurrenceAnswer.With(name, value)}
+}
+
+// EndMaintenanceOccurrence200 answers 200. The windows as they are now
+func EndMaintenanceOccurrence200(body NodeMaintenance) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(200, body)}
+}
+
+// EndMaintenanceOccurrence401 answers 401. Not signed in
+func EndMaintenanceOccurrence401() EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.Empty(401)}
+}
+
+// EndMaintenanceOccurrence403 answers 403. The caller has none of the roles
+func EndMaintenanceOccurrence403() EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.Empty(403)}
+}
+
+// EndMaintenanceOccurrence404 answers 404. unknown-node: no target of that name or id is
+// known; unknown-schedule: the node has no such recurring window
+func EndMaintenanceOccurrence404(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(404, body)}
+}
+
+// EndMaintenanceOccurrence409 answers 409. not-holding: the window does not hold now
+func EndMaintenanceOccurrence409(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutProxy is the operation putProxy.
 var OpPutProxy = apicall.Operation{ID: "putProxy", Pattern: "PUT /nodes/api/nodes/{node}/proxy"}
 
@@ -10901,6 +10953,9 @@ type MaintenanceEndpoints interface {
 	// RemoveMaintenanceSchedule answers DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}.
 	// Remove a recurring maintenance window of a node
 	RemoveMaintenanceSchedule(ctx context.Context, call RemoveMaintenanceScheduleCall) (RemoveMaintenanceScheduleAnswer, error)
+	// EndMaintenanceOccurrence answers DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence.
+	// End a recurring maintenance window that holds, for this time only
+	EndMaintenanceOccurrence(ctx context.Context, call EndMaintenanceOccurrenceCall) (EndMaintenanceOccurrenceAnswer, error)
 }
 
 // RegisterMaintenance registers them on mux, each behind gate. fail is the body of a 500.
@@ -10929,6 +10984,10 @@ func RegisterMaintenance(mux apicall.Mux, h MaintenanceEndpoints, gate apicall.G
 	mux.Handle(OpRemoveMaintenanceSchedule.Pattern, gate(OpRemoveMaintenanceSchedule, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RemoveMaintenanceSchedule(ctx, RemoveMaintenanceScheduleCall{c})
 		return a.isRemoveMaintenanceScheduleAnswer, err
+	}, options...)))
+	mux.Handle(OpEndMaintenanceOccurrence.Pattern, gate(OpEndMaintenanceOccurrence, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.EndMaintenanceOccurrence(ctx, EndMaintenanceOccurrenceCall{c})
+		return a.isEndMaintenanceOccurrenceAnswer, err
 	}, options...)))
 }
 
