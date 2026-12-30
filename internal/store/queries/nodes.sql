@@ -69,11 +69,31 @@ SELECT set_config('nodes.delete', 'on', true);
 DELETE FROM node WHERE id = $1;
 
 -- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside, script_sha256) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
   memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at,
-  outside = excluded.outside;
+  outside = excluded.outside, script_sha256 = excluded.script_sha256;
+
+-- name: PutJoinScript :exec
+INSERT INTO join_script (sha256, agent_version, script, created_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (sha256) DO NOTHING;
+
+-- name: GetJoinScript :one
+SELECT script FROM join_script WHERE sha256 = $1;
+
+-- name: HasJoinScriptAgentVersion :one
+SELECT EXISTS (SELECT FROM join_script WHERE agent_version = $1);
+
+-- name: DeleteUnusedJoinScripts :exec
+DELETE FROM join_script js
+WHERE js.created_at < sqlc.arg(before)::timestamptz
+  AND NOT EXISTS (
+    SELECT FROM join_token jt
+    WHERE jt.script_sha256 = js.sha256
+      AND jt.expires_at > sqlc.arg(now)::timestamptz
+      AND (jt.used_at IS NULL OR jt.used_at + make_interval(secs => sqlc.arg(used_key_seconds)::float8) > sqlc.arg(now)::timestamptz)
+  );
 
 -- name: GetJoinToken :one
 SELECT * FROM join_token WHERE token_hash = $1;

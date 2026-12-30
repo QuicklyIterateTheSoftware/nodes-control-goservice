@@ -516,7 +516,7 @@ func TestTheSessionOfAnInvitation(t *testing.T) {
 	invite := func(target string, session int) string {
 		t.Helper()
 		var release func()
-		token, err := e.Nodes.Invite(ctx, target, false, time.Hour, nil, "a test", func(_ context.Context, key string) error {
+		token, err := e.Nodes.Invite(ctx, target, false, time.Hour, nil, "a test", nil, func(_ context.Context, key string) error {
 			release = entrance.Hold()
 			soon(t, "the entry takes the key of the question", func() bool { return f.session().n == session && f.check(key) == nil })
 			return nil

@@ -32,9 +32,12 @@ var OpenPaths = []string{
 	"/nodes/api/agent/update",
 }
 
-// OpenPrefixes are the calls of the agents about containers and services, most of which have an id in their path. They and all below them
-// are open in the same way: each checks the agent's token itself.
+// OpenPrefixes are the versioned script and agent downloads, and the calls of the agents about containers and services,
+// most of which have an id in their path. They and all below them are open in the same way: each agent call checks its
+// token itself.
 var OpenPrefixes = []string{
+	"/join/sh/",
+	"/join/nodes-agent/",
 	"/nodes/api/agent/containers",
 	"/nodes/api/agent/container-logs",
 	"/nodes/api/agent/service-comparisons",

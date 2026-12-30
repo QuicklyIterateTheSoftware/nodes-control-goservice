@@ -8713,8 +8713,8 @@ func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
 }
 
 // CreateJoinToken503 answers 503. system-unavailable: the node is not known here, and
-// qits-system cannot be asked whether it has a new target of this name. With create it is not
-// needed
+// qits-system cannot be asked whether it has a new target of this name (with create it is not
+// needed); unavailable: no release of the agent has been read yet (Retry-After: 60)
 func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }

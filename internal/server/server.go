@@ -442,27 +442,33 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 	body, err := call.Body(maxBody)
 	var token apigen.JoinToken
 	outside := false
+	var script *nodes.JoinScript
 	if err != nil {
 		err = unreadable(err)
 	} else {
+		rendered, sum, version, ok := d.renderJoinScript()
+		if !ok {
+			return apigen.CreateJoinToken503(noProgram).With("Retry-After", "60"), nil
+		}
+		script = &nodes.JoinScript{SHA256: sum, AgentVersion: version, Script: rendered}
 		outside = body.Outside != nil && *body.Outside
 		ttl := nodes.DefaultTTL
 		if body.TTLMinutes != nil {
 			ttl = time.Duration(*body.TTLMinutes) * time.Minute
 		}
-		token, err = d.invite(ctx, body, ttl, outside)
+		token, err = d.invite(ctx, body, ttl, script, outside)
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
 			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 409: apigen.CreateJoinToken409, 503: apigen.CreateJoinToken503})
 	}
-	token.Line = d.joinLine(token.Token, outside)
+	token.Line = d.joinLine(token.Token, script.SHA256, outside)
 	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
 }
 
 // invite makes the token. For a machine outside the public address stays open from the question whether it is until the
 // token is stored, which then keeps it open.
-func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time.Duration, outside bool) (apigen.JoinToken, error) {
+func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time.Duration, script *nodes.JoinScript, outside bool) (apigen.JoinToken, error) {
 	var open func(context.Context, string) error
 	if outside {
 		release := func() {}
@@ -477,7 +483,7 @@ func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time
 			return d.Outside.open(ctx, key)
 		}
 	}
-	return d.Nodes.Invite(ctx, body.Target, body.Create != nil && *body.Create, ttl, body.MemoryLimitMb, by(ctx), open)
+	return d.Nodes.Invite(ctx, body.Target, body.Create != nil && *body.Create, ttl, body.MemoryLimitMb, by(ctx), script, open)
 }
 
 func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer, error) {

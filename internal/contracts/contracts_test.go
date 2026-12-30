@@ -399,14 +399,26 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 
 		// Joining.
-		"a release of the agent": func() map[string]any { return map[string]any{"platform": "linux-amd64"} },
+		"a release of the agent": func() map[string]any {
+			e.Sync(t, "laptop")
+			e.Token(t, "laptop")
+			var sha string
+			if err := e.Pool.QueryRow(t.Context(), "SELECT sha256 FROM join_script LIMIT 1").Scan(&sha); err != nil {
+				t.Fatal(err)
+			}
+			return map[string]any{"platform": "linux-amd64", "version": testkit.AgentVersion, "sha256": sha}
+		},
 		"a release of the agent, downloaded too often": func() map[string]any {
 			e.now.Store(e.busy)
-			return map[string]any{"platform": "linux-amd64"}
+			return map[string]any{"platform": "linux-amd64", "version": testkit.AgentVersion}
 		},
 		"no release of the agent": func() map[string]any {
+			e.Sync(t, "laptop")
 			e.Store.Release("")
-			return map[string]any{"platform": "linux-amd64"}
+			return map[string]any{"platform": "linux-amd64", "authorization": admin}
+		},
+		"no such join script or agent version": func() map[string]any {
+			return map[string]any{"platform": "linux-amd64", "version": "2026.0101.000000", "sha256": strings.Repeat("0", 64)}
 		},
 		"a join token of the first node": func() map[string]any {
 			e.Sync(t, "platform")
@@ -439,6 +451,9 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"a join while the service has no database": func() map[string]any {
 			network()
 			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			out["platform"] = "linux-amd64"
+			out["version"] = "2026.0101.000000"
+			out["sha256"] = strings.Repeat("a", 64)
 			e.now.Store(e.broken)
 			return out
 		},
@@ -873,6 +888,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"agent_token":            entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"service_key":            entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
 			"join_token":             entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"join_script":            entitydocs.Technical("the immutable rendered join script of each invitation, by its SHA-256, so open invitations keep working across releases"),
 			"download_key":           entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
 			"ended_download_key":     entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
 

@@ -110,7 +110,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 ## What is public
 
 Three calls, through the public ingress at `https://nodes.public.<domain>` (qits-5016): `POST /join`, and the script and
-the agent for it, `GET /join/sh` and `GET /join/nodes-agent/<platform>`. So a machine without any tunnel joins; everything
+the agent for it, `GET /join/sh` (and `GET /join/sh/<sha256>`) and `GET /join/nodes-agent/<platform>` (and
+`GET /join/nodes-agent/<version>/<platform>`). So a machine without any tunnel joins; everything
 after that comes over the inside ([Without the old tunnel](#without-the-old-tunnel)).
 
 - `internal/server/public.go` puts them on a mux of their own, without the operations that need a sign-in, and everything
@@ -119,8 +120,8 @@ after that comes over the inside ([Without the old tunnel](#without-the-old-tunn
   one-time token (nodes-3).
 - **The script and the agent need a download key** (`access: key`): the public ingress refuses them with `401` without one,
   checks it, and takes it off before the call arrives here; the service itself does not look. The key is in the join token
-  ([Join tokens](#join-tokens)), and the line sends it as the header `Qits-Key`. The released script and agent are public
-  artifacts of qits-artifacts too, so old lines go on working.
+  ([Join tokens](#join-tokens)), and the line sends it as the header `Qits-Key`. The invitation line carries the SHA-256 of
+  the rendered join script, so a hostile ingress cannot substitute the script or the agent checksum inside it.
 - **Who may call it:** whoever has a token. A used, expired, replaced, malformed or unknown one gets the same answer.
   `Authorization` does not even arrive.
 - **Limits** (`internal/server/limits.go`): the ingress holds one client address to 50 calls a second and 8 at once, of which
@@ -133,7 +134,8 @@ after that comes over the inside ([Without the old tunnel](#without-the-old-tunn
   join then fails. Make a new token then, and join at the private address: that replaces the strange machine.
 - **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
   platform's own network.
-- **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
+- **The script and the agent run as root**, and the invitation line pins the script's SHA-256 while the script pins the
+  agent's SHA-256, so the public ingress cannot tamper with either.
 - **It is public only while somebody is invited from outside** (`internal/door`, nodes-31). The service is connected to the
   public ingress while an invitation with `outside` is open, and for the 15 minutes in which the download key of a used token
   still works, so that a machine whose answer was lost can run its line again. Each task reads the table `join_token` once a
@@ -238,13 +240,15 @@ contract; the pact in `pacts/` holds it to the golden masters.
 
 A machine becomes a node, or gets the agent of the running service, with one line:
 
-    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL https://nodes.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' sh "$t")
 
-`qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`). It names the
+`qits nodes invite --node <name>` prints it, with the token. The control service makes the line (`joinLine`) and stores the
+rendered script in `join_script` under its SHA-256 so open invitations keep working across `nodes-control` releases (and
+`GET /join/nodes-agent/<version>/<platform>` serves the script's pinned agent version). It names the
 private address. With `outside` in the request (`qits nodes invite --outside`) the line is for a machine that has no way there:
 
-    curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' \
-      QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' \
+      QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh "$t")
 
 The public address has the port that the deployer names (`QITS_PUBLIC_ENDPOINT_PORT`): none for 443, `:8443` for 8443.
 The public ingress keeps 8443 open, so earlier lines and installed agents that name it go on working.
@@ -433,9 +437,8 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
 **Releases.** Each release publishes the agent as the daemons `nodes-agent-linux-amd64` and `nodes-agent-linux-arm64`
 (`.config/qits/release.yml`), with the release as its version, and after them the script as `nodes-join`.
 
-- **These three are public**, without a sign-in, at `https://public.qits.<domain>/artifacts/public/cli/<name>/latest` and
-  `/<version>`; with `.json` behind it, what the file is (qits-artifacts-goservice, qits-4986). So a machine without any
-  tunnel gets them, and nothing in them may be a secret.
+- New machines download the join script and agent from `nodes-control` (`/join/sh/<sha256>` and
+  `/join/nodes-agent/<version>/<platform>`), not from `qits-artifacts`. Nothing in them may be a secret.
 - `docker/join-script.sh` writes the version and the checksums of both programs into the released script. It downloads the
   program of that version, never the newest one, so the two fit while another release is published. It knows no
   address: the control service and the place of the files come from the environment.

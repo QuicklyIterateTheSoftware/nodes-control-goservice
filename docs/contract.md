@@ -21,7 +21,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | From | To | Address | Proof of who asks |
 |---|---|---|---|
 | joining machine | control service | `POST /join` | a join token |
-| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
+| new machine | control service | `GET /join/sh/<sha256>` (and `GET /join/sh`), the script that joins it, and `GET /join/nodes-agent/<version>/<platform>` (and `GET /join/nodes-agent/<platform>`), the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5) |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
@@ -42,7 +42,8 @@ How the agents build and choose the paths between them is in section 10. The con
   depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
   **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
-  `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
+  `GET /join/sh`, `GET /join/sh/<sha256>`, `GET /join/nodes-agent/<platform>` and `GET /join/nodes-agent/<version>/<platform>`,
+  but only with a download key (section 5), which the ingress checks
   and takes off. Nothing else is there, everything else is a `404`. **They are open only while an invitation with `outside`
   is** (section 5), or 15 minutes after its token was used. At other times the ingress answers `401`, `404` or `503`, and nothing
   reaches the control service. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
@@ -480,14 +481,16 @@ it the node keeps its value, which is 128 at first. An admin changes it later wi
 A new token for the same node replaces the earlier one.
 
 The answer also has `line`: what a person pastes on the machine, as it is. Only the control service decides what is in
-it, so nobody else builds or takes apart such a line:
+it, so nobody else builds or takes apart such a line. It carries the SHA-256 of the rendered join script stored for the
+invitation, verifies the downloaded script before running `sudo`, and wraps the command in a subshell so the temporary
+file is always removed without altering the caller's `EXIT` trap:
 
-    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL https://nodes.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' sh "$t")
 
 **For a machine without a way to the private network** the request has `"outside": true` (default `false`). Then the line takes
 the script and the agent from the public address of section 1, with the token's download key, and joins there:
 
-    curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh "$t")
 
 The public address has a port only when it is not 443: with the ingress on 8443 it is `https://nodes.public.<domain>:8443`
 in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.

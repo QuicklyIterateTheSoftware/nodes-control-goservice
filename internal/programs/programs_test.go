@@ -282,3 +282,44 @@ func TestTheNewestReleaseIsKept(t *testing.T) {
 	}
 	has("2026.2.0")
 }
+
+func TestValidVersion(t *testing.T) {
+	for _, v := range []string{"2026.1224.93000", "1", "0.1.0-rc1+build.2", "a_b"} {
+		if !programs.ValidVersion(v) {
+			t.Errorf("%q should be valid", v)
+		}
+	}
+	for _, v := range []string{"", ".", "-1", "../x", "2026.1/x", "2026.1;reboot", strings.Repeat("a", 129)} {
+		if programs.ValidVersion(v) {
+			t.Errorf("%q should be invalid", v)
+		}
+	}
+}
+
+func TestOpenStreamsAVersion(t *testing.T) {
+	s, p, _ := serving(t, own)
+	s.set(release{version: "2026.2.0", build: other}, release{version: "2026.1.0", build: own})
+
+	body, length, err := p.Open(t.Context(), "nodes-agent-linux-amd64", "2026.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := release{version: "2026.1.0", build: own}.content("linux-amd64")
+	if string(got) != want || length != int64(len(want)) {
+		t.Errorf("got %q (len %d), want %q (len %d)", got, length, want, len(want))
+	}
+
+	if _, _, err := p.Open(t.Context(), "nodes-agent-linux-amd64", "2026.9.9"); err != programs.ErrNotFound {
+		t.Errorf("missing version: got %v, want ErrNotFound", err)
+	}
+
+	s.down = true
+	if _, _, err := p.Open(t.Context(), "nodes-agent-linux-amd64", "2026.1.0"); err == nil || err == programs.ErrNotFound {
+		t.Errorf("down store: got %v, want non-NotFound error", err)
+	}
+}
