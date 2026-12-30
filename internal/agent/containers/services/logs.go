@@ -35,6 +35,7 @@ func noServiceLogs(problem string) control.ServiceLogAnswer {
 }
 
 func (l *Loop) serviceLogs(ctx context.Context, q control.ServiceLogQuestion) control.ServiceLogAnswer {
+	l.looked(ctx)
 	l.mu.Lock()
 	w := l.wanted[q.Service]
 	docker := ""

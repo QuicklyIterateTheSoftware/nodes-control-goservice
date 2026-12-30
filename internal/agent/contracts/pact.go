@@ -430,6 +430,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		manager         = "services, asked by the agent of their manager"
 		swarm           = "a switch to a swarm, asked by the agent of the node"
 		unused          = "a node with unused images, asked by its agent"
+		cleanupRun      = "a clean-up that was asked for, asked by the agent of its node"
 		mirrored        = "a node whose mirror its agent has, asked by its agent"
 		builder         = "a builder of images, asked by the agent of its node"
 		asked           = "a question about a definition, asked by the agent of the manager"
@@ -656,6 +657,30 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		},
 		{
 			State: unused, OperationID: "putAgentContainers", Variant: "(cleanup)", Consumes: []string{"inspect", "inspectServices"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := report(ctx, base, op)
+				return err
+			},
+		},
+		{
+			State: cleanupRun, OperationID: "getAgentContainers", Variant: "(with a clean-up that was asked for)", ReadsHeaders: []string{"ETag"},
+			Consumes: []string{"version", "revision", "network", "containers", "services", "removals", "logs",
+				"cleanup.remove", "cleanup.unusedForSeconds", "cleanup.imagePrefixes[]", "cleanup.run.id", "cleanup.run.remove", "cleanup.run.unusedForSeconds"},
+			Exact: []string{"version"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				raw, _, err := client(base, op).Containers(ctx, "", 0)
+				if err != nil {
+					return err
+				}
+				l, err := control.ParseWanted(raw, laptop)
+				if err == nil && (l.Cleanup == nil || l.Cleanup.Run == nil || l.Cleanup.Run.ID != op.Params["run"] || !l.Cleanup.Run.Remove) {
+					err = fmt.Errorf("the cleanup is read as %+v", l.Cleanup)
+				}
+				return err
+			},
+		},
+		{
+			State: cleanupRun, OperationID: "putAgentContainers", Variant: "(with a clean-up that was asked for)", Consumes: []string{"inspect", "inspectServices"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				_, err := report(ctx, base, op)
 				return err

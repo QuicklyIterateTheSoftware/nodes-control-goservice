@@ -44,3 +44,26 @@ FROM cleanup_removal WHERE at >= sqlc.arg(since) AND (sqlc.narg(node_id)::uuid I
 SELECT node_id, count(*) FILTER (WHERE problem IS NULL)::integer AS removed, count(problem)::integer AS failed,
   coalesce(max(at) FILTER (WHERE problem IS NULL), 'epoch')::timestamptz AS last_removed_at
 FROM cleanup_network_removal WHERE at >= sqlc.arg(since) AND (sqlc.narg(node_id)::uuid IS NULL OR node_id = sqlc.narg(node_id)) GROUP BY node_id;
+
+-- name: InsertCleanupRun :exec
+INSERT INTO cleanup_run (id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, things) VALUES ($1, $2, $3, $4, $5, $6, 'asked', '[]');
+
+-- name: GetCleanupRun :one
+SELECT * FROM cleanup_run WHERE id = $1;
+
+-- name: ListOpenCleanupRuns :many
+-- Those that have not ended, of one node, or of all.
+SELECT * FROM cleanup_run WHERE ended_at IS NULL AND (sqlc.narg(node_id)::uuid IS NULL OR node_id = sqlc.narg(node_id)) ORDER BY asked_at, id;
+
+-- name: TakeCleanupRun :exec
+-- What the agent says of one that has not ended. What was due stays as it was at the look.
+UPDATE cleanup_run SET state = $2, removed = $3, freed_bytes = $4, failed = $5, problem = $6, ended_at = $7, looked_at = $8, things = $9, due_count = $10, due_bytes = $11
+WHERE id = $1 AND ended_at IS NULL;
+
+-- name: ListCleanupRunsOf :many
+-- The newest first, without the things.
+SELECT id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, looked_at, '[]'::jsonb AS things, due_count, due_bytes, removed, freed_bytes, failed, ended_at, problem
+FROM cleanup_run WHERE node_id = $1 AND asked_at >= sqlc.arg(since) ORDER BY asked_at DESC, id;
+
+-- name: DeleteOldCleanupRuns :exec
+DELETE FROM cleanup_run WHERE asked_at < sqlc.arg(since);
