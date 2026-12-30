@@ -6739,7 +6739,7 @@
       "slug": "a-release-of-the-agent",
       "params": {
         "platform": "linux-amd64",
-        "sha256": "2a301d8831e6a4dabdf4c0731df90c703b574fbbbcef88fe734d69cfbb9e2990",
+        "sha256": "b54b87187a319e68d4f3bf4878e6732f97bee9283b4e01597824e8017f2a3182",
         "version": "2026.1224.93000"
       },
       "dependsOn": [],
