@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
 
@@ -48,8 +49,13 @@ type Publisher interface {
 // How long qits-events keeps each event that is published here: 30 days, as nobody replays them from the start of
 // the log.
 var keep = map[string]eventstream.Keep{
-	DirectConnectionSuggested: eventstream.KeepDays(30),
-	DeviceRemoved:             eventstream.KeepDays(30),
+	DirectConnectionSuggested:    eventstream.KeepDays(30),
+	DeviceRemoved:                eventstream.KeepDays(30),
+	nodes.NodeLost:               eventstream.KeepDays(30),
+	nodes.NodeBack:               eventstream.KeepDays(30),
+	nodes.NodeMaintenanceStarted: eventstream.KeepDays(30),
+	nodes.NodeMaintenanceEnded:   eventstream.KeepDays(30),
+	nodes.NodeOomKilled:          eventstream.KeepDays(30),
 }
 
 // publish sends e with how long it is kept. A name that is not in keep is not published.
@@ -98,6 +104,13 @@ func Removed(to Publisher) func(context.Context, apigen.Device) error {
 			Name: DeviceRemoved, OccurredAt: *d.RemovedAt, Description: fmt.Sprintf("the device %s is removed", d.Name),
 			Payload: removed{DeviceID: d.ID, Owner: d.Owner, Name: d.Name, PublicKey: d.PublicKey, Address: d.Address, Reason: d.RemovedReason.String()},
 		})
+	}
+}
+
+// Happened publishes what happened to a node. The caller tries again after an error, with the same id.
+func Happened(to Publisher) func(context.Context, nodes.Happening) error {
+	return func(ctx context.Context, h nodes.Happening) error {
+		return publish(ctx, to, eventstream.Event{ID: h.ID, Name: h.Name, OccurredAt: h.OccurredAt, Description: h.Description, Payload: h.Payload})
 	}
 }
 

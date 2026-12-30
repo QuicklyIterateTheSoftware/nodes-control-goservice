@@ -536,6 +536,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Happening",
+      "table": "happening",
+      "marking": "technical",
+      "reason": "the events of a node that are still to be published, and those of the last day",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinToken",
       "table": "join_token",
       "marking": "technical",
@@ -883,6 +893,16 @@
           "cardinality": "single"
         }
       ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeLost",
+      "table": "node_lost",
+      "marking": "technical",
+      "reason": "the nodes that were told as lost, so that each loss and each return is told once",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
     },
     {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeManaged",

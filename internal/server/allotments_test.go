@@ -207,7 +207,7 @@ func TestManyRequestsAtOnceDoNotPassTheAllotment(t *testing.T) {
 func another(e *testkit.Env) *nodes.Nodes {
 	was := e.Nodes
 	return nodes.New(&nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
-		Announce: was.Announce, Changed: was.Changed})
+		Announce: was.Announce, Changed: was.Changed, Happened: was.Happened})
 }
 
 // With the numbers of ws-proof: 40960 MiB, of which workspaces have all that they can get.
