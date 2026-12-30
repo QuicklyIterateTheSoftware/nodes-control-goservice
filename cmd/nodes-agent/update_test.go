@@ -16,7 +16,9 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
@@ -1494,12 +1496,11 @@ func (e *expiring) Deadline() (time.Time, bool) {
 }
 
 // The deadline passes while systemctl stop hangs: the launch ends there and does nothing more. The check for an old helper (is-active and show) and its
-// replacement (stop, reset-failed and systemd-run) share one budget. No clock decides here: the deadline passes once stop is in the log.
+// replacement (stop, reset-failed and systemd-run) share one budget. No clock decides here: the deadline passes once stop has begun, and stop ends only when it
+// is killed. In the bubble of synctest the time stands still while the launch waits for a process, so a time limit of its own never ends stop either. A launch
+// that does not end stop at the deadline hangs, and hung makes a failure of that.
 func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
-	sleepBin, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
+	const hung = time.Minute
 	oldDesc := updaterInstallDescription(strings.Repeat("c", 64))
 
 	for _, holdLock := range []bool{false, true} {
@@ -1520,6 +1521,20 @@ func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 
 			bin, state := t.TempDir(), t.TempDir()
 			callLog := filepath.Join(state, "calls.log")
+			// stop writes a line to begun, and then waits for one from held.
+			fifo := func(name string) *os.File {
+				path := filepath.Join(state, name)
+				if err := syscall.Mkfifo(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.OpenFile(path, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				return f
+			}
+			begun, held := fifo("begun"), fifo("held")
 			runScript := fmt.Sprintf(`#!/bin/sh
 echo systemd-run >> %q
 echo "Failed to start transient service unit: Unit %s was already loaded." >&2
@@ -1536,10 +1551,12 @@ if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = 
 	exit 0
 fi
 if [ "$1" = "stop" ] && [ "$2" = %q ]; then
-	exec %s 60
+	echo >> %q
+	read line < %q
+	exit 0
 fi
 exit 1
-`, callLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, sleepBin)
+`, callLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, begun.Name(), held.Name())
 			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1548,33 +1565,51 @@ exit 1
 			}
 			t.Setenv("PATH", bin)
 
-			ctx := newExpiring(t.Context())
-			ended := make(chan error, 1)
-			go func() { ended <- installUpdaterOnce(ctx, time.Now().Add(time.Hour), time.Hour, s, nil) }()
 			calls := func() string {
 				raw, _ := os.ReadFile(callLog)
 				return string(raw)
 			}
-			stop := "stop " + service.UpdateInstallUnit + "\n"
-			for !strings.Contains(calls(), stop) {
-				select {
-				case err := <-ended:
-					t.Fatalf("the launch ended before systemctl stop: %v\n%s", err, calls())
-				case <-time.After(5 * time.Millisecond):
-				}
-			}
-			ctx.expire()
+			// Made outside the bubble, so this one runs on the real clock.
+			tooLong := make(chan struct{})
+			defer time.AfterFunc(hung, func() { close(tooLong) }).Stop()
 
-			if err := <-ended; !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("expected deadline error from slow systemctl stop, got %v", err)
-			}
-			if n := ctx.budgets.Load(); n != 1 {
-				t.Errorf("the launch made %d time budgets, want one for all its calls", n)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx := newExpiring(t.Context())
+				ended := make(chan error, 1)
+				go func() {
+					ended <- installUpdaterOnce(ctx, time.Now().Add(time.Hour), time.Hour, s, nil)
+					begun.Close()
+				}()
+				if _, err := begun.Read(make([]byte, 1)); err != nil {
+					t.Fatalf("the launch ended before systemctl stop: %v\n%s", <-ended, calls())
+				}
+				expired := time.Now()
+				ctx.expire()
+
+				var err error
+				select {
+				case err = <-ended:
+				case <-tooLong:
+					t.Error("systemctl stop delays the network start: it goes on after the deadline of the launch")
+					if _, err := held.WriteString("\n"); err != nil {
+						t.Error(err)
+					}
+					err = <-ended
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("expected deadline error from slow systemctl stop, got %v", err)
+				}
+				if took := time.Since(expired); took != 0 {
+					t.Errorf("the launch waited %s after its deadline", took)
+				}
+				if n := ctx.budgets.Load(); n != 1 {
+					t.Errorf("the launch made %d time budgets, want one for all its calls", n)
+				}
+			})
 			if s.UpdaterInstalled() {
 				t.Error("unexpected inline fallback installation on slow stop")
 			}
-			if !strings.HasSuffix(calls(), stop) {
+			if !strings.HasSuffix(calls(), "stop "+service.UpdateInstallUnit+"\n") {
 				t.Errorf("the launch went on after its deadline:\n%s", calls())
 			}
 		})
