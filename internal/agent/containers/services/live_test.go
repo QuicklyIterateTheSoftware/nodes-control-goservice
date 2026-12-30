@@ -81,6 +81,7 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 	if l := w.report(one).Live; l == nil || l.Labels[hostclaim] != "first.example" || l.Image != "app:1" {
 		t.Errorf("%s", w.show())
 	}
+	w.later(time.Minute) // the old task has run for long
 	w.d.Break("app:2")
 	release := w.d.HoldTasks("dev-one") // else the rollback may come before anybody looks
 	w.next(one, control.OperationDeploy, func(_ *control.WantedService, d *control.ServiceDefinition) {

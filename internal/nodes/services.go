@@ -219,13 +219,20 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 
 // decided is the result of a deployment whose definition was tried already, nil when it is to be tried: whoever lost the answer or the result asks again, and may say
 // it in other words then (nodes-127). Only what was healthy last can come back by its own name over a definition that failed, as nothing good may run.
+// A superseded result counts only when the deployment has no other one: nobody began that request, so it takes nothing away from an earlier result (nodes-141).
 func (w *work) decided(ctx context.Context, id, deployment string) (*store.ServiceResult, error) {
 	results, err := w.ListServiceResults(ctx, id) // the newest first
 	if err != nil {
 		return nil, err
 	}
 	results = slices.DeleteFunc(results, func(r store.ServiceResult) bool { return r.Operation != apigen.ServiceOperationDeploy.String() })
-	i := slices.IndexFunc(results, func(r store.ServiceResult) bool { return r.ReturnsTo == nil && deref(r.Deployment) == deployment })
+	of := func(r store.ServiceResult) bool { return r.ReturnsTo == nil && deref(r.Deployment) == deployment }
+	i := slices.IndexFunc(results, func(r store.ServiceResult) bool {
+		return of(r) && r.Outcome != apigen.ServiceOutcomeSuperseded.String()
+	})
+	if i < 0 {
+		i = slices.IndexFunc(results, of)
+	}
 	switch {
 	case i < 0 || results[i].Outcome == apigen.ServiceOutcomePending.String():
 		return nil, nil

@@ -121,6 +121,9 @@ type item struct {
 	uses    []string // the secrets that it is about to be sent with: they are not removed
 	missing int      // how often something that the definition names was gone when the service was sent
 
+	left   []control.FailedTask // of the version that Swarm rolled back: it forgets a task after some more of the same slot
+	leftOf int64                // the generation of left
+
 	hide  *redact.Redactor
 	hides hides // what hide was made of
 
