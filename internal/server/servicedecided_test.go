@@ -96,6 +96,12 @@ func TestOnlyTheLastHealthyDeploymentComesBack(t *testing.T) {
 		{"d1 healthy, d2 healthy, back healthy, d3 failed", []string{"d1", "d2"}, []string{"d3"}},
 		{"d1 healthy, d2 healthy, back failed", []string{"d2"}, []string{"d1"}},
 		{"d1 healthy, d2 healthy, back healthy, d3 healthy, back healthy, d4 failed", []string{"d1", "d3"}, []string{"d2", "d4"}}, // the second one goes back to the first
+		{"d1 healthy, d2 healthy, d3 failed, d2 superseded, d4 failed", []string{"d2"}, []string{"d1", "d3", "d4"}},
+		{"d1 healthy, d2 healthy, d3 failed, d2 superseded, d4 superseded, d5 failed", []string{"d2"}, []string{"d1", "d3", "d4", "d5"}},
+		{"d1 healthy, d2 healthy, d3 failed, d2 superseded, d4 failed, d2 failed", nil, []string{"d1", "d2", "d3", "d4"}},
+		{"d1 healthy, d2 failed, back healthy, d3 failed, d1 superseded, d4 failed", []string{"d1"}, []string{"d2", "d3", "d4"}},
+		{"d1 healthy, d2 superseded, d3 failed", []string{"d1"}, []string{"d2", "d3"}},
+		{"d1 healthy, d2 healthy, d3 failed, d2 superseded, d4 rolled-back", nil, []string{"d1", "d2", "d3", "d4"}},
 		{"d1 healthy, d2 healthy, d3 pending", nil, []string{"d1", "d2"}},
 		{"d1 healthy, d2 healthy, d3 healthy", nil, []string{"d1", "d2", "d3"}},
 		{"d1 healthy, d2 healthy, d3 rolled-back", nil, []string{"d1", "d2", "d3"}},
@@ -118,7 +124,12 @@ func TestOnlyTheLastHealthyDeploymentComesBack(t *testing.T) {
 						continue
 					}
 					generation := before.Generation
-					if before = alpha.becomes(t, id, outcome, nil, image(word)); before.Generation != generation+1 {
+					if outcome == "superseded" { // no agent begins it, so the next step overtakes it
+						before = putService(t, e, id, 200, image(word))
+					} else {
+						before = alpha.becomes(t, id, outcome, nil, image(word))
+					}
+					if before.Generation != generation+1 {
 						t.Fatalf("%s: %+v", step, before)
 					}
 					outcomes[word] = outcome
