@@ -9,7 +9,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 )
 
-// change is what is new about a node, for whoever shows it. The names are part of docs/contract.md.
+// change is what is new about a node, for whoever shows it. The names are in the table untold and go nowhere else.
 type change string
 
 const (
@@ -39,7 +39,7 @@ const (
 	reportEvery = time.Minute
 )
 
-// tell notes a change of nodes, which is published once this write is done and the last event is old enough.
+// tell notes a change of nodes, which the live stream says once this write is done and the last telling is old enough.
 func (t *tx) tell(ctx context.Context, what change, nodes ...string) error {
 	for _, id := range nodes {
 		if err := t.PutUntold(ctx, store.PutUntoldParams{NodeID: id, Change: string(what), Hurry: !t.reported}); err != nil {
@@ -63,7 +63,7 @@ func (n *Nodes) due(ctx context.Context, q *store.Queries, network store.Network
 	return since >= every || since < 0, nil // the clock was set back
 }
 
-// takeUntold is what to publish after this write, by node.
+// takeUntold is what to tell after this write, by node.
 func (n *Nodes) takeUntold(ctx context.Context, q *store.Queries, network store.Network) (telling, error) {
 	if due, err := n.due(ctx, q, network); err != nil || !due {
 		return telling{}, err
@@ -87,7 +87,7 @@ func (n *Nodes) takeUntold(ctx context.Context, q *store.Queries, network store.
 	return telling{changes: out, was: network.ToldAt, at: &at}, q.SetToldAt(ctx, at)
 }
 
-// TellRest publishes what had to wait, if its time has come.
+// TellRest tells what had to wait, if its time has come.
 func (n *Nodes) TellRest(ctx context.Context) error {
 	q := store.New(n.Pool)
 	network, err := q.GetNetwork(ctx)

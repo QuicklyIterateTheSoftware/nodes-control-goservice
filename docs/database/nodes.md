@@ -445,6 +445,7 @@ erDiagram
     boolean out_of_memory "not null"
     text problem
     jsonb pull
+    boolean pull_failed "not null"
     timestamptz started_at
     text state "not null"
     timestamptz state_since "not null"

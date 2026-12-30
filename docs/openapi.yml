@@ -6,8 +6,8 @@ openapi: 3.1.0
 info:
   title: nodes-control API
   description: >-
-    The event NodesChanged says which nodes to read again: after joins, removals, reports of other paths, and every
-    write here. There is at most one in 5 seconds, and one a minute while only agents report something. docs/contract.md, section 11.
+    GET /nodes/api/live?of=nodes says which nodes to read again: after joins, removals, reports of other paths, and every
+    write here. It says so at most once in 5 seconds, and once a minute while only agents report something. docs/contract.md, section 11.
   version: "0"
 x-qits-subtrees:
   /nodes/q/:
@@ -124,7 +124,7 @@ components:
         abilities:
           type: array
           maxItems: 100
-          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
           items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
@@ -610,6 +610,7 @@ components:
         outOfMemory: { type: boolean, description: "It ended because it needed more than memoryMb." }
         health: { $ref: "#/components/schemas/ContainerHealth" }
         problem: { type: [string, "null"], description: "Why it failed, for people. Of one that runs: what does not go on, which is no fault while memoryWaits is there." }
+        pullFailed: { type: boolean, description: "True: pulling the image of this generation failed, and the container of an older generation runs on, with problem saying why. Left out otherwise." }
         pull:
           description: "How far the pull of the image is, while pulling."
           oneOf:
@@ -759,6 +760,7 @@ components:
         job: { type: boolean, description: "It does a piece of work and ends, as the container of a release does. The memory of a job may go past the allotment of its service on the node while memory is free there. Left out or false, it is permanent, and never does (docs/contract.md, section 14.11)." }
         imageBuilds: { type: boolean, description: "What a rootless BuildKit in it needs. Only with a numeric user that is not 0, with dropCapabilities, and without noNewPrivileges." }
         processSandbox: { type: boolean, description: "Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows." }
+        keepOnPullFailure: { type: boolean, description: "True: when pulling the image of a new generation fails, leave the running container of the previous generation running and report pullFailed with problem instead of stopping it. Left out or false: stop it and report failed." }
         volumes:
           type: array
           maxItems: 64
@@ -1115,6 +1117,7 @@ components:
         outOfMemory: { type: boolean }
         health: { $ref: "#/components/schemas/ContainerHealth" }
         problem: { type: [string, "null"] }
+        pullFailed: { type: boolean }
         imageDigest: { type: [string, "null"] }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576 }
         memoryChange: { type: integer, format: int64, minimum: 1 }
@@ -1992,6 +1995,7 @@ components:
         imageDigest: { type: [string, "null"], maxLength: 512 }
         memoryUsedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Without the files that Linux only keeps in memory. Null until it was measured." }
         problem: { type: [string, "null"], description: "Why it failed. The service keeps the first 1000 characters, in one line." }
+        pullFailed: { type: boolean, description: "True: pulling the image of this generation failed, and the container of an older generation runs on. Left out otherwise." }
         pull:
           oneOf:
           - $ref: "#/components/schemas/ContainerPull"
@@ -3589,6 +3593,7 @@ components:
           items: { $ref: "#/components/schemas/ContainerTmpfs" }
         swapMb: { type: integer, format: int32, minimum: 1, description: "The swap beside memoryMb. Left out: none." }
         processSandbox: { type: boolean, description: "Left out: false." }
+        keepOnPullFailure: { type: boolean, description: "Left out: false." }
     Weekday:
       type: string
       enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
@@ -3747,7 +3752,7 @@ paths:
       summary: What the agent of each node last measured of its machine
       description: >-
         Memory, processors, load and file systems, as the agents send them every 15 seconds. They do not count as a change:
-        no NodesChanged tells of them.
+        the live stream of the nodes does not tell of them.
       operationId: listNodeResources
       tags: [Nodes]
       x-qits-no-action: "Not a command yet: the CLI and the MCP service follow in a ticket of their own."

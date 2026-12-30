@@ -56,6 +56,11 @@ func onItsWay(l store.ListLoadsRow) bool {
 	return l.Wanted == apigen.ContainerWantedRunning.String() && takes(l)
 }
 
+// pullFailedNow reports whether the agent reported a pull failure for the container's current generation.
+func pullFailedNow(l store.ListLoadsRow) bool {
+	return l.PullFailed && l.ReportedGeneration != nil && *l.ReportedGeneration == l.Generation
+}
+
 func requestOf(c store.Container) (r apigen.ContainerRequest, err error) {
 	return r, json.Unmarshal(c.Spec, &r)
 }
@@ -90,6 +95,9 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 	}
 	if !is(r.Job) {
 		r.Job = nil // the same request
+	}
+	if !is(r.KeepOnPullFailure) {
+		r.KeepOnPullFailure = nil // the same request
 	}
 	if err := validRequest(r); err != nil {
 		return out, false, err
@@ -227,7 +235,7 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	if err != nil {
 		return err
 	}
-	if same && onItsWay(own) && (r.MemoryMb == c.MemoryMb || r.MemoryMb == c.RequestedMemoryMb) {
+	if same && onItsWay(own) && !pullFailedNow(own) && (r.MemoryMb == c.MemoryMb || r.MemoryMb == c.RequestedMemoryMb) {
 		return nil
 	}
 	owner := c.Owner // which stays when a person requests it anew
@@ -342,7 +350,7 @@ func (n *Nodes) ownVolumes(ctx context.Context, w *work, node, container string,
 func (n *Nodes) StartContainer(ctx context.Context, id, by string) (apigen.Container, error) {
 	return n.changeContainer(ctx, id, func(w *work, c store.Container) error {
 		own, err := w.load(ctx, c.ID)
-		if err != nil || onItsWay(own) {
+		if err != nil || (onItsWay(own) && !pullFailedNow(own)) {
 			return err
 		}
 		r, err := requestOf(c)

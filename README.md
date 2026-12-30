@@ -27,7 +27,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Agents measure** their machine's memory, processors, load and file systems, and send them every 15 s
   (`internal/nodes/resources.go`). `GET /nodes/api/resources` has the last values of each node, `current` up to 60 s,
   then `out-of-date`, or `missing`. Only the newest are kept, in the table `node_resources`, and they tell nobody
-  anything: no `NodesChanged`. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
+  anything, also not the live stream of the nodes. A removal and a join delete them. The load (contract, section 4.6) says of each figure whether it
   is of the machine, of the container that the node is, or of that container's host. Placement does not read it.
 - **Direct connections** (`internal/nodes/direct.go`): a node calls another at an address, and the pair needs no
   gateway. Every role that may read may define one, as it opens no port; only the admin roles may use an address
@@ -42,7 +42,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit wakes one read of the containers and of the free memory of the nodes, and another one
   of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
-  With `of=nodes` it only says which nodes changed, for pages (`changesstream.go`, contract section 11.1): at the same moments as `NodesChanged`.
+  With `of=nodes` it only says which nodes changed, for pages (`changes.go` and `changesstream.go`, contract section 11): at most once in 5
+  seconds, and at most once a minute while only agents report something. What has to wait is in the table `untold`.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -65,7 +66,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   know is listed, and of that only stopped containers can go by themselves, with the cleanup. Volumes and services never do.
 - **Cleanup** (`cleanup.go`, contract section 20): the wanted list says what the agents look for, images of this platform, stopped containers that nobody
   knows and networks that an agent made and nothing needs, and whether they remove it. By default they do; with `QITS_NODES_CLEANUP=report` they only report. `GET /nodes/api/cleanups` and `GET /nodes/api/nodes/<node>/cleanup` show what is due, what
-  stays and why, and what was removed in the last 30 days. It tells nobody anything: no `NodesChanged`.
+  stays and why, and what was removed in the last 30 days. It tells nobody anything.
 - **Mirrors** (`mirror.go`, contract section 23): the agent of a node can run its mirror for git, packages and images in the place of the runner of qits-system.
   **That is off for every node until an admin switches it** with `qits nodes mirrors switch`; section 23.5 has the steps, and the way back. `internal/config/Dockerfile.pins` has the
   release of the mirror, which qits-maintenance raises. Each such mirror gets a client of its own at qits-idp (`internal/idp`).
@@ -96,10 +97,9 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **Three events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
-  address, and `NodesChanged` (`internal/nodes/changes.go`), which says whose data to read again: at most one in 5
-  seconds, and at most one a minute while only agents report something. What has to wait is in the table `untold`.
-  `DeviceRemoved` comes for each removed device, and is tried again until it is published. qits-events keeps them for 30 days.
+- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+  address, and `DeviceRemoved` for each removed device, which is tried again until it is published. qits-events keeps them for 30 days.
+  Only what somebody acts on may be an event: `internal/bus/allowedevents_test.go` lists each with who does. What a page shows goes on the live stream.
 
 ## What is public
 

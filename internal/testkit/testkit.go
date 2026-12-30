@@ -95,6 +95,8 @@ type Env struct {
 	Idp    *Idp
 	// Events are what the service published.
 	Events *Events
+	// Told are the changes of nodes that the live stream was told of.
+	Told *Told
 	// Store has the releases of the agent.
 	Store *Store
 	// Programs is what Serve takes in the place of Store, when it is set.
@@ -125,11 +127,11 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Told: &Told{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
-		Announce: bus.Announce(e.Events, log), Changed: bus.Changed(e.Events, log), DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
+		Announce: bus.Announce(e.Events, log), Changed: e.Told.add, DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
 		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
 		Core: nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
 	})
@@ -215,6 +217,7 @@ func (e *Env) Quiet(t testing.TB) {
 	e.Exec(t, "DELETE FROM untold")
 	e.Exec(t, "UPDATE network SET told_at = NULL")
 	e.Events.Take()
+	e.Told.Take()
 }
 
 // Exec runs one statement on the service's database.
@@ -642,6 +645,27 @@ func (s *Events) Take(names ...string) []eventstream.Event {
 	defer s.mu.Unlock()
 	out := slices.DeleteFunc(s.sent, func(e eventstream.Event) bool { return names != nil && !slices.Contains(names, e.Name) })
 	s.sent = nil
+	return out
+}
+
+// Told keeps what is told of changed nodes.
+type Told struct {
+	mu  sync.Mutex
+	all [][]nodes.Changes
+}
+
+func (s *Told) add(_ context.Context, changes []nodes.Changes) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.all = append(s.all, changes)
+}
+
+// Take is what was told since the last call, each telling by itself.
+func (s *Told) Take() [][]nodes.Changes {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.all
+	s.all = nil
 	return out
 }
 

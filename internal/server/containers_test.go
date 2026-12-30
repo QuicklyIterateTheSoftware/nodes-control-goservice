@@ -43,6 +43,7 @@ type container struct {
 	StartedAt, FinishedAt, ReportedAt *time.Time
 	ExitCode                          *int
 	OutOfMemory                       bool
+	PullFailed                        bool
 	MemoryUsedBytes                   *int64
 	Inspect                           json.RawMessage
 }
@@ -65,10 +66,11 @@ type wanted struct {
 				ReadOnly                   bool
 				Subpath                    *string
 			}
-			Directories    []wantedDirectory
-			Tmpfs          []wantedTmpfs
-			SwapMb         int
-			ProcessSandbox bool
+			Directories       []wantedDirectory
+			Tmpfs             []wantedTmpfs
+			SwapMb            int
+			ProcessSandbox    bool
+			KeepOnPullFailure bool
 		}
 		SecretNames       []string
 		Sealed, SealedFor *string
