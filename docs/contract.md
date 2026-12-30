@@ -1798,7 +1798,9 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   and the answer is `200` with the service as it is. So a caller that lost the result, or that builds its definition from what it finds and says it in other words the next time, never starts a version again that was rolled back.
   - **The result** is `result` of the answer while that generation is the present one, and in any case the newest one with the operation `deploy` and no `returnsTo` in `results?deployment=`. Read it there before you ask again.
   - `superseded` is a result too. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
-  - **One exception:** a deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+  - **One exception:** the last deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+    An older one that was `healthy` is not taken again: request its definition with another `deployment`.
+    After a rollback that got `healthy` (section 16.8) there can be two: the last one that was requested and was `healthy`, and the one whose definition the rollback put back.
   - The memory of it is that of the results: the last 20 generations of the service, and nothing once the service is removed or handed back.
   - While the result is `pending`, another definition with the same `deployment` is a new request, as with any other: it overtakes one that has not begun, and gets `update-running` after that.
 - Each request that changes something, each restart and each change of `replicas` is a new **generation** with one **result**.
