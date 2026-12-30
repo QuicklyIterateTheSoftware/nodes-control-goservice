@@ -48,6 +48,8 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
   With `of=nodes` it only says which nodes changed, for pages (`changes.go` and `changesstream.go`, contract section 11): at most once in 5
   seconds, and at most once a minute while only agents report something. What has to wait is in the table `untold`.
+- **The stream of use** (`usestream.go`, `GET /nodes/api/use/live`, contract section 14.10.1): a WebSocket on which a page asks for what it shows. The figures are in memory only, from the reports of
+  the agents, which come every 5 s while somebody watches.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -101,9 +103,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+- **The events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
   address, and `DeviceRemoved` for each removed device, which is tried again until it is published. qits-events keeps them for 30 days.
   Only what somebody acts on may be an event: `internal/bus/allowedevents_test.go` lists each with who does. What a page shows goes on the live stream.
+- **What happens to a node** (nodes-144, `docs/contract.md` section 11.2): `NodeLost` and `NodeBack` (`internal/nodes/contact.go`), `NodeMaintenanceStarted` and `NodeMaintenanceEnded`, and `NodeContainerOomKilled`
+  (`internal/nodes/happenings.go`). Each is a row of `happening`, written in the transaction that finds it out and published from there. A rollback to a release before them publishes none, and what was due then is told after the next release.
 
 ## What is public
 

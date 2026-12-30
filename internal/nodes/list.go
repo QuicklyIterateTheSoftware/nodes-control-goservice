@@ -244,6 +244,10 @@ func (n *Nodes) drop(ctx context.Context, t *tx, node store.Node) error {
 	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node.ID, Now: n.now()}); err != nil {
 		return err
 	}
+	sharers, err := t.SharersAllowingNode(ctx, node.ID)
+	if err != nil {
+		return err
+	}
 	if err := t.AllowDeletingNodes(ctx); err != nil {
 		return err
 	}
@@ -252,12 +256,19 @@ func (n *Nodes) drop(ctx context.Context, t *tx, node store.Node) error {
 	} else if deleted == 0 {
 		return errors.New("the database keeps the node")
 	}
+	for _, sharer := range sharers {
+		if sharer != node.ID {
+			if err := n.shareChanged(ctx, t, sharer); err != nil {
+				return err
+			}
+		}
+	}
 	if err := t.tell(ctx, changeDeleted, node.ID); err != nil {
 		return err
 	}
 	if err := n.dockerAway(ctx, t, node.ID); err != nil {
 		return err
 	}
-	_, err := t.change(ctx)
+	_, err = t.change(ctx)
 	return err
 }

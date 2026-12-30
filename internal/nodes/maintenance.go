@@ -168,7 +168,7 @@ func (n *Nodes) maintains(ctx context.Context, do func(t *tx, w *work) error) er
 }
 
 // changeMaintenance changes the windows of a node, and carries out at once what they say then.
-func (n *Nodes) changeMaintenance(ctx context.Context, target string, do func(t *tx, node store.Node, of windows, now time.Time) error) (out apigen.NodeMaintenance, err error) {
+func (n *Nodes) changeMaintenance(ctx context.Context, target, by string, do func(t *tx, node store.Node, of windows, now time.Time) error) (out apigen.NodeMaintenance, err error) {
 	err = n.maintains(ctx, func(t *tx, w *work) error {
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
@@ -185,7 +185,7 @@ func (n *Nodes) changeMaintenance(ctx context.Context, target string, do func(t 
 		if all, err = readWindows(ctx, t.Queries); err != nil {
 			return err
 		}
-		if _, err := n.tend(ctx, t, w, node.ID, all[node.ID], now); err != nil {
+		if _, err := n.tend(ctx, t, w, node.ID, all[node.ID], now, by); err != nil {
 			return err
 		}
 		out, err = maintenanceView(ctx, t.Queries, node, now)
@@ -195,8 +195,8 @@ func (n *Nodes) changeMaintenance(ctx context.Context, target string, do func(t 
 }
 
 // tend carries out what the windows of a node say now. It finds out itself what is to be done, so it does not matter when the last one was, nor whether
-// another task was faster. Doing nothing it says so.
-func (n *Nodes) tend(ctx context.Context, t *tx, w *work, node string, of windows, now time.Time) (did bool, err error) {
+// another task was faster. Doing nothing it says so. by is who has just changed the windows, "" when only the time has passed.
+func (n *Nodes) tend(ctx context.Context, t *tx, w *work, node string, of windows, now time.Time, by string) (did bool, err error) {
 	if of.hand != nil && of.hand.EndsAt != nil && !now.Before(*of.hand.EndsAt) {
 		if _, err := w.DeleteMaintenanceWindow(ctx, node); err != nil {
 			return false, err
@@ -214,6 +214,7 @@ func (n *Nodes) tend(ctx context.Context, t *tx, w *work, node string, of window
 		}
 		if changed, err = w.PutMaintenanceTold(ctx, node); changed > 0 {
 			n.Log.InfoContext(ctx, "the maintenance of a node starts", "node", node, "since", held.from, "until", held.until, "containers", containersOf(held.stop).String(), "reason", held.reason)
+			err = n.maintenanceStarts(ctx, t, node, of, *held, now)
 		}
 	case held == nil && soon == nil:
 		if err := n.startAfterMaintenance(ctx, w, node, now, &did); err != nil {
@@ -221,12 +222,36 @@ func (n *Nodes) tend(ctx context.Context, t *tx, w *work, node string, of window
 		}
 		if changed, err = w.DeleteMaintenanceTold(ctx, node); changed > 0 {
 			n.Log.InfoContext(ctx, "the maintenance of a node has ended", "node", node)
+			err = n.maintenanceEnds(ctx, t, node, now, by)
 		}
 	}
 	if err != nil || changed == 0 {
 		return did, err
 	}
 	return true, t.tell(ctx, changeMaintenance, node)
+}
+
+func (n *Nodes) maintenanceStarts(ctx context.Context, t *tx, id string, of windows, held windowSpan, now time.Time) error {
+	node, err := t.GetNode(ctx, id)
+	if err != nil {
+		return err
+	}
+	var by *string // nobody has started a recurring one
+	if of.hand != nil && byHand(*of.hand).holds(now) {
+		by = &of.hand.SetBy
+	}
+	t.happened = true
+	return n.happens(ctx, t.Queries, NodeMaintenanceStarted, id, now, maintenanceStarted{nodeNamed{id, node.TargetName}, held.from, held.until, held.reason, containersOf(held.stop), by},
+		"%s", maintenanceWords(node.TargetName, held.until, held.reason, now))
+}
+
+func (n *Nodes) maintenanceEnds(ctx context.Context, t *tx, id string, now time.Time, by string) error {
+	node, err := t.GetNode(ctx, id)
+	if err != nil {
+		return err
+	}
+	t.happened = true
+	return n.happens(ctx, t.Queries, NodeMaintenanceEnded, id, now, maintenanceEnded{nodeNamed{id, node.TargetName}, now, orNil(by)}, "the maintenance of %s has ended", node.TargetName)
 }
 
 // stopForMaintenance stops what runs on a node or is on its way there, and notes it. It leaves what has ended by itself, which would else start again;
@@ -316,7 +341,7 @@ func (n *Nodes) TendMaintenance(ctx context.Context) error {
 			return err
 		}
 		for _, node := range due { // another task may have done it: then there is nothing left to do
-			if _, err := n.tend(ctx, t, w, node, all[node], n.now()); err != nil {
+			if _, err := n.tend(ctx, t, w, node, all[node], n.now(), ""); err != nil {
 				return err
 			}
 		}
@@ -414,7 +439,7 @@ func (n *Nodes) PutMaintenance(ctx context.Context, target string, r WindowReque
 	if err != nil {
 		return apigen.NodeMaintenance{}, err
 	}
-	return n.changeMaintenance(ctx, target, func(t *tx, node store.Node, of windows, now time.Time) error {
+	return n.changeMaintenance(ctx, target, by, func(t *tx, node store.Node, of windows, now time.Time) error {
 		row := store.PutMaintenanceWindowParams{NodeID: node.ID, StartsAt: now, Reason: reason, Containers: containersOf(r.Stop).String(), SetBy: by, SetAt: now}
 		if r.StartsAt != "" {
 			if row.StartsAt, err = timeOrDuration("startsAt", r.StartsAt, now); err != nil {
@@ -451,7 +476,7 @@ func (n *Nodes) PutMaintenance(ctx context.Context, target string, r WindowReque
 
 // EndMaintenance ends the window by hand of a node, also one that is still to start.
 func (n *Nodes) EndMaintenance(ctx context.Context, target, by string) (apigen.NodeMaintenance, error) {
-	return n.changeMaintenance(ctx, target, func(t *tx, node store.Node, of windows, _ time.Time) error {
+	return n.changeMaintenance(ctx, target, by, func(t *tx, node store.Node, of windows, _ time.Time) error {
 		if of.hand == nil {
 			return nil
 		}
@@ -496,7 +521,7 @@ func (n *Nodes) AddMaintenanceSchedule(ctx context.Context, target string, r Sch
 	if err != nil {
 		return none, err
 	}
-	out, err := n.changeMaintenance(ctx, target, func(t *tx, node store.Node, of windows, now time.Time) error {
+	out, err := n.changeMaintenance(ctx, target, by, func(t *tx, node store.Node, of windows, now time.Time) error {
 		if len(of.schedules) >= maxMaintenanceSchedules {
 			return Invalid("the node has %d recurring windows already, which is the limit", len(of.schedules))
 		}
@@ -524,7 +549,7 @@ func (n *Nodes) EndMaintenanceOccurrence(ctx context.Context, target, schedule, 
 			return none, Invalid("startedAt is the startedAt of the recurring window, such as 2026-12-31T22:00:00Z, and not %.40q", startedAt)
 		}
 	}
-	return n.changeMaintenance(ctx, target, func(t *tx, node store.Node, of windows, now time.Time) error {
+	return n.changeMaintenance(ctx, target, by, func(t *tx, node store.Node, of windows, now time.Time) error {
 		id, _ := containerID(schedule)
 		i := slices.IndexFunc(of.schedules, func(r recurring) bool { return r.ID == id })
 		if i < 0 {
@@ -552,7 +577,7 @@ func (n *Nodes) EndMaintenanceOccurrence(ctx context.Context, target, schedule, 
 
 // RemoveMaintenanceSchedule takes a recurring window from a node.
 func (n *Nodes) RemoveMaintenanceSchedule(ctx context.Context, target, schedule, by string) error {
-	_, err := n.changeMaintenance(ctx, target, func(t *tx, node store.Node, _ windows, _ time.Time) error {
+	_, err := n.changeMaintenance(ctx, target, by, func(t *tx, node store.Node, _ windows, _ time.Time) error {
 		id, ok := containerID(schedule)
 		if !ok {
 			return ErrUnknownSchedule

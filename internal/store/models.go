@@ -240,6 +240,18 @@ type EndedDownloadKey struct {
 	Until  time.Time
 }
 
+type Happening struct {
+	ID          string
+	Seq         *int64
+	Name        string
+	About       string
+	OccurredAt  time.Time
+	Description string
+	Payload     []byte
+	WrittenAt   time.Time
+	ToldAt      *time.Time
+}
+
 type JoinToken struct {
 	NodeID        string
 	TokenHash     []byte
@@ -349,6 +361,18 @@ type NodeCleanup struct {
 	Networks []byte
 }
 
+type NodeDiskHistory struct {
+	NodeID          string
+	At              time.Time
+	LowestFreeBytes int64
+	TotalBytes      int64
+}
+
+type NodeLost struct {
+	NodeID string
+	Since  time.Time
+}
+
 type NodeManaged struct {
 	NodeID      string
 	Images      []byte
@@ -399,6 +423,12 @@ type NodeShare struct {
 	ReportedAt  *time.Time
 	UploadMbit  *int32
 	UploadUntil *time.Time
+}
+
+type NodeSharePort struct {
+	NodeID        string
+	Port          int32
+	AllowedNodeID string
 }
 
 type NodeSubnet struct {

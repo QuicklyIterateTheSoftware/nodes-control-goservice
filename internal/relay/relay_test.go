@@ -344,3 +344,39 @@ func isTimeout(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
 }
+
+// CheckPorts keeps health checks on open-to-all ports so a restricted port cannot hijack check.
+func TestCheckPortsPrefersOpenPorts(t *testing.T) {
+	t.Parallel()
+	w, rec := newWorld(t), &flows{}
+	svcAddr, _ := silentService(t)
+	w.set("tcp 10.231.0.99:5432", svcAddr)
+	// Do NOT register 10.231.0.99:443 yet; only 5432 answers.
+	g, _ := startRelay(t, w, rec, func(o *Options) {
+		o.TestFirst = 50 * time.Millisecond
+		o.Test = 50 * time.Millisecond
+	})
+	g.write(t, wire.Share{
+		Subnet:     netip.MustParsePrefix("10.231.0.0/20"),
+		Ports:      []uint16{443, 5432},
+		CheckPorts: []uint16{443},
+		Services:   []netip.Addr{netip.MustParseAddr("10.231.0.99")},
+	})
+	waitUntil(t, "relay saw 1 service", func() bool { return g.told().Services == 1 })
+	time.Sleep(250 * time.Millisecond)
+	if c := g.told().Check; c.IsValid() {
+		t.Fatalf("restricted port 5432 hijacked check: %s", c)
+	}
+
+	// Once open port 443 answers, check picks 443.
+	w.set("tcp 10.231.0.99:443", svcAddr)
+	waitUntil(t, "check reaches 443", func() bool { return g.told().Check == netip.MustParseAddrPort("10.231.0.99:443") })
+
+	// When CheckPorts is empty (restricted-only share), tester falls back to Ports.
+	g.write(t, wire.Share{
+		Subnet:   netip.MustParsePrefix("10.231.0.0/20"),
+		Ports:    []uint16{5432},
+		Services: []netip.Addr{netip.MustParseAddr("10.231.0.99")},
+	})
+	waitUntil(t, "check falls back to 5432", func() bool { return g.told().Check == netip.MustParseAddrPort("10.231.0.99:5432") })
+}

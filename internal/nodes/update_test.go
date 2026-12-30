@@ -94,7 +94,7 @@ func (c *chaos) wrong(form string, args ...any) {
 
 func (c *chaos) serve(own bool) *nodes.Nodes {
 	return nodes.New(&nodes.Nodes{Pool: c.Pool, Targets: c.System, Network: nodes.Default, Domain: testkit.Domain, Now: c.Clock.Now, Random: c.Random, Log: c.Nodes.Log,
-		Announce: c.Nodes.Announce, Changed: c.Nodes.Changed, DeviceRemoved: c.Nodes.DeviceRemoved, EndKey: c.Nodes.EndKey,
+		Announce: c.Nodes.Announce, Changed: c.Nodes.Changed, DeviceRemoved: c.Nodes.DeviceRemoved, Happened: c.Nodes.Happened, EndKey: c.Nodes.EndKey,
 		OwnUpdates: own, Personal: func(m store.Node) bool { return strings.HasPrefix(m.TargetName, "person") }})
 }
 

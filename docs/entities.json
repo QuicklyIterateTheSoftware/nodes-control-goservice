@@ -536,6 +536,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Happening",
+      "table": "happening",
+      "marking": "technical",
+      "reason": "the events of a node that are still to be published, and those of the last day",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinToken",
       "table": "join_token",
       "marking": "technical",
@@ -760,6 +770,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getNodeMirror",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/mirror",
@@ -885,6 +903,35 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeDiskHistory",
+      "table": "node_disk_history",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeLost",
+      "table": "node_lost",
+      "marking": "technical",
+      "reason": "the nodes that were told as lost, so that each loss and each return is told once",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeManaged",
       "table": "node_managed",
       "marking": "domain",
@@ -992,6 +1039,41 @@
     {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeShare",
       "table": "node_share",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "dto": "PeerList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "dto": "ShareList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeSharePort",
+      "table": "node_share_port",
       "marking": "domain",
       "reason": null,
       "projectionOf": null,

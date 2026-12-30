@@ -71,6 +71,7 @@ const (
 // platform is the service as it is deployed, behind its gate, and what a state can put in its place.
 type platform struct {
 	*testkit.Env
+	t *testing.T
 	// closed is a deployment without a public host. hasty waits for no answer about logs. In itself the agents update themselves.
 	usual, busy, broken, closed, hasty, itself *url.URL
 	// removes is a deployment whose agents remove what is unused, and remover its nodes.
@@ -86,7 +87,7 @@ type platform struct {
 // agent's token works once, so each call gets a new one.
 func start(t *testing.T) (*platform, string) {
 	t.Helper()
-	p := &platform{Env: testkit.Start(t), leave: func() {}}
+	p := &platform{Env: testkit.Start(t), t: t, leave: func() {}}
 	at := func(raw string) *url.URL {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -356,6 +357,24 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Must(t, testkit.Admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil, nil)
 			return params(admin, "suggestion", id)
 		},
+		"the stream of use, asked by a page of another origin": func() map[string]any { return params(admin) },
+		// Counted as the handler does it, without connections: those would be closed after 10 s in which they ask for nothing.
+		"as many streams of use as one caller can have, asked by an admin": func() map[string]any {
+			var left []func()
+			for range nodes.MaxUseStreamsPerCaller {
+				leave, err := e.Nodes.OpenUse(testkit.Admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				left = append(left, leave)
+			}
+			e.leave = func() {
+				for _, leave := range left {
+					leave()
+				}
+			}
+			return params(admin)
+		},
 		"no such suggestion, asked by an admin": func() map[string]any { return params(admin, "suggestion", noSuggestion) },
 
 		// The agent.
@@ -577,7 +596,61 @@ func golden(env *platform, url string) contracts.GoldenOptions {
 			}
 			return events
 		},
+		Scenarios: []contracts.EventScenario{
+			{Name: "node-lost", Run: func(ctx context.Context) error { return env.lose(ctx, false) }},
+			{Name: "node-back", Run: func(ctx context.Context) error { return env.lose(ctx, true) }},
+			{Name: "maintenance-over", Run: func(ctx context.Context) error {
+				if err := env.lose(ctx, false); err != nil { // the maintenance of this one ends by itself
+					return err
+				}
+				env.Events.Take()
+				env.Clock.Add(4 * time.Hour)
+				return env.Nodes.TendMaintenance(ctx)
+			}},
+			{Name: "container-oom-killed", Run: func(ctx context.Context) error {
+				setUp(env)(env.t, "no nodes, asked by an admin")
+				states(env.t, env)["a container that ended by itself, asked by an admin"]()
+				for _, event := range env.Events.Take(nodes.NodeOomKilled) { // without what the way there has told
+					if _, err := env.Events.Publish(ctx, event); err != nil {
+						return err
+					}
+				}
+				return nil
+			}},
+		},
 	}
+}
+
+// lose has the laptop, which is in maintenance, not call for a while, and be back.
+func (p *platform) lose(ctx context.Context, back bool) error {
+	p.leave()
+	p.Reset(p.t)
+	p.now.Store(p.usual)
+	p.Sync(p.t, "alpha", "laptop")
+	p.Join(p.t, "alpha", "alpha")
+	p.Join(p.t, "laptop", "laptop")
+	p.Report(p.t, testkit.ID(2), "laptop", 27812, nil)
+	p.Must(p.t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/maintenance", map[string]any{"until": "4h", "reason": "kernel upgrade"}, nil)
+	if err := p.Nodes.TellHappenings(ctx); err != nil {
+		return err
+	}
+	watch := func() error {
+		p.Clock.Add(time.Minute)
+		p.Report(p.t, testkit.ID(1), "alpha", 27812, nil)
+		return p.Nodes.WatchContacts(ctx)
+	}
+	p.Events.Take()
+	for range 11 {
+		if err := watch(); err != nil {
+			return err
+		}
+	}
+	if !back {
+		return nil
+	}
+	p.Events.Take()
+	p.Report(p.t, testkit.ID(2), "laptop", 27812, nil)
+	return watch()
 }
 
 // ofPeople is why a token without any role is not enough for the devices.
@@ -799,7 +872,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":                entitydocs.Domain("getAgentPeers", "join"),
-			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
+			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets", "getNodeDiskHistory"),
 			"system_target":          entitydocs.Technical("the targets of qits-system that were seen, and which node each is; a node that was deleted does not come back with its target"),
 			"reported_address":       view,
 			"path":                   entitydocs.Domain("listNodePaths"),
@@ -811,6 +884,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"public_address":         view,
 			"allowed_port":           view,
 			"node_resources":         entitydocs.Domain("listNodeResources"),
+			"node_disk_history":      entitydocs.Domain("getNodeDiskHistory"),
 			"agent_update":           entitydocs.Domain("getAgentRollout"),
 			"agent_updater_question": entitydocs.Domain("getAgentRollout"),
 			"agent_update_wait":      entitydocs.Domain("getAgentRollout"),
@@ -833,6 +907,8 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"maintenance_schedule": entitydocs.Domain("getNodeMaintenance", "listMaintenanceSchedules", "getNode", "listNodes"),
 			"maintenance_stop":     entitydocs.Domain("getNodeMaintenance", "getContainer", "listContainers"),
 			"maintenance_told":     entitydocs.Technical("the nodes whose maintenance was told of, so that its start and its end are told once"),
+			"node_lost":            entitydocs.Technical("the nodes that were told as lost, so that each loss and each return is told once"),
+			"happening":            entitydocs.Technical("the events of a node that are still to be published, and those of the last day"),
 			"docker_agent":         entitydocs.Domain("getNode", "listNodes", "getAgentContainers", "listSwarms", "listSwarmVolumeNodes", "listSubnets"),
 			"reported_container":   entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":      entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
@@ -865,6 +941,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"mirror_client":           entitydocs.Domain("getAgentContainers"),
 			"swarm_switch":            entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":              entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
+			"node_share_port":         entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
 			"device":                  entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "getAgentPeers"),
 			"device_entrance":         entitydocs.Domain("getDeviceEntrance", "getAgentPeers"),
 			"device_entrance_lost":    entitydocs.Domain("getDeviceEntrance"),

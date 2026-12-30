@@ -64,18 +64,16 @@ func containerOwner(c apigen.AgentContainerUsage, consumer, reference string) Ow
 	return Owner{OwnerUnknown, c.Name}
 }
 
-// ReportUsage passes on what the containers of a node use. Nothing of it is kept here. What cannot be is left out and told in the log: a refusal would
+// ReportUsage passes on what the containers of a node use, and tells the open streams. No database has it here. What cannot be is left out and told in the log: a refusal would
 // keep back the figures of all the others, and the agent would send the same again.
 func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentContainersUsage) error {
+	all := r.Node != nil // in between there are only containers that ended
 	r, wrong, err := saneUsage(r, n.now())
 	if err != nil {
 		return err
 	}
-	if len(wrong) > 0 {
+	if len(wrong) > 0 && !is(r.Live) { // the report of the minute has the same, and says so
 		n.Log.WarnContext(ctx, "figures of a node were left out", "node", agent.id, "count", len(wrong), "first", wrong[0])
-	}
-	if n.Usage == nil {
-		return nil
 	}
 	q := store.New(n.Pool)
 	node, err := q.GetNode(ctx, agent.id)
@@ -104,6 +102,10 @@ func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentCont
 			}
 		}
 		u.Owners[i] = containerOwner(c, consumer, reference)
+	}
+	n.use.take(u, all)
+	if n.Usage == nil || is(r.Live) {
+		return nil
 	}
 	if err := n.Usage(ctx, u); err != nil {
 		n.Log.WarnContext(ctx, "what the containers of a node use was not passed on", "node", node.TargetName, "error", err)
