@@ -122,7 +122,7 @@ func (q *Queries) DeleteVolumesOfContainer(ctx context.Context, containerID stri
 }
 
 const dockerAway = `-- name: DockerAway :exec
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL, container_networks = NULL WHERE node_id = $1
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL, container_networks = NULL, health = NULL, health_since = NULL WHERE node_id = $1
 `
 
 // Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
@@ -173,6 +173,16 @@ func (q *Queries) EndContainer(ctx context.Context, arg EndContainerParams) erro
 	return err
 }
 
+const forgetDocker = `-- name: ForgetDocker :exec
+UPDATE docker_agent SET sealing_key = NULL, docker_version = NULL, architecture = NULL WHERE node_id = $1
+`
+
+// After a join by another machine: until its first report nobody knows its Docker, nor what to seal its secrets with.
+func (q *Queries) ForgetDocker(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, forgetDocker, nodeID)
+	return err
+}
+
 const getContainer = `-- name: GetContainer :one
 SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE id = $1
 `
@@ -207,7 +217,7 @@ func (q *Queries) GetContainer(ctx context.Context, id string) (Container, error
 }
 
 const getDockerAgent = `-- name: GetDockerAgent :one
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities, container_networks FROM docker_agent WHERE node_id = $1
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities, container_networks, health, health_since FROM docker_agent WHERE node_id = $1
 `
 
 func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgent, error) {
@@ -238,6 +248,8 @@ func (q *Queries) GetDockerAgent(ctx context.Context, nodeID string) (DockerAgen
 		&i.ServiceAbilities,
 		&i.Abilities,
 		&i.ContainerNetworks,
+		&i.Health,
+		&i.HealthSince,
 	)
 	return i, err
 }
@@ -671,7 +683,7 @@ func (q *Queries) ListContainersOf(ctx context.Context, nodeID string) ([]Contai
 }
 
 const listDockerAgents = `-- name: ListDockerAgents :many
-SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities, container_networks FROM docker_agent
+SELECT node_id, last_call_at, reported_at, report_hash, agent_version, sealing_key, docker_version, swarm, kvm, architecture, applied_revision, wanted_revision, served_revision, swarm_node_id, swarm_answers, services_revision, volume_names, upstream_dns, directories, swarm_before, memory_others_bytes, service_abilities, abilities, container_networks, health, health_since FROM docker_agent
 `
 
 func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
@@ -708,6 +720,8 @@ func (q *Queries) ListDockerAgents(ctx context.Context) ([]DockerAgent, error) {
 			&i.ServiceAbilities,
 			&i.Abilities,
 			&i.ContainerNetworks,
+			&i.Health,
+			&i.HealthSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1081,7 +1095,7 @@ func (q *Queries) ListReportedVolumes(ctx context.Context, node *string) ([]Repo
 
 const listRooms = `-- name: ListRooms :many
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key, d.health, d.health_since,
   node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns,
   m.starts_at AS maintenance_since, m.ends_at AS maintenance_until, m.reason AS maintenance_reason, m.containers AS maintenance_containers,
   EXISTS (SELECT FROM maintenance_schedule s WHERE s.node_id = node.id) AS maintenance_scheduled
@@ -1105,6 +1119,8 @@ type ListRoomsRow struct {
 	Directories           *bool
 	Abilities             []string
 	SealingKey            *string
+	Health                []byte
+	HealthSince           *time.Time
 	AllotmentsApply       bool
 	MemoryTurns           bool
 	MaintenanceSince      *time.Time
@@ -1140,6 +1156,8 @@ func (q *Queries) ListRooms(ctx context.Context) ([]ListRoomsRow, error) {
 			&i.Directories,
 			&i.Abilities,
 			&i.SealingKey,
+			&i.Health,
+			&i.HealthSince,
 			&i.AllotmentsApply,
 			&i.MemoryTurns,
 			&i.MaintenanceSince,
@@ -1557,6 +1575,21 @@ type SetDockerSilentParams struct {
 
 func (q *Queries) SetDockerSilent(ctx context.Context, arg SetDockerSilentParams) error {
 	_, err := q.db.Exec(ctx, setDockerSilent, arg.NodeID, arg.ReportHash, arg.Now)
+	return err
+}
+
+const setHealth = `-- name: SetHealth :exec
+UPDATE docker_agent SET health = $2, health_since = $3 WHERE node_id = $1
+`
+
+type SetHealthParams struct {
+	NodeID      string
+	Health      []byte
+	HealthSince *time.Time
+}
+
+func (q *Queries) SetHealth(ctx context.Context, arg SetHealthParams) error {
+	_, err := q.db.Exec(ctx, setHealth, arg.NodeID, arg.Health, arg.HealthSince)
 	return err
 }
 
