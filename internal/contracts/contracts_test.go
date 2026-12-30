@@ -446,12 +446,16 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"a suggested direct connection, asked by an admin": func() map[string]any { return params(admin, "suggestion", suggested()) },
 		"nodes, asked by an admin": func() map[string]any {
 			network()
-			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5", "name", "buildbox")
+			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
 		},
 		"nodes without the one that is to be created, asked by an admin": func() map[string]any {
 			network()
 			e.System.Fail(errors.New("away")) // it is not needed
 			return params(admin, "node", "buildbox")
+		},
+		"a node to create or rename whose name another has, asked by an admin": func() map[string]any {
+			network()
+			return params(admin, "node", "laptop", "other", "platform")
 		},
 		"a node that has allotments, asked by an admin who deletes it": func() map[string]any {
 			network()

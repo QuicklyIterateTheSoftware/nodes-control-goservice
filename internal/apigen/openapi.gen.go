@@ -6338,8 +6338,8 @@ func DeleteNode404(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apic
 // DeleteNode409 answers 409. has-containers: containers have their place there; has-services:
 // it is the last manager of the swarm of services, or tasks run there; has-allotments:
 // services still have an allotment there; share-in-use: other nodes or the devices use its
-// network; has-leftovers: volumes or ended containers are still there, and leaveBehind is not
-// set
+// network; has-leftovers: volumes, or containers that were given up, are still there, and
+// leaveBehind is not set
 func DeleteNode409(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(409, body)} }
 
 // OpRevokeJoinToken is the operation revokeJoinToken.

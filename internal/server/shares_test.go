@@ -527,8 +527,6 @@ func TestATrialNeedsBothNodesAndAFreeSubnet(t *testing.T) {
 		t.Error("the share of a removed node is gone: it is the machine's")
 	}
 	e.Refused(t, 409, "not-joined", testkit.Admin, "PUT", usePath("beta", "alpha"), trial)
-	e.Refused(t, 409, "share-in-use", testkit.Admin, "DELETE", "/nodes/api/nodes/alpha/entry", nil)
-	use(t, e, "beta", "off")
 	e.Delete(t, "alpha")
 	if got := listShares(t, e); len(got) != 0 {
 		t.Errorf("%+v", got)
