@@ -420,6 +420,12 @@
           ],
           "type": "string",
           "required": true
+        },
+        {
+          "names": [
+            "--started-at"
+          ],
+          "type": "string"
         }
       ]
     },

@@ -1184,7 +1184,7 @@ components:
       description: "What becomes of the containers that run when a window starts. keep: they run on. stop: they are stopped, and start again when the maintenance ends."
     MaintenanceSchedule:
       type: object
-      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, endedAt, nextStartsAt]
+      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, startedAt, endedAt, nextStartsAt]
       description: "A recurring window."
       properties:
         id: { type: string }
@@ -1200,6 +1200,7 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         holds: { type: boolean, description: "It holds now." }
+        startedAt: { type: [string, "null"], format: date-time, description: "When the occurrence started whose hours are now, also when somebody has ended it. Null: none is on. endMaintenanceOccurrence takes it." }
         endedAt: { type: [string, "null"], format: date-time, description: "It would hold now, and somebody ended it for this time at that moment. Null otherwise." }
         nextStartsAt: { type: string, format: date-time, description: "When it starts next, after now." }
     MaintenanceScheduleRequest:
@@ -4683,11 +4684,13 @@ paths:
         notes:
         - "It is refused when the window does not hold now."
         - "When another window holds, the node stays in maintenance."
+        - "With --started-at, the startedAt of `qits nodes maintenance schedule list`, it is refused when that occurrence is over and the next one has started."
         examples:
         - qits nodes maintenance schedule end --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
         args:
           node: { option: --node, completes: nodes list }
           schedule: { option: --schedule, completes: nodes maintenance schedule list }
+          startedAt: { option: --started-at }
         output:
           columns: *maintenance
       security:
@@ -4703,12 +4706,21 @@ paths:
         required: true
         description: The id of the recurring window.
         schema: { type: string }
+      - name: startedAt
+        in: query
+        description: "The occurrence that is meant: startedAt of the recurring window. Give it when a person decides, as the next occurrence can start before the call arrives. Left out: the one that holds."
+        schema: { type: string }
       responses:
         "200":
           description: "The windows as they are now"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "400":
+          description: "invalid-request: startedAt is no time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":
@@ -4717,7 +4729,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "not-holding: the window does not hold now"
+          description: "not-holding: the window does not hold now; other-occurrence: another occurrence than the one that started at startedAt is on now"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

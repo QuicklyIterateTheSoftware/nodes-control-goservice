@@ -2150,6 +2150,9 @@ type MaintenanceSchedule struct {
 	CreatedAt  time.Time             `json:"createdAt"`
 	// It holds now.
 	Holds bool `json:"holds"`
+	// When the occurrence started whose hours are now, also when somebody has ended it. Null:
+	// none is on. endMaintenanceOccurrence takes it.
+	StartedAt *time.Time `json:"startedAt"`
 	// It would hold now, and somebody ended it for this time at that moment. Null otherwise.
 	EndedAt *time.Time `json:"endedAt"`
 	// When it starts next, after now.
@@ -7034,6 +7037,18 @@ func (c EndMaintenanceOccurrenceCall) Schedule() string {
 	return c.isEndMaintenanceOccurrenceCall.Text("path", "schedule")
 }
 
+// StartedAt is the query parameter startedAt. The occurrence that is meant: startedAt of the
+// recurring window. Give it when a person decides, as the next occurrence can start before
+// the call arrives. Left out: the one that holds.
+func (c EndMaintenanceOccurrenceCall) StartedAt() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("query", "startedAt")
+}
+
+// HasStartedAt reports whether the call has the parameter startedAt, be it empty.
+func (c EndMaintenanceOccurrenceCall) HasStartedAt() bool {
+	return c.isEndMaintenanceOccurrenceCall.Given("query", "startedAt")
+}
+
 // EndMaintenanceOccurrenceAnswer is an answer of endMaintenanceOccurrence. Only the functions below make one.
 type EndMaintenanceOccurrenceAnswer struct{ isEndMaintenanceOccurrenceAnswer apicall.Answer }
 
@@ -7045,6 +7060,11 @@ func (a EndMaintenanceOccurrenceAnswer) With(name, value string) EndMaintenanceO
 // EndMaintenanceOccurrence200 answers 200. The windows as they are now
 func EndMaintenanceOccurrence200(body NodeMaintenance) EndMaintenanceOccurrenceAnswer {
 	return EndMaintenanceOccurrenceAnswer{apicall.JSON(200, body)}
+}
+
+// EndMaintenanceOccurrence400 answers 400. invalid-request: startedAt is no time
+func EndMaintenanceOccurrence400(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(400, body)}
 }
 
 // EndMaintenanceOccurrence401 answers 401. Not signed in
@@ -7063,7 +7083,8 @@ func EndMaintenanceOccurrence404(body Problem) EndMaintenanceOccurrenceAnswer {
 	return EndMaintenanceOccurrenceAnswer{apicall.JSON(404, body)}
 }
 
-// EndMaintenanceOccurrence409 answers 409. not-holding: the window does not hold now
+// EndMaintenanceOccurrence409 answers 409. not-holding: the window does not hold now;
+// other-occurrence: another occurrence than the one that started at startedAt is on now
 func EndMaintenanceOccurrence409(body Problem) EndMaintenanceOccurrenceAnswer {
 	return EndMaintenanceOccurrenceAnswer{apicall.JSON(409, body)}
 }

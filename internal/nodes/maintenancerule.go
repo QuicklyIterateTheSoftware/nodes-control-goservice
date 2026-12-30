@@ -112,6 +112,14 @@ func (r recurring) at(at time.Time) (windowSpan, bool) {
 	return s, ok
 }
 
+// started is when the occurrence started that would hold at a time, nil when there is none.
+func (r recurring) started(at time.Time) *time.Time {
+	if s, ok := r.planned(at); ok {
+		return &s.from
+	}
+	return nil
+}
+
 // ended is when somebody ended the occurrence that would hold at a time, nil when nobody did or when there is none.
 func (r recurring) ended(at time.Time) *time.Time {
 	if _, planned := r.planned(at); !planned {

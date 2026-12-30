@@ -66,9 +66,9 @@ func (d Deps) AddMaintenanceSchedule(ctx context.Context, call apigen.AddMainten
 }
 
 func (d Deps) EndMaintenanceOccurrence(ctx context.Context, call apigen.EndMaintenanceOccurrenceCall) (apigen.EndMaintenanceOccurrenceAnswer, error) {
-	now, err := d.Nodes.EndMaintenanceOccurrence(ctx, call.Node(), call.Schedule(), by(ctx))
+	now, err := d.Nodes.EndMaintenanceOccurrence(ctx, call.Node(), call.Schedule(), call.StartedAt(), by(ctx))
 	if err != nil {
-		return refused(err, problems[apigen.EndMaintenanceOccurrenceAnswer]{404: apigen.EndMaintenanceOccurrence404, 409: apigen.EndMaintenanceOccurrence409})
+		return refused(err, problems[apigen.EndMaintenanceOccurrenceAnswer]{400: apigen.EndMaintenanceOccurrence400, 404: apigen.EndMaintenanceOccurrence404, 409: apigen.EndMaintenanceOccurrence409})
 	}
 	return apigen.EndMaintenanceOccurrence200(now), nil
 }

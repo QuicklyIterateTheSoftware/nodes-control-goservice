@@ -32,7 +32,7 @@ type maintained struct {
 		ID, Start, End, Zone, Containers string
 		Days                             []string
 		Holds                            bool
-		EndedAt                          *time.Time
+		StartedAt, EndedAt               *time.Time
 		NextStartsAt                     time.Time
 	}
 	Running, Stopped []struct {
@@ -502,6 +502,50 @@ func TestARecurringWindowIsEndedForThisTime(t *testing.T) {
 	later(t, e, 4*time.Hour, node)
 	tendWindows(t, e)
 	isMaintained(t, e, "alpha", "-, running 1 2, stopped")
+}
+
+// Somebody ends what they see just before midnight, and the call comes just after it.
+func TestTheNextOccurrenceIsNotEndedInTheStead(t *testing.T) {
+	e := testkit.Start(t) // Monday 08:00 UTC
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	node := map[*machine]int{alpha: 8000}
+	has(e, t, workspaces, cid(1), request(1000, nil))
+	alpha.runs(t)
+	id := recurs(t, e, "alpha", "00:00", "00:00")
+	once := maintenancePath("alpha") + "/schedules/" + id + "/occurrence"
+	started := func() string {
+		var now maintained
+		e.Must(t, "qits:agent", "GET", maintenancePath("alpha"), nil, &now)
+		if now.Schedules[0].StartedAt == nil {
+			return ""
+		}
+		return now.Schedules[0].StartedAt.Format(time.RFC3339)
+	}
+	later(t, e, 16*time.Hour-time.Second, node) // 23:59:59
+	seen := started()
+	if seen != "2026-01-05T00:00:00Z" {
+		t.Fatalf("it started at %q", seen)
+	}
+	later(t, e, 2*time.Second, node) // 00:00:01
+	e.Refused(t, 409, "other-occurrence", testkit.Admin, "DELETE", once+"?startedAt="+seen, nil)
+	var now maintained
+	e.Must(t, "qits:agent", "GET", maintenancePath("alpha"), nil, &now)
+	if s := now.Schedules[0]; !now.Holds || !s.Holds || s.EndedAt != nil || len(now.Stopped) != 1 {
+		t.Fatalf("%s %+v", now, s)
+	}
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "DELETE", once+"?startedAt=today", nil)
+
+	seen = started()
+	for range 2 { // the second one changes nothing
+		e.Must(t, testkit.Admin, "DELETE", once+"?startedAt="+seen, nil, &now)
+		if s := now.Schedules[0]; now.Holds || s.EndedAt == nil || s.StartedAt.Format(time.RFC3339) != seen || seen != "2026-01-06T00:00:00Z" {
+			t.Errorf("%s %+v", now, s)
+		}
+	}
+	e.Refused(t, 409, "other-occurrence", testkit.Admin, "DELETE", once+"?startedAt=2026-01-05T00:00:00Z", nil) // also when that one was ended
+	hour := recurs(t, e, "alpha", "03:00", "04:00")
+	e.Refused(t, 409, "not-holding", testkit.Admin, "DELETE", maintenancePath("alpha")+"/schedules/"+hour+"/occurrence?startedAt=2026-01-05T03:00:00Z", nil)
 }
 
 func TestAnotherWindowHoldsWhenOneIsEndedForThisTime(t *testing.T) {
