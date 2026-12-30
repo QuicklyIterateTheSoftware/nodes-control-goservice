@@ -123,6 +123,98 @@ func TestTheEntranceForDevices(t *testing.T) {
 	eventually(t, "its place is forgotten", 10*time.Second, func() bool { _, err := os.Stat(file); return os.IsNotExist(err) && gate.status().Devices == nil })
 }
 
+// The whole way to the network of another node, with the real control service: closed on trial, open while the use is on, closed after it. The device
+// has one config all the time, and the entrance's own network.
+func TestDevicesReachAnotherNode(t *testing.T) {
+	const otherNet, otherVIP = "10.231.16.0/20", "10.231.16.9:443"
+	p := newPlatform(t, "platform", "workstation")
+	p.gateway("platform", "203.0.113.7")
+	gate, far := p.behind(p.box("platform", "10.1.1.1", "203.0.113.7")), p.behind(p.box("workstation", "192.168.1.20", "198.51.100.1"))
+	defer explain(t, gate, far)
+	dial := gate.ways.Dial
+	gate.ways.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == platformVIP { // the kernel of the test knows the routes to one network only, and that is the other one here
+			return (&net.Dialer{}).DialContext(ctx, network, p.real)
+		}
+		return dial(ctx, network, address)
+	}
+	entranceKey := gate.join().Self.Key
+	far.join()
+	for node, subnet := range map[string]string{"platform": platformNet, "workstation": otherNet} {
+		p.Exec(t, "INSERT INTO node_share (node_id, network, subnet, ports, dns, set_at, set_by) SELECT id, 'apps', '"+subnet+"', '{443}', 'dns:53', now(), 'x' FROM node WHERE target_name = '"+node+"'")
+	}
+	gate.on()
+	far.on()
+	eventually(t, "the agents", 20*time.Second, func() bool { return len(gate.status().Shares) == 1 && len(far.status().Shares) == 1 })
+	p.relay(gate).Store(true)
+	p.relayOf(far, otherNet, otherVIP).Store(true)
+
+	phone := p.net.NewPhone(t, "phone", netip.MustParseAddr("100.99.0.1"), "198.51.100.9")
+	p.Must(t, testkit.Admin, "POST", "/nodes/api/devices", map[string]any{"name": "phone", "publicKey": phone.Key}, nil)
+	p.Must(t, testkit.Admin, "PUT", "/nodes/api/device-entrance", map[string]any{"node": "platform"}, nil)
+	phone.On(t, entranceKey, netip.MustParseAddrPort("203.0.113.7:27812"), "10.231.0.0/16")
+	reaches := func(service string) bool {
+		return phone.Dial(&agenttest.Host{Addr: netip.MustParseAddrPort(service).Addr()}, 443, 700*time.Millisecond) == nil
+	}
+	eventually(t, "the device at the entrance's own service", 30*time.Second, func() bool { return reaches(platformVIP) })
+	use := func(state string) {
+		t.Helper()
+		p.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/shares/workstation", map[string]any{"state": state}, nil)
+	}
+	is := func(state string) func() bool {
+		return func() bool { u := gate.status().Uses; return len(u) == 1 && u[0].State == state }
+	}
+	shut := func(when string) {
+		t.Helper()
+		for range 3 {
+			if reaches(otherVIP) {
+				t.Fatalf("%s the device gets there", when)
+			}
+		}
+		if !reaches(platformVIP) && !reaches(platformVIP) {
+			t.Errorf("%s the device does not reach the entrance's own service", when)
+		}
+	}
+	shut("without a use")
+	eventually(t, "a share that works", 60*time.Second, func() bool { s := far.status().Shares; return len(s) == 1 && s[0].State == "working" })
+	eventually(t, "a trial", 60*time.Second, func() bool {
+		var out struct {
+			Shares []struct {
+				Subnet string
+				Check  *string
+			}
+		}
+		p.Must(t, testkit.Admin, "GET", "/nodes/api/shares", nil, &out)
+		for _, s := range out.Shares {
+			if s.Subnet == otherNet && s.Check != nil {
+				return true
+			}
+		}
+		return false
+	})
+	use("trial")
+	eventually(t, "a trial that passes", 60*time.Second, is("passed"))
+	shut("during the trial")
+	use("on")
+	eventually(t, "a use that is on", 60*time.Second, is("on"))
+	eventually(t, "the device at the other node", 20*time.Second, func() bool { return reaches(otherVIP) })
+	if !reaches(platformVIP) {
+		t.Error("the device has lost the entrance's own service")
+	}
+
+	time.Sleep(5 * time.Second) // WireGuard makes one handshake in 5 s
+	gate.off()
+	gate.on()
+	eventually(t, "the device at the other node after a new start", 60*time.Second, func() bool { return reaches(otherVIP) })
+
+	use("off")
+	eventually(t, "the end of the use", 60*time.Second, func() bool { return len(gate.status().Uses) == 0 })
+	shut("after the end")
+	eventually(t, "the log of its connections", 5*time.Second, func() bool {
+		return strings.Contains(gate.log.String(), "a device's connection to another node has ended")
+	})
+}
+
 // The proxy is there while an admin has it on, waits while something else has its port, and reaches the platform through the shared network.
 func TestTheProxyIsSwitched(t *testing.T) {
 	p := newPlatform(t, "platform", "laptop")

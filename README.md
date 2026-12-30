@@ -334,12 +334,17 @@ The test of the kernel's part needs a network namespace and `/dev/net/tun`, and 
 
 Only the node that is the entrance has devices in its list (contract, section 21.4). `mesh/devices.go` makes each a peer of the outside tunnel:
 
-- **What a device sends goes to the relay of the node's own share or nowhere**, and only TCP 443 and DNS. `arrived` takes its packets out before anything
-  looks up a node, so none comes to the kernel, to a node or to another device. `sudo nodes-agent status` says how many there are and are connected.
+- **What a device sends goes to the relay of the node's own share**, only TCP 443 and DNS, **to that of another node** (below), or nowhere. `arrived` takes its packets out before anything
+  looks up a node, so none comes to the kernel, to a node itself or to another device. `sudo nodes-agent status` says how many there are and are connected.
 - **Their packets have a third of the buffers of the other nodes**, one device at most half of that. So they cannot starve the nodes.
 - **The relay gives all devices together a quarter of its connections**, one at most half of that, and closes none of a node for them (`internal/relay/forward/limit.go`).
 - `devices.json` in the state directory has the place where each was last. An agent that starts calls them there.
   It also has when the control service was last heard: after 24 hours without a word the entrance lets no device in until it answers.
+- **The network of another node** (nodes-137, `mesh/passing.go`): the entrance puts its own address and port in place of the device's, for TCP 443 only, and the device's back into the answers.
+  A network is closed until `internal/agent/uses` says that the use is on and with which key (`Mesh.Open`), and each packet is checked anew in both directions. **The table must never mix with
+  the machine's own connections:** the firewall (`internal/agent/firewall`) notes a connection of the machine first, and only then the machine looks into this table; a device's looks into the firewall under the table's lock.
+  A machine's connection with a port that a device has there gets a reset. After a start the table is empty.
+  To close it at once: `qits nodes shares use --node <the entrance> --share <the node that shares> --state off`, which also ends the use of the machine itself.
 
 ### The proxy
 

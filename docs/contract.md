@@ -2318,7 +2318,7 @@ subnet. Without a setting the lists of the agents are what they were before.
 | `GET /nodes/api/shares` | all shared networks, how they do, who uses them, and what overlaps with them |
 | `PUT /nodes/api/nodes/<node>/share` `{"network": "apps", "subnet": "172.20.0.0/20", "ports": [443], "dns": "dns:5300"}` | shares a network, or changes its ports and DNS |
 | `DELETE /nodes/api/nodes/<node>/share` | shares it no longer |
-| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes and devices behind one internet address send into it together (nodes-47, nodes-55): 10 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays |
+| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes and devices behind one internet address send into it together (nodes-47, nodes-55): 10 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays. What a device sends to it through the entrance of another node counts as that node's |
 | `PUT /nodes/api/nodes/<node>/shares/<other>` `{"state": "trial", "seconds": 600}` | says whether `<node>` uses what `<other>` shares |
 
 The roles are those of section 18. Read again after a `NodesChanged` with `settings` or `report`, which names the sharing node or the one that uses it.
@@ -2350,7 +2350,7 @@ A mistake here cuts a machine off, so the use of a network begins with a trial t
 - **`trial`** gets a new `id` and `seconds`, 60 to 3600, 600 when left out. The agent adds the routes, tests them, and takes them away when the time is over, by its own clock.
 - **`on`** is accepted only while a trial has passed and still runs: the agent has reported `passed` for this very `id`, and `seconds` since the request are not over. Else it is a `409`
   `no-passed-trial`. It keeps the `id`. With `id` in the request it is refused, too, when that is not the present trial.
-- **`off`** takes the setting away.
+- **`off`** takes the setting away. On the entrance (section 21) it also ends the way of the devices to that network.
 
 | Status and `code` | When |
 |---|---|
@@ -2500,7 +2500,7 @@ The five roles of section 14 may read them. Nothing here is written by a call.
 
 A device is a phone or a WireGuard client of a person. It is **no node**: it has a table of its own, no list of nodes, names, versions or
 resources has it, and nothing can be placed on it. It has no way to a node either: it reaches the shared network (section 19) of one node, the
-**entrance**, and nothing else.
+**entrance**, HTTPS in the networks of other nodes that the entrance uses (21.4), and nothing else.
 
 **The entrance is off by default.** Then devices can be added, listed and removed, and none can connect. No agent hears of any.
 
@@ -2591,12 +2591,23 @@ One node at most. `PUT` is refused unless the node fits:
 - **A device reaches HTTPS and the DNS of what `self.shares` has**: TCP 443 of the services, when the share has that port, and port 53 of the first
   address, where the share's `dns` is. Other ports of the share stay closed to it, and so does everything else: the node, its host, its containers,
   other nodes and other devices. Nothing opens a connection to a device.
+- **And HTTPS in the networks that other nodes share** (nodes-137), only TCP 443, and no DNS there. Such a network is open to devices while all of this is true:
+  it is inside `10.231.0.0/16`; the use of the entrance is `on` (19.2) and its routes are there, so not during a trial and not while the use is `withdrawn`; and the node that shares
+  has the key with which the use was tried. The device's config stays as it is.
+  - The entrance puts its own address and a port from 16384 to 32767 in place of the device's. **The node that shares sees the entrance, not the device**, and its relay decides as for every
+    node. Which device it was is in the log of the entrance's agent: one line for each connection that ended, with the id of the device, the service, seconds and bytes.
+  - Only answers come back. A connection that the sharing node begins never reaches a device.
+  - At most 256 connections for all devices together and 128 for one; the relay counts them as the entrance's, which may have 512. A connection counts for 90 s after its end, for
+    30 s without an answer to its first packet, and for 10 minutes without a packet. When there is no room the device gets a reset.
+  - When one of the conditions ends, the device is removed, or the 24 hours below are over, nothing passes any more, and open connections hang until the program gives up.
+    After a start of the agent they are reset as soon as the network is open again.
 - One that the agent cannot use is left out: a wrong address or key, or the id or key of a node. The others stay.
 - After a restart the agent calls the devices that it saw within the last 15 minutes at their last place, which it keeps in `devices.json` in its
   state directory. So they are back in under a second instead of 15 s. That file is there on the entrance only.
 - **An entrance that has heard nothing from the control service for 24 hours lets no device in**, also after a restart, until it hears from it again: a device could
   have been removed meanwhile. The agent on the machine says so in its log and in `sudo nodes-agent status`. The nodes keep the last list.
 - **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
+- **An entrance with an agent from before nodes-137** lets devices into its own network only. The agent of the node that shares can be an older one.
 
 The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. An
 `id` in another form than the usual one of 36 characters, and a `seenAt` more than a minute ahead, refuse the report with `400`. A device that is not known, an older time than the last one, and what a node reports that is not

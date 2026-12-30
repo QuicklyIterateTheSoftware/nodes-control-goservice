@@ -87,6 +87,7 @@ type Mesh struct {
 	firewall  firewall.Firewall
 	questions *questions
 	shares    atomic.Pointer[[]shared]
+	passing   passing
 	exit      atomic.Pointer[exit]
 	noExit    string              // why there is none, guarded by mu
 	uploads   control.UploadLimit // of the own share, guarded by mu
@@ -245,18 +246,18 @@ func (m *Mesh) depart(b []byte, now time.Time) {
 		m.refused.Add(1)
 		return
 	}
-	m.send(p, b, now)
+	m.send(p, b, now, &m.mine)
 }
 
-// send gives a packet to the tunnel of a node.
-func (m *Mesh) send(p *peer, b []byte, now time.Time) {
+// send gives a packet to the tunnel of a node, in a buffer of the owner's part.
+func (m *Mesh) send(p *peer, b []byte, now time.Time, owner *share) {
 	p.traffic.Store(now.UnixNano())
 	w := p.now.Load()
 	if w == nil || !w.takes() {
 		m.busy.Add(1)
 		return
 	}
-	q := m.pool.get(&m.mine, len(b))
+	q := m.pool.get(owner, len(b))
 	if q != nil {
 		copy(q.b[:], b)
 	}
@@ -277,7 +278,7 @@ func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
 			continue
 		}
 		if t.gate == 0 && ofDevices(b[12:15]) { // before all that looks a sender up by its last number
-			m.fromDevice(b)
+			m.fromDevice(b, now)
 			continue
 		}
 		if [4]byte(b[16:20]) != m.addr {
@@ -291,6 +292,8 @@ func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
 			// WireGuard ties a shared network to the key of its node.
 			if s := m.shared([4]byte(b[12:16])); s == nil || s.own {
 				m.refused.Add(1) // removed a moment ago
+			} else if m.passBack(b, now) { // it is a device's, and never the machine's
+				continue
 			} else if m.firewall.InFromShare(b, now) {
 				if p := m.peers[s.n].Load(); p != nil {
 					p.traffic.Store(now.UnixNano())
@@ -374,6 +377,9 @@ func (m *Mesh) watch() {
 				if p := m.peers[i].Load(); p != nil {
 					m.step(p, count, now)
 				}
+			}
+			if count%int(10*time.Second/tick) == 0 {
+				m.sweepPassing(now)
 			}
 			if count%int(tellUploads/tick) == 0 {
 				m.sayUploads()
@@ -465,6 +471,7 @@ func (m *Mesh) Apply(l *control.List) error {
 		m.connect(w, gates[n], sharedBy(l, w))
 	}
 	m.setShares(l)
+	m.sweepPassing(time.Now()) // each packet looks itself, and this keeps what ended from coming back with a later list
 	m.addDevices(l)
 	m.questions.want(l)
 	m.changed()

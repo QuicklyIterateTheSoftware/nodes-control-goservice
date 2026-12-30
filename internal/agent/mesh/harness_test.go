@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/tun"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -48,6 +49,7 @@ type node struct {
 	relay   string // the path of its socket
 	devices []control.Device
 	clients []Client
+	tun     tun.Device // instead of the host's
 }
 
 func newWorld(t testing.TB, delay time.Duration) *world {
@@ -120,8 +122,12 @@ func (w *world) start(nodes ...*node) {
 		if a.machine != nil {
 			bind = a.machine
 		}
+		var kernel tun.Device = a.host.TUN.Plug()
+		if a.tun != nil {
+			kernel = a.tun
+		}
 		a.mesh, err = Start(Options{
-			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now, Relay: a.relay, Clients: a.clients,
+			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: kernel, Bind: bind, Now: time.Now, Relay: a.relay, Clients: a.clients,
 			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
 		}, w.list(a))
 		if err != nil {

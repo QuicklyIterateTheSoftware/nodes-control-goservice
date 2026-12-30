@@ -23,7 +23,7 @@ func (a *agent) use() {
 	u := uses.Start(uses.Options{
 		Dir: a.o.StateDir, Machine: a.o.Routes(a.list.Self.Addr), Log: a.o.Log, Now: a.o.Now, Pace: a.o.Pace,
 		Reaches: m.Reaches, Check: func() netip.AddrPort { _, now, _ := m.Relay(); return now.Check },
-		Inside: a.serviceInside, Ask: a.ask, Changed: a.soon,
+		Inside: a.serviceInside, Ask: a.ask, Changed: a.soon, Open: m.Open,
 		Routes: func() {
 			select {
 			case a.routes <- struct{}{}:
