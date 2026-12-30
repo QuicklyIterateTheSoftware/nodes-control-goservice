@@ -815,6 +815,8 @@ type Task struct {
 	// ExitCode is nil until the container has ended.
 	ExitCode *int
 	Image    string
+	// Labels are those of its container (ContainerSpec.Labels).
+	Labels map[string]string
 	// Spec is the TaskTemplate that it was made of, with the environment.
 	Spec json.RawMessage
 }
@@ -848,9 +850,14 @@ type taskBody struct {
 func (b taskBody) task() Task {
 	t := Task{ID: b.ID, ServiceID: b.ServiceID, NodeID: b.NodeID, Slot: b.Slot, CreatedAt: b.CreatedAt.Time, DesiredState: b.DesiredState,
 		State: b.Status.State, Message: b.Status.Message, Err: b.Status.Err, At: b.Status.Timestamp.Time, Spec: b.Spec}
-	var spec struct{ ContainerSpec struct{ Image string } }
+	var spec struct {
+		ContainerSpec struct {
+			Image  string
+			Labels map[string]string
+		}
+	}
 	_ = json.Unmarshal(b.Spec, &spec)
-	t.Image = spec.ContainerSpec.Image
+	t.Image, t.Labels = spec.ContainerSpec.Image, spec.ContainerSpec.Labels
 	if c := b.Status.ContainerStatus; c != nil {
 		if t.ContainerID = c.ContainerID; t.ContainerID != "" && t.Ended() {
 			t.ExitCode = &c.ExitCode

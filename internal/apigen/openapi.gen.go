@@ -4004,6 +4004,9 @@ type ReportedTask struct {
 	Image    string     `json:"image"`
 	// The id of its container.
 	Container *string `json:"container"`
+	// The value of the container label qits.platform.deployments.deployment, or null. Left out by
+	// an agent from before nodes-135.
+	Deployment *string `json:"deployment"`
 }
 
 // ReportedTest is the document's schema.
@@ -4896,9 +4899,11 @@ type ServiceTask struct {
 	Error *string    `json:"error"`
 	Image string     `json:"image"`
 	// The id of its container.
-	Container *string         `json:"container"`
-	Health    ContainerHealth `json:"health"`
-	ExitCode  *int32          `json:"exitCode"`
+	Container *string `json:"container"`
+	// The value of the container label qits.platform.deployments.deployment, or null.
+	Deployment *string         `json:"deployment"`
+	Health     ContainerHealth `json:"health"`
+	ExitCode   *int32          `json:"exitCode"`
 	// Its container ended because it needed more than memoryMb.
 	OutOfMemory bool `json:"outOfMemory"`
 }
