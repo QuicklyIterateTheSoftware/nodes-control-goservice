@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/resources"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
 const (
@@ -71,6 +72,8 @@ type Options struct {
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock.
 	Tick time.Duration
+	// Write is statefile.Write, which waits for the disk.
+	Write func(path string, parts ...[]byte) error
 }
 
 // New makes the loop for containers.Options.
@@ -226,8 +229,11 @@ func newRunner(h Host, o Options) (*Runner, error) {
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait
 	}
+	if o.Write == nil {
+		o.Write = statefile.Write
+	}
 	o.Tick = cmp.Or(o.Tick, time.Second)
-	n, err := loadNotes(h.StateDir(), h.Log())
+	n, err := loadNotes(h.StateDir(), h.Log(), o.Write)
 	if err != nil {
 		return nil, err
 	}
