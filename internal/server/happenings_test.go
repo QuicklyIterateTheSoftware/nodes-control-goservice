@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,23 +156,87 @@ func TestAnUpdateOfTheAgentIsNoLoss(t *testing.T) {
 	want(t, "when it takes too long", happened(t, e), "NodeLost laptop")
 }
 
+// atOnce has two tasks do the same. Nobody can write to the table until both want to, so both have found the same to be told before either tells it.
+func atOnce(t *testing.T, e *testkit.Env, other *nodes.Nodes, table string, do func(*nodes.Nodes) error) {
+	t.Helper()
+	hold, err := e.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // after a commit there is nothing to roll back
+	if _, err := hold.Exec(t.Context(), "LOCK TABLE "+table+" IN EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	var both sync.WaitGroup
+	for _, network := range []*nodes.Nodes{e.Nodes, other} {
+		both.Go(func() {
+			if err := do(network); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	waiting := 0
+	for until := time.Now().Add(10 * time.Second); waiting < 2 && time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+		if err := hold.QueryRow(t.Context(), "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = $1::regclass", table).Scan(&waiting); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	if waiting != 2 {
+		t.Errorf("%d tasks want to write to %s, not both", waiting, table)
+	}
+	if err := hold.Commit(t.Context()); err != nil {
+		t.Error(err)
+	}
+	both.Wait()
+}
+
 func TestTwoTasksTellALossOnce(t *testing.T) {
 	e := threeNodes(t)
+	// Both tasks have listened for long, and laptop is silent for four minutes.
 	other := another(e)
-	for range 24 {
+	for i := range 20 {
 		e.Clock.Add(30 * time.Second)
-		e.Report(t, testkit.ID(1), machineOf(1), 27812, nil)
-		var both sync.WaitGroup
-		for _, network := range []*nodes.Nodes{e.Nodes, other} {
-			both.Go(func() {
-				if err := network.WatchContacts(t.Context()); err != nil {
-					t.Error(err)
-				}
-			})
+		for n := 1; n <= 3; n++ {
+			if n != 2 || i < 12 {
+				e.Report(t, testkit.ID(n), machineOf(n), 27812, nil)
+			}
 		}
-		both.Wait()
+		for _, network := range []*nodes.Nodes{e.Nodes, other} {
+			if err := network.WatchContacts(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	want(t, "both tasks", happened(t, e), "NodeLost laptop\nNodeLost nas")
+	want(t, "before five minutes", happened(t, e), "")
+	look := func(network *nodes.Nodes) error { return network.WatchContacts(t.Context()) }
+	e.Clock.Add(time.Minute)
+	e.Report(t, testkit.ID(1), machineOf(1), 27812, nil)
+	e.Report(t, testkit.ID(3), machineOf(3), 27812, nil)
+	atOnce(t, e, other, "node_lost", look)
+	want(t, "the loss", happened(t, e), "NodeLost laptop")
+
+	e.Report(t, testkit.ID(2), machineOf(2), 27812, nil)
+	atOnce(t, e, other, "node_lost", look)
+	want(t, "the return", happened(t, e), "NodeBack laptop")
+}
+
+func TestTwoTasksTellTheEndOfAMaintenanceOnce(t *testing.T) {
+	e := threeNodes(t)
+	maintain(t, e, "laptop", map[string]any{"until": "1h"})
+	want(t, "the start", happened(t, e), "NodeMaintenanceStarted laptop")
+	e.Clock.Add(time.Hour + time.Second)
+	atOnce(t, e, another(e), "network", func(network *nodes.Nodes) error { return network.TendMaintenance(t.Context()) })
+	want(t, "the end", happened(t, e), "NodeMaintenanceEnded laptop")
+}
+
+func TestTwoTasksPublishOnce(t *testing.T) {
+	e := threeNodes(t)
+	e.Events.Fail(errors.New("no stream"))
+	maintain(t, e, "nas", nil)
+	e.Events.Fail(nil)
+	atOnce(t, e, another(e), "happening", func(network *nodes.Nodes) error { return network.TellHappenings(t.Context()) })
+	want(t, "both tasks", happened(t, e), "NodeMaintenanceStarted nas")
 }
 
 func TestAMaintenanceIsAnnounced(t *testing.T) {
@@ -266,6 +331,41 @@ func TestAKilledSwarmServiceIsAnnounced(t *testing.T) {
 	alpha.swarm.tasks = []any{task("1", "exited", true), task("2", "exited", true)}
 	alpha.says(t, of("1", "2"))
 	want(t, "the next task within ten minutes", happened(t, e), "")
+}
+
+// A kill stays in the reports for as long as Docker has the container. It is no news, also when more than ten minutes have passed and the report has
+// changed in something else.
+func TestAnOldKillIsNoNews(t *testing.T) {
+	e, alpha := oneManager(t)
+	killed, ended := e.Clock.Now().Add(-time.Minute), e.Clock.Now()
+	says := func(exited, health string) {
+		t.Helper()
+		alpha.containers = []any{
+			reported(cid(5), 1, "exited", map[string]any{"outOfMemory": true, "startedAt": killed, "finishedAt": ended, "exitCode": 137, "problem": exited}),
+			reported(cid(6), 1, "running", map[string]any{"outOfMemory": true, "startedAt": killed, "problem": exited}),
+		}
+		alpha.swarm.tasks = []any{
+			map[string]any{"id": "c1", "task": "t1", "state": "exited", "health": "none", "exitCode": 137, "outOfMemory": true},
+			map[string]any{"id": "c2", "task": "t2", "state": "running", "health": health, "exitCode": nil, "outOfMemory": false},
+		}
+		alpha.report(t)
+	}
+	e.Events.Take()
+	says("one", "starting")
+	want(t, "the kills", happened(t, e, "containerId"), "NodeContainerOomKilled alpha "+cid(5)+"\nNodeContainerOomKilled alpha "+cid(6)+"\nNodeContainerOomKilled alpha <nil>")
+	e.Clock.Add(11 * time.Minute)
+	says("another", "healthy")
+	want(t, "eleven minutes later", happened(t, e, "containerId"), "")
+}
+
+// What the first report of a node says of its swarm tasks can be from any time.
+func TestTheFirstReportTellsOfNoKilledTask(t *testing.T) {
+	e, alpha := oneManager(t)
+	e.Exec(t, "UPDATE docker_agent SET reported_at = NULL")
+	e.Events.Take()
+	alpha.swarm.tasks = []any{map[string]any{"id": "c1", "task": "t1", "state": "exited", "health": "none", "exitCode": 137, "outOfMemory": true}}
+	alpha.report(t)
+	want(t, "the first report", happened(t, e), "")
 }
 
 // A service that dies right after each start comes and goes between two reports. It is told once in ten minutes, by its name; without a manager that
