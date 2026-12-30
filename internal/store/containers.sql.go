@@ -724,7 +724,8 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb, c.owner,
+SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
+  coalesce(r.pull_failed, false)::boolean AS pull_failed, c.owner,
   (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
 LEFT JOIN maintenance_stop m ON m.container_id = c.id AND m.revision = c.changed_revision AND c.wanted = 'stopped'
@@ -740,6 +741,7 @@ type ListLoadsRow struct {
 	ReportedGeneration *int64
 	MemoryUsedBytes    *int64
 	LimitMb            *int32
+	PullFailed         bool
 	Owner              *string
 	StartsAgain        bool
 }
@@ -764,6 +766,7 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 			&i.ReportedGeneration,
 			&i.MemoryUsedBytes,
 			&i.LimitMb,
+			&i.PullFailed,
 			&i.Owner,
 			&i.StartsAgain,
 		); err != nil {
@@ -928,7 +931,7 @@ func (q *Queries) ListOrphanRemovalsOf(ctx context.Context, nodeID string) ([]Or
 }
 
 const listReportedContainers = `-- name: ListReportedContainers :many
-SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change FROM reported_container WHERE $1::uuid IS NULL OR id = $1 ORDER BY node_id, id
+SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change, pull_failed FROM reported_container WHERE $1::uuid IS NULL OR id = $1 ORDER BY node_id, id
 `
 
 func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]ReportedContainer, error) {
@@ -960,6 +963,7 @@ func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]Rep
 			&i.FirstSeenAt,
 			&i.LimitMb,
 			&i.LimitChange,
+			&i.PullFailed,
 		); err != nil {
 			return nil, err
 		}
@@ -972,7 +976,7 @@ func (q *Queries) ListReportedContainers(ctx context.Context, id *string) ([]Rep
 }
 
 const listReportedContainersOf = `-- name: ListReportedContainersOf :many
-SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change FROM reported_container WHERE node_id = $1 ORDER BY id
+SELECT node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory, image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change, pull_failed FROM reported_container WHERE node_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListReportedContainersOf(ctx context.Context, nodeID string) ([]ReportedContainer, error) {
@@ -1004,6 +1008,7 @@ func (q *Queries) ListReportedContainersOf(ctx context.Context, nodeID string) (
 			&i.FirstSeenAt,
 			&i.LimitMb,
 			&i.LimitChange,
+			&i.PullFailed,
 		); err != nil {
 			return nil, err
 		}
@@ -1247,13 +1252,13 @@ func (q *Queries) PutOrphanRemoval(ctx context.Context, arg PutOrphanRemovalPara
 
 const putReportedContainer = `-- name: PutReportedContainer :exec
 INSERT INTO reported_container (node_id, id, generation, consumer, state, state_since, health, started_at, finished_at, exit_code, out_of_memory,
-  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+  image_digest, memory_used_bytes, problem, pull, inspect_hash, first_seen_at, limit_mb, limit_change, pull_failed)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (node_id, id) DO UPDATE SET generation = excluded.generation, consumer = excluded.consumer, state = excluded.state,
   state_since = excluded.state_since, health = excluded.health, started_at = excluded.started_at, finished_at = excluded.finished_at,
   exit_code = excluded.exit_code, out_of_memory = excluded.out_of_memory, image_digest = excluded.image_digest,
   memory_used_bytes = excluded.memory_used_bytes, problem = excluded.problem, pull = excluded.pull, inspect_hash = excluded.inspect_hash,
-  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change
+  limit_mb = excluded.limit_mb, limit_change = excluded.limit_change, pull_failed = excluded.pull_failed
 `
 
 type PutReportedContainerParams struct {
@@ -1276,6 +1281,7 @@ type PutReportedContainerParams struct {
 	FirstSeenAt     time.Time
 	LimitMb         *int32
 	LimitChange     *int64
+	PullFailed      bool
 }
 
 func (q *Queries) PutReportedContainer(ctx context.Context, arg PutReportedContainerParams) error {
@@ -1299,6 +1305,7 @@ func (q *Queries) PutReportedContainer(ctx context.Context, arg PutReportedConta
 		arg.FirstSeenAt,
 		arg.LimitMb,
 		arg.LimitChange,
+		arg.PullFailed,
 	)
 	return err
 }

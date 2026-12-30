@@ -468,6 +468,7 @@ type ReportedContainer struct {
 	FirstSeenAt     time.Time
 	LimitMb         *int32
 	LimitChange     *int64
+	PullFailed      bool
 }
 
 type ReportedService struct {

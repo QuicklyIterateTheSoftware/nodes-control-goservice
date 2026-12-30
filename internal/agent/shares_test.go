@@ -130,7 +130,10 @@ func (p *platform) use(target, state string) {
 }
 
 // relay runs the relay itself beside an agent, for as long as the test does. At the address of the control service it reaches something else until real is true.
-func (p *platform) relay(b *box) (real *atomic.Bool) {
+func (p *platform) relay(b *box) (real *atomic.Bool) { return p.relayOf(b, platformNet, platformVIP) }
+
+// relayOf is relay for a network with one service.
+func (p *platform) relayOf(b *box, subnet, service string) (real *atomic.Bool) {
 	p.t.Helper()
 	real = &atomic.Bool{}
 	other, err := net.Listen("tcp", "127.0.0.1:0")
@@ -146,8 +149,8 @@ func (p *platform) relay(b *box) (real *atomic.Bool) {
 			_ = c.Close()
 		}
 	}()
-	dir, vip := p.t.TempDir(), netip.MustParseAddrPort(platformVIP)
-	share, _ := json.Marshal(wire.Share{Subnet: netip.MustParsePrefix(platformNet), Ports: []uint16{443}, Services: []netip.Addr{vip.Addr()}})
+	dir, vip := p.t.TempDir(), netip.MustParseAddrPort(service)
+	share, _ := json.Marshal(wire.Share{Subnet: netip.MustParsePrefix(subnet), Ports: []uint16{443}, Services: []netip.Addr{vip.Addr()}})
 	if err := os.WriteFile(filepath.Join(dir, wire.ShareFile), share, 0o600); err != nil {
 		p.t.Fatal(err)
 	}
@@ -159,7 +162,7 @@ func (p *platform) relay(b *box) (real *atomic.Bool) {
 			Pressure: func() bool { return false }, Test: time.Second, TestFirst: 100 * time.Millisecond,
 			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 				to := other.Addr().String()
-				if address != platformVIP {
+				if address != service {
 					return nil, errors.New("another address")
 				} else if real.Load() {
 					to = p.real

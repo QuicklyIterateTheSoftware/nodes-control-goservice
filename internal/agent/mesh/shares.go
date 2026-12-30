@@ -149,8 +149,14 @@ func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
 		}
 		return
 	}
+	if m.clashes(b, now) { // only after the firewall has noted it, see begin
+		m.firewall.ForgetTCP([4]byte(b[16:20]), binary.BigEndian.Uint16(b[ipHeader:]), portHTTPS)
+		m.reset(b)
+		m.refused.Add(1)
+		return
+	}
 	if p := m.peers[s.n].Load(); p != nil {
-		m.send(p, b, now)
+		m.send(p, b, now, &m.mine)
 	} else {
 		m.refused.Add(1)
 	}
@@ -208,7 +214,7 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 	}
 	// The other node lets in only what answers it.
 	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3], now) {
-		m.send(p, b, now)
+		m.send(p, b, now, &m.mine)
 		return
 	}
 	m.refused.Add(1)
@@ -217,17 +223,24 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 // reset ends a connection that began over another way: its packets have the source address of that one, so no answer could find its
 // way back here, and it would hang for minutes.
 func (m *Mesh) reset(b []byte) {
+	if buf, r := resetOf(b); r != nil {
+		_, _ = m.o.TUN.Write([][]byte{buf}, len(buf)-len(r))
+	}
+}
+
+// resetOf is the reset that answers a packet, nil when none does. buf has it at its end, with room before it for a tunnel device.
+func resetOf(b []byte) (buf, out []byte) {
 	if b[9] != protocolTCP || binary.BigEndian.Uint16(b[6:])&0x1fff != 0 || len(b) < ipHeader+tcpHeader {
-		return
+		return nil, nil
 	}
 	t := b[ipHeader:]
 	flags, data := t[13], int(t[12]>>4)*4
 	if flags&tcpRst != 0 || data < tcpHeader || data > len(t) {
-		return
+		return nil, nil
 	}
 	const offset = 16
-	buf := make([]byte, offset+ipHeader+tcpHeader)
-	out := buf[offset:]
+	buf = make([]byte, offset+ipHeader+tcpHeader)
+	out = buf[offset:]
 	header(out, len(out), protocolTCP, [4]byte(b[16:20]), [4]byte(b[12:16]))
 	r := out[ipHeader:]
 	copy(r[0:2], t[2:4])
@@ -255,7 +268,7 @@ func (m *Mesh) reset(b []byte) {
 		sum = sum>>16 + sum&0xffff
 	}
 	binary.BigEndian.PutUint16(r[16:], ^uint16(sum))
-	_, _ = m.o.TUN.Write([][]byte{buf}, offset)
+	return buf, out
 }
 
 // Reaches reports whether packets for a node, or for the relay here when it is this one, have somewhere to go.

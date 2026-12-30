@@ -123,8 +123,8 @@ func TestResources(t *testing.T) {
 		t.Errorf("last contact %v", n.LastContactAt)
 	}
 
-	if events := e.Events.Take(); len(events) != 0 {
-		t.Errorf("published %v", events)
+	if got := told(t, e); len(got) != 0 {
+		t.Errorf("told %q", got)
 	}
 }
 
@@ -148,8 +148,8 @@ func TestResourcesAreNoChange(t *testing.T) {
 	for range 3 {
 		putResources(t, e, 2, "laptop", resources("/"))
 	}
-	if events := e.Events.Take(); len(events) != 0 {
-		t.Errorf("published %v", events)
+	if got := told(t, e); len(got) != 0 {
+		t.Errorf("told %q", got)
 	}
 	var untold int
 	if err := e.Pool.QueryRow(context.Background(), "SELECT count(*) FROM untold WHERE change <> 'report'").Scan(&untold); err != nil || untold != 0 {

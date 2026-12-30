@@ -89,7 +89,6 @@ func TestPublishedEventsAreKept(t *testing.T) {
 			reason := apigen.DeviceRemovalReasonRemoved
 			_ = Removed(to)(t.Context(), apigen.Device{RemovedAt: new(time.Time), RemovedReason: &reason})
 		},
-		"Changed": func(to Publisher) { Changed(to, log)(t.Context(), []nodes.Changes{}) },
 	} {
 		to := &recorder{}
 		send(to)

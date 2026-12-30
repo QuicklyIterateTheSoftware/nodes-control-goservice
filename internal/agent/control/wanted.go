@@ -105,11 +105,12 @@ type ContainerSpec struct {
 	NoNewPrivileges    bool          `json:"noNewPrivileges"`
 	ImageBuilds        bool          `json:"imageBuilds"`
 	// ProcessSandbox is only with ImageBuilds.
-	ProcessSandbox bool    `json:"processSandbox"`
-	SwapMb         int64   `json:"swapMb"` // beside the memory
-	Tmpfs          []Tmpfs `json:"tmpfs"`
-	Volumes        []Mount `json:"volumes"`
-	SharedVolumes  []Mount `json:"sharedVolumes"`
+	ProcessSandbox    bool    `json:"processSandbox"`
+	KeepOnPullFailure bool    `json:"keepOnPullFailure"`
+	SwapMb            int64   `json:"swapMb"` // beside the memory
+	Tmpfs             []Tmpfs `json:"tmpfs"`
+	Volumes           []Mount `json:"volumes"`
+	SharedVolumes     []Mount `json:"sharedVolumes"`
 	// Directories are nil from a control service that knows none.
 	Directories []Directory `json:"directories"`
 }

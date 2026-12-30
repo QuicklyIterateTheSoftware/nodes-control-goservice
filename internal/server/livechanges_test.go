@@ -59,13 +59,13 @@ func TestAPageHearsWhichNodesChanged(t *testing.T) {
 	settings(t, e, "alpha")
 	page.hears("a setting", 1)
 	if got := told(t, e); fmt.Sprint(got) != "[1 settings]" {
-		t.Errorf("the event: %q", got)
+		t.Errorf("told %q", got)
 	}
-	// What has to wait is told with the event, not before.
+	// What has to wait is told together, not before.
 	settings(t, e, "beta")
 	settings(t, e, "gamma")
 	if got := rest(t, e, 5*time.Second); fmt.Sprint(got) != "[2 settings; 3 settings]" {
-		t.Errorf("the event: %q", got)
+		t.Errorf("told %q", got)
 	}
 	page.hears("what had to wait, in one frame", 2, 3)
 

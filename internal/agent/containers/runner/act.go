@@ -106,11 +106,20 @@ func (r *Runner) itsFault(ctx context.Context, err error, daemon time.Time) bool
 
 // fails notes that a generation failed. It is not tried again.
 func (r *Runner) fails(ctx context.Context, id string, generation int64, reason string) result {
+	return r.failsWith(ctx, id, generation, reason, false)
+}
+
+// pullFails notes that a generation failed while pulling or inspecting its image, before any old container was removed.
+func (r *Runner) pullFails(ctx context.Context, id string, generation int64, reason string) result {
+	return r.failsWith(ctx, id, generation, reason, true)
+}
+
+func (r *Runner) failsWith(ctx context.Context, id string, generation int64, reason string, pullFailed bool) result {
 	if ctx.Err() != nil {
 		return result{}
 	}
 	r.log.Warn("a container failed", "container", id, "generation", generation, "reason", reason)
-	if err := r.notes.change(id, func(n *note) { n.Failed, n.Reason = generation, clip(reason) }); err != nil {
+	if err := r.notes.change(id, func(n *note) { n.Failed, n.Reason, n.PullFailed = generation, clip(reason), pullFailed }); err != nil {
 		return r.blame(ctx, "it failed, and that cannot be noted", err)
 	}
 	return result{more: true}
@@ -262,7 +271,10 @@ func (r *Runner) make(ctx context.Context, id string, it *item, s *situation, ol
 	if _, err := r.docker.Image(ctx, w.Spec.Image); engine.IsNotFound(err) {
 		return r.fetch(ctx, id, it, s, secrets)
 	} else if err != nil {
-		return bad("the image cannot be used", err)
+		if r.itsFault(ctx, err, s.daemon) {
+			return r.pullFails(ctx, id, w.Generation, "the image cannot be used: "+hide.text(words(err)))
+		}
+		return r.blame(ctx, "the image cannot be used", err, hide)
 	}
 	if old != nil { // before the volumes: they are shared
 		return r.remove(ctx, s, old)

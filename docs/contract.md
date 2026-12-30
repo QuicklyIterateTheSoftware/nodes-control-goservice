@@ -411,7 +411,7 @@ below the limit of section 4.4.
 with the nodes of `GET /nodes/api/nodes`: `state` is `current` when they are at most 60 s old by the clock of the
 service, `out-of-date` when older, and `missing` when none came since the last join; `ageSeconds` counts whole seconds
 since `receivedAt`. `containerMemory` says how the memory is given to containers now (section 14.3). A removal and a join delete the values, and so does the deletion of the target. They are no change of
-section 11: no `NodesChanged` tells of them.
+section 11: its stream does not tell of them.
 
 ## 5. Joining: `POST /join`
 
@@ -821,60 +821,10 @@ themselves: `allowedPorts` do not apply, and no machine sees them.
 
 A pair without traffic costs about 100 bytes a second for each path and side.
 
-## 11. The event of changed nodes
+## 11. The stream of changed nodes
 
-`NodesChanged`, on the platform's event bus, for whoever shows the nodes: it says when to read them again. The agents
-do not need it.
-
-```json
-{ "nodes": [
-    { "nodeId": "0198c0de-0000-7000-8000-000000000002", "changes": ["paths", "report"] },
-    { "nodeId": "0198c0de-0000-7000-8000-000000000003", "changes": ["settings"] } ] }
-```
-
-| Field | Type | Meaning |
-|---|---|---|
-| `nodes` | array, 1 or more | Each changed node once |
-| `nodes[].nodeId` | string | The node's `id`. After `deleted` the control service does not know it any more |
-| `nodes[].changes` | array of strings, 1 or more | What changed, each once, in alphabetical order. More names can come: treat one that you do not know as any change |
-
-| Change | When |
-|---|---|
-| `name` | the target is new, or it or the node has another name |
-| `invitation` | a join token is made or taken back. Its end by time is not told: the node has `joinTokenExpiresAt` |
-| `joined` | a machine has joined, also in place of another one |
-| `removed` | the node is out of the network. It stays in the list |
-| `deleted` | its target is deleted, and the node with it |
-| `settings` | its allowed ports, public addresses, memory limit, proxy or the subnet for its swarm were written, or its switch to a swarm was requested (section 18) |
-| `report` | its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18); or the mirror of the node has another manager or address, or serves more or less than before (section 23) |
-| `paths` | its agent reports another way, gateway, problem or outside address. A new `since` alone is not told |
-| `direct-connections` | a direct connection was defined, replaced or ended. Both nodes are named |
-| `suggestions` | one is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told |
-| `maintenance` | a maintenance window was set, ended, added or removed, or a maintenance starts or ends (section 14.13) |
-
-`lastContactAt`, `reportedAt` and `dockerReportedAt` change all the time and are not told. **Containers are not told either:** read
-them again (section 14).
-
-**How often.** The first change after a quiet time is told at once. After that:
-
-- there is **at most one event in 5 seconds** for the whole network, whatever happens;
-- while only agents report something, such as a path that flaps, there is **at most one in 60 seconds**. The progress of a switch to a swarm is an exception: somebody
-  waits for it, and it is told within 5 seconds.
-
-What happens in between is collected and told together at the end of that time. So the last event always comes after
-the last change, and a reader that reads again after each event ends with the present state.
-
-- The event has no names, addresses or values: read `GET /nodes/api/nodes` and what else you show. A change of one node
-  can show at others: a removed one is missing in their paths.
-- It can name a change that was undone since, and one more than once.
-- It collects what several callers did. The person or cause in its envelope is that of the call that sent it, not of
-  every change.
-- An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
-- qits-events keeps the event for 30 days.
-
-### 11.1 The same on the live stream
-
-`GET /nodes/api/live?of=nodes` tells a page the same without the event bus. The event goes once every page reads this (nodes-104).
+`GET /nodes/api/live?of=nodes` tells a page that shows the nodes when to read them again. The agents do not need it. Nothing goes on the platform's
+event bus: the event `NodesChanged` is not sent any more (nodes-104).
 
 ```
 data:{"kind":"ready"}
@@ -882,12 +832,38 @@ data:{"kind":"ready"}
 data:{"kind":"nodes","ids":["0198c0de-0000-7000-8000-000000000002","0198c0de-0000-7000-8000-000000000003"]}
 ```
 
-- **Read everything at each `ready`**, and again after each `nodes`. Nothing says what changed. There is no state before `ready`, and what changed while you were away is not told later.
-- It comes when the event above does, so at most every 5 s, or every 60 s while only agents report. A slow reader gets the ids of several tellings in one frame.
+- **Read everything at each `ready`**, and again after each `nodes`: `GET /nodes/api/nodes` and what else you show. Nothing says what changed. There is no state before `ready`, and what changed while you were away is not told later.
+- A change of one node can show at others: a removed one is missing in their paths.
+- A node can be named for a change that was undone since, and more than once. A slow reader gets the ids of several tellings in one frame.
 - During a deployment two tasks serve streams. What the other one told is seen within 5 s, and then `ids` has **every** node. A deleted node is not among them, so read the list again, not only the named nodes.
 - Nothing about containers, swarm services or free memory comes here, and no `nodes` comes without `of`. Another value of `of` is a `400` with `invalid-request`.
 - The roles are those of `GET /nodes/api/nodes`. `ping`, the end of the stream and `503` are as in section 14.10. A control service from before nodes-104 ignores `of` and sends the stream of section 14.10, which
   never says `nodes`: a frame of the kind `node`, `container` or `service` means that there is no such stream there.
+
+**What counts as a change of a node:**
+
+- Its target is new or deleted, or it or the node has another name.
+- A join token is made or taken back. Its end by time is not told: the node has `joinTokenExpiresAt`.
+- A machine has joined, also in place of another one, or the node is out of the network.
+- Its settings were written: allowed ports, public addresses, memory limit, proxy, the subnet for its swarm, what it shares or uses, its being the entrance for devices. Or its switch to a swarm was requested (section 18).
+- Its agent reports another version, port, address or `wsl2Nat`; or its second process reports for the first time, or that Docker answers or does not, or another role in a swarm; or other subnets, that some cannot be read, or the
+  range of its swarm (told of each node in it); or its switch to a swarm goes on or ends (section 18); or the mirror of the node has another manager or address, or serves more or less than before (section 23).
+- Its agent reports another way, gateway, problem or outside address of a path. A new `since` alone is not told.
+- A direct connection was defined, replaced or ended. Both nodes are named.
+- A suggestion is new, gone or decided, or has another caller or address. Both nodes are named. New measurements alone are not told.
+- A maintenance window was set, ended, added or removed, or a maintenance starts or ends (section 14.13).
+
+`lastContactAt`, `reportedAt` and `dockerReportedAt` change all the time and are not told. **Containers are not told either:** read
+them again (section 14), or follow the stream of section 14.10.
+
+**How often.** The first change after a quiet time is told at once. After that:
+
+- there is **at most one telling in 5 seconds** for the whole network, whatever happens;
+- while only agents report something, such as a path that flaps, there is **at most one in 60 seconds**. The progress of a switch to a swarm is an exception: somebody
+  waits for it, and it is told within 5 seconds.
+
+What happens in between is collected and told together at the end of that time. So the last frame always comes after
+the last change, and a reader that reads again after each one ends with the present state.
 
 ### 11.2 What happens to a node
 
@@ -1563,6 +1539,7 @@ names what is missing. That holds for `PUT` and for `start`, also while the node
 | `tmpfs`, unless it is empty | `tmpfs` |
 | `swapMb`, unless it is 0 | `swap` |
 | `processSandbox: true` | `process-sandbox` |
+| `keepOnPullFailure: true` | `keep-on-pull-failure` |
 | `directories` | none: `directories` of the report |
 
 - **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. The same holds
@@ -1694,7 +1671,7 @@ the node from the first one's state, and goes through another node as that does 
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
 and each start of the container, and refuses a symlink in any part of it.
 
-**Tmpfs, swap, process sandbox:** `spec.tmpfs` (each with `path` and `sizeMb`), `spec.swapMb` and `spec.processSandbox` are left out when the request has none of it, so the list of such a container is the same as before
+**Tmpfs, swap, process sandbox, keep on pull failure:** `spec.tmpfs` (each with `path` and `sizeMb`), `spec.swapMb`, `spec.processSandbox` and `spec.keepOnPullFailure` are left out when the request has none of it, so the list of such a container is the same as before
 nodes-70, and so is what the agent sends to Docker. A list only has them for an agent that reported the ability.
 
 **What is not in the list is left alone while it runs.** Only `wanted: ended` and `removals` end something. So an empty list, from a
@@ -1703,7 +1680,9 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 **What it does for a container:**
 
 - `running`: it pulls the image, ends an older generation, makes the container and starts it. Each generation is made **once**. What
-  was made, has failed or has ended by itself is noted on disk, so that a restart of the agent repeats nothing.
+  was made, has failed or has ended by itself is noted on disk, so that a restart of the agent repeats nothing. With `spec.keepOnPullFailure`,
+  if pulling or reading the image fails while an older generation is still running, the old container stays running and is reported under the new
+  generation with `pullFailed: true` and `problem` (and transitions to `failed` if the old container exits).
 - When a container ended together with its machine or its Docker, it starts the same one again.
 - `stopped`: it stops it, also when Docker has started it again by a restart policy.
 - `ended`: it stops and removes it. Its volumes stay.
@@ -1728,7 +1707,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
-| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
+| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox`, `keep-on-pull-failure` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
@@ -2240,7 +2219,7 @@ own with a range that was chosen for it.
 | `POST /nodes/api/nodes/<node>/swarm` | switches the node to a swarm of its own, with that subnet |
 
 The roles are those of section 14: five may read, and only `qits:admin`, `qits:admin-agent` and `qits:desk-admin` may set or switch. The two writes answer the
-node as `nodes` has it in the first call. Read again after a `NodesChanged` with `report` or `settings` (section 11).
+node as `nodes` has it in the first call. Read again when the stream of section 11 names the node.
 
 ### 18.1 What is known of a node
 
@@ -2369,10 +2348,10 @@ subnet. Without a setting the lists of the agents are what they were before.
 | `GET /nodes/api/shares` | all shared networks, how they do, who uses them, and what overlaps with them |
 | `PUT /nodes/api/nodes/<node>/share` `{"network": "apps", "subnet": "172.20.0.0/20", "ports": [443], "dns": "dns:5300"}` | shares a network, or changes its ports and DNS |
 | `DELETE /nodes/api/nodes/<node>/share` | shares it no longer |
-| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes and devices behind one internet address send into it together (nodes-47, nodes-55): 10 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays |
+| `PUT /nodes/api/nodes/<node>/share/upload-limit` `{"mbit": 60, "seconds": 600}` | limits what the nodes and devices behind one internet address send into it together (nodes-47, nodes-55): 10 to 10000 Mbit/s, 0 for no limit. `seconds`, up to 86400: it ends by itself; left out: it stays. What a device sends to it through the entrance of another node counts as that node's |
 | `PUT /nodes/api/nodes/<node>/shares/<other>` `{"state": "trial", "seconds": 600}` | says whether `<node>` uses what `<other>` shares |
 
-The roles are those of section 18. Read again after a `NodesChanged` with `settings` or `report`, which names the sharing node or the one that uses it.
+The roles are those of section 18. Read again when the stream of section 11 names the sharing node or the one that uses it.
 
 ### 19.1 What can be shared
 
@@ -2401,7 +2380,7 @@ A mistake here cuts a machine off, so the use of a network begins with a trial t
 - **`trial`** gets a new `id` and `seconds`, 60 to 3600, 600 when left out. The agent adds the routes, tests them, and takes them away when the time is over, by its own clock.
 - **`on`** is accepted only while a trial has passed and still runs: the agent has reported `passed` for this very `id`, and `seconds` since the request are not over. Else it is a `409`
   `no-passed-trial`. It keeps the `id`. With `id` in the request it is refused, too, when that is not the present trial.
-- **`off`** takes the setting away.
+- **`off`** takes the setting away. On the entrance (section 21) it also ends the way of the devices to that network.
 
 | Status and `code` | When |
 |---|---|
@@ -2550,7 +2529,7 @@ The five roles of section 14 may read them. Neither of them writes anything. Sec
 - What is not known (`null`) counts as 0 in the sums.
 - `lookedAt`, `found` and `others` are those of the last report only. A removal of the node and a new join drop them.
 - **`removals` are history:** the control service has each one once, for 30 days, also when the agent has forgotten it or the node has left the network.
-- Nobody is told of a change here: there is no `NodesChanged`. Read again.
+- Nobody is told of a change here, also not on the stream of section 11. Read again.
 
 ### 20.5 A clean-up that somebody asks for
 
@@ -2608,7 +2587,7 @@ The regular clean-up goes on counting meanwhile and removes nothing. After the r
 
 A device is a phone or a WireGuard client of a person. It is **no node**: it has a table of its own, no list of nodes, names, versions or
 resources has it, and nothing can be placed on it. It has no way to a node either: it reaches the shared network (section 19) of one node, the
-**entrance**, and nothing else.
+**entrance**, HTTPS in the networks of other nodes that the entrance uses (21.4), and nothing else.
 
 **The entrance is off by default.** Then devices can be added, listed and removed, and none can connect. No agent hears of any.
 
@@ -2681,7 +2660,7 @@ One node at most. `PUT` is refused unless the node fits:
 - It stays on when the node loses its public address: then `problem` says why no config can be made.
 - **It goes off by itself when its node is removed, joins with new keys, or is deleted with its target**: the configs of all devices have the key of the machine that was.
   `node` is null then, `problem` says why, and so does `no-entrance`. It stays off when the node is back, until an admin sets it again, or switches it off, which clears `problem`.
-- Setting it and switching it off tell `NodesChanged` with `settings`.
+- Setting it and switching it off are told on the stream of section 11.
 
 ### 21.4 In the lists and the report of the agent
 
@@ -2699,12 +2678,26 @@ One node at most. `PUT` is refused unless the node fits:
 - **A device reaches HTTPS and the DNS of what `self.shares` has**: TCP 443 of the services, when the share has that port, and port 53 of the first
   address, where the share's `dns` is. Other ports of the share stay closed to it, and so does everything else: the node, its host, its containers,
   other nodes and other devices. Nothing opens a connection to a device.
+- **And HTTPS in the networks that other nodes share** (nodes-137), only TCP 443, and no DNS there. Such a network is open to devices while all of this is true:
+  it is inside `10.231.0.0/16`; the use of the entrance is `on` (19.2) and its routes are there, so not during a trial and not while the use is `withdrawn`; and the node that shares
+  has the key with which the use was tried. The device's config stays as it is.
+  - The entrance puts its own address and a port from 16384 to 32767 in place of the device's. **The node that shares sees the entrance, not the device**, and its relay decides as for every
+    node. Which device it was is in the log of the entrance's agent: one line for each connection that ended, with the id of the device, the service, seconds and bytes.
+  - Only answers come back. A connection that the sharing node begins never reaches a device.
+  - At most 256 connections for all devices together, 128 for one device and 192 to one node that shares; the relay counts them as the entrance's, which may have 512. A connection counts for
+    90 s after its end, for 30 s without an answer to its first packet, and for 10 minutes without a packet of the device. Packets of the node that shares prolong none of that. When there
+    is no room the device gets a reset, and the log of the entrance's agent names the limit (`device`, `node` or `table`), each at most once a minute.
+  - After `off` and `on`, or a start of the agent, the relay still counts the connections from before for about 2 minutes, together with the new ones.
+  - When a device is removed and another one gets its address at once, packets that were on their way to the first can still reach the second. They belong to no connection of it, so it drops them.
+  - When one of the conditions ends, the device is removed, or the 24 hours below are over, nothing passes any more, and open connections hang until the program gives up.
+    After a start of the agent they are reset as soon as the network is open again.
 - One that the agent cannot use is left out: a wrong address or key, or the id or key of a node. The others stay.
 - After a restart the agent calls the devices that it saw within the last 15 minutes at their last place, which it keeps in `devices.json` in its
   state directory. So they are back in under a second instead of 15 s. That file is there on the entrance only.
 - **An entrance that has heard nothing from the control service for 24 hours lets no device in**, also after a restart, until it hears from it again: a device could
   have been removed meanwhile. The agent on the machine says so in its log and in `sudo nodes-agent status`. The nodes keep the last list.
 - **An agent from before this ignores the field, and lets no device in.** So the entrance can be on before its agent knows devices: then nobody connects.
+- **An entrance with an agent from before nodes-137** lets devices into its own network only. The agent of the node that shares can be an older one.
 
 The report (section 4.5) may have `devices`, up to 254: `[{"id": "<uuid>", "seenAt": "<time>"}]`, the last handshake of each by the clock of the node. An
 `id` in another form than the usual one of 36 characters, and a `seenAt` more than a minute ahead, refuse the report with `400`. A device that is not known, an older time than the last one, and what a node reports that is not
@@ -2768,7 +2761,7 @@ Whoever may read nodes may read these. Only the admin roles may switch, reset an
 **For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has reported so within the last minute (it repeats its report every 30 seconds), and `reported.addresses` has `git`,
 `packages` and `images`. Containers on the node reach them from every Docker network: they are the gateways of two networks of that machine. `reported.statusVolume` is the volume of
 section 23.3, `reported.directory` the bare repositories. `manager` is who is to run the mirror, and `reported.manager` who does: `runner`, `agent`, `foreign` or `none`.
-`NodesChanged` says `report` when the addresses, who runs it, or what it serves change.
+The stream of section 11 names the node when the addresses, who runs it, or what it serves change.
 
 ### 23.2 What the agent gets and says
 
@@ -2973,5 +2966,5 @@ An agent that supports terminals announces `"terminal"` in `AgentContainerReport
   - `0x07` `Ping` (bidirectional): keepalive every 20 seconds so relayed connections never hit `forwardIdle`.
 - **Browser WebSocket (`GET /nodes/api/terminals/{terminal}`).** Enforces CSWSH `Origin` validation (same host, loopback, `https://qits.<domain>`, `https://<label>.qits.<domain>` excluding `public`, `https://nodes.<domain>`), accepts subprotocol `qits.bearer`, replays a 64 KiB UTF-8 scrollback buffer on attach, supports multiple attached clients, accepts JSON `{"type":"data","data":"..."}` and `{"type":"resize","cols":N,"rows":M}` frames, sends valid UTF-8 text frames, and closes with `1000` after `\r\n\x1b[33m[terminal exited (code N)]\x1b[0m\r\n`. Limits: 4 per node, 16 globally; idle timeout 15m; linger 30s.
 - **Agent execution.**
-  - `EXEC`: validates `shell` (`bash` or `sh`) and verifies defense-in-depth that the target container is a running platform container before calling Docker Engine `POST /containers/{id}/exec` + hijacked `POST /exec/{execID}/start`. Docker Engine API provides no `/exec/{id}/kill` endpoint and `nodes-agent-docker` runs with `ProtectProc=invisible` and no `CAP_KILL`. On close of an `EXEC` terminal, the agent sends `\x03` (`SIGINT`), pauses briefly, sends `\x04` (`EOF`), pauses briefly, and closes the attached stream — ending an idle shell and canonical-mode foreground commands such as `sleep 600`. A process that puts the TTY in raw mode or ignores `SIGINT`/`EOF`, a command behind a long paste, the outer shell of nested shells, background jobs, and everything when the agent is killed (`SIGKILL`) may keep running inside the container until it exits or the container stops.
+  - `EXEC`: validates `shell` (`bash` or `sh`) and verifies defense-in-depth that the target container is a running platform container before calling Docker Engine `POST /containers/{id}/exec` + hijacked `POST /exec/{execID}/start` with `TERM=xterm-256color` and a per-session `QITS_TERMINAL=<id>` environment tag (leaving all other container environment variables intact). Docker Engine API provides no `/exec/{id}/kill` endpoint and `nodes-agent-docker` runs with `ProtectProc=invisible` and no `CAP_KILL`. On close of an `EXEC` terminal, the agent first sends `\x03` (`SIGINT`), pauses briefly, sends `\x04` (`EOF`), pauses briefly, and closes the attached stream so normal interactive shells exit cleanly and report their exit code. It then runs a bounded, non-interactive follow-up cleanup exec (without `QITS_TERMINAL` in its own environment and with all stdio unattached/discarded) that scans `/proc/[0-9]*/environ` for exact `QITS_TERMINAL=<id>` matches (skipping PID `1` and its own shell PID), sends `SIGTERM`, sleeps 1 second if any matched, re-scans, and sends `SIGKILL` to any survivors — terminating processes that ignore `SIGINT`/`SIGHUP`/`SIGTERM`, run in raw mode, sit behind a long paste, are outer nested shells, or are background jobs, while leaving PID `1`, other container processes, and concurrent terminal sessions untouched. Remaining OS-level limits: processes that scrub `QITS_TERMINAL` from their environment or set `PR_SET_DUMPABLE=0`, containers lacking `sh`/`tr`/`grep` or `/proc`, and an abrupt `SIGKILL` of the agent itself may still leave processes running until they exit or the container stops.
   - `GLANCES`: per-node singleton (`200` on concurrent/repeat open). When missing and hosted on `registry.qits.<domain>/`, pulls the pinned Glances image (`Dockerfile.pins`, `QITS_NODES_GLANCES_IMAGE`, also listed in `GET /nodes/api/pins/images`) using a short-lived zero-role `image-pull` token (`qits-5487`, username `token`) commissioned from `qits-idp`, sealed for the node's `sealingKey`, and revoked immediately after `OpenTerminal` finishes (the control service's own token is never sent to a node). Creates ephemeral container `nodes-terminal-glances-<id[:8]>` labelled `qits.nodes.terminal=<id>` (`AutoRemove: true`, `PidMode: host`, `NetworkMode: host`, `/var/run/docker.sock:/var/run/docker.sock:ro`, `Memory: 256 MiB`), attaches over hijacked `/containers/{id}/attach` + starts it, and force-removes it (`DELETE /containers/{id}?force=1`) on close/exit and on agent boot sweep.

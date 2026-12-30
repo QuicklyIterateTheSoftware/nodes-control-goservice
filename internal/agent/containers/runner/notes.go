@@ -37,8 +37,10 @@ type note struct {
 	// is started. So one that ever ran is noted, and after a crash in between the container itself tells.
 	Made int64 `json:"made,omitempty"`
 	// Failed is a generation that could not be pulled, made or started, and Reason why, for people.
-	Failed int64  `json:"failed,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	// PullFailed is true when Failed was caused by pulling or reading the image before the old container was removed.
+	Failed     int64  `json:"failed,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	PullFailed bool   `json:"pullFailed,omitempty"`
 	// Exit is a run that ended by itself.
 	Exit run `json:"exit,omitzero"`
 	// Again is the start of the daemon after which the container was started again. That happens once for each.

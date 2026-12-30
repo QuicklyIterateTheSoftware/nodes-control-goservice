@@ -105,7 +105,7 @@ type Nodes struct {
 	Log    *slog.Logger
 	// Announce tells the platform of a new suggestion.
 	Announce func(context.Context, apigen.Suggestion)
-	// Changed tells the platform which nodes are to be read again.
+	// Changed gets each telling with what is new, which the live stream does not say. Only the tests set it.
 	Changed func(context.Context, []Changes)
 	// DeviceRemoved tells the platform of a removed device. After an error it is told again.
 	DeviceRemoved func(context.Context, apigen.Device) error

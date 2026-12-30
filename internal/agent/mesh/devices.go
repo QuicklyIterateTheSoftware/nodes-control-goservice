@@ -14,8 +14,8 @@ import (
 )
 
 // The phones and WireGuard clients of people. This node is their entrance when its list has some. Each is one more peer of the outside
-// tunnel, with one address. What it sends goes to the relay of this node's share or nowhere: no packet of a device ever comes to the
-// kernel, to another node or to another device.
+// tunnel, with one address. What it sends goes to the relay of this node's share, to that of another node as passing.go has it, or nowhere:
+// no packet of a device ever comes to the kernel, to another node itself or to another device.
 
 const (
 	portHTTPS = 443
@@ -97,13 +97,16 @@ func (m *Mesh) addDevices(l *control.List) {
 }
 
 // fromDevice takes a packet from an address of the devices, which WireGuard ties to the key.
-func (m *Mesh) fromDevice(b []byte) {
-	c := m.clients[b[15]].Load()
-	if s := m.shared([4]byte(b[16:20])); c == nil || c.addr != [4]byte(b[12:16]) || s == nil || !s.own || !forDevices(b, 2, [4]byte(b[16:20]), s) {
+func (m *Mesh) fromDevice(b []byte, now time.Time) {
+	c, s := m.clients[b[15]].Load(), m.shared([4]byte(b[16:20]))
+	switch {
+	case c == nil || c.addr != [4]byte(b[12:16]) || s == nil || !forDevices(b, 2, [4]byte(b[16:20]), s):
 		m.refused.Add(1)
-		return
+	case s.own:
+		m.relay(&c.share, b)
+	default:
+		m.passOn(c, b, now)
 	}
-	m.relay(&c.share, b)
 }
 
 // toDevice takes a packet of the relay for one. The relay begins no connections, so one that does is refused.
@@ -113,6 +116,11 @@ func (m *Mesh) toDevice(s *shared, b []byte) {
 		m.refused.Add(1)
 		return
 	}
+	m.toClient(c, b)
+}
+
+// toClient sends a packet to a device.
+func (m *Mesh) toClient(c *client, b []byte) {
 	if !c.peer.HasSession() { // as with nodes, nothing waits for one: TCP sends it again
 		m.busy.Add(1)
 		_ = c.peer.SendHandshakeInitiation(false) // at most every 5 s
@@ -126,7 +134,7 @@ func (m *Mesh) toDevice(s *shared, b []byte) {
 }
 
 // forDevices reports whether a packet belongs to what a device may use, whatever else the share has: HTTPS at any address, and DNS at the
-// first one, where the relay has it. The port is at the offset in the header, and at is the address on the side of the share.
+// first one, where the relay has it, of this node's own share only. The port is at the offset in the header, and at is the address on the side of the share.
 func forDevices(b []byte, port int, at [4]byte, s *shared) bool {
 	if len(b) > MaxMTU || binary.BigEndian.Uint16(b[6:])&0x3fff != 0 { // a fragment has no ports
 		return false
@@ -139,7 +147,7 @@ func forDevices(b []byte, port int, at [4]byte, s *shared) bool {
 	}
 	n := binary.BigEndian.Uint16(b[ipHeader+port:])
 	if netip.AddrFrom4(at) == s.subnet.Addr().Next() {
-		return n == portDNS
+		return s.own && n == portDNS
 	}
 	return n == portHTTPS && b[9] == protocolTCP
 }
