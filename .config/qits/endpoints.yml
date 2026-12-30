@@ -4,6 +4,9 @@
 # POST /join: the join of a machine, whose proof is its token; GET /join/sh and GET /join/nodes-agent/<platform>: the
 # script and the agent for it. An endpoint is a prefix, so everything else below it reaches the service too, and gets a
 # 404 (internal/server/public.go). No sign-in of the platform, and no cookies.
+#
+# The service opens the three paths only while an invitation for a machine outside is open (internal/door, nodes-31), so
+# they are down most of the time, on purpose: `on_demand`.
 version: 1
 # nodes-control issues the download keys that /join/sh and /join/nodes-agent require: each join token carries one
 # (nodes-3, qits-5197).
@@ -12,9 +15,12 @@ endpoints:
   - https: /join
     # Open on purpose: the join itself needs the one-time token (the owner on nodes-3, 2026-12-25; nodes-7).
     access: open
+    on_demand: true
   # The join script and the agent of a machine that joins from outside, only with the download key of its join token
   # (nodes-3). They were declared one release before the service served them, so that they were never open.
   - https: /join/sh
     access: key
+    on_demand: true
   - https: /join/nodes-agent
     access: key
+    on_demand: true

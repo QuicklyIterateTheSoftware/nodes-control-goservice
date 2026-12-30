@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -75,17 +76,22 @@ func TestTheDeclaredEndpoints(t *testing.T) {
 	var file struct {
 		Version   int
 		Issuer    bool
-		Endpoints []map[string]string
+		Endpoints []struct {
+			HTTPS, Access string
+			OnDemand      bool `yaml:"on_demand"`
+		}
 	}
-	if err := yaml.Unmarshal(raw, &file); err != nil || file.Version != 1 || !file.Issuer {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&file); err != nil || file.Version != 1 || !file.Issuer {
 		t.Fatalf("%+v %v", file, err)
 	}
 	declared := map[string]string{}
 	for _, e := range file.Endpoints {
-		if len(e) != 2 {
-			t.Errorf("%v", e)
+		if !e.OnDemand { // else the rule public-path-down opens a ticket whenever nobody is invited
+			t.Errorf("%s is not on demand", e.HTTPS)
 		}
-		declared[e["https"]] = e["access"]
+		declared[e.HTTPS] = e.Access
 	}
 	want := map[string]string{server.PublicPrefix: "open", "/join/sh": "key", "/join/nodes-agent": "key"}
 	if !maps.Equal(declared, want) {

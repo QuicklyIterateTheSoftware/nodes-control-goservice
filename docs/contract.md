@@ -43,7 +43,9 @@ How the agents build and choose the paths between them is in section 10. The con
   **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
   `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
-  and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
+  and takes off. Nothing else is there, everything else is a `404`. **They are open only while an invitation with `outside`
+  is** (section 5), or 15 minutes after its token was used. At other times the ingress answers `401`, `404` or `503`, and nothing
+  reaches the control service. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
   address that it was started with.
 
 | What | Value |
@@ -467,7 +469,7 @@ Refusals are not signed: a hostile ingress can keep a machine from joining in an
   with the old keys loses its tunnels. A gateway that was only detected is an ordinary node until the new agent has reported.
 - **A repeated join does no harm.** The same token with the same two keys gets the current list again,
   until the token expires or the node's keys change. So an agent whose answer was lost sends the same
-  request again.
+  request again. At the public address that works for 15 minutes after the first join, because it closes then.
 
 A token is made for one target by an admin: `POST /nodes/api/join-tokens`
 `{"target": "<name or id>", "ttlMinutes": 60, "memoryLimitMb": 128}`. `ttlMinutes` is optional, 5 to 1440,
@@ -490,9 +492,13 @@ The public address has a port only when it is not 443: with the ingress on 8443 
 in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.
 
 A token of before has no download key, and its line no `-H`. The token itself is the same and works at both addresses. The
-control service makes a join without a token at the public address first, and answers `409` `outside-unavailable` when that
-does not reach it. No token is made then, and an earlier one still works. The `message` is a sentence for
-people.
+control service opens the public address first. It answers once a join without a token reaches it there and the script comes
+with a download key, which can take 15 seconds, and `409` `outside-unavailable` when they do not in that time. No token is made
+then, and an earlier one still works. The `message` is a sentence for people.
+
+**The public address closes** when no invitation with `outside` is open: within seconds after the last one has expired, was
+taken back or replaced by one without `outside`, or its node was removed, and 15 minutes after its token was used, or when the token
+expires if that is sooner. A join or a download that is under way then still gets its answer, for up to 5 minutes.
 
 The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
 there. A token has only the characters `A-Z a-z 0-9 _ - . = + / ~`, so it needs no quoting of its own. The script works as a

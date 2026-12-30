@@ -272,7 +272,7 @@ func (q *Queries) GetDownloadKey(ctx context.Context) ([]byte, error) {
 }
 
 const getJoinToken = `-- name: GetJoinToken :one
-SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at, key_id, key_expires_at FROM join_token WHERE token_hash = $1
+SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at, key_id, key_expires_at, outside FROM join_token WHERE token_hash = $1
 `
 
 func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken, error) {
@@ -287,6 +287,7 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 		&i.UsedAt,
 		&i.KeyID,
 		&i.KeyExpiresAt,
+		&i.Outside,
 	)
 	return i, err
 }
@@ -366,6 +367,21 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.AllotmentsApply,
 	)
 	return i, err
+}
+
+const getOutsideUntil = `-- name: GetOutsideUntil :one
+SELECT LEAST(expires_at, used_at + make_interval(secs => $1::float8))::timestamptz AS until
+FROM join_token WHERE outside IS NOT FALSE
+ORDER BY until DESC LIMIT 1
+`
+
+// The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used.
+// LEAST leaves out a NULL.
+func (q *Queries) GetOutsideUntil(ctx context.Context, usedKeySeconds float64) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getOutsideUntil, usedKeySeconds)
+	var until time.Time
+	err := row.Scan(&until)
+	return until, err
 }
 
 const getServiceKey = `-- name: GetServiceKey :one
@@ -1185,10 +1201,11 @@ func (q *Queries) PutDownloadKey(ctx context.Context, arg PutDownloadKeyParams) 
 }
 
 const putJoinToken = `-- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
-  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at,
+  outside = excluded.outside
 `
 
 type PutJoinTokenParams struct {
@@ -1199,6 +1216,7 @@ type PutJoinTokenParams struct {
 	MemoryLimitMb *int32
 	KeyID         *string
 	KeyExpiresAt  *time.Time
+	Outside       *bool
 }
 
 func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) error {
@@ -1210,6 +1228,7 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.MemoryLimitMb,
 		arg.KeyID,
 		arg.KeyExpiresAt,
+		arg.Outside,
 	)
 	return err
 }
