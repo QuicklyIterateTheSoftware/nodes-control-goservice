@@ -45,6 +45,8 @@ type world struct {
 	dir string
 	// host is hostRoot (/srv/qits/qits-workspaces/node-work) and mirrorHost is mirrorRoot (/srv/qits/qits-mirror) of the machine: the helpers work on them as they do there.
 	host, mirrorHost string
+	srvRoot          string
+	fchown           func(fd, uid, gid int) error
 	end              func()
 
 	mu      sync.Mutex
@@ -104,7 +106,11 @@ func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), mirrorHost: t.TempDir(), sick: map[string]bool{bad: true, ends: true}, at: "172.30.0.1", files: throughMirror, helped: map[string]bool{}, end: func() {}}
+	srvRoot := filepath.Join(t.TempDir(), "srv")
+	if err := os.Mkdir(srvRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), mirrorHost: t.TempDir(), srvRoot: srvRoot, fchown: func(int, int, int) error { return nil }, sick: map[string]bool{bad: true, ends: true}, at: "172.30.0.1", files: throughMirror, helped: map[string]bool{}, end: func() {}}
 	w.c = engine.New(w.d.Socket)
 	w.d.AddNetwork("qits-system-runner-leases-a1b2c3d4", "172.30.0.0/16")
 	w.d.AddNetwork("qits-system-runner-build-a1b2c3d4", "172.31.0.0/16")
@@ -271,7 +277,7 @@ func (w *world) ready(_ context.Context, url string) (bool, string) {
 }
 
 func (w *world) start() {
-	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready, Readers: w.readers, Stale: w.stale})
+	w.l = newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: time.Millisecond, Poll: time.Millisecond, Ready: w.ready, Readers: w.readers, Stale: w.stale, SrvRoot: w.srvRoot, Fchown: w.fchown})
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func(l *Loop) { defer close(ended); _ = l.Run(ctx) }(w.l)
@@ -1557,5 +1563,61 @@ func TestADeletionThatDoesNotEndIsNoFailedReset(t *testing.T) {
 	w.goesOn(10 * time.Minute)
 	if n := w.stops() - stops; n != 1 || w.emptied(emptyGitScript) != 1 || w.emptied(deleteGitScript) != 1 {
 		t.Errorf("%d stops, emptied %d times, deleted %d times", n, w.emptied(emptyGitScript), w.emptied(deleteGitScript))
+	}
+}
+
+func TestEnsureDirectories(t *testing.T) {
+	srvRoot := filepath.Join(t.TempDir(), "srv")
+	if err := os.Mkdir(srvRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var chowned [][2]int
+	l := &Loop{o: Options{
+		SrvRoot: srvRoot,
+		Fchown: func(_, uid, gid int) error {
+			chowned = append(chowned, [2]int{uid, gid})
+			return nil
+		},
+	}}
+	if err := l.ensureDirectories(); err != nil {
+		t.Fatal(err)
+	}
+	if len(chowned) != len(mirrorDirectories) {
+		t.Fatalf("got %d chown calls, want %d", len(chowned), len(mirrorDirectories))
+	}
+	for i, pair := range chowned {
+		if pair != [2]int{1000, 1000} {
+			t.Errorf("chown[%d] = %v, want [1000 1000]", i, pair)
+		}
+	}
+	for _, dir := range mirrorDirectories {
+		rel := strings.TrimPrefix(dir, "/srv/")
+		tagPath := filepath.Join(srvRoot, rel, containers.CacheDirTagName)
+		raw, err := os.ReadFile(tagPath)
+		if err != nil || !strings.HasPrefix(string(raw), "Signature: 8a477f597d28d172789f06886806bc55\n") {
+			t.Errorf("missing or invalid CACHEDIR.TAG at %s: %v %q", tagPath, err, raw)
+		}
+	}
+
+	// Second call is idempotent and does not re-chown existing directories.
+	chowned = nil
+	if err := l.ensureDirectories(); err != nil {
+		t.Fatal(err)
+	}
+	if len(chowned) != 0 {
+		t.Errorf("expected no chown calls on existing directories, got %v", chowned)
+	}
+
+	// Symlink traversal is refused via O_NOFOLLOW.
+	symRoot := filepath.Join(t.TempDir(), "srv")
+	if err := os.MkdirAll(filepath.Join(symRoot, "qits"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(symRoot, "qits", "qits-mirror")); err != nil {
+		t.Fatal(err)
+	}
+	lSym := &Loop{o: Options{SrvRoot: symRoot, Fchown: func(int, int, int) error { return nil }}}
+	if err := lSym.ensureDirectories(); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("expected symlink refusal, got %v", err)
 	}
 }

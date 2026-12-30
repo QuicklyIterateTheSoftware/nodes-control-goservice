@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
@@ -189,8 +190,25 @@ func (l *Loop) view(ctx context.Context, node string, o objects) (v view, err er
 	return v, nil
 }
 
+var mirrorDirectories = []string{directory, packagesDirectory, imagesDirectory, toldDirectory}
+
+// ensureDirectories creates/verifies the mirror's /srv bind-mount directories using O_NOFOLLOW at every segment,
+// sets initial ownership to mirrorUser (1000:1000) on newly created leaves, and writes CACHEDIR.TAG.
+func (l *Loop) ensureDirectories() error {
+	uid, gid, needChown, _ := containers.ResolveUser(mirrorUser, "")
+	for _, dir := range mirrorDirectories {
+		if _, err := containers.EnsureDirectory(l.o.SrvRoot, dir, 3, 0, true, uid, gid, needChown, true, l.o.Fchown); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // create makes the container that is to come, with everything that it needs. It does not run yet.
 func (l *Loop) create(ctx context.Context, o objects, m made) error {
+	if err := l.ensureDirectories(); err != nil {
+		return err
+	}
 	if err := l.helper(ctx, m.image, helper{script: prepareScript, hostRoot: true, within: helperMax}, o); err != nil {
 		return fmt.Errorf("the directory %s could not be made: %w", directory, err)
 	}

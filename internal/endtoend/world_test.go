@@ -316,8 +316,13 @@ func nodeDir(t *testing.T) string {
 func (w *world) join(target string, freeMb int64, prepare ...func(*enginetest.Engine)) *node {
 	w.t.Helper()
 	own := len(w.nodes) + 1
+	dir := nodeDir(w.t)
+	srvRoot := filepath.Join(dir, "srv")
+	if err := os.MkdirAll(srvRoot, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
 	ids := enginetest.WithSwarmIDs(fmt.Sprintf("%s%d", enginetest.SwarmID[:24], own), fmt.Sprintf("%s%d", enginetest.LocalNode[:24], own))
-	n := &node{w: w, name: target, dir: nodeDir(w.t), local: fmt.Sprintf("192.168.%d.0/24", own), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now), ids),
+	n := &node{w: w, name: target, dir: dir, local: fmt.Sprintf("192.168.%d.0/24", own), free: freeMb, d: enginetest.New(w.t, enginetest.WithClock(w.now), ids, enginetest.WithSrvRoot(srvRoot)),
 		line: newLine(w.t, strings.TrimPrefix(w.URL, "http://"))}
 	// Without a gateway is the network of the machine, 192.168.<own>.0/24; the numbers are little-endian.
 	if err := os.WriteFile(n.path("route"), fmt.Appendf(nil, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
@@ -392,7 +397,7 @@ func (n *node) start() {
 				subnets.New(subnets.Options{Docker: engine.New(n.d.Socket), Routes: n.path("route"), Tick: 5 * time.Millisecond}),
 				relays.New(relays.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
 				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
-				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}),
+				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady, SrvRoot: n.path("srv"), Fchown: func(int, int, int) error { return nil }}),
 				managed.New(managed.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Pause: 10 * time.Millisecond}),
 				terminals.New(terminals.Options{Docker: engine.New(n.d.Socket)}), nil)})
 	}()
