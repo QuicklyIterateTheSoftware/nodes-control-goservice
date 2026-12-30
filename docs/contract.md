@@ -552,6 +552,8 @@ Every node of `GET /nodes/api/nodes` has them. They come from its reports only; 
 | `kvm` | boolean | The machine has `/dev/kvm`, as the second process last reported it. `false` before the first report; while Docker does not answer it is what was last known |
 | `architecture` | string | The architecture of its Docker, such as `amd64`, as the second process last reported it. Empty before the first report |
 
+`health` beside it says why a node gets no new containers now, or is `null`: section 14.14.
+
 `docker: true` is not enough to get a container: section 14.3 has the rest.
 
 ## 7. The name source
@@ -1191,7 +1193,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **The only limit is memory.** `memoryMb` is the most that the container may use, with what is in its `tmpfs`. Swap comes on top, only with `swapMb`, and does not count here (section 14.9). There is no limit of processors.
 
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
-  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12. A node in maintenance is never fit: section 14.13.
+  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12. A node in maintenance is never fit: section 14.13. Neither is one whose health check fails: section 14.14.
 - **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
@@ -1591,6 +1593,25 @@ node is away. **`GET /nodes/api/resources` does not tell:** its `freeBytes` and 
 - A node that is away does its part when it is back. When it was away until after the end, it never heard of the stop: its containers run on, with the same generation.
 - When the node is removed, its windows stay, as they are about the machine. They go when it is deleted.
 
+### 14.14 A node whose health check fails
+
+A node gets no new container while its agent finds that one could not come up there. **What runs goes on**, nothing is stopped, and a swarm service is never touched. It ends by itself with the first report in
+which the check passes. There is nothing to set and nothing to end by hand.
+
+| `check` | It fails | It passes again |
+|---|---|---|
+| `docker` | Docker does not answer: at once when it refuses the connection, after 3 minutes when it only takes too long | with its first answer |
+| `disk` | less than 5 GiB are free for Docker's files, about one large image | from 8 GiB on |
+| `start` | Docker could not make or start 3 containers of at least two images within 10 minutes, with none in between that started | when one starts, else 10 minutes after the last failure. If the next one fails too, within 10 more minutes, it is the same again at once |
+
+- **Load is no fault.** What takes too long does not count, nor does a pull that fails, a port in use, or a request that Docker finds wrong or that cannot run as it is, as with too little memory for its start. The agent starts no container to try it out. What nobody can measure passes.
+- `GET /nodes/api/nodes` has `health` of each node: `null`, or `{"since": "<time>", "reason": "<the problems in one line>", "problems": [{"check": "disk", "problem": "<for people>"}]}`. The row of the node in the live stream has it too, and is without it when all is well;
+  `freeMemoryMb` is `null` meanwhile. **A service that chooses the node itself leaves such a node out**, as one in maintenance. More checks can come, so show `reason` and do not decide by `check`.
+- **The refusal** is `node-unfit` with the reason when the request names the node, or for a start or a changed request of a container that has its place there: the one that runs stays as it is. (While Docker is silent, a changed request that needs no more memory is taken and waits, as for a node that is away.) Without a name another
+  node gets it. When no node is left, it is `no-space`, whose message names the nodes that are left out for this. An unchanged request, `PUT .../memory`, a stop and giving up work as ever.
+- An agent that has just started has the same 3 minutes: until Docker has answered or they are over, it sends no report, and what it said last holds. Of another machine that has joined under the name, nothing holds: the node takes nothing new before the first report.
+- An agent from before nodes-145 reports only a Docker that does not answer, and does so with the first answer that is late.
+
 ## 15. Containers: what the agent calls
 
 These are the calls of the second process, with the signed token, the refusals and the pauses of section 4. It has the key of
@@ -1708,6 +1729,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox`, `keep-on-pull-failure` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
+| `health` | `[{"check": "disk", "problem": "..."}]`: why this machine takes no new containers now (section 14.14), at most 8. Left out when it does, and by an agent from before nodes-145 |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
