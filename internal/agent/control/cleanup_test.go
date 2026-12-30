@@ -49,3 +49,33 @@ func TestTheWantedCleanup(t *testing.T) {
 		}
 	}
 }
+
+// A run that cannot be right is none, and the rest of the clean-up counts all the same.
+func TestTheRunOfACleanup(t *testing.T) {
+	const good = "22222222-0000-4000-8000-000000000001"
+	parse := func(run string) *control.WantedCleanup {
+		l, err := control.ParseWanted([]byte(listOf(`"cleanup":{"remove":true,"unusedForSeconds":86400,"imagePrefixes":["registry.qits.example.org/qits/"],"registryPrefix":"registry.qits.example.org/"`+run+`},`)), listNode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Cleanup
+	}
+	for run, want := range map[string]*control.WantedCleanupRun{
+		``:            nil,
+		`,"run":null`: nil,
+		`,"run":{"id":"` + good + `","remove":true,"unusedForSeconds":600}`:     {ID: good, Remove: true, UnusedForSeconds: 600},
+		`,"run":{"id":"` + good + `","unusedForSeconds":2592000}`:               {ID: good, UnusedForSeconds: 2592000},
+		`,"run":{"id":"` + good + `","remove":true,"unusedForSeconds":599}`:     nil,
+		`,"run":{"id":"` + good + `","remove":true,"unusedForSeconds":2592001}`: nil,
+		`,"run":{"id":"` + good + `","remove":true}`:                            nil,
+		`,"run":{"id":"x","remove":true,"unusedForSeconds":600}`:                nil,
+	} {
+		c := parse(run)
+		if c == nil || !c.Remove || c.UnusedForSeconds != 86400 {
+			t.Fatalf("%s: %+v", run, c)
+		}
+		if (c.Run == nil) != (want == nil) || want != nil && *c.Run != *want {
+			t.Errorf("%s: %+v", run, c.Run)
+		}
+	}
+}

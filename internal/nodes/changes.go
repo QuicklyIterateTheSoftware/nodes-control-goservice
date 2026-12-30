@@ -64,13 +64,13 @@ func (n *Nodes) due(ctx context.Context, q *store.Queries, network store.Network
 }
 
 // takeUntold is what to publish after this write, by node.
-func (n *Nodes) takeUntold(ctx context.Context, q *store.Queries, network store.Network) ([]Changes, error) {
+func (n *Nodes) takeUntold(ctx context.Context, q *store.Queries, network store.Network) (telling, error) {
 	if due, err := n.due(ctx, q, network); err != nil || !due {
-		return nil, err
+		return telling{}, err
 	}
 	rows, err := q.TakeUntold(ctx)
 	if err != nil {
-		return nil, err
+		return telling{}, err
 	}
 	slices.SortFunc(rows, func(a, b store.TakeUntoldRow) int {
 		return strings.Compare(a.NodeID+a.Change, b.NodeID+b.Change)
@@ -83,7 +83,8 @@ func (n *Nodes) takeUntold(ctx context.Context, q *store.Queries, network store.
 		last := &out[len(out)-1]
 		last.What = append(last.What, row.Change)
 	}
-	return out, q.SetToldAt(ctx, n.now())
+	at := n.now().Truncate(time.Microsecond) // as the database keeps it
+	return telling{changes: out, was: network.ToldAt, at: &at}, q.SetToldAt(ctx, at)
 }
 
 // TellRest publishes what had to wait, if its time has come.
@@ -112,9 +113,7 @@ func (n *Nodes) TellRest(ctx context.Context) error {
 	if err := dbtx.Commit(ctx); err != nil {
 		return err
 	}
-	if changed != nil {
-		n.Changed(ctx, changed)
-	}
+	n.tellOut(ctx, changed)
 	return nil
 }
 

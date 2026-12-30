@@ -37,6 +37,68 @@ func (q *Queries) DeleteOldCleanupRemovals(ctx context.Context, since time.Time)
 	return err
 }
 
+const deleteOldCleanupRuns = `-- name: DeleteOldCleanupRuns :exec
+DELETE FROM cleanup_run WHERE asked_at < $1
+`
+
+func (q *Queries) DeleteOldCleanupRuns(ctx context.Context, since time.Time) error {
+	_, err := q.db.Exec(ctx, deleteOldCleanupRuns, since)
+	return err
+}
+
+const getCleanupRun = `-- name: GetCleanupRun :one
+SELECT id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, looked_at, things, due_count, due_bytes, removed, freed_bytes, failed, ended_at, problem FROM cleanup_run WHERE id = $1
+`
+
+func (q *Queries) GetCleanupRun(ctx context.Context, id string) (CleanupRun, error) {
+	row := q.db.QueryRow(ctx, getCleanupRun, id)
+	var i CleanupRun
+	err := row.Scan(
+		&i.ID,
+		&i.NodeID,
+		&i.Remove,
+		&i.UnusedForSeconds,
+		&i.AskedBy,
+		&i.AskedAt,
+		&i.State,
+		&i.LookedAt,
+		&i.Things,
+		&i.DueCount,
+		&i.DueBytes,
+		&i.Removed,
+		&i.FreedBytes,
+		&i.Failed,
+		&i.EndedAt,
+		&i.Problem,
+	)
+	return i, err
+}
+
+const insertCleanupRun = `-- name: InsertCleanupRun :exec
+INSERT INTO cleanup_run (id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, things) VALUES ($1, $2, $3, $4, $5, $6, 'asked', '[]')
+`
+
+type InsertCleanupRunParams struct {
+	ID               string
+	NodeID           string
+	Remove           bool
+	UnusedForSeconds int64
+	AskedBy          string
+	AskedAt          time.Time
+}
+
+func (q *Queries) InsertCleanupRun(ctx context.Context, arg InsertCleanupRunParams) error {
+	_, err := q.db.Exec(ctx, insertCleanupRun,
+		arg.ID,
+		arg.NodeID,
+		arg.Remove,
+		arg.UnusedForSeconds,
+		arg.AskedBy,
+		arg.AskedAt,
+	)
+	return err
+}
+
 const listCleanupNetworkRemovalsOf = `-- name: ListCleanupNetworkRemovalsOf :many
 SELECT node_id, id, name, at, problem FROM cleanup_network_removal WHERE node_id = $1 AND at >= $2 ORDER BY at DESC, id
 `
@@ -111,6 +173,73 @@ func (q *Queries) ListCleanupRemovalsOf(ctx context.Context, arg ListCleanupRemo
 	return items, nil
 }
 
+const listCleanupRunsOf = `-- name: ListCleanupRunsOf :many
+SELECT id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, looked_at, '[]'::jsonb AS things, due_count, due_bytes, removed, freed_bytes, failed, ended_at, problem
+FROM cleanup_run WHERE node_id = $1 AND asked_at >= $2 ORDER BY asked_at DESC, id
+`
+
+type ListCleanupRunsOfParams struct {
+	NodeID string
+	Since  time.Time
+}
+
+type ListCleanupRunsOfRow struct {
+	ID               string
+	NodeID           string
+	Remove           bool
+	UnusedForSeconds int64
+	AskedBy          string
+	AskedAt          time.Time
+	State            string
+	LookedAt         *time.Time
+	Things           []byte
+	DueCount         int64
+	DueBytes         int64
+	Removed          int64
+	FreedBytes       int64
+	Failed           int64
+	EndedAt          *time.Time
+	Problem          *string
+}
+
+// The newest first, without the things.
+func (q *Queries) ListCleanupRunsOf(ctx context.Context, arg ListCleanupRunsOfParams) ([]ListCleanupRunsOfRow, error) {
+	rows, err := q.db.Query(ctx, listCleanupRunsOf, arg.NodeID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCleanupRunsOfRow
+	for rows.Next() {
+		var i ListCleanupRunsOfRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NodeID,
+			&i.Remove,
+			&i.UnusedForSeconds,
+			&i.AskedBy,
+			&i.AskedAt,
+			&i.State,
+			&i.LookedAt,
+			&i.Things,
+			&i.DueCount,
+			&i.DueBytes,
+			&i.Removed,
+			&i.FreedBytes,
+			&i.Failed,
+			&i.EndedAt,
+			&i.Problem,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodeCleanups = `-- name: ListNodeCleanups :many
 SELECT node_id, looked_at, found, others, networks FROM node_cleanup WHERE $1::uuid IS NULL OR node_id = $1
 `
@@ -131,6 +260,48 @@ func (q *Queries) ListNodeCleanups(ctx context.Context, nodeID *string) ([]NodeC
 			&i.Found,
 			&i.Others,
 			&i.Networks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenCleanupRuns = `-- name: ListOpenCleanupRuns :many
+SELECT id, node_id, remove, unused_for_seconds, asked_by, asked_at, state, looked_at, things, due_count, due_bytes, removed, freed_bytes, failed, ended_at, problem FROM cleanup_run WHERE ended_at IS NULL AND ($1::uuid IS NULL OR node_id = $1) ORDER BY asked_at, id
+`
+
+// Those that have not ended, of one node, or of all.
+func (q *Queries) ListOpenCleanupRuns(ctx context.Context, nodeID *string) ([]CleanupRun, error) {
+	rows, err := q.db.Query(ctx, listOpenCleanupRuns, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CleanupRun
+	for rows.Next() {
+		var i CleanupRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.NodeID,
+			&i.Remove,
+			&i.UnusedForSeconds,
+			&i.AskedBy,
+			&i.AskedAt,
+			&i.State,
+			&i.LookedAt,
+			&i.Things,
+			&i.DueCount,
+			&i.DueBytes,
+			&i.Removed,
+			&i.FreedBytes,
+			&i.Failed,
+			&i.EndedAt,
+			&i.Problem,
 		); err != nil {
 			return nil, err
 		}
@@ -308,4 +479,41 @@ func (q *Queries) SumCleanupRemovals(ctx context.Context, arg SumCleanupRemovals
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeCleanupRun = `-- name: TakeCleanupRun :exec
+UPDATE cleanup_run SET state = $2, removed = $3, freed_bytes = $4, failed = $5, problem = $6, ended_at = $7, looked_at = $8, things = $9, due_count = $10, due_bytes = $11
+WHERE id = $1 AND ended_at IS NULL
+`
+
+type TakeCleanupRunParams struct {
+	ID         string
+	State      string
+	Removed    int64
+	FreedBytes int64
+	Failed     int64
+	Problem    *string
+	EndedAt    *time.Time
+	LookedAt   *time.Time
+	Things     []byte
+	DueCount   int64
+	DueBytes   int64
+}
+
+// What the agent says of one that has not ended. What was due stays as it was at the look.
+func (q *Queries) TakeCleanupRun(ctx context.Context, arg TakeCleanupRunParams) error {
+	_, err := q.db.Exec(ctx, takeCleanupRun,
+		arg.ID,
+		arg.State,
+		arg.Removed,
+		arg.FreedBytes,
+		arg.Failed,
+		arg.Problem,
+		arg.EndedAt,
+		arg.LookedAt,
+		arg.Things,
+		arg.DueCount,
+		arg.DueBytes,
+	)
+	return err
 }

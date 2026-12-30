@@ -84,6 +84,25 @@ type CleanupRemoval struct {
 	Problem    *string
 }
 
+type CleanupRun struct {
+	ID               string
+	NodeID           string
+	Remove           bool
+	UnusedForSeconds int64
+	AskedBy          string
+	AskedAt          time.Time
+	State            string
+	LookedAt         *time.Time
+	Things           []byte
+	DueCount         int64
+	DueBytes         int64
+	Removed          int64
+	FreedBytes       int64
+	Failed           int64
+	EndedAt          *time.Time
+	Problem          *string
+}
+
 type Container struct {
 	ID                string
 	NodeID            string

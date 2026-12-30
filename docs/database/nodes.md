@@ -80,6 +80,25 @@ erDiagram
     text name "not null"
     text problem
   }
+  %% cleanup_run: qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupRun (service)
+  cleanup_run {
+    uuid id PK "not null"
+    timestamptz asked_at "not null"
+    text asked_by "not null"
+    bigint due_bytes "not null"
+    bigint due_count "not null"
+    timestamptz ended_at
+    bigint failed "not null"
+    bigint freed_bytes "not null"
+    timestamptz looked_at
+    uuid node_id FK "not null"
+    text problem
+    boolean remove "not null"
+    bigint removed "not null"
+    text state "not null"
+    jsonb things "not null"
+    bigint unused_for_seconds "not null"
+  }
   %% container: qits.wohlben.eu/nodes-control-goservice/internal/store.Container (service)
   container {
     uuid id PK "not null"
@@ -709,6 +728,7 @@ erDiagram
   announcement }o--|| node : "other_id"
   cleanup_network_removal }o--|| node : "node_id"
   cleanup_removal }o--|| node : "node_id"
+  cleanup_run }o--|| node : "node_id"
   container }o--|| node : "node_id"
   container_inspect }o--|| reported_container : "node_id, id"
   container_volume }o--|| node : "node_id"
