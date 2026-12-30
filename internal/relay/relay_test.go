@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/flowlog"
+	"qits.wohlben.eu/nodes-control-goservice/internal/relay/forward"
 	"qits.wohlben.eu/nodes-control-goservice/internal/relay/wire"
 )
 
@@ -33,11 +36,36 @@ func testWhatIsOpen(t *testing.T, kernel func(int) (tun.Device, net.Listener, er
 	w.set("tcp 10.231.0.5:5432", postgres)
 	w.set("tcp 10.231.9.9:443", postgres) // a container that is no service
 	w.set("tcp 192.168.1.1:443", postgres)
-	g, p := startRelay(t, w, rec, func(o *Options) { o.Kernel = kernel })
+	var selfDialled atomic.Int32
+	g, p := startRelay(t, w, rec, func(o *Options) {
+		o.Kernel = kernel
+		dial := o.Dial
+		o.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "10.231.0.1:") {
+				selfDialled.Add(1)
+			}
+			return dial(ctx, network, addr)
+		}
+	})
 	open := func(addr, want string) {
 		t.Helper()
 		if got, err := p.tcp(t, addr, "hello"); err != nil || got != want+":hello" {
 			t.Errorf("%s: %q, %v", addr, got, err)
+		}
+	}
+	probe := func(addr string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, err := p.net.DialContextTCPAddrPort(ctx, netip.MustParseAddrPort(addr))
+		if err != nil {
+			t.Errorf("probe %s: %v", addr, err)
+			return
+		}
+		defer c.Close()
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if n, err := c.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("probe %s: read %d, %v; want 0, EOF", addr, n, err)
 		}
 	}
 	closed := func(addr string) {
@@ -51,9 +79,18 @@ func testWhatIsOpen(t *testing.T, kernel func(int) (tun.Device, net.Listener, er
 	if r.Node != peerAddr || r.Result != flowlog.OK || r.DstPort != 443 || r.BytesIn != 6 || r.BytesOut != 18 {
 		t.Errorf("the record: %+v", r)
 	}
+	// Self() on an open non-53 port answers TCP probes by accepting and closing immediately without dialling upstream.
+	probe("10.231.0.1:443")
+	pr := rec.waitFor(t, "the self probe", func(r flowlog.Record) bool { return r.DstIP == "10.231.0.1" && r.DstPort == 443 })
+	if pr.Node != peerAddr || pr.Result != flowlog.OK {
+		t.Errorf("the probe record: %+v", pr)
+	}
+	if n := selfDialled.Load(); n != 0 {
+		t.Errorf("Self() was dialled upstream %d times", n)
+	}
 	// A service that does not listen: the agents rely on it that this is no connection, not one that ends at once.
 	closed("10.231.0.6:443")
-	for _, addr := range []string{"10.231.0.5:5432", "10.231.9.9:443", "192.168.1.1:443", "10.231.0.1:443", "10.231.0.1:80"} {
+	for _, addr := range []string{"10.231.0.5:5432", "10.231.9.9:443", "192.168.1.1:443", "10.231.0.1:80", "10.231.0.1:5432"} {
 		closed(addr)
 	}
 	if got, err := p.udp(t, "10.231.0.1:53", "query"); err != nil || got != "the-dns:query" {
@@ -69,6 +106,8 @@ func testWhatIsOpen(t *testing.T, kernel func(int) (tun.Device, net.Listener, er
 	g.write(t, s)
 	waitUntil(t, "another port is open", func() bool { got, _ := p.tcp(t, "10.231.0.5:5432", "a"); return got == "postgres:a" })
 	closed("10.231.0.5:443")
+	closed("10.231.0.1:443")
+	probe("10.231.0.1:5432")
 	for _, bad := range []string{"", "{", `{"subnet":"10.231.0.0/20","ports":[],"services":[]}`, `{"subnet":"10.231.0.0/20","ports":[443],"services":["8.8.8.8"]}`} {
 		if err := os.WriteFile(filepath.Join(g.dir, wire.ShareFile), []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
@@ -83,19 +122,33 @@ func testWhatIsOpen(t *testing.T, kernel func(int) (tun.Device, net.Listener, er
 	open("10.231.0.5:5432", "postgres")
 }
 
-// The relay says that it works only while a connection through it reaches a service and the agent takes its packets.
+// The relay falls back to Self() when no service answers, promotes Check to a real service once reachable,
+// and reports working only while attached to the shared network and connected to the agent.
 func TestTheStatus(t *testing.T) {
 	w, rec := newWorld(t), &flows{}
 	listening := w.targets["tcp 10.231.0.5:443"]
 	w.set("tcp 10.231.0.5:443", w.targets["tcp closed"])
-	g, _ := startRelay(t, w, rec, func(o *Options) { o.Kernel = standInKernel })
-	waitUntil(t, "it says why not", func() bool { return strings.Contains(g.told().Problem, "10.231.0.5:443") })
-	if s := g.file(); s.Check.IsValid() || !s.Worked.IsZero() || !s.Connected {
-		t.Errorf("%+v", s)
-	}
+	var attached atomic.Bool
+	attached.Store(true)
+	g, _ := startRelay(t, w, rec, func(o *Options) {
+		o.Kernel = standInKernel
+		o.Adjust = func(f *forward.Forwarder) {
+			f.HasInterface = func(netip.Prefix) error {
+				if !attached.Load() {
+					return forward.ErrNoInterface
+				}
+				return nil
+			}
+		}
+	})
+	selfCheck := netip.MustParseAddrPort("10.231.0.1:443")
+	waitUntil(t, "it falls back to self probe", func() bool { s := g.told(); return s.Check == selfCheck && s.Problem == "" && !s.Worked.IsZero() })
+	waitUntil(t, "the file says self probe, too", func() bool { return g.file().Check == selfCheck })
+
+	// As soon as a real service answers, check promotes from Self() to that service.
 	w.set("tcp 10.231.0.7:443", listening)
 	want := netip.MustParseAddrPort("10.231.0.7:443")
-	waitUntil(t, "it works", func() bool { s := g.told(); return s.Check == want && s.Problem == "" && !s.Worked.IsZero() })
+	waitUntil(t, "it promotes to a service", func() bool { s := g.told(); return s.Check == want && s.Problem == "" && !s.Worked.IsZero() })
 	waitUntil(t, "the file says it, too", func() bool { return g.file().Check == want })
 	// Another service that comes back is no reason to name another one.
 	w.set("tcp 10.231.0.5:443", listening)
@@ -121,10 +174,15 @@ func TestTheStatus(t *testing.T) {
 		t.Errorf("%q, %v", got, err)
 	}
 
+	// An empty shared network falls back to Self():443 and stays working while attached.
 	s := share()
 	s.Services = nil
 	g.write(t, s)
-	waitUntil(t, "no service is left", func() bool { s := g.told(); return !s.Check.IsValid() && s.Services == 0 && s.Problem != "" })
+	waitUntil(t, "empty share falls back to self", func() bool { s := g.told(); return s.Check == selfCheck && s.Services == 0 && s.Problem == "" })
+
+	// Once detached from the shared network, probes are refused and Check clears with a Problem.
+	attached.Store(false)
+	waitUntil(t, "detached relay clears check", func() bool { s := g.told(); return !s.Check.IsValid() && s.Problem != "" })
 }
 
 // Nobody else is the tester: what a node sends with that address goes nowhere, and neither the log nor the status has it.
@@ -363,14 +421,17 @@ func TestCheckPortsPrefersOpenPorts(t *testing.T) {
 		Services:   []netip.Addr{netip.MustParseAddr("10.231.0.99")},
 	})
 	waitUntil(t, "relay saw 1 service", func() bool { return g.told().Services == 1 })
-	time.Sleep(250 * time.Millisecond)
-	if c := g.told().Check; c.IsValid() {
+	// Restricted port 5432 must not hijack check; tester falls back to Self() on open CheckPort 443.
+	self443 := netip.MustParseAddrPort("10.231.0.1:443")
+	waitUntil(t, "check falls back to self on open port 443", func() bool { return g.told().Check == self443 })
+	time.Sleep(150 * time.Millisecond)
+	if c := g.told().Check; c != self443 {
 		t.Fatalf("restricted port 5432 hijacked check: %s", c)
 	}
 
-	// Once open port 443 answers, check picks 443.
+	// Once open port 443 answers on the service, check promotes from Self() to the service.
 	w.set("tcp 10.231.0.99:443", svcAddr)
-	waitUntil(t, "check reaches 443", func() bool { return g.told().Check == netip.MustParseAddrPort("10.231.0.99:443") })
+	waitUntil(t, "check promotes to service 443", func() bool { return g.told().Check == netip.MustParseAddrPort("10.231.0.99:443") })
 
 	// When CheckPorts is empty (restricted-only share), tester falls back to Ports.
 	g.write(t, wire.Share{
@@ -379,4 +440,80 @@ func TestCheckPortsPrefersOpenPorts(t *testing.T) {
 		Services: []netip.Addr{netip.MustParseAddr("10.231.0.99")},
 	})
 	waitUntil(t, "check falls back to 5432", func() bool { return g.told().Check == netip.MustParseAddrPort("10.231.0.99:5432") })
+}
+
+// Self() answers probes on open non-53 ports while attached, refuses when detached or on closed/53 ports,
+// and lets empty non-443 shared networks report working.
+func TestSelfProbeDetachedAndPort53(t *testing.T) {
+	t.Run("gVisor carries TCP", func(t *testing.T) { t.Parallel(); testSelfProbeDetachedAndPort53(t, nil) })
+	t.Run("the kernel carries TCP", func(t *testing.T) { t.Parallel(); testSelfProbeDetachedAndPort53(t, standInKernel) })
+}
+
+func testSelfProbeDetachedAndPort53(t *testing.T, kernel func(int) (tun.Device, net.Listener, error)) {
+	w, rec := newWorld(t), &flows{}
+	var attached atomic.Bool
+	attached.Store(true)
+	g, p := startRelay(t, w, rec, func(o *Options) {
+		o.Kernel = kernel
+		o.TestFirst = 40 * time.Millisecond
+		o.Test = 40 * time.Millisecond
+		o.Adjust = func(f *forward.Forwarder) {
+			f.HasInterface = func(netip.Prefix) error {
+				if !attached.Load() {
+					return forward.ErrNoInterface
+				}
+				return nil
+			}
+		}
+	})
+
+	// Empty share on non-443 ports including port 53: port 53 is skipped and 8443 is used for check.
+	g.write(t, wire.Share{
+		Subnet: netip.MustParsePrefix("10.231.0.0/20"),
+		Ports:  []uint16{53, 8443},
+	})
+	want := netip.MustParseAddrPort("10.231.0.1:8443")
+	waitUntil(t, "empty non-443 share reports self:8443", func() bool {
+		s := g.told()
+		return s.Services == 0 && s.Check == want && s.Problem == "" && !s.Worked.IsZero()
+	})
+
+	// Peer TCP probe on 8443 succeeds and closes cleanly; port 53 and closed port 443 are refused.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := p.net.DialContextTCPAddrPort(ctx, want)
+	if err != nil {
+		t.Fatalf("probe %s while attached: %v", want, err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := c.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Errorf("probe %s read %d, %v; want 0, EOF", want, n, err)
+	}
+	_ = c.Close()
+
+	for _, closedAddr := range []string{"10.231.0.1:53", "10.231.0.1:443"} {
+		if got, err := p.tcp(t, closedAddr, "x"); !isRefused(err) {
+			t.Errorf("%s: %q, %v; want refused", closedAddr, got, err)
+		}
+	}
+
+	// Detached from the shared network: peer probe is refused with Unreachable, and status clears Check.
+	attached.Store(false)
+	if got, err := p.tcp(t, want.String(), "x"); !isRefused(err) {
+		t.Errorf("detached probe %s: %q, %v; want refused", want, got, err)
+	}
+	rec.waitFor(t, "unreachable detached probe", func(r flowlog.Record) bool {
+		return r.DstIP == "10.231.0.1" && r.DstPort == 8443 && r.Result == flowlog.Unreachable
+	})
+	waitUntil(t, "detached relay clears check", func() bool {
+		s := g.told()
+		return !s.Check.IsValid() && s.Problem != ""
+	})
+
+	// Re-attaching restores the self probe check.
+	attached.Store(true)
+	waitUntil(t, "re-attached relay restores self:8443", func() bool {
+		s := g.told()
+		return s.Check == want && s.Problem == ""
+	})
 }

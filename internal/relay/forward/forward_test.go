@@ -57,6 +57,75 @@ func TestRules(t *testing.T) {
 	}
 }
 
+func TestProbeRules(t *testing.T) {
+	// Zero rules never match a probe.
+	if (Rules{}).Probe("tcp", netip.MustParseAddrPort("10.231.0.1:443")) {
+		t.Error("zero rules matched a probe")
+	}
+	if (Rules{}).Probe("tcp", netip.AddrPort{}) {
+		t.Error("zero rules matched an invalid AddrPort")
+	}
+
+	rules := Rules{
+		Subnet:   apps,
+		Services: map[netip.Addr]bool{web: true},
+		Ports:    []uint16{53, 443, 8443},
+		DNSAlias: "dev-dns",
+		DNSPort:  5300,
+	}
+	for _, want := range []string{"10.231.0.1:443", "10.231.0.1:8443"} {
+		if !rules.Probe("tcp", netip.MustParseAddrPort(want)) {
+			t.Errorf("Probe(tcp, %s) = false, want true", want)
+		}
+		// Static and Resolve must never accept Self() on non-53 ports, so Self() is never dialled upstream.
+		if err := rules.Static("tcp", netip.MustParseAddrPort(want)); !errors.Is(err, errRefused) {
+			t.Errorf("Static(tcp, %s) = %v, want errRefused", want, err)
+		}
+	}
+	for _, tc := range []struct {
+		proto string
+		dst   string
+	}{
+		{"udp", "10.231.0.1:443"},  // UDP never probes
+		{"udp", "10.231.0.1:53"},   // DNS, not probe
+		{"tcp", "10.231.0.1:53"},   // port 53 excluded even when in Ports
+		{"tcp", "10.231.0.1:80"},   // closed port
+		{"tcp", "10.231.0.1:5432"}, // closed port
+		{"tcp", "10.231.7.33:443"}, // service address, not Self
+		{"tcp", "10.231.0.0:443"},  // network address, not Self
+		{"tcp", "192.168.1.1:443"}, // outside subnet
+	} {
+		if rules.Probe(tc.proto, netip.MustParseAddrPort(tc.dst)) {
+			t.Errorf("Probe(%s, %s) = true, want false", tc.proto, tc.dst)
+		}
+	}
+
+	// Resolve never returns Self() even when Probe matches.
+	f := &Forwarder{}
+	f.SetRules(rules)
+	if got, err := f.Resolve(context.Background(), "tcp", netip.MustParseAddrPort("10.231.0.1:443")); !errors.Is(err, errRefused) {
+		t.Errorf("Resolve(tcp, 10.231.0.1:443) = %s, %v; want errRefused", got, err)
+	}
+
+	// hasInterface honors explicit HasInterface, is a no-op when Dial is set, and checks interfaceIn otherwise.
+	fCustom := &Forwarder{HasInterface: func(netip.Prefix) error { return ErrNoInterface }}
+	if err := fCustom.hasInterface(apps); !errors.Is(err, ErrNoInterface) {
+		t.Errorf("hasInterface with custom error = %v, want ErrNoInterface", err)
+	}
+	fCustom.HasInterface = func(netip.Prefix) error { return nil }
+	if err := fCustom.hasInterface(apps); err != nil {
+		t.Errorf("hasInterface with custom nil = %v, want nil", err)
+	}
+	fDial := &Forwarder{Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("unused") }}
+	if err := fDial.hasInterface(apps); err != nil {
+		t.Errorf("hasInterface with Dial set = %v, want nil", err)
+	}
+	fReal := &Forwarder{}
+	if err := fReal.hasInterface(netip.MustParsePrefix("198.51.100.0/24")); !errors.Is(err, ErrNoInterface) {
+		t.Errorf("hasInterface with real interfaceIn on absent subnet = %v, want ErrNoInterface", err)
+	}
+}
+
 // A peer side that fails (a keepalive timeout, say) must end the flow, even
 // when the service stays silent and never closes. Before qits-3554 the relay
 // only half-closed the service and waited on it for ever, with the flow's

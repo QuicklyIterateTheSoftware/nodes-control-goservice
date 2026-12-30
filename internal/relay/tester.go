@@ -97,9 +97,6 @@ func (r *Relay) look(ctx context.Context, share wire.Share, last netip.AddrPort)
 	if !share.Subnet.IsValid() {
 		return netip.AddrPort{}, "it does not know the network yet"
 	}
-	if len(share.Services) == 0 {
-		return netip.AddrPort{}, "there is no service in the network"
-	}
 	ports := share.CheckPorts
 	if len(ports) == 0 {
 		ports = share.Ports
@@ -113,20 +110,52 @@ func (r *Relay) look(ctx context.Context, share wire.Share, last netip.AddrPort)
 	if i := slices.Index(all, last); i > 0 {
 		all = append([]netip.AddrPort{last}, slices.Delete(all, i, i+1)...)
 	}
-	ctx, cancel := context.WithTimeout(ctx, testRound)
-	defer cancel()
 	why := ""
-	for _, at := range all {
-		err := r.test.reaches(ctx, at)
+	if len(all) > 0 {
+		roundCtx, cancel := context.WithTimeout(ctx, testRound)
+		for _, at := range all {
+			err := r.test.reaches(roundCtx, at)
+			if err == nil {
+				cancel()
+				return at, ""
+			}
+			if why == "" {
+				why = "no connection reaches a service: " + at.String() + ": " + err.Error()
+			}
+			if roundCtx.Err() != nil {
+				break
+			}
+		}
+		cancel()
+	}
+	if ctx.Err() != nil {
+		return netip.AddrPort{}, why
+	}
+	self := share.Subnet.Masked().Addr().Next()
+	if probe, ok := selfProbe(self, ports, last); ok {
+		err := r.test.reaches(ctx, probe)
 		if err == nil {
-			return at, ""
+			return probe, ""
 		}
 		if why == "" {
-			why = "no connection reaches a service: " + at.String() + ": " + err.Error()
+			why = "no connection reaches the relay: " + probe.String() + ": " + err.Error()
 		}
-		if ctx.Err() != nil {
-			break
+		return netip.AddrPort{}, why
+	}
+	if why != "" {
+		return netip.AddrPort{}, why
+	}
+	return netip.AddrPort{}, "there is no port in the share to test"
+}
+
+func selfProbe(self netip.Addr, ports []uint16, last netip.AddrPort) (netip.AddrPort, bool) {
+	if last.IsValid() && last.Addr() == self && last.Port() != 53 && slices.Contains(ports, last.Port()) {
+		return last, true
+	}
+	for _, p := range ports {
+		if p != 53 {
+			return netip.AddrPortFrom(self, p), true
 		}
 	}
-	return netip.AddrPort{}, why
+	return netip.AddrPort{}, false
 }
