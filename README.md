@@ -103,9 +103,11 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Names** for qits-dns: `<node>.nodes.<domain>` and `public.<node>.nodes.<domain>`. It reads them
   every three minutes.
 - **Two tasks can run at once**, as during a deployment. Each write locks the one row of `network`.
-- **Two events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
+- **The events:** `NodeDirectConnectionSuggested` for a new suggestion, at most once a day for a pair at one
   address, and `DeviceRemoved` for each removed device, which is tried again until it is published. qits-events keeps them for 30 days.
   Only what somebody acts on may be an event: `internal/bus/allowedevents_test.go` lists each with who does. What a page shows goes on the live stream.
+- **What happens to a node** (nodes-144, `docs/contract.md` section 11.2): `NodeLost` and `NodeBack` (`internal/nodes/contact.go`), `NodeMaintenanceStarted` and `NodeMaintenanceEnded`, and `NodeContainerOomKilled`
+  (`internal/nodes/happenings.go`). Each is a row of `happening`, written in the transaction that finds it out and published from there. A rollback to a release before them publishes none, and what was due then is told after the next release.
 
 ## What is public
 

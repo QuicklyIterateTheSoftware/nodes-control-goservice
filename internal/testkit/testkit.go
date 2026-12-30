@@ -131,7 +131,7 @@ func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
-		Announce: bus.Announce(e.Events, log), Changed: e.Told.add, DeviceRemoved: bus.Removed(e.Events), EndKey: e.Ended.end,
+		Announce: bus.Announce(e.Events, log), Changed: e.Told.add, DeviceRemoved: bus.Removed(e.Events), Happened: bus.Happened(e.Events), EndKey: e.Ended.end,
 		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
 		Core: nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
 	})
@@ -217,6 +217,7 @@ func (e *Env) Reset(t testing.TB) {
 func (e *Env) Quiet(t testing.TB) {
 	t.Helper()
 	e.Exec(t, "DELETE FROM untold")
+	e.Exec(t, "DELETE FROM happening")
 	e.Exec(t, "UPDATE network SET told_at = NULL")
 	e.Events.Take()
 	e.Told.Take()
