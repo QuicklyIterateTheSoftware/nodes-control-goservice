@@ -841,3 +841,155 @@ func TestShortUploadsOfADevice(t *testing.T) {
 		})
 	}
 }
+
+// budget sets 200 busy uploads at 60 Mbit/s and a new connection that uses up what new ones may send before them. waits sends 32 KiB pieces on a
+// connection and says how long that took; a piece behind all the uploads waits a round of 200 pieces, 0.87 s.
+func budget(t *testing.T, test func(l *Limiter, onePiece time.Duration, waits func(f *Flow, pieces int) time.Duration)) {
+	synctest.Test(t, func(t *testing.T) {
+		l := limiter(&bytes.Buffer{}, node(1, home), node(2, home))
+		l.Set(Limit{Mbit: 60})
+		var stop atomic.Bool
+		var sent atomic.Int64
+		many(l, 200, &stop, &sent)
+		time.Sleep(3 * time.Second)
+		waits := func(f *Flow, pieces int) time.Duration {
+			began := time.Now()
+			for range pieces {
+				f.Sent(piece32)
+			}
+			return time.Since(began)
+		}
+		onePiece := time.Duration(piece32 * 8000 / 60)
+		if d := waits(l.Flow(tunnel(2)), Allowance/piece32); d > 15*onePiece {
+			t.Errorf("the call that uses up the budget waited %v", d)
+		}
+		test(l, onePiece, waits)
+		stop.Store(true)
+		l.Set(Limit{})
+		synctest.Wait()
+	})
+}
+
+// What new connections may send before the busy ones comes back, 128 KiB in each second, however often it was used up (nodes-82).
+func TestTheBudgetOfNewCallsComesBack(t *testing.T) {
+	budget(t, func(l *Limiter, onePiece time.Duration, waits func(*Flow, int) time.Duration) {
+		if d := waits(l.Flow(tunnel(2)), 1); d < 100*onePiece {
+			t.Errorf("the budget is used up, and a new call waited only %v", d)
+		}
+		for i := range 10 {
+			time.Sleep(1100 * time.Millisecond)
+			if d := waits(l.Flow(tunnel(2)), 4); d > 7*onePiece {
+				t.Errorf("new call %d of 128 KiB waited %v", i, d)
+			}
+		}
+	})
+}
+
+// A connection that found the budget used up stays with the busy ones, also when there is some again: that is for new ones (nodes-82).
+func TestWhoMissedTheBudgetStaysBusy(t *testing.T) {
+	budget(t, func(l *Limiter, onePiece time.Duration, waits func(*Flow, int) time.Duration) {
+		late := l.Flow(tunnel(2))
+		for i := range 4 { // 128 KiB, so it is not old by what it has sent. In each round of the uploads 112 KiB come back
+			if d := waits(late, 1); d < 100*onePiece {
+				t.Errorf("piece %d of the one that missed the budget waited only %v", i, d)
+			}
+		}
+		if d := waits(l.Flow(tunnel(2)), 4); d > 7*onePiece {
+			t.Errorf("there is a budget again, and a new call waited %v", d)
+		}
+	})
+}
+
+// What is still to be made up for stays so when a node leaves the line, and what comes after it is made up for, too (nodes-82).
+func TestCallsAreMadeUpForWhenANodeLeaves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nodes := []Node{node(1, home), node(2, home), node(3, home)}
+		l := limiter(&bytes.Buffer{})
+		l.Nodes = func() []Node { return nodes }
+		l.Set(Limit{Mbit: 60})
+		var stop atomic.Bool
+		var busy, calls atomic.Int64
+		many(l, 5, &stop, &busy)
+		call := func() {
+			l.Flow(tunnel(2)).Sent(First)
+			calls.Add(First)
+		}
+		go func() {
+			for !stop.Load() {
+				call()
+				time.Sleep(First * 8000 / 40) // 40 Mbit/s
+			}
+		}()
+		all := func() float64 {
+			time.Sleep(5 * time.Second)
+			busy.Store(0)
+			calls.Store(0)
+			time.Sleep(20 * time.Second)
+			return rate(&busy, 20*time.Second) + rate(&calls, 20*time.Second)
+		}
+		between(t, "Mbit/s of all", all(), 59, 61)
+		for range 100 { // at once, so that there is certainly something to make up for when the node leaves
+			call()
+		}
+		nodes[2] = node(3, office)
+		l.look()
+		between(t, "Mbit/s of all when a node has left", all(), 59, 61)
+		stop.Store(true)
+		l.Set(Limit{})
+		time.Sleep(time.Second)
+	})
+}
+
+// The log counts what a connection sends without a wait, too, for its node and in the sum (nodes-82).
+func TestTheLogCountsTheFirstBytes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		l := limiter(&log, node(1, home), node(2, home))
+		l.Set(Limit{Mbit: 20})
+		var stop atomic.Bool
+		var busy atomic.Int64
+		many(l, 5, &stop, &busy)
+		go func() {
+			for !stop.Load() {
+				l.Flow(tunnel(2)).Sent(First)
+				time.Sleep(10 * time.Millisecond) // 13.1 Mbit/s
+			}
+		}()
+		time.Sleep(Every)
+		l.Report(Every)
+		log.Reset()
+		time.Sleep(Every)
+		l.Report(Every)
+		if !regexp.MustCompile(`sentMbit=(19\.[5-9]|20|20\.[1-5]) nodesMbit="node-1 (6\.[5-9]|7\.[0-3]), node-2 13\.[0-2]"`).MatchString(log.String()) {
+			t.Errorf("the first bytes are not in\n%s", log.String())
+		}
+		stop.Store(true)
+		l.Set(Limit{})
+		time.Sleep(time.Second)
+	})
+}
+
+// The small calls of a device are made up for by the devices: a busy node beside them keeps its three quarters (nodes-82).
+func TestSmallCallsOfADevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone := device(1, home)
+		l := limiter(&bytes.Buffer{}, node(1, home), phone)
+		l.Set(Limit{Mbit: 60})
+		var stop atomic.Bool
+		var busy atomic.Int64
+		many(l, 5, &stop, &busy)
+		go func() {
+			for !stop.Load() {
+				l.Flow(phone.Addr).Sent(First)
+				time.Sleep(2 * time.Millisecond) // 65 Mbit/s
+			}
+		}()
+		time.Sleep(5 * time.Second)
+		busy.Store(0)
+		time.Sleep(20 * time.Second)
+		between(t, "Mbit/s of the node", rate(&busy, 20*time.Second), 44, 46)
+		stop.Store(true)
+		l.Set(Limit{})
+		time.Sleep(time.Second)
+	})
+}
