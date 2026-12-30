@@ -3,11 +3,14 @@ package containers
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
+
+var openatFunc = unix.Openat
 
 const (
 	// DefaultSrvRoot is the host root for managed component directories.
@@ -55,7 +58,9 @@ func ResolveUser(specUser, imageUser string) (uid, gid int, ok bool, nonNumeric 
 // Parent segments are created with 0755 and the leaf with 0750; fchmod and fchown are called only
 // when mkdirat created the directory (never modifying an existing directory). When cache is true,
 // CACHEDIR.TAG is written atomically inside the leaf with O_NOFOLLOW|O_CREAT|O_EXCL and mode 0644
-// (existing CACHEDIR.TAG is left untouched).
+// before fchowning a newly created leaf (existing CACHEDIR.TAG is left untouched). If an existing
+// leaf is owned by another user and creating CACHEDIR.TAG returns EACCES, fchown is used to
+// temporarily take ownership, create and chown CACHEDIR.TAG, and restore the directory's owner.
 func EnsureDirectory(srvRoot, source string, minSegments, maxSegments int, create bool, uid, gid int, chown, cache bool, fchown func(fd, uid, gid int) error) (created bool, err error) {
 	if srvRoot == "" {
 		srvRoot = DefaultSrvRoot
@@ -136,14 +141,14 @@ func EnsureDirectory(srvRoot, source string, minSegments, maxSegments int, creat
 		parentFD = childFD
 		if isLeaf {
 			created = segCreated
+			if cache {
+				if err := writeCacheDirTag(parentFD, source, uid, gid, segCreated && chown, fchown); err != nil {
+					return created, err
+				}
+			}
 			if segCreated && chown {
 				if chownErr := fchown(parentFD, uid, gid); chownErr != nil {
 					return false, fmt.Errorf("the directory %s ownership cannot be set to %d:%d: %w", source, uid, gid, chownErr)
-				}
-			}
-			if cache {
-				if err := writeCacheDirTag(parentFD, source); err != nil {
-					return created, err
 				}
 			}
 		}
@@ -151,12 +156,34 @@ func EnsureDirectory(srvRoot, source string, minSegments, maxSegments int, creat
 	return created, nil
 }
 
-func writeCacheDirTag(dirFD int, source string) error {
-	tagFD, err := unix.Openat(dirFD, CacheDirTagName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+func writeCacheDirTag(dirFD int, source string, uid, gid int, chownTag bool, fchown func(fd, uid, gid int) error) (retErr error) {
+	tagFD, err := openatFunc(dirFD, CacheDirTagName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
 	if errors.Is(err, unix.EEXIST) {
 		return nil
 	}
-	if err != nil {
+	if errors.Is(err, unix.EACCES) {
+		var st unix.Stat_t
+		if statErr := unix.Fstat(dirFD, &st); statErr != nil {
+			return fmt.Errorf("the cache tag in %s cannot be created: %w", source, err)
+		}
+		origUID, origGID := int(st.Uid), int(st.Gid)
+		if chownErr := fchown(dirFD, os.Getuid(), os.Getgid()); chownErr != nil {
+			return fmt.Errorf("the cache tag in %s cannot be created: %w", source, err)
+		}
+		defer func() {
+			if restoreErr := fchown(dirFD, origUID, origGID); restoreErr != nil && retErr == nil {
+				retErr = fmt.Errorf("the directory %s ownership cannot be restored to %d:%d: %w", source, origUID, origGID, restoreErr)
+			}
+		}()
+		tagFD, err = openatFunc(dirFD, CacheDirTagName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+		if errors.Is(err, unix.EEXIST) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("the cache tag in %s cannot be created: %w", source, err)
+		}
+		uid, gid, chownTag = origUID, origGID, true
+	} else if err != nil {
 		return fmt.Errorf("the cache tag in %s cannot be created: %w", source, err)
 	}
 	defer func() { _ = unix.Close(tagFD) }()
@@ -174,6 +201,11 @@ func writeCacheDirTag(dirFD int, source string) error {
 			return fmt.Errorf("the cache tag in %s cannot be written: %w", source, err)
 		}
 		buf = buf[n:]
+	}
+	if chownTag {
+		if err := fchown(tagFD, uid, gid); err != nil {
+			return fmt.Errorf("the cache tag ownership in %s cannot be set to %d:%d: %w", source, uid, gid, err)
+		}
 	}
 	return nil
 }

@@ -214,7 +214,8 @@ func TestDeployServiceWithDirectories(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(rawTag), "Signature: 8a477f597d28d172789f06886806bc55\n") {
 		t.Fatalf("cache directory missing CACHEDIR.TAG: %v %q", err, rawTag)
 	}
-	if len(chowned) != 2 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} {
+	// Both directories and the cache dir's CACHEDIR.TAG are chowned to 1000:1001.
+	if len(chowned) != 3 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} || chowned[2] != [2]int{1000, 1001} {
 		t.Fatalf("unexpected chown calls: %+v", chowned)
 	}
 

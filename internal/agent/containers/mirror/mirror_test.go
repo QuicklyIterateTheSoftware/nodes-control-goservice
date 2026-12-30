@@ -1582,8 +1582,9 @@ func TestEnsureDirectories(t *testing.T) {
 	if err := l.ensureDirectories(); err != nil {
 		t.Fatal(err)
 	}
-	if len(chowned) != len(mirrorDirectories) {
-		t.Fatalf("got %d chown calls, want %d", len(chowned), len(mirrorDirectories))
+	// Each newly created cache directory chowns CACHEDIR.TAG and the directory itself to 1000:1000.
+	if len(chowned) != 2*len(mirrorDirectories) {
+		t.Fatalf("got %d chown calls, want %d", len(chowned), 2*len(mirrorDirectories))
 	}
 	for i, pair := range chowned {
 		if pair != [2]int{1000, 1000} {

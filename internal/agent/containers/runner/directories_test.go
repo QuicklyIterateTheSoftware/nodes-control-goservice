@@ -226,8 +226,8 @@ func TestManagedAndCacheDirectories(t *testing.T) {
 	w.ask(c)
 	w.reaches(one, control.StateRunning, 1)
 
-	// Both directories created and chowned once to 1000:1001; only cache dir gets CACHEDIR.TAG.
-	if len(chowned) != 2 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} {
+	// Both directories and the cache dir's CACHEDIR.TAG are chowned to 1000:1001; only cache dir gets CACHEDIR.TAG.
+	if len(chowned) != 3 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} || chowned[2] != [2]int{1000, 1001} {
 		t.Fatalf("unexpected chown calls: %+v", chowned)
 	}
 	raw, err := os.ReadFile(filepath.Join(srv, "qits/qits-release/go-cache/CACHEDIR.TAG"))
