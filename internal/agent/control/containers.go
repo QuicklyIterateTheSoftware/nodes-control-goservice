@@ -78,7 +78,7 @@ const (
 
 // ContainerAbilities are those of this agent. Abilities are those for services.
 func ContainerAbilities() []string {
-	return []string{"tmpfs", "swap", "process-sandbox", "terminal", "cleanup-run"}
+	return []string{"tmpfs", "swap", "process-sandbox", "keep-on-pull-failure", "terminal", "cleanup-run"}
 }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux
@@ -126,6 +126,7 @@ type ReportedContainer struct {
 	ImageDigest     *string    `json:"imageDigest"`
 	MemoryUsedBytes *int64     `json:"memoryUsedBytes"`
 	Problem         *string    `json:"problem"`
+	PullFailed      bool       `json:"pullFailed,omitempty"`
 	Pull            *Pull      `json:"pull"`
 	// InspectHash is the SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`

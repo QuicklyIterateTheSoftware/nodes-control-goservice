@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -167,6 +168,44 @@ func (c *Client) ExecStart(ctx context.Context, dockerContainerID string, cmd []
 			return doc.ExitCode, nil
 		},
 	}, nil
+}
+
+// ExecRun creates and runs a bounded, non-interactive exec inside a running container,
+// waiting until it finishes or ctx is canceled. All stdio streams are unattached and any
+// raw stream bytes are discarded.
+func (c *Client) ExecRun(ctx context.Context, dockerContainerID string, cmd []string, env []string) error {
+	const op = "run exec in container"
+	if err := checkName(op, dockerContainerID); err != nil {
+		return err
+	}
+	createReq := struct {
+		AttachStdin, AttachStdout, AttachStderr, Tty bool
+		Env, Cmd                                     []string
+	}{false, false, false, false, env, cmd}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if _, err := c.call(ctx, c.within(callTimeout), request{
+		op: op, method: http.MethodPost, path: "/containers/" + dockerContainerID + "/exec", body: createReq,
+	}, maxInspect, &created); err != nil {
+		return err
+	}
+	if created.ID == "" {
+		return &Error{Op: op, Message: "exec create returned no ID"}
+	}
+	conn, br, err := c.hijack(ctx, op, "/exec/"+created.ID+"/start", nil, struct {
+		Detach, Tty bool
+	}{false, false})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if _, err := io.Copy(io.Discard, br); err != nil {
+		return c.failure(ctx, op, err)
+	}
+	return nil
 }
 
 // AttachStart attaches a hijacked TTY stream to a newly created container and starts it.

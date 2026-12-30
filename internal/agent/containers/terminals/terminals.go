@@ -2,6 +2,8 @@ package terminals
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,9 +33,63 @@ const (
 	ptyInputQueueSize    = 64
 	ptyBlockedPingPeriod = 200 * time.Millisecond
 	cleanupTimeout       = 15 * time.Second
+	execCleanupTimeout   = 10 * time.Second
 	execCloseStepWait    = 150 * time.Millisecond
 	execCloseWriteExpiry = 200 * time.Millisecond
 )
+
+// execCleanupScript is a portable POSIX sh script (compatible with Alpine/BusyBox and GNU coreutils)
+// that terminates lingering processes carrying QITS_TERMINAL=$1 while skipping PID 1 and its own PID.
+// All stderr/stdout is suppressed so no /proc environ values are ever emitted.
+const execCleanupScript = `
+[ -n "$1" ] || exit 0
+command -v tr >/dev/null 2>&1 && command -v grep >/dev/null 2>&1 || exit 0
+tag="QITS_TERMINAL=$1"
+scan() {
+	pids=""
+	for f in /proc/[0-9]*/environ; do
+		[ -r "$f" ] || continue
+		p=${f#/proc/}
+		p=${p%/environ}
+		case "$p" in
+			""|1|$$|*[!0-9]*) continue ;;
+		esac
+		if tr '\000' '\n' 2>/dev/null < "$f" | grep -qxF -- "$tag" 2>/dev/null; then
+			pids="$pids $p"
+		fi
+	done
+}
+scan
+[ -n "$pids" ] || exit 0
+kill -TERM $pids 2>/dev/null
+sleep 1 2>/dev/null
+scan
+[ -n "$pids" ] && kill -KILL $pids 2>/dev/null
+exit 0
+`
+
+func execTerminalTag(id string) string {
+	if isValidTerminalTag(id) {
+		return id
+	}
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func isValidTerminalTag(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
 type ptyStream interface {
 	io.ReadWriteCloser
@@ -473,11 +529,21 @@ func (r *Runner) startExec(ctx context.Context, w control.WantedTerminal) (*engi
 	if !r.isPlatformContainer(ctx, *target) {
 		return nil, func() {}, errors.New("container is not managed by the platform")
 	}
-	pty, err := r.docker.ExecStart(ctx, target.ID, []string{shell}, []string{"TERM=xterm-256color"})
+	tag := execTerminalTag(w.ID)
+	pty, err := r.docker.ExecStart(ctx, target.ID, []string{shell}, []string{"TERM=xterm-256color", "QITS_TERMINAL=" + tag})
 	if err != nil {
 		return nil, func() {}, err
 	}
-	return pty, func() {}, nil
+	containerID := target.ID
+	cleanup := func() {
+		cctx, cancel := context.WithTimeout(context.Background(), execCleanupTimeout)
+		defer cancel()
+		err := r.docker.ExecRun(cctx, containerID, []string{shell, "-c", execCleanupScript, "_", tag}, nil)
+		if err != nil && !engine.IsNotFound(err) && !engine.IsConflict(err) {
+			r.log.Debug("exec terminal cleanup failed", "terminal", w.ID, "container", containerID, "error", err)
+		}
+	}
+	return pty, cleanup, nil
 }
 
 func (r *Runner) isPlatformContainer(ctx context.Context, c engine.Container) bool {

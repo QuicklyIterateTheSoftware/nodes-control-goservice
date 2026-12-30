@@ -73,8 +73,10 @@ type Engine struct {
 	events      []event
 	listeners   map[*listener]bool
 	execs       map[string]*execInstance
+	execOrder   []string
 	attaches    map[string]*attachInstance
 	onExec      ExecHandler
+	onExecRun   ExecHandler
 	onAttach    AttachHandler
 	resizes     []ResizeRecord
 }

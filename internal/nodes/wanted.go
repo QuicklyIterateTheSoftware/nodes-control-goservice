@@ -192,6 +192,9 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 	if is(r.ProcessSandbox) {
 		out.Spec.ProcessSandbox = r.ProcessSandbox
 	}
+	if is(r.KeepOnPullFailure) {
+		out.Spec.KeepOnPullFailure = r.KeepOnPullFailure
+	}
 	for _, d := range r.Directories {
 		out.Spec.Directories = append(out.Spec.Directories, apigen.WantedDirectory{Source: d.Source, Path: d.Path, ReadOnly: is(d.ReadOnly), Create: is(d.Create)})
 	}

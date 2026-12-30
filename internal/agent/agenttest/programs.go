@@ -265,6 +265,9 @@ func (s *Stream) Received() int64 {
 	return s.received
 }
 
+// Ended gets the end of the stream: nil when it was read to its end, or the error of its sender.
+func (s *Stream) Ended() <-chan error { return s.done }
+
 // End stops the flow. It returns an error unless every byte arrived.
 func (s *Stream) End() error {
 	s.stop.Store(true)

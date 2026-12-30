@@ -1327,3 +1327,73 @@ func TestALookIsAskedFor(t *testing.T) {
 	w.l.Look()
 	w.until("it is a manager", func() bool { return w.whole().Docker.Swarm == "manager" })
 }
+
+// Each task reports the deployment from its container label, even when two deployments share the same image.
+func TestTaskReportsDeployment(t *testing.T) {
+	w := newWorld(t)
+
+	// Without the deployment label, Deployment is nil.
+	w.runs(of(one, 1, "app:1"))
+	r := w.report(one)
+	if len(r.Tasks) != 1 || r.Tasks[0].Deployment != nil {
+		t.Fatalf("expected nil deployment when label is absent, got %+v", r.Tasks)
+	}
+
+	// Empty deployment label also reports nil.
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) {
+		d.ContainerLabels = map[string]string{labelDeployment: ""}
+	})
+	w.gets(one, control.OutcomeHealthy, 2)
+	w.settled(one)
+	r = w.report(one)
+	if len(r.Tasks) != 1 || r.Tasks[0].Deployment != nil {
+		t.Fatalf("expected nil deployment when label is empty, got %+v", r.Tasks)
+	}
+
+	// Deployment 1 with app:1.
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) {
+		d.Image = "app:1"
+		d.Update.Order = engine.StartFirst
+		d.ContainerLabels = map[string]string{labelDeployment: "dep-1"}
+	})
+	w.gets(one, control.OutcomeHealthy, 3)
+	w.settled(one)
+	r = w.report(one)
+	if len(r.Tasks) != 1 || text(r.Tasks[0].Deployment) != "dep-1" || r.Tasks[0].Image != "app:1" {
+		t.Fatalf("expected dep-1 on app:1, got %+v", r.Tasks)
+	}
+
+	// Deployment 2 with the SAME image app:1, held during start-first update so both tasks appear simultaneously.
+	release := w.d.HoldTasks("dev-one")
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) {
+		d.Image = "app:1"
+		d.Update.Order = engine.StartFirst
+		d.ContainerLabels = map[string]string{labelDeployment: "dep-2"}
+	})
+	w.until("both deployments reported on the same image", func() bool {
+		tasks := w.report(one).Tasks
+		if len(tasks) < 2 {
+			return false
+		}
+		var saw1, saw2 bool
+		for _, task := range tasks {
+			if task.Image != "app:1" {
+				return false
+			}
+			switch text(task.Deployment) {
+			case "dep-1":
+				saw1 = true
+			case "dep-2":
+				saw2 = true
+			}
+		}
+		return saw1 && saw2
+	})
+	release()
+	w.gets(one, control.OutcomeHealthy, 4)
+	w.settled(one)
+	r = w.report(one)
+	if len(r.Tasks) != 1 || text(r.Tasks[0].Deployment) != "dep-2" || r.Tasks[0].Image != "app:1" {
+		t.Fatalf("expected dep-2 after update, got %+v", r.Tasks)
+	}
+}

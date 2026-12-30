@@ -144,7 +144,7 @@ func TestLifeOfAService(t *testing.T) {
 		t.Fatalf("%v %v", tasks, err)
 	}
 	one := tasks[0]
-	if one.State != engine.TaskRunning || one.DesiredState != "running" || one.NodeID != enginetest.LocalNode || one.Image != "app:1" || one.ExitCode != nil || one.At.IsZero() || one.Slot == tasks[1].Slot {
+	if one.State != engine.TaskRunning || one.DesiredState != "running" || one.NodeID != enginetest.LocalNode || one.Image != "app:1" || one.Labels["c"] != "1" || one.Labels["own"] != "" || one.ExitCode != nil || one.At.IsZero() || one.Slot == tasks[1].Slot {
 		t.Errorf("%+v", one)
 	}
 	found, err := c.Containers(ctx, engine.LabelTaskID+"="+one.ID)

@@ -122,9 +122,9 @@ type AgentContainerReport struct {
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
 	// What the agent can do with containers beyond its first versions: tmpfs, swap,
-	// process-sandbox (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others
-	// are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no
-	// container that needs one.
+	// process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), and cleanup-run
+	// (section 20.5). Others are kept and mean nothing here. Left out by an agent from before
+	// nodes-70, which gets no container that needs one.
 	Abilities []string `json:"abilities,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
@@ -1109,6 +1109,9 @@ type Container struct {
 	// Why it failed, for people. Of one that runs: what does not go on, which is no fault while
 	// memoryWaits is there.
 	Problem *string `json:"problem"`
+	// True: pulling the image of this generation failed, and the container of an older generation
+	// runs on, with problem saying why. Left out otherwise.
+	PullFailed *bool `json:"pullFailed,omitempty"`
 	// How far the pull of the image is, while pulling.
 	Pull *ContainerPull `json:"pull"`
 	// What the image was when the container was made.
@@ -1391,6 +1394,10 @@ type ContainerRequest struct {
 	// Only with imageBuilds: BuildKit can give each build step its own processes. It opens PID
 	// namespaces and all of /proc: docs/contract.md, section 14.9, has what that allows.
 	ProcessSandbox *bool `json:"processSandbox,omitempty"`
+	// True: when pulling the image of a new generation fails, leave the running container of the
+	// previous generation running and report pullFailed with problem instead of stopping it. Left
+	// out or false: stop it and report failed.
+	KeepOnPullFailure *bool `json:"keepOnPullFailure,omitempty"`
 	// Its own volumes. They stay for every later generation, and are orphans once the container
 	// is given up. The same name may be mounted several times.
 	Volumes []ContainerMount `json:"volumes,omitempty"`
@@ -2051,6 +2058,7 @@ type LiveContainer struct {
 	OutOfMemory          bool            `json:"outOfMemory"`
 	Health               ContainerHealth `json:"health"`
 	Problem              *string         `json:"problem"`
+	PullFailed           *bool           `json:"pullFailed,omitempty"`
 	ImageDigest          *string         `json:"imageDigest"`
 	MemoryMb             int32           `json:"memoryMb"`
 	MemoryChange         int64           `json:"memoryChange"`
@@ -3670,8 +3678,11 @@ type ReportedContainer struct {
 	// Without the files that Linux only keeps in memory. Null until it was measured.
 	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
 	// Why it failed. The service keeps the first 1000 characters, in one line.
-	Problem *string        `json:"problem"`
-	Pull    *ContainerPull `json:"pull"`
+	Problem *string `json:"problem"`
+	// True: pulling the image of this generation failed, and the container of an older generation
+	// runs on. Left out otherwise.
+	PullFailed *bool          `json:"pullFailed,omitempty"`
+	Pull       *ContainerPull `json:"pull"`
 	// The SHA-256 of the inspect document that the agent would send now.
 	InspectHash *string `json:"inspectHash"`
 	// The memory limit that is in force, in MiB. Null: it does not run, or that is not certain
@@ -4021,6 +4032,9 @@ type ReportedTask struct {
 	Image    string     `json:"image"`
 	// The id of its container.
 	Container *string `json:"container"`
+	// The value of the container label qits.platform.deployments.deployment, or null. Left out by
+	// an agent from before nodes-135.
+	Deployment *string `json:"deployment"`
 }
 
 // ReportedTest is the document's schema.
@@ -4913,9 +4927,11 @@ type ServiceTask struct {
 	Error *string    `json:"error"`
 	Image string     `json:"image"`
 	// The id of its container.
-	Container *string         `json:"container"`
-	Health    ContainerHealth `json:"health"`
-	ExitCode  *int32          `json:"exitCode"`
+	Container *string `json:"container"`
+	// The value of the container label qits.platform.deployments.deployment, or null.
+	Deployment *string         `json:"deployment"`
+	Health     ContainerHealth `json:"health"`
+	ExitCode   *int32          `json:"exitCode"`
 	// Its container ended because it needed more than memoryMb.
 	OutOfMemory bool `json:"outOfMemory"`
 }
@@ -6107,6 +6123,8 @@ type WantedSpec struct {
 	SwapMb *int32 `json:"swapMb,omitempty"`
 	// Left out: false.
 	ProcessSandbox *bool `json:"processSandbox,omitempty"`
+	// Left out: false.
+	KeepOnPullFailure *bool `json:"keepOnPullFailure,omitempty"`
 }
 
 // Weekday is the document's schema.

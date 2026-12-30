@@ -46,6 +46,7 @@ type world struct {
 	stuck    bool   // routes cannot be taken away
 	before   func() // is called before a route changes
 	other    bool   // another route wins
+	open     string // the key with which devices are let in
 }
 
 func (w *world) set(f func()) { w.mu.Lock(); defer w.mu.Unlock(); f() }
@@ -162,6 +163,13 @@ func (w *world) start(l *control.List) {
 		Routes:  func() { w.set(func() { w.told = true }) },
 		Reaches: func(netip.Addr) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.path },
 		Check:   func() netip.AddrPort { return vip },
+		Open: func(p netip.Prefix, key string) {
+			w.set(func() {
+				if w.open = key; key != "" && (p != apps || !w.routed) {
+					w.t.Errorf("%s is open for devices, routed %v", p, w.routed)
+				}
+			})
+		},
 		Inside: func(context.Context, netip.Prefix) (bool, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -184,6 +192,9 @@ func (w *world) after(d time.Duration, state string, routed bool) {
 	defer w.mu.Unlock()
 	if w.u.Routed() != routed && !w.stuck {
 		w.t.Errorf("routed is %v", !routed)
+	}
+	if open := state == control.UseOn && routed; (w.open != "") != open { // in every state of all these tests
+		w.t.Errorf("%s, routed %v: open for devices with the key %q", state, routed, w.open)
 	}
 	got := w.u.Report()
 	if len(got) != 1 || got[0].State != state || w.routed != routed {
@@ -799,6 +810,75 @@ func TestARouteThatStays(t *testing.T) {
 		}
 		w.u.mu.Unlock()
 		w.u.due(apps, time.Time{})
+	})
+}
+
+// The devices of people come in only for a use that is on, by the machine with which it was tried, and with the routes. `after` looks each time.
+func TestDevicesFollowTheUse(t *testing.T) {
+	key := func(w *world, want string) {
+		t.Helper()
+		synctest.Wait()
+		w.set(func() {
+			if w.open != want {
+				t.Errorf("open with the key %q, not %q", w.open, want)
+			}
+		})
+	}
+	in(t, func(w *world) {
+		w.service = trying("one")
+		w.start(list())
+		w.u.Apply(trying("one"))
+		w.after(3*time.Second, control.UsePassed, true) // the machine has routes, and devices do not come in
+		key(w, "")
+		w.after(10*time.Minute, control.UseExpired, false)
+		w.set(func() { w.service = trying("two") })
+		w.u.Apply(trying("two"))
+		w.after(3*time.Second, control.UsePassed, true)
+		w.set(func() { w.service = using("two") })
+		w.after(6*time.Second, control.UseOn, true)
+		key(w, "key one")
+		w.set(func() { w.tunnel = false })
+		w.after(3*time.Minute, control.UseWithdrawn, false)
+		w.set(func() { w.tunnel = true })
+		w.after(3*time.Minute, control.UseOn, true)
+		key(w, "key one")
+
+		w.crash()
+		key(w, "")
+		w.set(func() { w.path = false })
+		w.start(using("two"))
+		w.after(time.Hour, control.UseWaiting, false)
+		w.set(func() { w.path = true })
+		w.after(2*time.Second, control.UseOn, true)
+
+		l := using("two") // another machine shares it
+		l.Peers[0].Key = "key two"
+		w.set(func() { w.tunnel = false })
+		w.u.Apply(l)
+		w.after(2*time.Second, control.UseWaiting, false)
+		key(w, "")
+		w.set(func() { w.tunnel = true })
+		w.after(3*time.Minute, control.UseOn, true)
+		key(w, "key two")
+		w.u.Apply(list()) // off
+		time.Sleep(time.Second)
+		key(w, "")
+	})
+	in(t, func(w *world) { // the kernel keeps the routes: devices are out all the same
+		w.confirmed()
+		w.set(func() { w.stuck = true })
+		w.u.Apply(list())
+		time.Sleep(time.Second)
+		key(w, "")
+	})
+	in(t, func(w *world) { // `use off` at the machine
+		w.confirmed()
+		w.crash()
+		if _, err := Off(w.dir, using("one").Self.Uses, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		w.start(using("one"))
+		w.after(time.Hour, control.UseStopped, false)
 	})
 }
 

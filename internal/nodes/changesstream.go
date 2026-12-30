@@ -49,7 +49,9 @@ func (n *Nodes) tellOut(ctx context.Context, t telling) {
 	if l := n.live.Load(); l != nil {
 		l.changes.tell(t)
 	}
-	n.Changed(ctx, t.changes)
+	if n.Changed != nil {
+		n.Changed(ctx, t.changes)
+	}
 }
 
 func (c *changesStream) tell(t telling) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/tun"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -19,6 +20,7 @@ import (
 
 // world is a network of nodes, and the control service in a few lines: it knows what all lists are made from.
 type world struct {
+	heard   func(line string) // gets the log of each mesh; nil for nobody
 	t       testing.TB
 	net     *agenttest.Internet
 	limit   int64
@@ -48,6 +50,7 @@ type node struct {
 	relay   string // the path of its socket
 	devices []control.Device
 	clients []Client
+	tun     tun.Device // instead of the host's
 }
 
 func newWorld(t testing.TB, delay time.Duration) *world {
@@ -120,9 +123,13 @@ func (w *world) start(nodes ...*node) {
 		if a.machine != nil {
 			bind = a.machine
 		}
+		var kernel tun.Device = a.host.TUN.Plug()
+		if a.tun != nil {
+			kernel = a.tun
+		}
 		a.mesh, err = Start(Options{
-			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: a.host.TUN.Plug(), Bind: bind, Now: time.Now, Relay: a.relay, Clients: a.clients,
-			Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil)).With("on", a.Name),
+			PrivateKey: a.private, Port: a.port, Memory: memory, TUN: kernel, Bind: bind, Now: time.Now, Relay: a.relay, Clients: a.clients,
+			Log: slog.New(slog.NewTextHandler(logTo{w.t, w.heard}, nil)).With("on", a.Name),
 		}, w.list(a))
 		if err != nil {
 			w.t.Fatal(err)
@@ -132,11 +139,17 @@ func (w *world) start(nodes ...*node) {
 	}
 }
 
-func (w *world) log() *slog.Logger { return slog.New(slog.NewTextHandler(logTo{w.t}, nil)) }
+func (w *world) log() *slog.Logger { return slog.New(slog.NewTextHandler(logTo{w.t, nil}, nil)) }
 
-type logTo struct{ t testing.TB }
+type logTo struct {
+	t     testing.TB
+	heard func(line string) // nil for nobody
+}
 
 func (l logTo) Write(b []byte) (int, error) {
+	if l.heard != nil {
+		l.heard(string(b))
+	}
 	if testing.Verbose() {
 		l.t.Log(time.Now().Format("05.000 ") + string(b[slices.Index(b, 'l'):len(b)-1]))
 	}

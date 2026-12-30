@@ -138,6 +138,10 @@ func (n *Nodes) viewContainer(c store.Container, d containersRead) (none apigen.
 	if r, ok := d.reported[c.ID]; ok && r.Generation == c.Generation {
 		out.StartedAt, out.FinishedAt, out.ExitCode, out.OutOfMemory = r.StartedAt, r.FinishedAt, r.ExitCode, r.OutOfMemory
 		out.Problem, out.ImageDigest, out.MemoryUsedBytes, out.ReportedAt = r.Problem, r.ImageDigest, r.MemoryUsedBytes, d.agents[c.NodeID].ReportedAt
+		if r.PullFailed {
+			yes := true
+			out.PullFailed = &yes
+		}
 		if out.Health, err = apigen.ParseContainerHealth(r.Health); err != nil {
 			return none, err
 		}
