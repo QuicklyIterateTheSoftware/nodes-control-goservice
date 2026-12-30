@@ -4549,7 +4549,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &schedule [id, days, start, end, zone, containers, reason, holds, nextStartsAt, createdBy]
+          columns: &schedule [id, days, start, end, zone, containers, reason, holds, startedAt, nextStartsAt, createdBy]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
