@@ -770,6 +770,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getNodeMirror",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/mirror",
@@ -889,6 +897,25 @@
           "method": "GET",
           "path": "/nodes/api/cleanups",
           "dto": "CleanupOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeDiskHistory",
+      "table": "node_disk_history",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
           "kind": "schema",
           "cardinality": "single"
         }

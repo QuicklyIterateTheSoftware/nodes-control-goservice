@@ -38,6 +38,7 @@ var tokenID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 // Agent is the node that an agent has proved to be, with the keys it joined with.
 type Agent struct {
 	id          string
+	targetName  string
 	keys        Keys
 	lastContact *time.Time
 }
@@ -103,7 +104,7 @@ func (n *Nodes) Authenticate(ctx context.Context, token string, mayCall func(nod
 	if !mayCall(node.ID) {
 		return Agent{}, ErrRateLimited
 	}
-	return Agent{node.ID, keysOf(node), node.LastContactAt}, n.useAgentToken(ctx, q, node.ID, claims)
+	return Agent{node.ID, node.TargetName, keysOf(node), node.LastContactAt}, n.useAgentToken(ctx, q, node.ID, claims)
 }
 
 // useAgentToken remembers a token for as long as it would be good, in the database: a second task and a

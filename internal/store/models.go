@@ -361,6 +361,13 @@ type NodeCleanup struct {
 	Networks []byte
 }
 
+type NodeDiskHistory struct {
+	NodeID          string
+	At              time.Time
+	LowestFreeBytes int64
+	TotalBytes      int64
+}
+
 type NodeLost struct {
 	NodeID string
 	Since  time.Time

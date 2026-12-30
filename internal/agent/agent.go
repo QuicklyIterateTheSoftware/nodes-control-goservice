@@ -148,6 +148,7 @@ type agent struct {
 	works  atomic.Pointer[func() (works, routed bool)] // for live, which must wait for no lock that is held while a file is written; nil without a mesh
 	routes chan struct{}                               // routes to a shared network are about to be made
 
+	statusMu  sync.Mutex // serializes status.json writes without holding mu across file I/O (lock order: statusMu before mu)
 	mu        sync.Mutex // the state and the status, with their files, and what was measured
 	state     *State
 	status    Status
@@ -470,8 +471,10 @@ func (a *agent) save(change func(*State)) {
 }
 
 func (a *agent) writeStatus() {
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
+
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	s, via := &a.status, a.line.by()
 	s.Via = ""
 	s.Version, s.WrittenAt = a.o.Version, a.o.Now().UTC()
@@ -506,8 +509,10 @@ func (a *agent) writeStatus() {
 		s.Passes = "yes"
 	}
 	raw, err := json.Marshal(s)
+	a.mu.Unlock()
+
 	if err == nil && a.o.RuntimeDir != "" {
-		err = statefile.Write(StatusFile(a.o.RuntimeDir), raw)
+		err = statefile.WriteRuntime(StatusFile(a.o.RuntimeDir), raw)
 	}
 	if err != nil {
 		a.o.Log.Warn("the status cannot be written", "error", err)
@@ -522,12 +527,13 @@ func (a *agent) soon() {
 }
 
 // called notes how a question for the list went, and says how long to wait before the next one. It logs only what is
-// new.
-func (a *agent) called(err error, pause *time.Duration) time.Duration {
+// new. When incoming is true, a new list is about to be applied by serve (which writes status), so writeStatus is
+// skipped unless Service or Refused changed.
+func (a *agent) called(err error, pause *time.Duration, incoming bool) time.Duration {
 	refused := control.Is(err, http.StatusUnauthorized, control.AgentRefused)
 	alone := len(a.reached()) == 0
 	a.mu.Lock()
-	before := a.status.Service
+	before, beforeRefused := a.status.Service, a.status.Refused
 	a.status.Refused = refused
 	switch {
 	case err == nil:
@@ -551,7 +557,9 @@ func (a *agent) called(err error, pause *time.Duration) time.Duration {
 			a.o.Log.Info("the control service answers again")
 		}
 	}
-	a.writeStatus()
+	if !incoming || now != before || refused != beforeRefused {
+		a.writeStatus()
+	}
 	return pauseAfter(err, pause)
 }
 
@@ -608,7 +616,7 @@ func (a *agent) follow(ctx context.Context, lists chan<- *control.List) {
 		if patience = control.MaxWait; err != nil {
 			patience = 0
 		}
-		if d := a.called(err, &pause); d > 0 {
+		if d := a.called(err, &pause, err == nil && l != nil); d > 0 {
 			var refusal *control.Refusal
 			found := a.found
 			if errors.As(err, &refusal) {

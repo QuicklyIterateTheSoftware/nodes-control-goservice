@@ -1834,6 +1834,28 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ReportedProxy"
           - type: "null"
+    NodeDiskHistory:
+      type: object
+      required: [nodeId, name, points]
+      description: The free disk of a node over the requested hours, on the file system backing /var/lib/docker.
+      properties:
+        nodeId: { type: string, format: uuid, description: The id of the node. }
+        name: { type: string, description: "The node's target name." }
+        points:
+          type: array
+          description: "One for every five minutes in which the node sent its figures, oldest first."
+          items: { $ref: "#/components/schemas/NodeDiskPoint" }
+    NodeDiskPoint:
+      type: object
+      required: [at, lowestFreeBytes, totalBytes]
+      properties:
+        at: { type: string, format: date-time, description: When the five minutes start. }
+        lowestFreeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "The fewest bytes free in them on the disk backing /var/lib/docker. The newest point may still say up to 1 GiB too much."
+        totalBytes: { type: integer, format: int64, minimum: 1, description: Bytes that disk has in all. }
     NodeResources:
       type: object
       required: [nodeId, target, state, receivedAt, ageSeconds, memory, containerMemory, cpu, load, fileSystems, unmeasurableMountPoints]
@@ -5912,6 +5934,61 @@ paths:
               schema: { $ref: "#/components/schemas/CleanupOverview" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/disk-history:
+    get:
+      summary: The free disk of a node over the last hours, up to 10 days
+      description: >-
+        The lowest free bytes in every five minutes on the file system backing /var/lib/docker, oldest first.
+        Five minutes in which the node sent nothing are missing. GET /nodes/api/resources has the disk as it is now.
+      operationId: getNodeDiskHistory
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes disk-history
+        summary: "Show the free disk of a node over the last hours, oldest first: one row for every five minutes, with the fewest bytes free in them on the disk backing /var/lib/docker, and its size."
+        notes:
+        - "`at` is when the five minutes start. Five minutes in which the node sent nothing have no row."
+        - The newest row may still say up to 1 GiB too much.
+        - "nodes-control keeps 10 days. `qits nodes resources` has the disk as it is now."
+        examples:
+        - qits nodes disk-history --node buildbox
+        - qits nodes disk-history --node buildbox --hours 240 -o json
+        args:
+          node: { option: --node, completes: nodes list }
+          hours: {}
+        output:
+          rows: points
+          columns: [at, lowestFreeBytes, totalBytes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      - name: hours
+        in: query
+        description: "How many hours back, 1 to 240. Default 24."
+        schema: { type: integer, format: int32, minimum: 1, maximum: 240, default: 24 }
+      responses:
+        "200":
+          description: "The node's points, oldest first; none when it sent nothing in that time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeDiskHistory" }
+        "400":
+          description: "invalid-request: hours is no whole number from 1 to 240"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/cleanup:
     get:
       summary: What is unused on a node, and what its agent has removed

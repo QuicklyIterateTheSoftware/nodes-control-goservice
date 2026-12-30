@@ -702,6 +702,22 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -1586,6 +1602,24 @@
           "frozen": {
             "ids": [
               "$.nodes[*].node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
             ],
             "instants": [],
             "strings": [],
@@ -2638,6 +2672,19 @@
           }
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/getNodeDiskHistory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getNodeCleanup",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/cleanup",
@@ -3665,6 +3712,22 @@
           "operationId": "listCleanups",
           "method": "GET",
           "path": "/nodes/api/cleanups",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
           "headers": {
             "Authorization": "{authorization}"
           },
@@ -4996,6 +5059,22 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/putMemoryLimit.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history?hours=0",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/getNodeDiskHistory.json",
           "frozen": {
             "ids": [],
             "instants": [],
