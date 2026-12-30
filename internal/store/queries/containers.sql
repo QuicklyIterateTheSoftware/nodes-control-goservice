@@ -30,7 +30,7 @@ ON CONFLICT (node_id) DO UPDATE SET last_call_at = excluded.last_call_at;
 
 -- name: DockerAway :exec
 -- Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
-UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL, container_networks = NULL WHERE node_id = $1;
+UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL, container_networks = NULL, health = NULL, health_since = NULL WHERE node_id = $1;
 
 -- name: ListDockerAgents :many
 SELECT * FROM docker_agent;
@@ -45,6 +45,9 @@ UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at =
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
   swarm_before = CASE WHEN docker_version IS NULL THEN swarm_before ELSE swarm END, docker_version = NULL, swarm = 'none', kvm = false WHERE node_id = $1;
 
+-- name: SetHealth :exec
+UPDATE docker_agent SET health = $2, health_since = $3 WHERE node_id = $1;
+
 -- name: SetDockerReport :exec
 UPDATE docker_agent SET last_call_at = sqlc.arg(now)::timestamptz, reported_at = sqlc.arg(now)::timestamptz, report_hash = $2,
   agent_version = $3, sealing_key = $4, docker_version = $5, swarm = $6, kvm = $7, architecture = $8, applied_revision = $9, directories = $10, abilities = sqlc.arg(abilities),
@@ -54,7 +57,7 @@ WHERE node_id = $1;
 -- name: ListRooms :many
 -- What decides whether a node can take a container.
 SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined, r.received_at, r.memory_total_bytes, r.memory_used_bytes, node.usable_memory_mb, d.memory_others_bytes,
-  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key,
+  d.last_call_at, d.reported_at, d.docker_version, d.kvm, d.directories, d.abilities, d.sealing_key, d.health, d.health_since,
   node.allotments_apply, EXISTS (SELECT FROM memory_turn t WHERE t.node_id = node.id) AS memory_turns,
   m.starts_at AS maintenance_since, m.ends_at AS maintenance_until, m.reason AS maintenance_reason, m.containers AS maintenance_containers,
   EXISTS (SELECT FROM maintenance_schedule s WHERE s.node_id = node.id) AS maintenance_scheduled

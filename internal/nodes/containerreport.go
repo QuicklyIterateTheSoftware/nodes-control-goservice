@@ -72,6 +72,11 @@ func cleanReport(r *apigen.AgentContainerReport) error {
 	case len(r.Containers) > maxReportedThings || len(r.Volumes) > maxReportedThings:
 		return Invalid("more than %d containers or volumes", maxReportedThings)
 	}
+	health, err := cleanHealth(r.Health)
+	if err != nil {
+		return err
+	}
+	r.Health = health
 	r.Abilities = slices.DeleteFunc(r.Abilities, func(word string) bool { return !printable(word, 64) })
 	slices.Sort(r.Abilities)
 	r.Abilities = slices.Compact(r.Abilities)
@@ -225,7 +230,11 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if r.Docker != nil && !changed { // kvm and architecture are what it last knew while Docker is away
 		changed = was.Kvm != r.Docker.Kvm || ptrOr(was.Architecture) != r.Docker.Architecture
 	}
-	if changed {
+	news, err := n.takeHealth(ctx, w, was, r)
+	if err != nil {
+		return err
+	}
+	if changed || news {
 		// The node shows other capabilities. Only an agent said so, so it is told with the next event.
 		if err := w.PutUntold(ctx, store.PutUntoldParams{NodeID: node, Change: string(changeReport), Hurry: false}); err != nil {
 			return err

@@ -603,7 +603,7 @@ func TestDockerIsSilent(t *testing.T) {
 	w.ask(wanted(one, 1))
 	w.reaches(one, control.StateRunning, 1)
 	w.d.Hang()
-	w.later(lookEvery)
+	w.later(patience)
 	w.until("Docker is null", func() bool { r, _ := w.r.Report(); return r.Docker == nil })
 	if w.report(one).State != control.StateRunning {
 		t.Error("what was known is lost")

@@ -65,6 +65,8 @@ type Options struct {
 	Lstat func(path string) (fs.FileInfo, error)
 	// Memory is what is in use on the machine, without the files that Linux only keeps in memory.
 	Memory func() (used int64, err error)
+	// Free is how many bytes an unprivileged program can still write to the file system of a directory.
+	Free func(dir string) (int64, error)
 	// Sleep waits, and reports whether ctx goes on.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock.
@@ -104,10 +106,15 @@ type Runner struct {
 	volumes   []engine.Volume
 	sizes     map[string]int64
 	applied   int64
-	settled   bool // the notes fit the list: before that nothing is done
-	noNotes   bool // they cannot be written
-	seen      bool // everything there was looked at once
-	silent    bool // Docker did not answer the last time
+	settled   bool      // the notes fit the list: before that nothing is done
+	noNotes   bool      // they cannot be written
+	seen      bool      // everything there was looked at once
+	silent    bool      // Docker did not answer the last time
+	answered  time.Time // the last good look
+	root      string    // where Docker keeps its files
+	health    health
+	disked    time.Time // when the disk was last measured
+	disking   bool
 	everUp    bool
 	listening bool
 	looking   bool
@@ -211,6 +218,9 @@ func newRunner(h Host, o Options) (*Runner, error) {
 			m, err := (&resources.Reader{}).Memory()
 			return m.UsedBytes, err
 		}
+	}
+	if o.Free == nil {
+		o.Free = free
 	}
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait
@@ -402,6 +412,7 @@ func (r *Runner) Report() (control.ContainersReport, bool) {
 		d := *r.engine
 		out.Docker = &d
 	}
+	out.Health = r.problems()
 	if r.machine != nil && r.host.Now().Sub(r.machineAt) < machineFor {
 		m := *r.machine
 		out.Memory = &m

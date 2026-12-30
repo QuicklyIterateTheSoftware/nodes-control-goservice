@@ -210,6 +210,7 @@ func (r *Runner) unknownLimit(it *item) {
 func (r *Runner) start(ctx context.Context, id string, it *item, s *situation, d *engine.Details) result {
 	if err := r.ownNetwork(ctx, s.want); err != nil {
 		if r.itsFault(ctx, err, s.daemon) {
+			r.noStart(s.want.Spec.Image, err, words(err))
 			return r.fails(ctx, id, generation(d), words(err))
 		}
 		return r.blame(ctx, "its network is missing", err)
@@ -229,10 +230,12 @@ func (r *Runner) start(ctx context.Context, id string, it *item, s *situation, d
 	case engine.IsConflict(err): // somebody removes it
 		return result{failing: true, pause: time.Second}
 	case err != nil && r.itsFault(ctx, err, s.daemon):
+		r.noStart(s.want.Spec.Image, err, secretsIn(d).text(words(err)))
 		return r.fails(ctx, id, generation(d), "the container could not be started: "+secretsIn(d).text(words(err)))
 	case err != nil:
 		return r.blame(ctx, "it cannot be started", err, secretsIn(d))
 	}
+	r.started()
 	r.mu.Lock()
 	it.held = held{d.ID, d.Memory, true}
 	r.mu.Unlock()
@@ -255,6 +258,7 @@ func (r *Runner) make(ctx context.Context, id string, it *item, s *situation, ol
 	hide := veilOf(secrets)
 	bad := func(what string, err error) result {
 		if r.itsFault(ctx, err, s.daemon) {
+			r.noStart(w.Spec.Image, err, hide.text(words(err)))
 			return r.fails(ctx, id, w.Generation, what+": "+hide.text(words(err)))
 		}
 		return r.blame(ctx, what, err, hide)

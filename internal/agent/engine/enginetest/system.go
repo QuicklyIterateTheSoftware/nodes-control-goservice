@@ -42,7 +42,7 @@ func (e *Engine) getInfo(c call) error {
 	}
 	doc := map[string]any{
 		"ID": "6a5ae7f7-9b3c-4d9b-8a7c-000000000000", "ServerVersion": e.version, "Architecture": "x86_64", "OSType": "linux", "CgroupVersion": "2",
-		"CgroupDriver": "systemd", "LiveRestoreEnabled": false, "SecurityOptions": e.security, "Swarm": swarm, "Containers": len(e.containers), "Name": "node", "Warnings": nil,
+		"DockerRootDir": "/var/lib/docker", "CgroupDriver": "systemd", "LiveRestoreEnabled": false, "SecurityOptions": e.security, "Swarm": swarm, "Containers": len(e.containers), "Name": "node", "Warnings": nil,
 	}
 	e.mu.Unlock()
 	answer(c.w, 200, doc)

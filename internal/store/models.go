@@ -218,6 +218,8 @@ type DockerAgent struct {
 	ServiceAbilities  []string
 	Abilities         []string
 	ContainerNetworks []string
+	Health            []byte
+	HealthSince       *time.Time
 }
 
 type DownloadKey struct {

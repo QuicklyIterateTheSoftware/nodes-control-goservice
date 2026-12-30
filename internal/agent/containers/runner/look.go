@@ -13,7 +13,7 @@ import (
 // look lists what is there. A whole one also asks Docker for its state, and lets every worker look.
 func (r *Runner) look(ctx context.Context, whole bool) {
 	r.mu.Lock()
-	whole = whole || r.engine == nil
+	whole = whole || r.engine == nil || r.silent
 	l, removals := r.list, r.removals
 	// Of what a worker still has in its hands, a listing says nothing.
 	open := map[string]bool{}
@@ -56,6 +56,7 @@ func (r *Runner) look(ctx context.Context, whole bool) {
 	defer r.mu.Unlock()
 	back, wasNoNotes := r.silent, r.noNotes
 	r.looks.Good(r.host.Now())
+	r.answered = r.host.Now()
 	r.silent, r.everUp, r.noNotes = false, true, l != nil && !settles
 	if !slices.EqualFunc(r.volumes, volumes, func(a, b engine.Volume) bool { return a.Name == b.Name && a.Labels[labelID] == b.Labels[labelID] }) {
 		r.host.Changed()
@@ -189,7 +190,7 @@ func (r *Runner) askEngine(ctx context.Context) bool {
 	now := control.Docker{Version: v.Version, Swarm: info.SwarmRole(), KVM: hasKVM, Architecture: v.Arch}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.apparmor = info.AppArmor()
+	r.apparmor, r.root = info.AppArmor(), info.DockerRootDir
 	if r.engine == nil {
 		r.log.Info("Docker answers", "version", now.Version, "swarm", now.Swarm, "kvm", now.KVM)
 	}
@@ -200,13 +201,21 @@ func (r *Runner) askEngine(ctx context.Context) bool {
 	return true
 }
 
-// down notes that Docker does not answer as it should. What was known stays.
+// down notes that Docker does not answer as it should. What was known stays. One that only takes too long is there: so it is with a machine under load.
 func (r *Runner) down(ctx context.Context, err error) {
 	if ctx.Err() != nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.engine != nil && engine.IsTimeout(err) && r.host.Now().Sub(r.answered) < patience {
+		if !r.silent {
+			r.log.Warn("Docker takes too long for an answer", "error", err)
+		}
+		r.silent = true
+		r.looks.Failed(r.host.Now(), true)
+		return
+	}
 	if r.engine != nil || !r.silent {
 		r.log.Warn("Docker does not answer; the containers are as they were last known", "error", err)
 		r.host.Changed()
@@ -262,8 +271,16 @@ func (r *Runner) measure(ctx context.Context) {
 	now := r.host.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tellHealth() // a time may be over
 	if r.engine == nil {
 		return
+	}
+	if !r.disking && now.Sub(r.disked) >= lookEvery {
+		r.disking, r.disked = true, now
+		r.spawn(func() {
+			defer func() { r.mu.Lock(); r.disking = false; r.mu.Unlock() }()
+			r.guard("the room on the disk", func() { r.measureDisk(ctx) })
+		})
 	}
 	if !r.measuring && now.Sub(r.measured) >= measureEvery {
 		r.measuring, r.measured = true, now
