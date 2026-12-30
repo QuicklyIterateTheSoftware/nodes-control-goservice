@@ -196,3 +196,85 @@ func TestUnusedImagesAreReportedAndThenRemoved(t *testing.T) {
 		}
 	}
 }
+
+type runOf struct {
+	ID, State, AskedBy string
+	DryRun             bool
+	UnusedForSeconds   int64
+	DueCount, DueBytes int64
+	Removed, Failed    int64
+	FreedBytes         int64
+	LookedAt, EndedAt  *time.Time
+	Problem            *string
+	Things             []struct{ Kind, Name string }
+}
+
+func TestSomebodyAsksForACleanup(t *testing.T) {
+	const (
+		repository = "registry.qits.example.org/qits/app"
+		small      = repository + ":2026.1227.1"
+		large      = repository + ":2026.1227.2"
+		used       = repository + ":2026.1227.3"
+		newest     = repository + ":2026.1227.4"
+		persons    = "holiday-photos:1"
+	)
+	w := newWorld(t, "alpha")
+	alpha := w.join("alpha", 4000, func(d *enginetest.Engine) {
+		for i, name := range []string{small, large, used, newest} {
+			d.Load(name, enginetest.Image{Layers: []int64{4000, int64(100 * (i + 1))}})
+		}
+		d.Load(persons, enginetest.Image{Layers: []int64{300}})
+	})
+	w.redeploy(func(n *nodes.Nodes) { n.RemoveUnused = true })
+	alpha.listed(true, 24*time.Hour)
+	w.put(201, one, request(used, 500, withVolume))
+	volume := w.reaches(one, "running", 1).Volumes[0].DockerName
+	running := alpha.of(one)
+	for range 4 { // each counts 20 minutes at most, and the first ones may have come before the images were unused
+		alpha.looks()
+	}
+
+	path := "/nodes/api/nodes/alpha/cleanup/runs"
+	var dry runOf
+	w.ask(200, "POST", path, nil, &dry)
+	if !dry.DryRun || dry.State != "done" || dry.UnusedForSeconds != 3600 || len(dry.Things) != 2 || dry.Things[0].Name != large || dry.Things[1].Name != small || dry.DueCount != 2 || dry.LookedAt == nil || dry.EndedAt == nil {
+		t.Fatalf("%+v", dry)
+	}
+	if d := alpha.deletes(); len(d) != 0 {
+		t.Fatalf("a dry run has removed %q", d)
+	}
+
+	var real runOf
+	w.ask(200, "POST", path, map[string]any{"dryRun": false, "unusedFor": "1h"}, &real)
+	if real.DryRun || real.State != "running" && real.State != "done" || len(real.Things) != 2 || real.ID == dry.ID {
+		t.Errorf("%+v", real)
+	}
+	var all struct{ Runs []runOf }
+	w.until("the run is through", func() bool {
+		w.ask(200, "GET", path, nil, &all)
+		return all.Runs[0].EndedAt != nil
+	})
+	if r := all.Runs[0]; len(all.Runs) != 2 || r.ID != real.ID || r.State != "done" || r.Removed != 2 || r.Failed != 0 || r.FreedBytes != dry.DueBytes || r.AskedBy == "" || r.Problem != nil {
+		t.Errorf("%+v", all)
+	}
+	if d := alpha.deletes(); !slices.Equal(d, []string{"DELETE /images/" + large, "DELETE /images/" + small}) {
+		t.Errorf("%q", d)
+	}
+	alpha.same(running)
+	if _, ok := alpha.volume(volume); !ok {
+		t.Error("its volume is gone")
+	}
+
+	// A new start of the agent repeats nothing, and the day counts again for the rest.
+	alpha.stop()
+	alpha.start()
+	c := alpha.looks()
+	if c.UnusedForSeconds != 86400 || c.Removed != 2 || c.state(newest) != "newest" || len(alpha.deletes()) != 2 {
+		t.Errorf("%+v %q", c, alpha.deletes())
+	}
+	for _, name := range []string{used, newest, persons} {
+		if alpha.d.ImageID(name) == "" {
+			t.Errorf("%s is gone", name)
+		}
+	}
+}

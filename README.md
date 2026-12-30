@@ -42,6 +42,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit wakes one read of the containers and of the free memory of the nodes, and another one
   of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
+  With `of=nodes` it only says which nodes changed, for pages (`changesstream.go`, contract section 11.1): at the same moments as `NodesChanged`.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -370,7 +371,7 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), stopped containers with the label that are in no
   list, and networks that it made for services and nothing needs. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network that somebody else made or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
-  its notes are in `cleanup.state` (contract, section 20).
+  its notes are in `cleanup.state` (contract, section 20). `qits nodes cleanups run --node <name>` has it look at once with a shorter time, as a dry run unless `--no-dry-run` is given (`run.go`, section 20.5).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
   only while no release step runs, and takes one back that does not serve. It makes the two networks whose addresses the mirror listens on, and leads workspaces past the mirror while that is away
   (sections 23.6 and 23.7). Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.

@@ -74,7 +74,9 @@ type Loop struct {
 	nextLook    time.Time
 	queue       []string // the keys of what is due, for removal one by one
 	nextRemoval time.Time
-	trouble     string // that was logged
+	trouble     string   // that was logged
+	runQueue    []string // the keys of what the run still has to remove
+	runFor      int64    // its time, in seconds
 }
 
 func newLoop(h Host, o Options) *Loop {
@@ -95,6 +97,7 @@ func (l *Loop) Run(ctx context.Context) error {
 	tick := time.NewTicker(l.tick)
 	defer tick.Stop()
 	l.nextLook, l.queue = time.Time{}, nil
+	l.interrupted() // after a fault this begins again
 	for {
 		l.turn(ctx)
 		select {
@@ -121,6 +124,9 @@ func (l *Loop) Add(r *control.ContainersReport) {
 		// A control service from before them may refuse the whole report because of one, also of one that was removed long ago.
 		s.Found = slices.DeleteFunc(slices.Clone(s.Found), func(f control.FoundThing) bool { return f.Kind == control.CleanupNetwork })
 		s.Removals = slices.DeleteFunc(slices.Clone(s.Removals), func(r control.CleanupRemoval) bool { return r.Kind == control.CleanupNetwork })
+	}
+	if s.Run != nil && (l.list == nil || l.list.Cleanup == nil || l.list.Cleanup.Run == nil || l.list.Cleanup.Run.ID != s.Run.ID) {
+		s.Run = nil // only a control service that names it knows what that is
 	}
 	r.Cleanup = &s
 }
@@ -150,6 +156,7 @@ func (l *Loop) wanted() *control.WantedList {
 
 // turn does what is due.
 func (l *Loop) turn(ctx context.Context) {
+	l.tendRun(ctx)
 	list := l.wanted()
 	if list == nil {
 		l.queue = nil
@@ -162,7 +169,10 @@ func (l *Loop) turn(ctx context.Context) {
 	switch {
 	case !now.Before(l.nextLook):
 		l.nextLook = now.Add(lookEvery)
-		l.say(ctx, l.look(ctx))
+		_, err := l.look(ctx)
+		l.say(ctx, err)
+	case l.running(): // nothing else goes meanwhile
+		l.goOn(ctx, now)
 	case len(l.queue) > 0 && !now.Before(l.nextRemoval):
 		if err := l.next(ctx); err != nil {
 			l.queue = nil // until the next look
@@ -198,6 +208,7 @@ func (l *Loop) ready() error {
 		return fmt.Errorf("the notes cannot be read: %w", err)
 	}
 	l.notes, l.read, l.last = n, true, n.LookedAt
+	l.interrupted()
 	return nil
 }
 
@@ -260,20 +271,20 @@ func (l *Loop) confirmed() bool {
 	return !at.IsZero() && age >= 0 && age < confirmedWithin
 }
 
-// look counts, and finds what is due.
-func (l *Loop) look(ctx context.Context) error {
+// look counts, and finds what is due. What it has seen is nil when nothing is to be cleaned any more, and after an error.
+func (l *Loop) look(ctx context.Context) (*view, error) {
 	l.queue = nil
 	if err := l.ready(); err != nil {
-		return err
+		return nil, err
 	}
 	at := l.host.Now()
 	v, err := l.view(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	list, confirmed := l.wanted(), l.confirmed()
 	if list == nil {
-		return nil
+		return nil, nil
 	}
 	passed := time.Duration(0)
 	if !l.last.IsZero() {
@@ -289,17 +300,20 @@ func (l *Loop) look(ctx context.Context) error {
 		}
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	l.last, n.LookedAt = at, at
 	n.Found, n.Others, n.Removals = found(things), others(v.images, n.Ours, list.Cleanup.RegistryPrefix), young(n.Removals, at)
 	err = l.write()
 	l.show()
 	l.host.Changed() // else the service hears of it only with the next regular report
-	if err == nil && list.Cleanup.Remove {
+	if err != nil {
+		return nil, err
+	}
+	if list.Cleanup.Remove {
 		l.queue = l.order(things, confirmed, list.Cleanup.KeepNetworks)
 	}
-	return err
+	return &v, nil
 }
 
 // written is what a container has written, nil when that is not known.
@@ -345,23 +359,35 @@ func removable(t thing, confirmed, keepNetworks bool) bool {
 func (l *Loop) next(ctx context.Context) error {
 	k := l.queue[0]
 	l.queue = l.queue[1:]
+	return l.remove(ctx, k, false)
+}
+
+// remove is next for one thing, also for one of the run, which has its own time.
+func (l *Loop) remove(ctx context.Context, k string, ofRun bool) error {
 	v, err := l.view(ctx)
 	if err != nil {
 		return err
 	}
 	list, confirmed := l.wanted(), l.confirmed()
-	if list == nil || !list.Cleanup.Remove {
+	pause := between
+	switch {
+	case ofRun:
+		if l.stops(list) != "" {
+			return nil // tendRun ends it
+		}
+		list, pause = within(list, l.runFor), betweenInRun
+	case list == nil || !list.Cleanup.Remove:
 		l.queue = nil
 		return nil
 	}
 	l.notes.counters = l.notes.after(v, list, 0, confirmed) // what is used by now begins anew
 	things := judge(v, list, l.notes.counters)
 	i := slices.IndexFunc(things, func(t thing) bool { return t.key() == k })
-	if i < 0 || !removable(things[i], confirmed, list.Cleanup.KeepNetworks) {
+	if i < 0 || !removable(things[i], confirmed, list.Cleanup.KeepNetworks) || ofRun && things[i].Kind == control.CleanupNetwork {
 		return nil
 	}
 	t := things[i]
-	defer func() { l.nextRemoval = l.host.Now().Add(between) }()
+	defer func() { l.nextRemoval = l.host.Now().Add(pause) }()
 	var gone bool
 	switch t.Kind {
 	case control.CleanupImage:
@@ -382,11 +408,17 @@ func (l *Loop) next(ctx context.Context) error {
 			l.log.Warn("something unused cannot be removed; it is tried again", "kind", t.Kind, "name", t.Name, "error", problem)
 		}
 		l.notes.Removals = l.notes.with(t, l.host.Now(), nil, &problem)
+		if ofRun {
+			l.count(false, nil)
+		}
 	case !gone: // somebody else has done it
 		return nil
 	default:
 		l.log.Info("something unused was removed", "kind", t.Kind, "name", t.Name)
 		l.notes.Removals = l.notes.with(t, l.host.Now(), t.OwnBytes, nil)
+		if ofRun {
+			l.count(true, t.OwnBytes)
+		}
 		l.notes.Found = slices.DeleteFunc(slices.Clone(l.notes.Found), func(f control.FoundThing) bool { return f.Kind == t.Kind && f.ID == t.ID })
 		delete(l.notes.Unused, k)
 		delete(l.notes.Ours, t.ID)
