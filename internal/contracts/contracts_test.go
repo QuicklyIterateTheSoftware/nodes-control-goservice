@@ -43,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-integrations-golib/trust"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
@@ -810,7 +811,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			token("a commissioned token", "deleteToken", "(glances image-pull)", nil, revokeToken),
 			token("no commissioned token with the given id", "deleteToken", "(glances image-pull, gone already)", nil, revokeToken),
 		),
-		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
+		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch, IssueWorkload: trust.PactIssueWorkload}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody, Newest: eventstream.PactNewest,
 			After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
