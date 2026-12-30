@@ -17,14 +17,19 @@ type ReportedManaged struct {
 	Volumes []ManagedVolume `json:"volumes"`
 	Configs []ManagedConfig `json:"configs"`
 	Secrets []ManagedSecret `json:"secrets"`
+	// LookedAt is when the agent began the look that found this.
+	LookedAt *time.Time `json:"lookedAt,omitempty"`
 }
 
 // ManagedImage is a platform Docker image present on the node.
 type ManagedImage struct {
-	ID         string     `json:"id"`
-	Repository string     `json:"repository"`
-	Tag        string     `json:"tag"`
-	Digest     *string    `json:"digest"`
+	ID         string  `json:"id"`
+	Repository string  `json:"repository"`
+	Tag        string  `json:"tag"`
+	Digest     *string `json:"digest"`
+	// Tags and Digests are all full names of the image. Repository, Tag and Digest are one of each.
+	Tags       []string   `json:"tags,omitempty"`
+	Digests    []string   `json:"digests,omitempty"`
 	SizeBytes  int64      `json:"sizeBytes"`
 	CreatedAt  *time.Time `json:"createdAt"`
 	Containers int32      `json:"containers"`

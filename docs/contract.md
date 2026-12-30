@@ -2725,7 +2725,7 @@ they agree through Docker (section 23.4). Whoever runs it, the agent says how it
 | `PUT /nodes/api/nodes/<node>/mirror` `{"manager": "agent", "version": null}` | `qits nodes mirrors switch --node <node> --manager agent` | the same, after the switch. `version` is another release of the mirror than the one that this service has, only with `agent`. `409` `no-mirror`: the agent there has not said how the mirror is, so it cannot run it |
 | `POST /nodes/api/nodes/<node>/mirror/resets` `{"part": "git"}` | `qits nodes mirrors reset --node <node> --part git` | empties `git`, `packages` or `images` once. `409` `not-managed`: the runner has it, use `qits targets reset-mirror` |
 | `DELETE /nodes/api/nodes/<node>/mirror/resets/git` | `qits nodes mirrors cancel-reset --node <node> --part git` | takes back a reset that waits or failed, whoever has the mirror. Without one it changes nothing. `409` `no-mirror`: the agent there has not said which resets are done |
-| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, for the clean-up of the registry |
+| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, those of the versions that a service can go back to (`ROLLBACK`), the agent that a node was told to install, and for 24 hours those of a removed node (`REMOVED`), for the clean-up of the registry. An image named by tag and digest has an entry for each |
 
 Whoever may read nodes may read these. Only the admin roles may switch, reset and take a reset back.
 
@@ -2912,7 +2912,14 @@ Two features added for `qits-5352` so operators can open a shell or machine load
 
 ### 24.1 What the agents manage (`managed` in `AgentContainerReport`)
 
-Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports.
+Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports. A report without `managed` changes nothing: after a start of the agent the list of before stays until it has looked.
+
+For the clean-up of the registry (nodes-154):
+
+- `images[].tags` and `images[].digests` are **all** full names of an image; `repository`, `tag` and `digest` are one of each. A list is left out when the image has none. For an agent from before, the control service fills them from that one.
+- `lookedAt` is when the agent began its last good look, by the clock of the machine but never later than its report. A new time alone makes no new report. For an agent that does not say it, it is when the list came first.
+- `lookedAt: null` is **no list yet**, so nobody knows what the node has. `lookedAt` with `images: []` is a node without images.
+- When a node is removed, deleted or joins again, the images that its machine had count as in use for 24 hours: `GET /nodes/api/pins/images` names them with the reason `REMOVED`. A removed node also still lists them, with `removedAt`. One that joined again does not: its list is empty and without a time until the new agent has looked.
 
 - **Platform objects only.** Everything that belongs to somebody else on the machine is excluded:
   - **Images (`GET /nodes/api/nodes/{node}/images`):** images used by a platform container (managed `qits.nodes.id`, mirror `qits.nodes.mirror` / `qits.system.runner.mirror`, relay `qits.nodes.relay`, or a Swarm task container of a platform service), images used by a platform Swarm service (`qits.nodes.id` or `qits.platform.deployments.application`), images matching `cleanup.imagePrefixes`, or untagged images remembered as platform-owned.

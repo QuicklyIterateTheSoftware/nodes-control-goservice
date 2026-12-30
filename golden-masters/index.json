@@ -25637,7 +25637,8 @@
           "frozen": {
             "ids": [],
             "instants": [
-              "$.images[*].createdAt"
+              "$.images[*].createdAt",
+              "$.lookedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -25695,6 +25696,55 @@
           },
           "headers": {
             "Authorization": "{authorization}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a removed node whose machine had images, asked by an admin",
+      "slug": "a-removed-node-whose-machine-had-images-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listNodeImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.images[*].createdAt",
+              "$.lookedAt",
+              "$.removedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          }
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/nodes/api/pins/images",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listImagePins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
           }
         }
       ]

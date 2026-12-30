@@ -514,7 +514,10 @@ func (n *Nodes) endMirrorClient(ctx context.Context, c store.MirrorClient) error
 	return store.New(n.Pool).DeleteMirrorClient(ctx, c.ClientID)
 }
 
-// ImagePins are the images that the agents run or are to run, for the clean-up of the registry.
+// imageName is the full name of an image with a tag or a sha256 digest.
+var imageName = regexp.MustCompile(`^(?:[a-zA-Z0-9._-]+(?::[0-9]+)?/)?[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$`)
+
+// ImagePins are the images that the agents run, are to run or can go back to, and those of machines that were removed within a day, for the clean-up of the registry.
 func (n *Nodes) ImagePins(ctx context.Context) (apigen.ImagePins, error) {
 	out := apigen.ImagePins{GeneratedAt: n.now(), Pins: []apigen.ImagePin{}}
 	type name struct{ image, version string }
@@ -523,12 +526,14 @@ func (n *Nodes) ImagePins(ctx context.Context) (apigen.ImagePins, error) {
 		if image == "" {
 			return
 		}
-		var at name
-		at.image, at.version = named(strings.TrimPrefix(image, n.registry()))
-		if pins[at] == nil {
-			pins[at] = map[apigen.ImagePinTarget]bool{}
+		image, versions := named(strings.TrimPrefix(image, n.registry()))
+		for _, version := range versions {
+			at := name{image, version}
+			if pins[at] == nil {
+				pins[at] = map[apigen.ImagePinTarget]bool{}
+			}
+			pins[at][apigen.ImagePinTarget{Name: target, Reason: reason}] = true
 		}
-		pins[at][apigen.ImagePinTarget{Name: target, Reason: reason}] = true
 	}
 	err := n.read(ctx, func(q *store.Queries) error {
 		rows, err := q.ListAgentImages(ctx)
@@ -566,6 +571,23 @@ func (n *Nodes) ImagePins(ctx context.Context) (apigen.ImagePins, error) {
 				add(deref(r.Image), names[m.NodeID], apigen.ImagePinReasonRunning)
 			}
 		}
+		removed, err := q.ListRemovedImages(ctx, store.ListRemovedImagesParams{Since: n.now().Add(-removedImagesFor), Node: nil})
+		if err != nil {
+			return err
+		}
+		for _, r := range removed {
+			images, err := imagesOf(r.Images)
+			if err != nil {
+				return err
+			}
+			for _, im := range images {
+				for _, image := range slices.Concat(im.Tags, im.Digests) {
+					if imageName.MatchString(image) { // whatever a machine once said must not make this answer useless
+						add(image, r.TargetName, apigen.ImagePinReasonRemoved)
+					}
+				}
+			}
+		}
 		return nil
 	})
 	if err == nil && n.GlancesImage != "" {
@@ -582,11 +604,17 @@ func (n *Nodes) ImagePins(ctx context.Context) (apigen.ImagePins, error) {
 	return out, err
 }
 
-// named splits the name of an image from its tag, or from its digest when it has no tag.
-func named(image string) (name, version string) {
+// named splits the name of an image from its tag and its digest: with both, either may be all that a registry has of it. Without any it is latest.
+func named(image string) (name string, versions []string) {
 	name, digest, _ := strings.Cut(image, "@")
 	if i := strings.LastIndexByte(name, ':'); i > strings.LastIndexByte(name, '/') {
-		return name[:i], name[i+1:]
+		name, versions = name[:i], append(versions, name[i+1:])
 	}
-	return name, cmp.Or(digest, "latest")
+	if digest != "" {
+		versions = append(versions, digest)
+	}
+	if len(versions) == 0 {
+		versions = []string{"latest"}
+	}
+	return name, versions
 }

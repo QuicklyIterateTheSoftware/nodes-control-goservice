@@ -586,7 +586,8 @@ type ImagePin struct {
 	// Without the registry of this platform: qits/qits-mirror-node-go. One of another registry
 	// has its whole name.
 	Image string `json:"image"`
-	// The tag, or the digest of an image that was named by it. Without either it is latest.
+	// The tag, or the digest of an image that was named by it. One that was named by both has an
+	// entry for each. Without either it is latest.
 	Version string `json:"version"`
 	// The nodes that need it, by name
 	Targets []ImagePinTarget `json:"targets"`
@@ -600,13 +601,17 @@ type ImagePinTarget struct {
 	Reason ImagePinReason `json:"reason"`
 }
 
-// ImagePinReason: PINNED: the node is to run it. RUNNING: its agent last said that it does.
+// ImagePinReason: PINNED: the node is to run it, also when it has not pulled it yet. RUNNING:
+// its agent last said that it does. ROLLBACK: a service can go back to it. REMOVED: the
+// machine had it when its node was removed, deleted or joined again, less than 24 hours ago.
 type ImagePinReason struct{ isImagePinReason string }
 
 // The values of ImagePinReason. There are no others: the zero ImagePinReason is no value, and is not written.
 var (
-	ImagePinReasonPinned  = ImagePinReason{"PINNED"}
-	ImagePinReasonRunning = ImagePinReason{"RUNNING"}
+	ImagePinReasonPinned   = ImagePinReason{"PINNED"}
+	ImagePinReasonRunning  = ImagePinReason{"RUNNING"}
+	ImagePinReasonRollback = ImagePinReason{"ROLLBACK"}
+	ImagePinReasonRemoved  = ImagePinReason{"REMOVED"}
 )
 
 // ParseImagePinReason is the ImagePinReason that s names, or an *apicall.EnumError.
@@ -616,6 +621,10 @@ func ParseImagePinReason(s string) (ImagePinReason, error) {
 		return ImagePinReasonPinned, nil
 	case "RUNNING":
 		return ImagePinReasonRunning, nil
+	case "ROLLBACK":
+		return ImagePinReasonRollback, nil
+	case "REMOVED":
+		return ImagePinReasonRemoved, nil
 	}
 	return ImagePinReason{}, &apicall.EnumError{Enum: "ImagePinReason", Value: s}
 }
@@ -5672,12 +5681,20 @@ type ManagedConfig struct {
 
 // ManagedImage: A Docker image of this platform on a node.
 type ManagedImage struct {
-	ID         string     `json:"id"`
-	Repository string     `json:"repository"`
-	Tag        string     `json:"tag"`
-	Digest     *string    `json:"digest"`
-	SizeBytes  int64      `json:"sizeBytes"`
-	CreatedAt  *time.Time `json:"createdAt"`
+	ID         string  `json:"id"`
+	Repository string  `json:"repository"`
+	Tag        string  `json:"tag"`
+	Digest     *string `json:"digest"`
+	// Every tag of the image, as a full name: registry.example.org/qits/example:1. repository and
+	// tag are one of them. Left out when it has none, and by an agent from before nodes-154 in
+	// its report.
+	Tags []string `json:"tags,omitempty"`
+	// Every digest of the image, as a full name: registry.example.org/qits/example@sha256:...
+	// digest is that of one of them. Left out when it has none, and by an agent from before
+	// nodes-154 in its report.
+	Digests   []string   `json:"digests,omitempty"`
+	SizeBytes int64      `json:"sizeBytes"`
+	CreatedAt *time.Time `json:"createdAt"`
 	// How many platform containers on this node use this image.
 	Containers int32 `json:"containers"`
 }
@@ -5752,7 +5769,15 @@ type NodeConfigList struct {
 
 // NodeImageList is the document's schema.
 type NodeImageList struct {
-	Images []ManagedImage `json:"images"`
+	// When the agent last looked at its Docker with success, by the clock of the machine: the
+	// images are those of then. For an agent that does not say it, when it reported this list
+	// first. Null: there is no list yet, so nobody knows what the node has. With a time and no
+	// images it has none.
+	LookedAt *time.Time `json:"lookedAt"`
+	// Not null: the node was removed then, and these are the images that its machine had. They
+	// are told for 24 hours.
+	RemovedAt *time.Time     `json:"removedAt"`
+	Images    []ManagedImage `json:"images"`
 }
 
 // NodeSecretList is the document's schema.
@@ -5768,10 +5793,13 @@ type NodeVolumeList struct {
 // ReportedManaged: The platform's images, volumes, configs and secrets on a node, as its
 // agent last saw them. Nothing of somebody else is in it, and a secret has only its name.
 type ReportedManaged struct {
-	Images  []ManagedImage  `json:"images"`
-	Volumes []ManagedVolume `json:"volumes"`
-	Configs []ManagedConfig `json:"configs"`
-	Secrets []ManagedSecret `json:"secrets"`
+	// When the agent began the look that found this, by the clock of the machine. Without it the
+	// agent is from before nodes-154.
+	LookedAt *time.Time      `json:"lookedAt"`
+	Images   []ManagedImage  `json:"images"`
+	Volumes  []ManagedVolume `json:"volumes"`
+	Configs  []ManagedConfig `json:"configs"`
+	Secrets  []ManagedSecret `json:"secrets"`
 }
 
 // Terminal: A live terminal session on a node.

@@ -30,12 +30,15 @@ INSERT INTO mirror_client (client_id, node_id, current, sealed, sealed_for, crea
 DELETE FROM mirror_client WHERE client_id = $1;
 
 -- name: ListAgentImages :many
--- What the agents are to run and what they last said that runs, each with the node that needs it. A stopped container can be started again. Without the mirrors.
-SELECT i.image::text AS image, n.target_name, i.reason::text AS reason FROM (
+-- What the agents are to run, what they last said that runs, what a service can go back to and the agent that a node was told to install, each with the node
+-- that needs it: nodes-control while no manager acts for the swarm. A stopped container can be started again. Without the mirrors.
+SELECT i.image::text AS image, coalesce(n.target_name, 'nodes-control')::text AS target_name, i.reason::text AS reason FROM (
   SELECT c.spec->>'image' AS image, c.node_id, 'PINNED' AS reason FROM container c WHERE c.wanted <> 'ended'
   UNION SELECT s.spec->>'image', w.acting_node, 'PINNED' FROM service s JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running' AND s.spec IS NOT NULL
   UNION SELECT r.image, w.acting_node, 'RUNNING' FROM reported_service r JOIN swarm w ON w.id = r.swarm_id WHERE r.state <> 'gone'
-) i JOIN node n ON n.id = i.node_id WHERE i.image <> '' ORDER BY image, n.target_name, reason;
+  UNION SELECT v.spec->>'image', w.acting_node, 'ROLLBACK' FROM service_version v JOIN service s ON s.id = v.service_id JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running'
+  UNION SELECT 'qits/nodes-control:' || u.offered_version, u.node_id, 'PINNED' FROM agent_update u WHERE u.offered_version <> ''
+) i LEFT JOIN node n ON n.id = i.node_id WHERE i.image <> '' ORDER BY image, target_name, reason;
 
 -- name: ForgetMirrorReport :exec
 UPDATE node_mirror SET report = NULL WHERE node_id = $1;

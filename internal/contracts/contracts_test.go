@@ -859,6 +859,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"cleanup_network_removal": entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"node_mirror":             entitydocs.Domain("listMirrors", "getNodeMirror", "listImagePins", "getAgentContainers"),
 			"node_managed":            entitydocs.Domain("listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
+			"removed_node_images":     entitydocs.Domain("listNodeImages", "listImagePins"),
 			"mirror_client":           entitydocs.Domain("getAgentContainers"),
 			"swarm_switch":            entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":              entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),

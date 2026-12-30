@@ -222,6 +222,10 @@ func (n *Nodes) drop(ctx context.Context, t *tx, node store.Node) error {
 	if err := n.endKey(ctx, t, node.ID, 0); err != nil {
 		return err
 	}
+	// Its machine may run on with them.
+	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node.ID, Now: n.now()}); err != nil {
+		return err
+	}
 	if err := t.AllowDeletingNodes(ctx); err != nil {
 		return err
 	}

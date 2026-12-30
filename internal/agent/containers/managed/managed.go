@@ -41,7 +41,7 @@ const (
 // changes that can affect managed inventory. Omitting Actions causes every container
 // health check to emit exec_create, exec_start, and exec_die (and health_status).
 var (
-	eventTypes = []string{"container", "image", "volume", "service", "config", "secret"}
+	eventTypes   = []string{"container", "image", "volume", "service", "config", "secret"}
 	eventActions = []string{
 		// container
 		"create", "start", "stop", "die", "destroy", "rename",
@@ -461,6 +461,8 @@ func (l *Loop) look(ctx context.Context) {
 			Repository: repo,
 			Tag:        tag,
 			Digest:     digest,
+			Tags:       namesWith(img, false),
+			Digests:    namesWith(img, true),
 			SizeBytes:  max(img.Size, 0),
 			CreatedAt:  createdAt,
 			Containers: count,
@@ -562,7 +564,12 @@ func (l *Loop) look(ctx context.Context) {
 	}
 
 	l.mu.Lock()
+	if l.report != nil {
+		next.LookedAt = l.report.LookedAt
+	}
 	changed := !reflect.DeepEqual(l.report, next)
+	at := now.UTC()
+	next.LookedAt = &at // alone it is no change: it goes with the next regular report
 	l.report = next
 	l.ours = nextOurs
 	l.lookedAt = l.host.Now()
@@ -717,6 +724,13 @@ func addSet(m map[string]map[string]bool, key, val string) {
 		m[key] = map[string]bool{}
 	}
 	m[key][val] = true
+}
+
+// namesWith are all names of an image with a digest, or with a tag. The containerd store has a name that was pulled by its digest among the tags.
+func namesWith(img engine.ListedImage, digest bool) []string {
+	names := slices.DeleteFunc(img.Names(), func(name string) bool { return strings.Contains(name, "@") != digest })
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func sortedKeys(m map[string]bool) []string {

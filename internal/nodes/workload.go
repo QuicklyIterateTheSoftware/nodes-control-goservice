@@ -100,7 +100,7 @@ func (t *tx) lockWorkload(ctx context.Context) error {
 // Docker that runs them mostly is still there. The node is away until its second process calls with the new keys.
 //
 // What it said of its subnets, its mirror and of what is unused goes too, and a switch to a swarm or a clean-up that has not ended: that was for the machine from before.
-// What its agent has removed stays, as history.
+// What its agent has removed stays, as history, and its images are kept for a day for the clean-up of the registry.
 func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 	if err := t.DockerAway(ctx, node); err != nil {
 		return err
@@ -112,6 +112,10 @@ func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 		return err
 	}
 	if err := t.ForgetMirrorReport(ctx, node); err != nil {
+		return err
+	}
+	// Its machine may run on with them.
+	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node, Now: n.now()}); err != nil {
 		return err
 	}
 	if err := t.DeleteNodeManaged(ctx, node); err != nil {

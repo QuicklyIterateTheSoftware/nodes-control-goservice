@@ -26,10 +26,13 @@ const (
 func managedReport(now time.Time) map[string]any {
 	ts := now.Add(-10 * time.Minute).UTC()
 	return map[string]any{
+		"lookedAt": now.Add(-time.Minute).UTC(),
 		"images": []any{
 			map[string]any{
 				"id": "sha256:" + imageHash, "repository": "registry.qits.example.org/qits/example", "tag": "1",
-				"digest": "sha256:" + imageHash, "sizeBytes": 104857600, "createdAt": ts, "containers": 1,
+				"digest":  "sha256:" + imageHash,
+				"tags":    []any{"registry.qits.example.org/qits/example:1", "registry.qits.example.org/qits/example:latest"},
+				"digests": []any{"registry.qits.example.org/qits/example@sha256:" + imageHash}, "sizeBytes": 104857600, "createdAt": ts, "containers": 1,
 			},
 		},
 		"volumes": []any{
@@ -153,6 +156,13 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 			d.Must(t, serviceOfQits, "PUT", containersPath+"/"+containerID, containerRequest(), nil)
 			d.member["managed"] = managedReport(d.Clock.Now())
 			d.report(t)
+			return map[string]any{"authorization": admin, "node": "laptop"}
+		},
+		"a removed node whose machine had images, asked by an admin": func() map[string]any {
+			d := readyNode()
+			d.member["managed"] = managedReport(d.Clock.Now())
+			d.report(t)
+			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
 			return map[string]any{"authorization": admin, "node": "laptop"}
 		},
 		"a node with managed platform objects, asked by its agent": func() map[string]any {

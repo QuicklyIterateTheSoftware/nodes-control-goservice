@@ -348,6 +348,7 @@ type NodeManaged struct {
 	Configs    []byte
 	Secrets    []byte
 	ReportedAt time.Time
+	LookedAt   *time.Time
 }
 
 type NodeMirror struct {
@@ -422,6 +423,14 @@ type PublicAddress struct {
 	NodeID  string
 	Address netip.Addr
 	Port    int32
+}
+
+type RemovedNodeImage struct {
+	NodeID     string
+	TargetName string
+	Images     []byte
+	LookedAt   time.Time
+	RemovedAt  time.Time
 }
 
 type ReportedAddress struct {
