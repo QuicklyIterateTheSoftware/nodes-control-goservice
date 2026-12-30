@@ -2238,6 +2238,7 @@ components:
         exitCode: { type: [integer, "null"], format: int32 }
         image: { type: string, maxLength: 512 }
         container: { type: [string, "null"], maxLength: 128, description: "The id of its container." }
+        deployment: { type: [string, "null"], maxLength: 200, description: "The value of the container label qits.platform.deployments.deployment, or null. Left out by an agent from before nodes-135." }
     ReportedTest:
       type: object
       required: [peer, address, port, testedAt]
@@ -2827,7 +2828,7 @@ components:
         application: { type: string, minLength: 1, maxLength: 255, description: "The value of its label qits.platform.deployments.application, as listSwarms has it." }
     ServiceTask:
       type: object
-      required: [id, slot, node, wanted, state, since, error, image, container, health, exitCode, outOfMemory]
+      required: [id, slot, node, wanted, state, since, error, image, container, deployment, health, exitCode, outOfMemory]
       description: "A task of Swarm. Health and outOfMemory come from the agent of its node: none and false when that does not say."
       properties:
         id: { type: string }
@@ -2843,6 +2844,7 @@ components:
         error: { type: [string, "null"] }
         image: { type: string }
         container: { type: [string, "null"], description: "The id of its container." }
+        deployment: { type: [string, "null"], description: "The value of the container label qits.platform.deployments.deployment, or null." }
         health: { $ref: "#/components/schemas/ContainerHealth" }
         exitCode: { type: [integer, "null"], format: int32 }
         outOfMemory: { type: boolean, description: "Its container ended because it needed more than memoryMb." }

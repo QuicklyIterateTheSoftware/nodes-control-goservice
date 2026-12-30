@@ -155,8 +155,12 @@ func (m *manager) update(state, message string) map[string]any {
 
 // task is one on laptop.
 func (m *manager) task(id, image, container, state string, more map[string]any) map[string]any {
+	deployment := "deployment-1"
+	if id == secondTask {
+		deployment = "deployment-2"
+	}
 	out := map[string]any{"id": id, "slot": 1, "nodeId": laptopInIt, "wanted": "running", "state": state, "since": m.Clock.Now(), "error": nil, "exitCode": nil,
-		"image": image, "container": container}
+		"image": image, "container": container, "deployment": deployment}
 	maps.Copy(out, more)
 	return out
 }

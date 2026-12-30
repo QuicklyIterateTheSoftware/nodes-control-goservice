@@ -19,6 +19,8 @@ const (
 	labelSecrets    = "qits.nodes.secrets"
 	// labelApplication is on the services that can be taken over.
 	labelApplication = "qits.platform.deployments.application"
+	// labelDeployment is on the containers of a service's tasks.
+	labelDeployment = control.PlatformLabels + "deployment"
 
 	// maxServers is how many DNS servers a report may have.
 	maxServers = 16
