@@ -358,6 +358,9 @@ func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, sto
 		if err != nil {
 			return err
 		}
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		f, err := n.readSubnets(ctx, t.Queries)
 		if err != nil {
 			return err
@@ -419,6 +422,9 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 			for _, ref := range rp.Nodes {
 				allowed, err := find(ctx, t.Queries, ref)
 				if err != nil {
+					return err
+				}
+				if err := requireOrdinaryNode(allowed); err != nil {
 					return err
 				}
 				if !seenNodes[allowed.ID] {
@@ -571,6 +577,9 @@ func (n *Nodes) UseShare(ctx context.Context, target, sharer string, r apigen.Sh
 	return n.changeShare(ctx, sharer, func(t *tx, from store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto) error {
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
+			return err
+		}
+		if err := requireOrdinaryNode(node); err != nil {
 			return err
 		}
 		share := shareOf(shares, from.ID)

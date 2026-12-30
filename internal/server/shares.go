@@ -58,7 +58,7 @@ func (d Deps) PutShareUploadLimit(ctx context.Context, call apigen.PutShareUploa
 		share, err = d.Nodes.LimitUploads(ctx, call.Node(), body, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutShareUploadLimitAnswer]{400: apigen.PutShareUploadLimit400, 404: apigen.PutShareUploadLimit404})
+		return refused(err, problems[apigen.PutShareUploadLimitAnswer]{400: apigen.PutShareUploadLimit400, 404: apigen.PutShareUploadLimit404, 409: apigen.PutShareUploadLimit409})
 	}
 	return apigen.PutShareUploadLimit200(share), nil
 }

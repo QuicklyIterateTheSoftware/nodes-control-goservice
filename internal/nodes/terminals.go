@@ -78,6 +78,9 @@ func (n *Nodes) OpenTerminal(ctx context.Context, target string, req apigen.Term
 		if err != nil {
 			return err
 		}
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		agent, err = q.GetDockerAgent(ctx, node.ID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (agent.DockerVersion == nil || !fresh(agent.LastCallAt, n.now()))) {
 			return ErrNodeAway

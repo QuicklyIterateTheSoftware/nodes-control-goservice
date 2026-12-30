@@ -550,6 +550,9 @@ func (n *Nodes) OpenEntrance(ctx context.Context, target, by string) (out apigen
 		if err != nil {
 			return err
 		}
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		now, err := n.readEntrance(ctx, t.Queries)
 		if err != nil {
 			return err

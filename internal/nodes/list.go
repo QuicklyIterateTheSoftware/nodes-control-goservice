@@ -120,6 +120,14 @@ func (n *Nodes) Delete(ctx context.Context, name string, leaveBehind bool, by st
 		if err := t.lockWorkload(ctx); err != nil {
 			return err
 		}
+		if isPublicEndpoint(node) {
+			out = apigen.DeletedNode{ID: node.ID, Target: node.TargetName, Containers: []string{}, Volumes: []string{}}
+			if err := n.drop(ctx, t, node); err != nil {
+				return err
+			}
+			n.Log.InfoContext(ctx, "a public-endpoint node is deleted", "node", node.ID, "target", node.TargetName, "by", by)
+			return n.rename(ctx, t)
+		}
 		if err := n.unused(ctx, t, node); err != nil {
 			return err
 		}

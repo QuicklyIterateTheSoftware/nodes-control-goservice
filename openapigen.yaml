@@ -15,5 +15,7 @@ exceptions:
     reason: answers a program, inside that subtree
   - route: GET /join/nodes-agent/{version}/{platform}
     reason: answers a pinned version of the program, inside that subtree
+  - route: GET /join/public-ingress/{version}/{file}
+    reason: streams a pinned public-ingress binary or signature from qits-artifacts during an open invitation, inside that subtree
   - route: POST /run
     reason: no door of the service; the helper inside the virtual machine of docs/trials/update-trial.sh, which no image holds

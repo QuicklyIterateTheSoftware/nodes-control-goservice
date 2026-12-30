@@ -28,6 +28,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/idp"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
+	"qits.wohlben.eu/nodes-control-goservice/internal/release"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
@@ -44,6 +45,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
+	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
@@ -558,6 +560,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, shareStates(t, e, network))
 	maps.Copy(out, deviceStates(t, e, network))
 	maps.Copy(out, cleanupStates(t, laptop))
+	maps.Copy(out, publicEndpointStates(t, e, network))
 	maps.Copy(out, mirrorStates(t, laptop))
 	maps.Copy(out, managedAndTerminalStates(t, e, laptop))
 	return out
@@ -834,6 +837,23 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				return err
 			}),
 		),
+		contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service").Pact(t, "nodes-control-goservice", nil,
+			contracts.GoldenRow{
+				Trigger:     contracts.OnOperation("createPublicEndpoint"),
+				State:       "a rotated daemon signing key",
+				OperationID: "getDaemonSigningKeys",
+				Client:      "internal/release.Client.DaemonSigningKeys",
+				Consumes:    []string{"$.keys[*].publicKey"},
+				Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+					c := &release.Client{Base: base + "/release", HTTP: http.DefaultClient}
+					keys, err := c.DaemonSigningKeys(ctx)
+					if err == nil && len(keys) == 0 {
+						err = errors.New("no daemon signing keys")
+					}
+					return err
+				},
+			},
+		),
 		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").Pact(t, "nodes-control-goservice", nil,
 			list,
 		),
@@ -899,6 +919,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"untold":                 entitydocs.Technical("which nodes changed since the live stream was last told, until the next time"),
 			"test":                   entitydocs.Technical("what agents measured; a test that passed shows as a suggestion"),
 			"public_address":         view,
+			"public_endpoint":        entitydocs.Domain("getNode", "listNodes", "createPublicEndpoint", "pinPublicEndpoint"),
 			"allowed_port":           view,
 			"node_resources":         entitydocs.Domain("listNodeResources"),
 			"node_disk_history":      entitydocs.Domain("getNodeDiskHistory"),

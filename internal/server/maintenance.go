@@ -26,7 +26,7 @@ func (d Deps) PutNodeMaintenance(ctx context.Context, call apigen.PutNodeMainten
 			Stop: body.Containers == apigen.MaintenanceContainersStop}, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutNodeMaintenanceAnswer]{400: apigen.PutNodeMaintenance400, 404: apigen.PutNodeMaintenance404})
+		return refused(err, problems[apigen.PutNodeMaintenanceAnswer]{400: apigen.PutNodeMaintenance400, 404: apigen.PutNodeMaintenance404, 409: apigen.PutNodeMaintenance409})
 	}
 	return apigen.PutNodeMaintenance200(now), nil
 }
@@ -34,7 +34,7 @@ func (d Deps) PutNodeMaintenance(ctx context.Context, call apigen.PutNodeMainten
 func (d Deps) EndNodeMaintenance(ctx context.Context, call apigen.EndNodeMaintenanceCall) (apigen.EndNodeMaintenanceAnswer, error) {
 	now, err := d.Nodes.EndMaintenance(ctx, call.Node(), by(ctx))
 	if err != nil {
-		return refused(err, problems[apigen.EndNodeMaintenanceAnswer]{404: apigen.EndNodeMaintenance404})
+		return refused(err, problems[apigen.EndNodeMaintenanceAnswer]{404: apigen.EndNodeMaintenance404, 409: apigen.EndNodeMaintenance409})
 	}
 	return apigen.EndNodeMaintenance200(now), nil
 }
@@ -60,7 +60,7 @@ func (d Deps) AddMaintenanceSchedule(ctx context.Context, call apigen.AddMainten
 			Stop: body.Containers == apigen.MaintenanceContainersStop}, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.AddMaintenanceScheduleAnswer]{400: apigen.AddMaintenanceSchedule400, 404: apigen.AddMaintenanceSchedule404})
+		return refused(err, problems[apigen.AddMaintenanceScheduleAnswer]{400: apigen.AddMaintenanceSchedule400, 404: apigen.AddMaintenanceSchedule404, 409: apigen.AddMaintenanceSchedule409})
 	}
 	return apigen.AddMaintenanceSchedule201(added), nil
 }
@@ -75,7 +75,7 @@ func (d Deps) EndMaintenanceOccurrence(ctx context.Context, call apigen.EndMaint
 
 func (d Deps) RemoveMaintenanceSchedule(ctx context.Context, call apigen.RemoveMaintenanceScheduleCall) (apigen.RemoveMaintenanceScheduleAnswer, error) {
 	if err := d.Nodes.RemoveMaintenanceSchedule(ctx, call.Node(), call.Schedule(), by(ctx)); err != nil {
-		return refused(err, problems[apigen.RemoveMaintenanceScheduleAnswer]{404: apigen.RemoveMaintenanceSchedule404})
+		return refused(err, problems[apigen.RemoveMaintenanceScheduleAnswer]{404: apigen.RemoveMaintenanceSchedule404, 409: apigen.RemoveMaintenanceSchedule409})
 	}
 	return apigen.RemoveMaintenanceSchedule204(), nil
 }

@@ -41,7 +41,11 @@ type Deps struct {
 	Limits *Limits
 	// Programs are the agent, for new machines; nil has none.
 	Programs Programs
-	Outside  Outside
+	// SigningKeys reads the Ed25519 daemon release-signing public keys from qits-release.
+	SigningKeys SigningKeys
+	// MgmtCAPEM is the management client CA PEM bundle (QITS_TRUST_ANCHORS) embedded in public-endpoint installers.
+	MgmtCAPEM string
+	Outside   Outside
 	// Hold keeps the public address open while an invitation for a machine outside is made; nil when it always is.
 	Hold   func() (release func())
 	Probes *health.Registry
@@ -79,6 +83,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpStreamUse:            useReaders,
 		apigen.OpGetNodeDiskHistory:   readers,
 		apigen.OpCreateNode:           writers,
+		apigen.OpCreatePublicEndpoint: writers,
+		apigen.OpPinPublicEndpoint:    writers,
 		apigen.OpPutNodeName:          writers,
 		apigen.OpDeleteNode:           writers,
 		apigen.OpRemoveNode:           writers,
@@ -213,6 +219,7 @@ var status = map[string]int{
 	"no-mirror": 409, "not-managed": 409, "cleanup-running": 409, "cleanup-off": 409,
 	"has-containers": 409, "has-services": 409, "has-allotments": 409, "has-leftovers": 409,
 	"unknown-terminal": 404, "container-not-running": 409, "terminal-limit-reached": 409, "terminal-unavailable": 503,
+	"public-endpoint-unsupported": 409, "not-a-public-endpoint": 409, "enrollment-not-open": 409, "hmac-mismatch": 403,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
 
@@ -319,7 +326,7 @@ func (d Deps) GetNodeDiskHistory(ctx context.Context, call apigen.GetNodeDiskHis
 func (d Deps) RemoveNode(ctx context.Context, call apigen.RemoveNodeCall) (apigen.RemoveNodeAnswer, error) {
 	node, err := d.Nodes.Remove(ctx, call.Node(), by(ctx))
 	if err != nil {
-		return refused(err, problems[apigen.RemoveNodeAnswer]{404: apigen.RemoveNode404})
+		return refused(err, problems[apigen.RemoveNodeAnswer]{404: apigen.RemoveNode404, 409: apigen.RemoveNode409})
 	}
 	return apigen.RemoveNode200(node), nil
 }
@@ -369,7 +376,7 @@ func (d Deps) DeleteNode(ctx context.Context, call apigen.DeleteNodeCall) (apige
 func (d Deps) RevokeJoinToken(ctx context.Context, call apigen.RevokeJoinTokenCall) (apigen.RevokeJoinTokenAnswer, error) {
 	node, err := d.Nodes.Uninvite(ctx, call.Node(), by(ctx))
 	if err != nil {
-		return refused(err, problems[apigen.RevokeJoinTokenAnswer]{404: apigen.RevokeJoinToken404})
+		return refused(err, problems[apigen.RevokeJoinTokenAnswer]{404: apigen.RevokeJoinToken404, 409: apigen.RevokeJoinToken409})
 	}
 	return apigen.RevokeJoinToken200(node), nil
 }
@@ -404,7 +411,7 @@ func (d Deps) PutAllowedPorts(ctx context.Context, call apigen.PutAllowedPortsCa
 		node, err = d.Nodes.PutAllowedPorts(ctx, call.Node(), body.Ports, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutAllowedPortsAnswer]{400: apigen.PutAllowedPorts400, 404: apigen.PutAllowedPorts404})
+		return refused(err, problems[apigen.PutAllowedPortsAnswer]{400: apigen.PutAllowedPorts400, 404: apigen.PutAllowedPorts404, 409: apigen.PutAllowedPorts409})
 	}
 	return apigen.PutAllowedPorts200(node), nil
 }
@@ -420,7 +427,7 @@ func (d Deps) PutProxy(ctx context.Context, call apigen.PutProxyCall) (apigen.Pu
 		node, err = d.Nodes.PutProxy(ctx, call.Node(), body.State == apigen.ProxyStateOn, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutProxyAnswer]{400: apigen.PutProxy400, 404: apigen.PutProxy404})
+		return refused(err, problems[apigen.PutProxyAnswer]{400: apigen.PutProxy400, 404: apigen.PutProxy404, 409: apigen.PutProxy409})
 	}
 	return apigen.PutProxy200(node), nil
 }
@@ -434,7 +441,7 @@ func (d Deps) PutMemoryLimit(ctx context.Context, call apigen.PutMemoryLimitCall
 		node, err = d.Nodes.PutMemoryLimit(ctx, call.Node(), body.MemoryLimitMb, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutMemoryLimitAnswer]{400: apigen.PutMemoryLimit400, 404: apigen.PutMemoryLimit404})
+		return refused(err, problems[apigen.PutMemoryLimitAnswer]{400: apigen.PutMemoryLimit400, 404: apigen.PutMemoryLimit404, 409: apigen.PutMemoryLimit409})
 	}
 	return apigen.PutMemoryLimit200(node), nil
 }
@@ -448,7 +455,7 @@ func (d Deps) PutUsableMemory(ctx context.Context, call apigen.PutUsableMemoryCa
 		node, err = d.Nodes.PutUsableMemory(ctx, call.Node(), &body.UsableMemoryMb, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutUsableMemoryAnswer]{400: apigen.PutUsableMemory400, 404: apigen.PutUsableMemory404})
+		return refused(err, problems[apigen.PutUsableMemoryAnswer]{400: apigen.PutUsableMemory400, 404: apigen.PutUsableMemory404, 409: apigen.PutUsableMemory409})
 	}
 	return apigen.PutUsableMemory200(node), nil
 }
@@ -456,7 +463,7 @@ func (d Deps) PutUsableMemory(ctx context.Context, call apigen.PutUsableMemoryCa
 func (d Deps) DeleteUsableMemory(ctx context.Context, call apigen.DeleteUsableMemoryCall) (apigen.DeleteUsableMemoryAnswer, error) {
 	node, err := d.Nodes.PutUsableMemory(ctx, call.Node(), nil, by(ctx))
 	if err != nil {
-		return refused(err, problems[apigen.DeleteUsableMemoryAnswer]{404: apigen.DeleteUsableMemory404})
+		return refused(err, problems[apigen.DeleteUsableMemoryAnswer]{404: apigen.DeleteUsableMemory404, 409: apigen.DeleteUsableMemory409})
 	}
 	return apigen.DeleteUsableMemory200(node), nil
 }

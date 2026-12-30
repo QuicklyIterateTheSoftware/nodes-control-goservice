@@ -174,6 +174,9 @@ func (n *Nodes) changeMaintenance(ctx context.Context, target, by string, do fun
 		if err != nil {
 			return err
 		}
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		all, err := readWindows(ctx, t.Queries)
 		if err != nil {
 			return err

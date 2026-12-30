@@ -1583,12 +1583,60 @@ components:
     NewSwarmState:
       type: string
       enum: [running, done, failed]
+    NodeKind:
+      type: string
+      enum: [node, public-endpoint]
+      description: "node: ordinary WireGuard/Docker/agent node. public-endpoint: standalone public-ingress host without WireGuard, Docker, or node agent (nodes-156 / qits-5995)."
+    PublicEndpointStatus:
+      type: object
+      required: [managementPort, certFingerprint, pinnedAt, enrollExpiresAt, pinnedVersion]
+      description: "Management and enrollment state of a public-endpoint node (nodes-156 / qits-5995)."
+      properties:
+        managementPort: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        certFingerprint: { type: [string, "null"], description: "64 lowercase hex SHA-256 of the endpoint's pinned mgmt-host.crt. Null until pinned." }
+        pinnedAt: { type: [string, "null"], format: date-time }
+        enrollExpiresAt: { type: [string, "null"], format: date-time, description: "Until when an active enrollment token works. Null once pinned or expired." }
+        pinnedVersion: { type: [string, "null"], description: "The public-ingress release version pinned for an active invitation. Null once pinned." }
+    CreatePublicEndpointRequest:
+      type: object
+      required: [name, addresses]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 63, description: "DNS label for the public endpoint (not a UUID)." }
+        addresses:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: "1 to 8 public IPv4 addresses."
+          items: { type: string }
+        managementPort: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "Port for public-ingress-mgmt/1 mTLS management. Defaults to 8443." }
+        ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "Lifetime of the enrollment token in minutes. Defaults to 60." }
+        outside: { type: boolean, description: "Whether to open the public /join door for one-liner bootstrap (default true). Set false for day-0/DR SSH fallback." }
+    PublicEndpointInvitation:
+      type: object
+      required: [node, enrollToken, enrollExpiresAt, pinnedVersion]
+      description: "Created public-endpoint node and its one-time enrollment credentials (returned once; never stored in plaintext)."
+      properties:
+        node: { $ref: "#/components/schemas/Node" }
+        enrollToken: { type: string, description: "One-time enrollment secret (qits_pe_<base64url(32B)>)." }
+        enrollExpiresAt: { type: string, format: date-time }
+        pinnedVersion: { type: string, description: "The pinned public-ingress release version." }
+        line: { type: string, description: "One-line root shell command when outside is true." }
+        sshFallback: { type: string, description: "Workstation scp + ssh bootstrap commands when outside is false." }
+    PinPublicEndpointRequest:
+      type: object
+      required: [certDer, hmac]
+      description: "Certificate DER and HMAC-SHA256(SHA-256(enrollToken), certDer) returned by public-ingress POST /mgmt/enroll (nodes-156 / public-154)."
+      properties:
+        certDer: { type: string, description: "Standard base64 of the raw DER-encoded mgmt-host.crt leaf certificate." }
+        hmac: { type: string, pattern: "^[0-9a-f]{64}$", description: "64 lowercase hex characters of HMAC-SHA256(SHA-256(enrollToken), certDer)." }
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, health, proxy, report, capabilities]
+      required: [id, kind, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, health, proxy, report, capabilities]
       description: A node of the network, joined or not.
       properties:
         id: { type: string, description: "It never changes. A node that came with a target of qits-system has the target's id." }
+        kind: { $ref: "#/components/schemas/NodeKind" }
+        publicEndpoint: { $ref: "#/components/schemas/PublicEndpointStatus" }
         target: { type: string, description: "The name of the node. The field is called so because it was always that of a target in qits-system." }
         name: { type: [string, "null"], description: "Its label below the project's domain: the same name, or null with a nameProblem." }
         nameProblem:
@@ -2120,11 +2168,11 @@ components:
       enum: ["on", "off"]
     PublicAddress:
       type: object
-      required: [address, port]
-      description: Where a node can be dialled from the internet, with UDP.
+      required: [address]
+      description: Where a node can be dialled from the internet (with UDP for ordinary nodes, or without a port for public endpoints).
       properties:
-        address: { type: string, description: A public IPv4 or IPv6 address. }
-        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: The port its agent listens on. }
+        address: { type: string, description: A public IPv4 or IPv6 address (IPv4 only for public-endpoint). }
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The UDP port an ordinary node's agent listens on. Omitted for public-endpoint." }
     PublicAddresses:
       type: object
       required: [addresses]
@@ -3998,6 +4046,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /join/public-ingress/{version}/{file}:
+    get:
+      summary: A pinned public-ingress binary or detached Ed25519 signature, streamed from private qits-artifacts during an open invitation
+      operationId: getPublicIngressProgram
+      tags: [Joining]
+      x-qits-in-subtree: streams a binary or signature, not JSON
+      x-qits-open: A public-endpoint host has no platform sign-in; the public ingress gates this route with a download key and nodes-control only serves versions pinned by an active unpinned invitation.
+      parameters:
+      - name: version
+        in: path
+        required: true
+        schema: { type: string }
+      - name: file
+        in: path
+        required: true
+        schema: { type: string, enum: [linux-amd64, linux-arm64, linux-amd64.sig, linux-arm64.sig] }
+      responses:
+        "200":
+          description: The binary or detached Ed25519 signature streamed from qits-artifacts.
+          content:
+            application/octet-stream: {}
+        "404":
+          description: Unknown file, invalid version, version not pinned by an active invitation, or absent in qits-artifacts
+        "429":
+          description: "rate-limited: too many downloads, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: qits-artifacts or the database cannot be reached"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /join/sh:
     get:
       summary: The script that makes a machine a node. The line that runs it is in the answer of createJoinToken
@@ -4190,6 +4271,94 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/public-endpoints:
+    post:
+      summary: Create a public-endpoint node and return its one-time enrollment credentials
+      description: >-
+        Creates a public-endpoint node (without WireGuard, Docker, swarm, or node agent) and pins the latest signed public-ingress release.
+        When outside is true (default), opens the public /join door and returns a script-hash one-liner embedding the management CA and daemon signing public keys.
+        When outside is false, skips the public door and returns an SSH fallback for day-0/DR installation.
+      operationId: createPublicEndpoint
+      tags: [Nodes]
+      x-qits-no-action: "CLI commands follow in qits-5995 Feature 3."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePublicEndpointRequest" }
+      responses:
+        "201":
+          description: The created public-endpoint node and one-time enrollment credentials
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicEndpointInvitation" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "409":
+          description: "name-taken, too-many-gateways, or outside-unavailable"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: no signed release, management CA, or daemon signing keys are available"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/public-endpoints/{node}/pin:
+    put:
+      summary: Pin the management certificate of a public-endpoint node after HMAC-verified enrollment
+      description: >-
+        Verifies HMAC-SHA256(SHA-256(enrollToken), certDer) against the unexpired enrollment token hash, derives certFingerprint = hex(SHA-256(certDer)),
+        pins it on the public endpoint, clears enrollment state, and revokes the download key.
+      operationId: pinPublicEndpoint
+      tags: [Nodes]
+      x-qits-no-action: "Called by qits-deployments during public-endpoint enrollment."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PinPublicEndpointRequest" }
+      responses:
+        "200":
+          description: The pinned public-endpoint node
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: malformed certDer or hmac"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "The caller has none of the roles, or hmac-mismatch"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-node"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-a-public-endpoint or enrollment-not-open"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/resources:
     get:
       summary: What the agent of each node last measured of its machine
@@ -4326,6 +4495,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4487,6 +4661,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/public-addresses:
     put:
       summary: Record the public addresses of a node
@@ -4594,6 +4773,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4772,6 +4956,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/usable-memory:
     put:
       summary: Say how much memory of a node containers may use
@@ -4828,6 +5017,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
     delete:
       summary: Take back the setting for the usable memory of a node
       operationId: deleteUsableMemory
@@ -4860,6 +5054,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4967,6 +5166,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/allotments/{service}:
     put:
       summary: Say how much memory of a node a service may use
@@ -5026,6 +5230,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
     delete:
       summary: Take the allotment of a service on a node back
       description: >-
@@ -5060,6 +5269,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5165,6 +5379,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
     delete:
       summary: End the window by hand of a node, also before it has started
       description: >-
@@ -5202,6 +5421,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5299,6 +5523,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/nodes/{node}/maintenance/schedules/{schedule}:
     delete:
       summary: Remove a recurring maintenance window of a node
@@ -5336,6 +5565,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5447,6 +5681,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5651,6 +5890,11 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known; no-share: the node shares no network"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "public-endpoint-unsupported: not supported on this node kind"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

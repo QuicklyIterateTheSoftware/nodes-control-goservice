@@ -24,3 +24,6 @@ endpoints:
   - https: /join/nodes-agent
     access: key
     on_demand: true
+  - https: /join/public-ingress
+    access: key
+    on_demand: true

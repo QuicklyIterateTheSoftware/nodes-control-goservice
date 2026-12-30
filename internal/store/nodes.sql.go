@@ -236,6 +236,13 @@ WHERE js.created_at < $1::timestamptz
       AND jt.expires_at > $2::timestamptz
       AND (jt.used_at IS NULL OR jt.used_at + make_interval(secs => $3::float8) > $2::timestamptz)
   )
+  AND NOT EXISTS (
+    SELECT FROM public_endpoint pe
+    WHERE pe.script_sha256 = js.sha256
+      AND pe.cert_fingerprint IS NULL
+      AND pe.enroll_expires_at IS NOT NULL
+      AND pe.enroll_expires_at > $2::timestamptz
+  )
 `
 
 type DeleteUnusedJoinScriptsParams struct {
@@ -260,20 +267,25 @@ func (q *Queries) DeleteUpdaterQuestion(ctx context.Context, nodeID string) erro
 
 const endDownloadKey = `-- name: EndDownloadKey :many
 INSERT INTO ended_download_key (key_id, ends_at, until)
-SELECT key_id, $2::timestamptz, key_expires_at FROM join_token
-WHERE node_id = $1 AND key_id IS NOT NULL AND key_expires_at > $3::timestamptz
+SELECT k.key_id, $1::timestamptz, k.key_expires_at FROM (
+  SELECT jt.key_id, jt.key_expires_at FROM join_token jt
+  WHERE jt.node_id = $2::uuid AND jt.key_id IS NOT NULL AND jt.key_expires_at > $3::timestamptz
+  UNION ALL
+  SELECT pe.key_id, pe.key_expires_at FROM public_endpoint pe
+  WHERE pe.node_id = $2::uuid AND pe.key_id IS NOT NULL AND pe.key_expires_at > $3::timestamptz
+) k
 ON CONFLICT (key_id) DO UPDATE SET ends_at = excluded.ends_at WHERE excluded.ends_at < ended_download_key.ends_at
 RETURNING key_id, ends_at, until
 `
 
 type EndDownloadKeyParams struct {
-	NodeID string
 	EndsAt time.Time
+	NodeID string
 	Now    time.Time
 }
 
 func (q *Queries) EndDownloadKey(ctx context.Context, arg EndDownloadKeyParams) ([]EndedDownloadKey, error) {
-	rows, err := q.db.Query(ctx, endDownloadKey, arg.NodeID, arg.EndsAt, arg.Now)
+	rows, err := q.db.Query(ctx, endDownloadKey, arg.EndsAt, arg.NodeID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +360,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -376,12 +388,13 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.ProxyProblem,
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -409,12 +422,13 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.ProxyProblem,
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getNodeOfSystemTarget = `-- name: GetNodeOfSystemTarget :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1)
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1)
 `
 
 func (q *Queries) GetNodeOfSystemTarget(ctx context.Context, id string) (Node, error) {
@@ -442,23 +456,53 @@ func (q *Queries) GetNodeOfSystemTarget(ctx context.Context, id string) (Node, e
 		&i.ProxyProblem,
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getOutsideUntil = `-- name: GetOutsideUntil :one
-SELECT LEAST(expires_at, used_at + make_interval(secs => $1::float8))::timestamptz AS until
-FROM join_token WHERE outside IS NOT FALSE
+SELECT until FROM (
+  SELECT LEAST(expires_at, used_at + make_interval(secs => $1::float8))::timestamptz AS until
+  FROM join_token WHERE outside IS NOT FALSE
+  UNION ALL
+  SELECT enroll_expires_at::timestamptz AS until
+  FROM public_endpoint WHERE outside IS TRUE AND cert_fingerprint IS NULL AND enroll_expires_at IS NOT NULL
+) t
 ORDER BY until DESC LIMIT 1
 `
 
-// The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used.
-// LEAST leaves out a NULL.
+// The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used,
+// or of an active outside public-endpoint invitation. LEAST leaves out a NULL.
 func (q *Queries) GetOutsideUntil(ctx context.Context, usedKeySeconds float64) (time.Time, error) {
 	row := q.db.QueryRow(ctx, getOutsideUntil, usedKeySeconds)
 	var until time.Time
 	err := row.Scan(&until)
 	return until, err
+}
+
+const getPublicEndpoint = `-- name: GetPublicEndpoint :one
+SELECT node_id, management_port, cert_fingerprint, pinned_at, enroll_token_hash, enroll_expires_at, enroll_created_by, key_id, key_expires_at, outside, pinned_version, script_sha256 FROM public_endpoint WHERE node_id = $1
+`
+
+func (q *Queries) GetPublicEndpoint(ctx context.Context, nodeID string) (PublicEndpoint, error) {
+	row := q.db.QueryRow(ctx, getPublicEndpoint, nodeID)
+	var i PublicEndpoint
+	err := row.Scan(
+		&i.NodeID,
+		&i.ManagementPort,
+		&i.CertFingerprint,
+		&i.PinnedAt,
+		&i.EnrollTokenHash,
+		&i.EnrollExpiresAt,
+		&i.EnrollCreatedBy,
+		&i.KeyID,
+		&i.KeyExpiresAt,
+		&i.Outside,
+		&i.PinnedVersion,
+		&i.ScriptSha256,
+	)
+	return i, err
 }
 
 const getServiceKey = `-- name: GetServiceKey :one
@@ -494,6 +538,28 @@ func (q *Queries) GetSuggestion(ctx context.Context, id string) (Suggestion, err
 		&i.Settled,
 	)
 	return i, err
+}
+
+const hasActivePublicEndpointVersion = `-- name: HasActivePublicEndpointVersion :one
+SELECT EXISTS (
+  SELECT FROM public_endpoint
+  WHERE pinned_version = $1
+    AND cert_fingerprint IS NULL
+    AND enroll_expires_at IS NOT NULL
+    AND enroll_expires_at > $2::timestamptz
+)
+`
+
+type HasActivePublicEndpointVersionParams struct {
+	PinnedVersion *string
+	Now           time.Time
+}
+
+func (q *Queries) HasActivePublicEndpointVersion(ctx context.Context, arg HasActivePublicEndpointVersionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActivePublicEndpointVersion, arg.PinnedVersion, arg.Now)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const hasJoinScriptAgentVersion = `-- name: HasJoinScriptAgentVersion :one
@@ -627,11 +693,26 @@ INSERT INTO public_address (node_id, address, port) VALUES ($1, $2, $3)
 type InsertPublicAddressParams struct {
 	NodeID  string
 	Address netip.Addr
-	Port    int32
+	Port    *int32
 }
 
 func (q *Queries) InsertPublicAddress(ctx context.Context, arg InsertPublicAddressParams) error {
 	_, err := q.db.Exec(ctx, insertPublicAddress, arg.NodeID, arg.Address, arg.Port)
+	return err
+}
+
+const insertPublicEndpointNode = `-- name: InsertPublicEndpointNode :exec
+INSERT INTO node (id, target_name, name_problem, revision, allotments_apply, kind)
+VALUES ($1, $2, 'in-use', 0, false, 'public-endpoint')
+`
+
+type InsertPublicEndpointNodeParams struct {
+	ID         string
+	TargetName string
+}
+
+func (q *Queries) InsertPublicEndpointNode(ctx context.Context, arg InsertPublicEndpointNodeParams) error {
+	_, err := q.db.Exec(ctx, insertPublicEndpointNode, arg.ID, arg.TargetName)
 	return err
 }
 
@@ -965,7 +1046,7 @@ func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error)
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -999,6 +1080,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.ProxyProblem,
 			&i.UsableMemoryMb,
 			&i.AllotmentsApply,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -1087,6 +1169,43 @@ func (q *Queries) ListPublicAddresses(ctx context.Context) ([]PublicAddress, err
 	for rows.Next() {
 		var i PublicAddress
 		if err := rows.Scan(&i.NodeID, &i.Address, &i.Port); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPublicEndpoints = `-- name: ListPublicEndpoints :many
+SELECT node_id, management_port, cert_fingerprint, pinned_at, enroll_token_hash, enroll_expires_at, enroll_created_by, key_id, key_expires_at, outside, pinned_version, script_sha256 FROM public_endpoint
+`
+
+func (q *Queries) ListPublicEndpoints(ctx context.Context) ([]PublicEndpoint, error) {
+	rows, err := q.db.Query(ctx, listPublicEndpoints)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PublicEndpoint
+	for rows.Next() {
+		var i PublicEndpoint
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ManagementPort,
+			&i.CertFingerprint,
+			&i.PinnedAt,
+			&i.EnrollTokenHash,
+			&i.EnrollExpiresAt,
+			&i.EnrollCreatedBy,
+			&i.KeyID,
+			&i.KeyExpiresAt,
+			&i.Outside,
+			&i.PinnedVersion,
+			&i.ScriptSha256,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1252,6 +1371,25 @@ func (q *Queries) LockNetwork(ctx context.Context) (Network, error) {
 	var i Network
 	err := row.Scan(&i.One, &i.Revision, &i.ToldAt)
 	return i, err
+}
+
+const pinPublicEndpoint = `-- name: PinPublicEndpoint :exec
+UPDATE public_endpoint
+SET cert_fingerprint = $2, pinned_at = $3,
+  enroll_token_hash = NULL, enroll_expires_at = NULL, enroll_created_by = NULL,
+  key_id = NULL, key_expires_at = NULL, pinned_version = NULL, script_sha256 = NULL
+WHERE node_id = $1
+`
+
+type PinPublicEndpointParams struct {
+	NodeID          string
+	CertFingerprint *string
+	PinnedAt        *time.Time
+}
+
+func (q *Queries) PinPublicEndpoint(ctx context.Context, arg PinPublicEndpointParams) error {
+	_, err := q.db.Exec(ctx, pinPublicEndpoint, arg.NodeID, arg.CertFingerprint, arg.PinnedAt)
+	return err
 }
 
 const putAgentUpdate = `-- name: PutAgentUpdate :exec
@@ -1433,6 +1571,52 @@ func (q *Queries) PutNodeResources(ctx context.Context, arg PutNodeResourcesPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const putPublicEndpoint = `-- name: PutPublicEndpoint :exec
+INSERT INTO public_endpoint (
+  node_id, management_port, enroll_token_hash, enroll_expires_at, enroll_created_by,
+  key_id, key_expires_at, outside, pinned_version, script_sha256
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (node_id) DO UPDATE SET
+  management_port = excluded.management_port,
+  enroll_token_hash = excluded.enroll_token_hash,
+  enroll_expires_at = excluded.enroll_expires_at,
+  enroll_created_by = excluded.enroll_created_by,
+  key_id = excluded.key_id,
+  key_expires_at = excluded.key_expires_at,
+  outside = excluded.outside,
+  pinned_version = excluded.pinned_version,
+  script_sha256 = excluded.script_sha256
+`
+
+type PutPublicEndpointParams struct {
+	NodeID          string
+	ManagementPort  int32
+	EnrollTokenHash []byte
+	EnrollExpiresAt *time.Time
+	EnrollCreatedBy *string
+	KeyID           *string
+	KeyExpiresAt    *time.Time
+	Outside         bool
+	PinnedVersion   *string
+	ScriptSha256    *string
+}
+
+func (q *Queries) PutPublicEndpoint(ctx context.Context, arg PutPublicEndpointParams) error {
+	_, err := q.db.Exec(ctx, putPublicEndpoint,
+		arg.NodeID,
+		arg.ManagementPort,
+		arg.EnrollTokenHash,
+		arg.EnrollExpiresAt,
+		arg.EnrollCreatedBy,
+		arg.KeyID,
+		arg.KeyExpiresAt,
+		arg.Outside,
+		arg.PinnedVersion,
+		arg.ScriptSha256,
+	)
+	return err
 }
 
 const putServiceKey = `-- name: PutServiceKey :execrows

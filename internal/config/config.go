@@ -23,6 +23,8 @@ type Config struct {
 	SystemURL   string        // QITS_NODES_SYSTEM_URL
 	IdpURL      string        // QITS_RESOURCE_IDP_URL
 	StoreURL    string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
+	ReleaseURL  string        // QITS_NODES_RELEASE_URL: qits-release-service, for daemon release-signing public keys
+	MgmtCAPEM   string        // QITS_TRUST_ANCHORS: platform CA bundle PEM for public-endpoint management mTLS
 	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
 	OrphanVolumesFor time.Duration
@@ -89,6 +91,8 @@ func Load() (Config, error) {
 	c.SystemURL = strings.TrimRight(text("QITS_NODES_SYSTEM_URL", "https://system.qits."+c.Domain+"/system"), "/")
 	c.IdpURL = strings.TrimRight(text("QITS_RESOURCE_IDP_URL", "https://idp.qits."+c.Domain+"/idp"), "/")
 	c.StoreURL = strings.TrimRight(text("QITS_NODES_ARTIFACTS_URL", "https://registry.qits."+c.Domain+"/artifacts"), "/")
+	c.ReleaseURL = strings.TrimRight(text("QITS_NODES_RELEASE_URL", "https://release.qits."+c.Domain+"/release"), "/")
+	c.MgmtCAPEM = strings.TrimSpace(os.Getenv("QITS_TRUST_ANCHORS"))
 	for key, into := range map[string]*bool{
 		"QITS_INGRESS_TLS_ENABLED": &c.TLS, "QITS_INGRESS_AUTH_ENABLED": &c.Gate, "QITS_INGRESS_CORS_ENABLED": &c.CORS,
 	} {

@@ -1100,6 +1100,7 @@ SELECT node.id, node.target_name, (node.address IS NOT NULL)::boolean AS joined,
   m.starts_at AS maintenance_since, m.ends_at AS maintenance_until, m.reason AS maintenance_reason, m.containers AS maintenance_containers,
   EXISTS (SELECT FROM maintenance_schedule s WHERE s.node_id = node.id) AS maintenance_scheduled
 FROM node LEFT JOIN node_resources r ON r.node_id = node.id LEFT JOIN docker_agent d ON d.node_id = node.id LEFT JOIN maintenance_window m ON m.node_id = node.id
+WHERE node.kind = 'node'
 ORDER BY node.id
 `
 

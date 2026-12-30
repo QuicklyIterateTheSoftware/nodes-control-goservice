@@ -37,7 +37,7 @@ func withDetected(recorded []store.PublicAddress, nodes []store.Node, reported [
 	for _, a := range recorded {
 		gateways[a.NodeID] = true
 	}
-	joined := slices.DeleteFunc(slices.Clone(nodes), func(node store.Node) bool { return node.Address == nil || node.ListenPort == nil })
+	joined := slices.DeleteFunc(slices.Clone(nodes), func(node store.Node) bool { return isPublicEndpoint(node) || node.Address == nil || node.ListenPort == nil })
 	slices.SortFunc(joined, byAddress)
 	out := slices.Clone(recorded)
 	for _, node := range joined {
@@ -47,7 +47,8 @@ func withDetected(recorded []store.PublicAddress, nodes []store.Node, reported [
 		found := dialable(node, reported)
 		for _, a := range found[:min(len(found), maxPublicAddresses)] {
 			gateways[node.ID] = true
-			out = append(out, store.PublicAddress{NodeID: node.ID, Address: a.Address, Port: *node.ListenPort})
+			port := *node.ListenPort
+			out = append(out, store.PublicAddress{NodeID: node.ID, Address: a.Address, Port: &port})
 		}
 	}
 	return out
@@ -68,6 +69,9 @@ func dialable(node store.Node, reported []store.ReportedAddress) (out []store.Re
 }
 
 func capabilities(node store.Node, d details) (apigen.NodeCapabilities, error) {
+	if isPublicEndpoint(node) {
+		return apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""}, nil
+	}
 	out := apigen.NodeCapabilities{Gateway: len(dialable(node, d.reported[node.ID])) > 0, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""}
 	docker, ok := d.docker[node.ID]
 	if !ok {
@@ -85,6 +89,10 @@ func capabilities(node store.Node, d details) (apigen.NodeCapabilities, error) {
 	return out, nil
 }
 
+func samePublicAddress(a, b store.PublicAddress) bool {
+	return a.NodeID == b.NodeID && a.Address == b.Address && same(a.Port, b.Port)
+}
+
 // touchGateways gives each node whose public addresses are others than before the revision of this write. A report alone can
 // do that, and it can also push another node over the limit or let it in.
 func (t *tx) touchGateways(ctx context.Context, before, after []store.PublicAddress) error {
@@ -92,7 +100,7 @@ func (t *tx) touchGateways(ctx context.Context, before, after []store.PublicAddr
 	nodes := map[string]bool{}
 	for _, side := range []map[string][]store.PublicAddress{was, is} {
 		for id := range side {
-			if !slices.Equal(was[id], is[id]) {
+			if !slices.EqualFunc(was[id], is[id], samePublicAddress) {
 				nodes[id] = true
 			}
 		}

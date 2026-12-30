@@ -272,6 +272,9 @@ func (n *Nodes) Cleanups(ctx context.Context) (apigen.CleanupOverview, error) {
 			return err
 		}
 		for _, node := range nodes {
+			if isPublicEndpoint(node) {
+				continue
+			}
 			v, _, err := all.view(node)
 			if err != nil {
 				return err

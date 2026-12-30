@@ -112,6 +112,9 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 			if err != nil {
 				return err
 			}
+			if err := requireOrdinaryNode(node); err != nil {
+				return err
+			}
 			named = node.ID
 		}
 		c, err := w.GetContainer(ctx, id)

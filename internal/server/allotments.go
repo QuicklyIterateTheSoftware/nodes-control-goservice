@@ -27,14 +27,14 @@ func (d Deps) PutAllotment(ctx context.Context, call apigen.PutAllotmentCall) (a
 		row, err = d.Nodes.PutAllotment(ctx, call.Node(), call.Service(), *body.Percent, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutAllotmentAnswer]{400: apigen.PutAllotment400, 404: apigen.PutAllotment404})
+		return refused(err, problems[apigen.PutAllotmentAnswer]{400: apigen.PutAllotment400, 404: apigen.PutAllotment404, 409: apigen.PutAllotment409})
 	}
 	return apigen.PutAllotment200(row), nil
 }
 
 func (d Deps) DeleteAllotment(ctx context.Context, call apigen.DeleteAllotmentCall) (apigen.DeleteAllotmentAnswer, error) {
 	if err := d.Nodes.DeleteAllotment(ctx, call.Node(), call.Service(), by(ctx)); err != nil {
-		return refused(err, problems[apigen.DeleteAllotmentAnswer]{404: apigen.DeleteAllotment404})
+		return refused(err, problems[apigen.DeleteAllotmentAnswer]{404: apigen.DeleteAllotment404, 409: apigen.DeleteAllotment409})
 	}
 	return apigen.DeleteAllotment204(), nil
 }
@@ -51,7 +51,7 @@ func (d Deps) PutAllotmentsState(ctx context.Context, call apigen.PutAllotmentsS
 		node, err = d.Nodes.PutAllotmentsApply(ctx, call.Node(), body.State == apigen.AllotmentsStateOn, by(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutAllotmentsStateAnswer]{400: apigen.PutAllotmentsState400, 404: apigen.PutAllotmentsState404})
+		return refused(err, problems[apigen.PutAllotmentsStateAnswer]{400: apigen.PutAllotmentsState400, 404: apigen.PutAllotmentsState404, 409: apigen.PutAllotmentsState409})
 	}
 	return apigen.PutAllotmentsState200(node), nil
 }

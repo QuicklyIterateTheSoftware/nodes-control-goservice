@@ -2789,10 +2789,105 @@ func (e *NewSwarmState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// NodeKind: node: ordinary WireGuard/Docker/agent node. public-endpoint: standalone
+// public-ingress host without WireGuard, Docker, or node agent (nodes-156 / qits-5995).
+type NodeKind struct{ isNodeKind string }
+
+// The values of NodeKind. There are no others: the zero NodeKind is no value, and is not written.
+var (
+	NodeKindNode           = NodeKind{"node"}
+	NodeKindPublicEndpoint = NodeKind{"public-endpoint"}
+)
+
+// ParseNodeKind is the NodeKind that s names, or an *apicall.EnumError.
+func ParseNodeKind(s string) (NodeKind, error) {
+	switch s {
+	case "node":
+		return NodeKindNode, nil
+	case "public-endpoint":
+		return NodeKindPublicEndpoint, nil
+	}
+	return NodeKind{}, &apicall.EnumError{Enum: "NodeKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero NodeKind.
+func (e NodeKind) String() string { return e.isNodeKind }
+
+// IsZero reports whether e is no value.
+func (e NodeKind) IsZero() bool { return e == NodeKind{} }
+
+// MarshalText refuses the zero NodeKind.
+func (e NodeKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "NodeKind"}
+	}
+	return []byte(e.isNodeKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *NodeKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseNodeKind(string(text))
+	return err
+}
+
+// PublicEndpointStatus: Management and enrollment state of a public-endpoint node (nodes-156
+// / qits-5995).
+type PublicEndpointStatus struct {
+	ManagementPort int32 `json:"managementPort"`
+	// 64 lowercase hex SHA-256 of the endpoint's pinned mgmt-host.crt. Null until pinned.
+	CertFingerprint *string    `json:"certFingerprint"`
+	PinnedAt        *time.Time `json:"pinnedAt"`
+	// Until when an active enrollment token works. Null once pinned or expired.
+	EnrollExpiresAt *time.Time `json:"enrollExpiresAt"`
+	// The public-ingress release version pinned for an active invitation. Null once pinned.
+	PinnedVersion *string `json:"pinnedVersion"`
+}
+
+// CreatePublicEndpointRequest is the document's schema.
+type CreatePublicEndpointRequest struct {
+	// DNS label for the public endpoint (not a UUID).
+	Name string `json:"name"`
+	// 1 to 8 public IPv4 addresses.
+	Addresses []string `json:"addresses"`
+	// Port for public-ingress-mgmt/1 mTLS management. Defaults to 8443.
+	ManagementPort *int32 `json:"managementPort,omitempty"`
+	// Lifetime of the enrollment token in minutes. Defaults to 60.
+	TTLMinutes *int32 `json:"ttlMinutes,omitempty"`
+	// Whether to open the public /join door for one-liner bootstrap (default true). Set false for
+	// day-0/DR SSH fallback.
+	Outside *bool `json:"outside,omitempty"`
+}
+
+// PublicEndpointInvitation: Created public-endpoint node and its one-time enrollment
+// credentials (returned once; never stored in plaintext).
+type PublicEndpointInvitation struct {
+	Node Node `json:"node"`
+	// One-time enrollment secret (qits_pe_<base64url(32B)>).
+	EnrollToken     string    `json:"enrollToken"`
+	EnrollExpiresAt time.Time `json:"enrollExpiresAt"`
+	// The pinned public-ingress release version.
+	PinnedVersion string `json:"pinnedVersion"`
+	// One-line root shell command when outside is true.
+	Line string `json:"line,omitempty"`
+	// Workstation scp + ssh bootstrap commands when outside is false.
+	SshFallback string `json:"sshFallback,omitempty"`
+}
+
+// PinPublicEndpointRequest: Certificate DER and HMAC-SHA256(SHA-256(enrollToken), certDer)
+// returned by public-ingress POST /mgmt/enroll (nodes-156 / public-154).
+type PinPublicEndpointRequest struct {
+	// Standard base64 of the raw DER-encoded mgmt-host.crt leaf certificate.
+	CertDer string `json:"certDer"`
+	// 64 lowercase hex characters of HMAC-SHA256(SHA-256(enrollToken), certDer).
+	Hmac string `json:"hmac"`
+}
+
 // Node: A node of the network, joined or not.
 type Node struct {
 	// It never changes. A node that came with a target of qits-system has the target's id.
-	ID string `json:"id"`
+	ID             string                `json:"id"`
+	Kind           NodeKind              `json:"kind"`
+	PublicEndpoint *PublicEndpointStatus `json:"publicEndpoint,omitempty"`
 	// The name of the node. The field is called so because it was always that of a target in
 	// qits-system.
 	Target string `json:"target"`
@@ -3854,12 +3949,13 @@ func (e *ProxyState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// PublicAddress: Where a node can be dialled from the internet, with UDP.
+// PublicAddress: Where a node can be dialled from the internet (with UDP for ordinary nodes,
+// or without a port for public endpoints).
 type PublicAddress struct {
-	// A public IPv4 or IPv6 address.
+	// A public IPv4 or IPv6 address (IPv4 only for public-endpoint).
 	Address string `json:"address"`
-	// The port its agent listens on.
-	Port int32 `json:"port"`
+	// The UDP port an ordinary node's agent listens on. Omitted for public-endpoint.
+	Port *int32 `json:"port,omitempty"`
 }
 
 // PublicAddresses is the document's schema.
@@ -6727,6 +6823,117 @@ func CreateNode403() CreateNodeAnswer { return CreateNodeAnswer{apicall.Empty(40
 // CreateNode409 answers 409. name-taken: another node has this name
 func CreateNode409(body Problem) CreateNodeAnswer { return CreateNodeAnswer{apicall.JSON(409, body)} }
 
+// OpCreatePublicEndpoint is the operation createPublicEndpoint.
+var OpCreatePublicEndpoint = apicall.Operation{ID: "createPublicEndpoint", Pattern: "POST /nodes/api/public-endpoints"}
+
+// CreatePublicEndpointCall is a call of createPublicEndpoint.
+type CreatePublicEndpointCall struct{ isCreatePublicEndpointCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c CreatePublicEndpointCall) Body(limit int64) (CreatePublicEndpointRequest, error) {
+	return apicall.Body[CreatePublicEndpointRequest](c.isCreatePublicEndpointCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c CreatePublicEndpointCall) ContentType() string {
+	return c.isCreatePublicEndpointCall.ContentType()
+}
+
+// CreatePublicEndpointAnswer is an answer of createPublicEndpoint. Only the functions below make one.
+type CreatePublicEndpointAnswer struct{ isCreatePublicEndpointAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CreatePublicEndpointAnswer) With(name, value string) CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{a.isCreatePublicEndpointAnswer.With(name, value)}
+}
+
+// CreatePublicEndpoint201 answers 201. The created public-endpoint node and one-time
+// enrollment credentials
+func CreatePublicEndpoint201(body PublicEndpointInvitation) CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.JSON(201, body)}
+}
+
+// CreatePublicEndpoint400 answers 400. invalid-request: the message says what is wrong
+func CreatePublicEndpoint400(body Problem) CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.JSON(400, body)}
+}
+
+// CreatePublicEndpoint401 answers 401. Not signed in
+func CreatePublicEndpoint401() CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.Empty(401)}
+}
+
+// CreatePublicEndpoint403 answers 403. The caller has none of the roles
+func CreatePublicEndpoint403() CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.Empty(403)}
+}
+
+// CreatePublicEndpoint409 answers 409. name-taken, too-many-gateways, or outside-unavailable
+func CreatePublicEndpoint409(body Problem) CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.JSON(409, body)}
+}
+
+// CreatePublicEndpoint503 answers 503. unavailable: no signed release, management CA, or
+// daemon signing keys are available
+func CreatePublicEndpoint503(body Problem) CreatePublicEndpointAnswer {
+	return CreatePublicEndpointAnswer{apicall.JSON(503, body)}
+}
+
+// OpPinPublicEndpoint is the operation pinPublicEndpoint.
+var OpPinPublicEndpoint = apicall.Operation{ID: "pinPublicEndpoint", Pattern: "PUT /nodes/api/public-endpoints/{node}/pin"}
+
+// PinPublicEndpointCall is a call of pinPublicEndpoint.
+type PinPublicEndpointCall struct{ isPinPublicEndpointCall apicall.Call }
+
+// Node is the path parameter node.
+func (c PinPublicEndpointCall) Node() string { return c.isPinPublicEndpointCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PinPublicEndpointCall) Body(limit int64) (PinPublicEndpointRequest, error) {
+	return apicall.Body[PinPublicEndpointRequest](c.isPinPublicEndpointCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PinPublicEndpointCall) ContentType() string { return c.isPinPublicEndpointCall.ContentType() }
+
+// PinPublicEndpointAnswer is an answer of pinPublicEndpoint. Only the functions below make one.
+type PinPublicEndpointAnswer struct{ isPinPublicEndpointAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PinPublicEndpointAnswer) With(name, value string) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{a.isPinPublicEndpointAnswer.With(name, value)}
+}
+
+// PinPublicEndpoint200 answers 200. The pinned public-endpoint node
+func PinPublicEndpoint200(body Node) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.JSON(200, body)}
+}
+
+// PinPublicEndpoint400 answers 400. invalid-request: malformed certDer or hmac
+func PinPublicEndpoint400(body Problem) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.JSON(400, body)}
+}
+
+// PinPublicEndpoint401 answers 401. Not signed in
+func PinPublicEndpoint401() PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.Empty(401)}
+}
+
+// PinPublicEndpoint403 answers 403. The caller has none of the roles, or hmac-mismatch
+func PinPublicEndpoint403(body Problem) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.JSON(403, body)}
+}
+
+// PinPublicEndpoint404 answers 404. unknown-node
+func PinPublicEndpoint404(body Problem) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.JSON(404, body)}
+}
+
+// PinPublicEndpoint409 answers 409. not-a-public-endpoint or enrollment-not-open
+func PinPublicEndpoint409(body Problem) PinPublicEndpointAnswer {
+	return PinPublicEndpointAnswer{apicall.JSON(409, body)}
+}
+
 // OpListNodeResources is the operation listNodeResources.
 var OpListNodeResources = apicall.Operation{ID: "listNodeResources", Pattern: "GET /nodes/api/resources"}
 
@@ -6864,6 +7071,9 @@ func RemoveNode403() RemoveNodeAnswer { return RemoveNodeAnswer{apicall.Empty(40
 // RemoveNode404 answers 404. unknown-node: no target of that name or id is known
 func RemoveNode404(body Problem) RemoveNodeAnswer { return RemoveNodeAnswer{apicall.JSON(404, body)} }
 
+// RemoveNode409 answers 409. public-endpoint-unsupported: not supported on this node kind
+func RemoveNode409(body Problem) RemoveNodeAnswer { return RemoveNodeAnswer{apicall.JSON(409, body)} }
+
 // OpPutNodeName is the operation putNodeName.
 var OpPutNodeName = apicall.Operation{ID: "putNodeName", Pattern: "PUT /nodes/api/nodes/{node}/name"}
 
@@ -6993,6 +7203,12 @@ func RevokeJoinToken404(body Problem) RevokeJoinTokenAnswer {
 	return RevokeJoinTokenAnswer{apicall.JSON(404, body)}
 }
 
+// RevokeJoinToken409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func RevokeJoinToken409(body Problem) RevokeJoinTokenAnswer {
+	return RevokeJoinTokenAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutPublicAddresses is the operation putPublicAddresses.
 var OpPutPublicAddresses = apicall.Operation{ID: "putPublicAddresses", Pattern: "PUT /nodes/api/nodes/{node}/public-addresses"}
 
@@ -7092,6 +7308,12 @@ func PutAllowedPorts403() PutAllowedPortsAnswer { return PutAllowedPortsAnswer{a
 // PutAllowedPorts404 answers 404. unknown-node: no target of that name or id is known
 func PutAllowedPorts404(body Problem) PutAllowedPortsAnswer {
 	return PutAllowedPortsAnswer{apicall.JSON(404, body)}
+}
+
+// PutAllowedPorts409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func PutAllowedPorts409(body Problem) PutAllowedPortsAnswer {
+	return PutAllowedPortsAnswer{apicall.JSON(409, body)}
 }
 
 // OpAskAgentUpdate is the operation askAgentUpdate.
@@ -7265,6 +7487,11 @@ func PutMemoryLimit404(body Problem) PutMemoryLimitAnswer {
 	return PutMemoryLimitAnswer{apicall.JSON(404, body)}
 }
 
+// PutMemoryLimit409 answers 409. public-endpoint-unsupported: not supported on this node kind
+func PutMemoryLimit409(body Problem) PutMemoryLimitAnswer {
+	return PutMemoryLimitAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutUsableMemory is the operation putUsableMemory.
 var OpPutUsableMemory = apicall.Operation{ID: "putUsableMemory", Pattern: "PUT /nodes/api/nodes/{node}/usable-memory"}
 
@@ -7311,6 +7538,12 @@ func PutUsableMemory404(body Problem) PutUsableMemoryAnswer {
 	return PutUsableMemoryAnswer{apicall.JSON(404, body)}
 }
 
+// PutUsableMemory409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func PutUsableMemory409(body Problem) PutUsableMemoryAnswer {
+	return PutUsableMemoryAnswer{apicall.JSON(409, body)}
+}
+
 // OpDeleteUsableMemory is the operation deleteUsableMemory.
 var OpDeleteUsableMemory = apicall.Operation{ID: "deleteUsableMemory", Pattern: "DELETE /nodes/api/nodes/{node}/usable-memory"}
 
@@ -7346,6 +7579,12 @@ func DeleteUsableMemory403() DeleteUsableMemoryAnswer {
 // DeleteUsableMemory404 answers 404. unknown-node: no target of that name or id is known
 func DeleteUsableMemory404(body Problem) DeleteUsableMemoryAnswer {
 	return DeleteUsableMemoryAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteUsableMemory409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func DeleteUsableMemory409(body Problem) DeleteUsableMemoryAnswer {
+	return DeleteUsableMemoryAnswer{apicall.JSON(409, body)}
 }
 
 // OpListAllotments is the operation listAllotments.
@@ -7444,6 +7683,12 @@ func PutAllotmentsState404(body Problem) PutAllotmentsStateAnswer {
 	return PutAllotmentsStateAnswer{apicall.JSON(404, body)}
 }
 
+// PutAllotmentsState409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func PutAllotmentsState409(body Problem) PutAllotmentsStateAnswer {
+	return PutAllotmentsStateAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutAllotment is the operation putAllotment.
 var OpPutAllotment = apicall.Operation{ID: "putAllotment", Pattern: "PUT /nodes/api/nodes/{node}/allotments/{service}"}
 
@@ -7494,6 +7739,11 @@ func PutAllotment404(body Problem) PutAllotmentAnswer {
 	return PutAllotmentAnswer{apicall.JSON(404, body)}
 }
 
+// PutAllotment409 answers 409. public-endpoint-unsupported: not supported on this node kind
+func PutAllotment409(body Problem) PutAllotmentAnswer {
+	return PutAllotmentAnswer{apicall.JSON(409, body)}
+}
+
 // OpDeleteAllotment is the operation deleteAllotment.
 var OpDeleteAllotment = apicall.Operation{ID: "deleteAllotment", Pattern: "DELETE /nodes/api/nodes/{node}/allotments/{service}"}
 
@@ -7527,6 +7777,12 @@ func DeleteAllotment403() DeleteAllotmentAnswer { return DeleteAllotmentAnswer{a
 // DeleteAllotment404 answers 404. unknown-node: no target of that name or id is known
 func DeleteAllotment404(body Problem) DeleteAllotmentAnswer {
 	return DeleteAllotmentAnswer{apicall.JSON(404, body)}
+}
+
+// DeleteAllotment409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func DeleteAllotment409(body Problem) DeleteAllotmentAnswer {
+	return DeleteAllotmentAnswer{apicall.JSON(409, body)}
 }
 
 // OpGetNodeMaintenance is the operation getNodeMaintenance.
@@ -7617,6 +7873,12 @@ func PutNodeMaintenance404(body Problem) PutNodeMaintenanceAnswer {
 	return PutNodeMaintenanceAnswer{apicall.JSON(404, body)}
 }
 
+// PutNodeMaintenance409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func PutNodeMaintenance409(body Problem) PutNodeMaintenanceAnswer {
+	return PutNodeMaintenanceAnswer{apicall.JSON(409, body)}
+}
+
 // OpEndNodeMaintenance is the operation endNodeMaintenance.
 var OpEndNodeMaintenance = apicall.Operation{ID: "endNodeMaintenance", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance"}
 
@@ -7652,6 +7914,12 @@ func EndNodeMaintenance403() EndNodeMaintenanceAnswer {
 // EndNodeMaintenance404 answers 404. unknown-node: no target of that name or id is known
 func EndNodeMaintenance404(body Problem) EndNodeMaintenanceAnswer {
 	return EndNodeMaintenanceAnswer{apicall.JSON(404, body)}
+}
+
+// EndNodeMaintenance409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func EndNodeMaintenance409(body Problem) EndNodeMaintenanceAnswer {
+	return EndNodeMaintenanceAnswer{apicall.JSON(409, body)}
 }
 
 // OpListMaintenanceSchedules is the operation listMaintenanceSchedules.
@@ -7748,6 +8016,12 @@ func AddMaintenanceSchedule404(body Problem) AddMaintenanceScheduleAnswer {
 	return AddMaintenanceScheduleAnswer{apicall.JSON(404, body)}
 }
 
+// AddMaintenanceSchedule409 answers 409. public-endpoint-unsupported: not supported on this
+// node kind
+func AddMaintenanceSchedule409(body Problem) AddMaintenanceScheduleAnswer {
+	return AddMaintenanceScheduleAnswer{apicall.JSON(409, body)}
+}
+
 // OpRemoveMaintenanceSchedule is the operation removeMaintenanceSchedule.
 var OpRemoveMaintenanceSchedule = apicall.Operation{ID: "removeMaintenanceSchedule", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}"}
 
@@ -7791,6 +8065,12 @@ func RemoveMaintenanceSchedule403() RemoveMaintenanceScheduleAnswer {
 // known; unknown-schedule: the node has no such recurring window
 func RemoveMaintenanceSchedule404(body Problem) RemoveMaintenanceScheduleAnswer {
 	return RemoveMaintenanceScheduleAnswer{apicall.JSON(404, body)}
+}
+
+// RemoveMaintenanceSchedule409 answers 409. public-endpoint-unsupported: not supported on
+// this node kind
+func RemoveMaintenanceSchedule409(body Problem) RemoveMaintenanceScheduleAnswer {
+	return RemoveMaintenanceScheduleAnswer{apicall.JSON(409, body)}
 }
 
 // OpEndMaintenanceOccurrence is the operation endMaintenanceOccurrence.
@@ -7900,6 +8180,9 @@ func PutProxy403() PutProxyAnswer { return PutProxyAnswer{apicall.Empty(403)} }
 
 // PutProxy404 answers 404. unknown-node: no target of that name or id is known
 func PutProxy404(body Problem) PutProxyAnswer { return PutProxyAnswer{apicall.JSON(404, body)} }
+
+// PutProxy409 answers 409. public-endpoint-unsupported: not supported on this node kind
+func PutProxy409(body Problem) PutProxyAnswer { return PutProxyAnswer{apicall.JSON(409, body)} }
 
 // OpListSubnets is the operation listSubnets.
 var OpListSubnets = apicall.Operation{ID: "listSubnets", Pattern: "GET /nodes/api/subnets"}
@@ -8085,6 +8368,12 @@ func PutShareUploadLimit403() PutShareUploadLimitAnswer {
 // no-share: the node shares no network
 func PutShareUploadLimit404(body Problem) PutShareUploadLimitAnswer {
 	return PutShareUploadLimitAnswer{apicall.JSON(404, body)}
+}
+
+// PutShareUploadLimit409 answers 409. public-endpoint-unsupported: not supported on this node
+// kind
+func PutShareUploadLimit409(body Problem) PutShareUploadLimitAnswer {
+	return PutShareUploadLimitAnswer{apicall.JSON(409, body)}
 }
 
 // OpPutShareUse is the operation putShareUse.
@@ -11623,6 +11912,12 @@ type NodesEndpoints interface {
 	// CreateNode answers POST /nodes/api/nodes.
 	// Create a node
 	CreateNode(ctx context.Context, call CreateNodeCall) (CreateNodeAnswer, error)
+	// CreatePublicEndpoint answers POST /nodes/api/public-endpoints.
+	// Create a public-endpoint node and return its one-time enrollment credentials
+	CreatePublicEndpoint(ctx context.Context, call CreatePublicEndpointCall) (CreatePublicEndpointAnswer, error)
+	// PinPublicEndpoint answers PUT /nodes/api/public-endpoints/{node}/pin.
+	// Pin the management certificate of a public-endpoint node after HMAC-verified enrollment
+	PinPublicEndpoint(ctx context.Context, call PinPublicEndpointCall) (PinPublicEndpointAnswer, error)
 	// ListNodeResources answers GET /nodes/api/resources.
 	// What the agent of each node last measured of its machine
 	ListNodeResources(ctx context.Context, call ListNodeResourcesCall) (ListNodeResourcesAnswer, error)
@@ -11765,6 +12060,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpCreateNode.Pattern, gate(OpCreateNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.CreateNode(ctx, CreateNodeCall{c})
 		return a.isCreateNodeAnswer, err
+	}, options...)))
+	mux.Handle(OpCreatePublicEndpoint.Pattern, gate(OpCreatePublicEndpoint, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CreatePublicEndpoint(ctx, CreatePublicEndpointCall{c})
+		return a.isCreatePublicEndpointAnswer, err
+	}, options...)))
+	mux.Handle(OpPinPublicEndpoint.Pattern, gate(OpPinPublicEndpoint, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PinPublicEndpoint(ctx, PinPublicEndpointCall{c})
+		return a.isPinPublicEndpointAnswer, err
 	}, options...)))
 	mux.Handle(OpListNodeResources.Pattern, gate(OpListNodeResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodeResources(ctx, ListNodeResourcesCall{c})

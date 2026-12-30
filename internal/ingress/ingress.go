@@ -34,6 +34,7 @@ var OpenPaths = []string{
 var OpenPrefixes = []string{
 	"/join/sh",
 	"/join/nodes-agent",
+	"/join/public-ingress",
 	"/nodes/api/agent/containers",
 	"/nodes/api/agent/container-logs",
 	"/nodes/api/agent/service-comparisons",

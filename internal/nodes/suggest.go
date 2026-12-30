@@ -60,7 +60,7 @@ func readSituation(ctx context.Context, q *store.Queries) (situation, error) {
 		return s, err
 	}
 	for _, node := range nodes {
-		if node.Address != nil && node.ListenPort != nil {
+		if !isPublicEndpoint(node) && node.Address != nil && node.ListenPort != nil {
 			s.nodes = append(s.nodes, node)
 		}
 	}

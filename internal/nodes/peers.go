@@ -28,7 +28,7 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 	if err != nil {
 		return none, err
 	}
-	joined := slices.DeleteFunc(all, func(node store.Node) bool { return node.Address == nil })
+	joined := slices.DeleteFunc(all, func(node store.Node) bool { return isPublicEndpoint(node) || node.Address == nil })
 	slices.SortFunc(joined, byAddress)
 	at := slices.IndexFunc(joined, func(node store.Node) bool { return node.ID == id && keysOf(node) == keys })
 	if at < 0 {
@@ -85,10 +85,10 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 func (n *Nodes) endpoints(node store.Node, addresses []store.PublicAddress) (apigen.PeerRole, []apigen.Endpoint) {
 	role, out := apigen.PeerRoleNode, []apigen.Endpoint{}
 	for _, a := range addresses {
-		if a.NodeID != node.ID {
+		if a.NodeID != node.ID || a.Port == nil {
 			continue
 		}
-		endpoint := apigen.Endpoint{Kind: apigen.EndpointKindPublic, Address: a.Address.String(), Port: a.Port}
+		endpoint := apigen.Endpoint{Kind: apigen.EndpointKindPublic, Address: a.Address.String(), Port: *a.Port}
 		if node.Name != nil {
 			endpoint.Host = "public." + *node.Name + "." + Project + "." + n.Domain
 		}

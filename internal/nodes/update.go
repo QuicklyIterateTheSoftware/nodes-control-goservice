@@ -93,6 +93,7 @@ func (n *Nodes) readRollout(ctx context.Context, q *store.Queries, newest Releas
 	if err != nil {
 		return nil, err
 	}
+	all = slices.DeleteFunc(all, isPublicEndpoint)
 	rows, err := q.ListAgentUpdates(ctx)
 	if err != nil {
 		return nil, err
@@ -380,8 +381,13 @@ func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, n
 	ask.own, ask.Proven = false, true
 	return n.update(ctx, ask, newest, func(t *tx) (store.Node, error) {
 		self, err := find(ctx, t.Queries, target)
-		if err == nil && self.Address == nil {
-			err = ErrUnknownNode
+		if err == nil {
+			if err = requireOrdinaryNode(self); err != nil {
+				return self, err
+			}
+			if self.Address == nil {
+				err = ErrUnknownNode
+			}
 		}
 		return self, err
 	})
