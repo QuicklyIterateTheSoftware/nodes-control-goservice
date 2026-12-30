@@ -542,9 +542,7 @@ func TestATrialNeedsBothNodesAndAFreeSubnet(t *testing.T) {
 		t.Error("the share of a removed node is gone: it is the machine's")
 	}
 	e.Refused(t, 409, "not-joined", testkit.Admin, "PUT", usePath("beta", "alpha"), trial)
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
-		t.Fatal(err)
-	}
+	e.Delete(t, "alpha")
 	if got := listShares(t, e); len(got) != 0 {
 		t.Errorf("%+v", got)
 	}
@@ -1082,7 +1080,7 @@ func TestRestrictedPorts(t *testing.T) {
 	}
 
 	// Deleting the last named node cascades and closes the restricted port automatically.
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(4)); err != nil {
+	if _, err := e.Nodes.Delete(t.Context(), testkit.ID(4), false, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if got := listShares(t, e)[0]; len(got.RestrictedPorts) != 0 {

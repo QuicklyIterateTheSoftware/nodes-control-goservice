@@ -51,6 +51,30 @@ func (q *Queries) EndMemoryTurns(ctx context.Context, arg EndMemoryTurnsParams) 
 	return err
 }
 
+const listAllotmentServicesOf = `-- name: ListAllotmentServicesOf :many
+SELECT service FROM allotment WHERE node_id = $1 ORDER BY service
+`
+
+func (q *Queries) ListAllotmentServicesOf(ctx context.Context, nodeID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAllotmentServicesOf, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var service string
+		if err := rows.Scan(&service); err != nil {
+			return nil, err
+		}
+		items = append(items, service)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllotments = `-- name: ListAllotments :many
 SELECT node_id, service, percent FROM allotment ORDER BY node_id, service
 `

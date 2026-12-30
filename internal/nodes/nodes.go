@@ -69,7 +69,7 @@ var (
 	ErrTokenRefused    = refusal("token-refused", "the join token does not work: make a new one")
 	ErrKeyInUse        = refusal("key-in-use", "another node or a device has one of these public keys: make new keys")
 	ErrNetworkFull     = refusal("network-full", "the network has no free address")
-	ErrSystem          = refusal("system-unavailable", "the target is not known here, and qits-system cannot be asked now")
+	ErrSystem          = refusal("system-unavailable", "no node has this name or id, and qits-system cannot be asked now whether a target has it. A new machine needs no target: create its node")
 	ErrTooManyGateways = refusal("too-many-gateways", "%d nodes have public addresses already, which is the limit", maxGateways)
 )
 
@@ -90,7 +90,6 @@ func Invalid(format string, args ...any) *Refusal {
 // Targets are the targets of qits-system.
 type Targets interface {
 	Targets(ctx context.Context) ([]system.Target, error)
-	Exists(ctx context.Context, id string) (bool, error)
 }
 
 // Nodes is the network's state, in the database.
@@ -109,6 +108,8 @@ type Nodes struct {
 	Changed func(context.Context, []Changes)
 	// DeviceRemoved tells the platform of a removed device. After an error it is told again.
 	DeviceRemoved func(context.Context, apigen.Device) error
+	// Usage passes on what the containers of a node use (nodes-146). nil keeps it to nobody.
+	Usage func(context.Context, UsageOf) error
 	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
 	EndKey func(id string, until time.Time)
 
@@ -237,12 +238,14 @@ func (n *Nodes) read(ctx context.Context, do func(*store.Queries) error) error {
 	return do(store.New(dbtx))
 }
 
-// find is the node of a target, by the target's name or id.
+// find is a node by its name or id, or by the id of its target in qits-system, which can be another one.
 func find(ctx context.Context, q *store.Queries, target string) (store.Node, error) {
 	var node store.Node
 	var err error
 	if id, no := uuid.Parse(target); no == nil {
-		node, err = q.GetNode(ctx, id.String())
+		if node, err = q.GetNode(ctx, id.String()); errors.Is(err, pgx.ErrNoRows) {
+			node, err = q.GetNodeOfSystemTarget(ctx, id.String())
+		}
 	} else {
 		node, err = q.GetNodeByTargetName(ctx, target)
 	}

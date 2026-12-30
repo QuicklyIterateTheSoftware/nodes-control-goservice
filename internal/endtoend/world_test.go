@@ -384,7 +384,7 @@ func (n *node) start() {
 				cleanup.New(cleanup.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond}),
 				mirror.New(mirror.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond, Ready: n.mirrorReady}),
 				managed.New(managed.Options{Docker: engine.New(n.d.Socket), Tick: 5 * time.Millisecond, Pause: 10 * time.Millisecond}),
-				terminals.New(terminals.Options{Docker: engine.New(n.d.Socket)}))})
+				terminals.New(terminals.Options{Docker: engine.New(n.d.Socket)}), nil)})
 	}()
 	n.end = func() {
 		cancel()

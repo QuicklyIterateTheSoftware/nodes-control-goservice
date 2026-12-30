@@ -2,15 +2,12 @@ package nodes
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
@@ -51,7 +48,7 @@ func (n *Nodes) KeepSynced(ctx context.Context, interval, retry time.Duration) {
 			case now.Sub(failingSince) < syncWarnAfter:
 				n.Log.InfoContext(ctx, "the targets cannot be read; the nodes keep their names", "error", err)
 			case !warned:
-				n.Log.WarnContext(ctx, "the targets have not been readable from qits-system; check qits-system health — the nodes keep their names until it answers", "error", err)
+				n.Log.WarnContext(ctx, "the targets have not been readable from qits-system; check qits-system health — until it answers, a new target gives no node, and everything else works", "error", err)
 				warned = true
 			}
 			pause = min(retry, interval)
@@ -65,7 +62,8 @@ func (n *Nodes) KeepSynced(ctx context.Context, interval, retry time.Duration) {
 	}
 }
 
-// Sync takes the targets and their names over from qits-system. When it cannot be read, nothing changes.
+// Sync gives each new target of qits-system a node, and has a node follow the new name of its target. It never deletes one: the
+// list of nodes is this service's own. When qits-system cannot be read, nothing changes.
 func (n *Nodes) Sync(ctx context.Context) error {
 	n.syncing.Lock()
 	defer n.syncing.Unlock()
@@ -80,31 +78,76 @@ func (n *Nodes) Sync(ctx context.Context) error {
 		}
 		return err != nil || id.String() != t.ID
 	})
-	gone, err := n.gone(ctx, targets)
-	if err != nil {
-		return err
-	}
 	return n.write(ctx, func(t *tx) error {
-		for _, id := range gone {
-			if err := n.drop(ctx, t, id); err != nil {
-				return err
-			}
-		}
 		nodes, err := t.ListNodes(ctx)
 		if err != nil {
 			return err
 		}
-		known := map[string]string{}
+		rows, err := t.ListSystemTargets(ctx)
+		if err != nil {
+			return err
+		}
+		byID, seen, taken := map[string]store.Node{}, map[string]store.SystemTarget{}, map[string]bool{}
 		for _, node := range nodes {
-			known[node.ID] = node.TargetName
+			byID[node.ID] = node
+		}
+		for _, row := range rows {
+			seen[row.ID] = row
+		}
+		// The node of a target that is there. A task from before this makes nodes without a row, with the id of their target.
+		nodeOf := func(target system.Target) *string {
+			if row := seen[target.ID]; row.NodeID != nil {
+				return row.NodeID
+			}
+			if _, ok := byID[target.ID]; ok {
+				return &target.ID
+			}
+			return nil
 		}
 		for _, target := range targets {
-			if name, ok := known[target.ID]; !ok || name != target.Name {
-				if err := t.tell(ctx, changeName, target.ID); err != nil {
+			if id := nodeOf(target); id != nil {
+				taken[*id] = true
+			}
+		}
+		held := n.heldNames(ctx, targets, nodes, func(target system.Target) (id, before string, ok bool) {
+			node := nodeOf(target)
+			if node == nil {
+				return "", "", false
+			}
+			row, known := seen[target.ID]
+			// Only while the node has the name of its target: one that was renamed here keeps its own.
+			return *node, row.Name, known && target.Name != row.Name && byID[*node].TargetName == row.Name
+		})
+		for _, target := range targets {
+			if held[target.ID] {
+				continue // with its name of before in system_target, so that the next sync tries again
+			}
+			row, known := seen[target.ID]
+			id := nodeOf(target)
+			if id == nil { // the machine can be here already: made here, or with a target that was deleted since
+				if i := slices.IndexFunc(nodes, func(m store.Node) bool { return m.TargetName == target.Name && !taken[m.ID] }); i >= 0 {
+					id, taken[nodes[i].ID] = &nodes[i].ID, true
+					n.Log.InfoContext(ctx, "a target has the name of a node, and is that node", "node", *id, "target", target.ID, "name", target.Name)
+				}
+			}
+			switch {
+			case id == nil && !known:
+				if err := t.addNode(ctx, target.ID, target.Name); err != nil {
+					return err
+				}
+				id = &target.ID
+			case id != nil && known && target.Name != row.Name && byID[*id].TargetName == row.Name:
+				if err := t.tell(ctx, changeName, *id); err != nil {
+					return err
+				}
+				if err := t.SetTargetName(ctx, store.SetTargetNameParams{ID: *id, TargetName: target.Name}); err != nil {
 					return err
 				}
 			}
-			if err := t.PutTarget(ctx, store.PutTargetParams{ID: target.ID, TargetName: target.Name}); err != nil {
+			if known && row.Name == target.Name && deref(row.NodeID) == deref(id) {
+				continue
+			}
+			if err := t.PutSystemTarget(ctx, store.PutSystemTargetParams{ID: target.ID, Name: target.Name, NodeID: id}); err != nil {
 				return err
 			}
 		}
@@ -112,85 +155,42 @@ func (n *Nodes) Sync(ctx context.Context) error {
 	})
 }
 
-// gone are the nodes whose target was deleted and whose event was lost. Taking a node out cuts it off,
-// so a list without the target is not enough: qits-system has to say it of the target itself. An empty
-// list says nothing at all.
-func (n *Nodes) gone(ctx context.Context, targets []system.Target) (out []string, err error) {
-	if len(targets) == 0 {
-		return nil, nil
-	}
-	nodes, err := store.New(n.Pool).ListNodes(ctx)
-	if err != nil {
-		return nil, err
+// heldNames are the targets whose new name another node has, or gets now. Their nodes keep the name that they have, as they would have
+// none in the DNS otherwise. follows says of a target which node has its name of before, if one follows it.
+func (n *Nodes) heldNames(ctx context.Context, targets []system.Target, nodes []store.Node, follows func(system.Target) (id, before string, ok bool)) map[string]bool {
+	wanted, count := map[string]string{}, map[string]int{} // the name of each node after this sync, and how many want a name
+	want := func(id, name string) {
+		if was, ok := wanted[id]; ok {
+			count[was]--
+		}
+		wanted[id] = name
+		count[name]++
 	}
 	for _, node := range nodes {
-		if slices.ContainsFunc(targets, func(t system.Target) bool { return t.ID == node.ID }) {
-			continue
-		}
-		exists, err := n.Targets.Exists(ctx, node.ID)
-		if err != nil {
-			n.Log.WarnContext(ctx, "a target is missing in the list, and it cannot be read alone; its node stays", "node", node.ID, "target", node.TargetName, "error", err)
-		} else if !exists {
-			out = append(out, node.ID)
+		want(node.ID, node.TargetName)
+	}
+	for _, target := range targets {
+		if id, _, ok := follows(target); ok {
+			want(id, target.Name)
 		}
 	}
-	return out, nil
-}
-
-// drop deletes a node whose target is gone.
-func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
-	if err := t.lockWorkload(ctx); err != nil {
-		return err
-	}
-	if err := n.endKey(ctx, t, id, 0); err != nil {
-		return err
-	}
-	node, err := t.GetNode(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if err := n.loseEntrance(ctx, t, node, lostDeleted); err != nil {
-		return err
-	}
-	sharers, err := t.SharersAllowingNode(ctx, id)
-	if err != nil {
-		return err
-	}
-	deleted, err := t.DeleteNode(ctx, id) // its containers here too
-	if err != nil || deleted == 0 {
-		return err
-	}
-	for _, sharer := range sharers {
-		if sharer != id {
-			if err := n.shareChanged(ctx, t, sharer); err != nil {
-				return err
+	held := map[string]bool{}
+	for again := true; again; { // a name that is kept can be what another one was to get
+		again = false
+		for _, target := range targets {
+			id, before, ok := follows(target)
+			if !ok || held[target.ID] || count[target.Name] < 2 {
+				continue
 			}
+			want(id, before)
+			held[target.ID], again = true, true
+			n.Log.WarnContext(ctx, "a node keeps its name, because another node has the new name of its target", "node", id, "name", before, "target", target.Name)
 		}
 	}
-	n.Log.InfoContext(ctx, "a node is deleted with its target", "node", id)
-	if err := t.tell(ctx, changeDeleted, id); err != nil {
-		return err
-	}
-	if err := n.dockerAway(ctx, t, id); err != nil {
-		return err
-	}
-	_, err = t.change(ctx)
-	return err
+	return held
 }
 
-// TargetDeleted deletes the node of a deleted target.
-func (n *Nodes) TargetDeleted(ctx context.Context, id string) error {
-	return n.write(ctx, func(t *tx) error {
-		if err := n.drop(ctx, t, id); err != nil {
-			return err
-		}
-		return n.rename(ctx, t) // its name is free
-	})
-}
-
-// rename gives every node its target's name, if that is a DNS label and no other node has it. A node
+// rename gives every node the name that it is to have (target_name) as its DNS name, if that is a DNS label and no other node has it. A node
 // that has a name already keeps it against one that wants it.
 func (n *Nodes) rename(ctx context.Context, t *tx) error {
 	nodes, err := t.ListNodes(ctx)

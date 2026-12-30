@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"testing"
@@ -443,6 +444,11 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 		"containers of a node that was removed, asked by its agent": func() map[string]any {
 			running()
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
+			return ofTerm(agent)
+		},
+		byAgent + ", while qits-observability does not answer": func() map[string]any {
+			running()
+			e.Nodes.Usage = func(context.Context, nodes.UsageOf) error { return errors.New("no answer") }
 			return ofTerm(agent)
 		},
 		"containers, asked too often by the agent of their node": func() map[string]any {

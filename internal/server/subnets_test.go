@@ -617,13 +617,11 @@ func TestARemovalEndsASwitch(t *testing.T) {
 		}
 		setSubnet(t, e, "beta", "172.16.0.0/20")
 	}
-	// Its target is deleted.
+	// It is deleted.
 	e, _, _ := twoNodes(t)
 	setSubnet(t, e, "alpha", "172.16.0.0/20")
 	toSwarm(t, e, "alpha")
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
-		t.Fatal(err)
-	}
+	e.Delete(t, "alpha")
 }
 
 func TestASwitchIsRefusedWhenInDoubt(t *testing.T) {

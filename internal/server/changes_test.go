@@ -72,11 +72,9 @@ func TestWhatIsTold(t *testing.T) {
 		{"an invitation", func() { h.Token(t, "new") }, "5 invitation"},
 		{"it is taken back", must("DELETE", "nodes/new/join-token", ""), "5 invitation"},
 		{"a removal", must("DELETE", "nodes/far", ""), "4 removed"},
-		{"a deleted target", func() {
-			if err := h.Nodes.TargetDeleted(t.Context(), testkit.ID(5)); err != nil {
-				t.Fatal(err)
-			}
-		}, "5 deleted"},
+		{"a new name here", must("PUT", "nodes/new/name", `{"name":"newer"}`), "5 name"},
+		{"a deleted target", func() { h.Sync(t, "hub", "laptop", "nas", "far") }, ""},
+		{"a deleted node", must("DELETE", "nodes/newer/entry", ""), "5 deleted"},
 		{"a refused call", func() {
 			h.Refused(t, 404, "unknown-node", admin, "PUT", "/nodes/api/nodes/nowhere/memory-limit", `{"memoryLimitMb":256}`)
 		}, ""},

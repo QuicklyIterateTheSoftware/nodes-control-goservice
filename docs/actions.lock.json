@@ -317,6 +317,34 @@
         }
       ]
     },
+    "nodes create": {
+      "args": [
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes delete": {
+      "args": [
+        {
+          "names": [
+            "--leave-behind"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes direct delete": {
       "args": [
         {
@@ -698,6 +726,24 @@
     },
     "nodes remove": {
       "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "nodes rename": {
+      "args": [
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        },
         {
           "names": [
             "--node"
