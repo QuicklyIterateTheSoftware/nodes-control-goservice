@@ -418,6 +418,16 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		}
 		return client(base, op).PutServiceLogs(ctx, op.Params["question"], body)
 	}
+	usage := func(ctx context.Context, base string, op contracts.Operation) error {
+		var body control.ContainersUsage
+		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
+			return err
+		}
+		// The serverTime of the recordings: the times of a report move with what a clock-skew tells, and the recorded body has to be the one sent.
+		c, recorded := client(base, op), func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+		c.Now, c.HTTP.Transport.(*swap).now = recorded, recorded
+		return c.PutContainersUsage(ctx, body)
+	}
 	const (
 		theirs          = "containers, asked by the agent of their node"
 		manager         = "services, asked by the agent of their manager"
@@ -530,6 +540,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 			},
 		},
 		{State: theirs, OperationID: "putAgentContainerInspect", RequestHeaders: map[string]string{control.InspectHash: inspectHash}, Call: inspect(inspectHash)},
+		{State: theirs, OperationID: "putAgentContainerUsage", Call: usage},
 		{State: theirs, OperationID: "putAgentContainerLogs", Call: logs},
 		{State: asked, OperationID: "putAgentServiceComparison", Call: comparison},
 		{State: askedServiceLog, OperationID: "putAgentServiceLogs", Call: serviceLogs},
@@ -755,6 +766,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{theirs + " with a token that was used", 401, control.TokenReplayed, nil},
 		{"containers, asked too often by the agent of their node", 429, control.RateLimited, nil},
 		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs"}},
+		{theirs + ", while qits-observability does not answer", 503, "unavailable", []string{"putAgentContainerUsage"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-terminal", []string{"openAgentTerminal"}},
@@ -766,7 +778,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{"no such service, asked by the agent of a node", 404, "unknown-service", service},
 	} {
 		if r.operations == nil {
-			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs", "openAgentTerminal"}
+			r.operations = []string{"getAgentContainers", "putAgentContainers", "putAgentContainerInspect", "putAgentContainerUsage", "putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs", "openAgentTerminal"}
 		}
 		for _, operation := range r.operations {
 			row := refusal(r.state, r.status, r.code)
@@ -787,6 +799,8 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 					_, err = report(ctx, base, op)
 				case "putAgentContainerInspect":
 					err = inspect(hash)(ctx, base, op)
+				case "putAgentContainerUsage":
+					err = usage(ctx, base, op)
 				case "putAgentServiceInspect":
 					err = serviceInspect(hash)(ctx, base, op)
 				case "putAgentServiceComparison":

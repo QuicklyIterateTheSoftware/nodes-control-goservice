@@ -478,6 +478,8 @@ after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, 
   5 s, the file systems every 60 s, sent every 15 s in a call of its own, and shown by `nodes-agent status`. Nothing of it
   waits for the service. A file system that another mount covers inside the unit (`ProtectHome=yes` covers `/home`) is
   sent and shown as unmeasurable, and logged once.
+- `internal/agent/containers/usage`: what every container uses, from its cgroup, every 5 s; sent once a minute, and a last time when it ends
+  ([contract](docs/contract.md), section 15). `internal/figures` passes that on to qits-observability; the service keeps nothing of it.
 - `internal/agent/mesh`: the paths. Between two nodes there is one end-to-end WireGuard tunnel for each way (direct, and
   through each gateway), all in one process behind the one interface `nodes0`. Questions of its own find out which way
   works, and a change of the way is only a change of the tunnel that the next packet takes. A gateway forwards only

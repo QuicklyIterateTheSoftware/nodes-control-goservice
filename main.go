@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
 	"qits.wohlben.eu/nodes-control-goservice/internal/config"
+	"qits.wohlben.eu/nodes-control-goservice/internal/figures"
 	"qits.wohlben.eu/nodes-control-goservice/internal/idp"
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -166,6 +167,9 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		return fmt.Errorf("the key of the download keys: %w", err)
 	}
 	network.EndKey = issuer.End
+	if usage := figures.New(tokens, log); usage != nil {
+		network.Usage = usage.Send
+	}
 	go stream.Run(ctx)
 	network.StartLive(ctx)
 	go network.Watch(ctx, 250*time.Millisecond) // a limit is known within a second also while two tasks run (nodes-68)

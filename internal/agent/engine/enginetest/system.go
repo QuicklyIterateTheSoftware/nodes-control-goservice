@@ -41,7 +41,7 @@ func (e *Engine) getInfo(c call) error {
 			"DefaultAddrPool": e.cluster.pools, "SubnetSize": e.cluster.size}
 	}
 	doc := map[string]any{
-		"ID": "6a5ae7f7-9b3c-4d9b-8a7c-000000000000", "ServerVersion": e.version, "Architecture": "x86_64", "OSType": "linux", "CgroupVersion": "2",
+		"ID": "6a5ae7f7-9b3c-4d9b-8a7c-000000000000", "ServerVersion": e.version, "Architecture": "x86_64", "OSType": "linux", "CgroupVersion": "2", "DockerRootDir": "/",
 		"CgroupDriver": "systemd", "LiveRestoreEnabled": false, "SecurityOptions": e.security, "Swarm": swarm, "Containers": len(e.containers), "Name": "node", "Warnings": nil,
 	}
 	e.mu.Unlock()

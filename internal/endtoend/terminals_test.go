@@ -239,6 +239,7 @@ func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 				mirror.New(mirror.Options{Docker: engine.New(d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond}),
 				managed.New(managed.Options{Docker: engine.New(d.Socket), Tick: 5 * time.Millisecond, Pause: 10 * time.Millisecond}),
 				terminals.New(terminals.Options{Docker: engine.New(d.Socket)}),
+				nil,
 			),
 		})
 	}()
@@ -550,6 +551,7 @@ func TestBlockedPTYMassivePasteCloseEndToEnd(t *testing.T) {
 				mirror.New(mirror.Options{Docker: engine.New(d.Socket), Tick: 5 * time.Millisecond, Poll: 5 * time.Millisecond}),
 				managed.New(managed.Options{Docker: engine.New(d.Socket), Tick: 5 * time.Millisecond, Pause: 10 * time.Millisecond}),
 				terminals.New(terminals.Options{Docker: engine.New(d.Socket)}),
+				nil,
 			),
 		})
 	}()
