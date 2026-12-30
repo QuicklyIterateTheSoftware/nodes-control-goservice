@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+const allowDeletingNodes = `-- name: AllowDeletingNodes :exec
+SELECT set_config('nodes.delete', 'on', true)
+`
+
+// Until the transaction ends: the trigger node_stays keeps every node else.
+func (q *Queries) AllowDeletingNodes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, allowDeletingNodes)
+	return err
+}
+
 const bumpRevision = `-- name: BumpRevision :one
 UPDATE network SET revision = revision + 1 RETURNING revision
 `
@@ -369,6 +379,39 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 	return i, err
 }
 
+const getNodeOfSystemTarget = `-- name: GetNodeOfSystemTarget :one
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1)
+`
+
+func (q *Queries) GetNodeOfSystemTarget(ctx context.Context, id string) (Node, error) {
+	row := q.db.QueryRow(ctx, getNodeOfSystemTarget, id)
+	var i Node
+	err := row.Scan(
+		&i.ID,
+		&i.TargetName,
+		&i.Name,
+		&i.NameProblem,
+		&i.Address,
+		&i.PublicKey,
+		&i.SigningKey,
+		&i.JoinedAt,
+		&i.LastContactAt,
+		&i.MemoryLimitMb,
+		&i.Revision,
+		&i.ReportedAt,
+		&i.AgentVersion,
+		&i.ListenPort,
+		&i.Wsl2Nat,
+		&i.SwarmSubnet,
+		&i.SwarmNetworkSize,
+		&i.Proxy,
+		&i.ProxyProblem,
+		&i.UsableMemoryMb,
+		&i.AllotmentsApply,
+	)
+	return i, err
+}
+
 const getOutsideUntil = `-- name: GetOutsideUntil :one
 SELECT LEAST(expires_at, used_at + make_interval(secs => $1::float8))::timestamptz AS until
 FROM join_token WHERE outside IS NOT FALSE
@@ -486,6 +529,22 @@ func (q *Queries) InsertDirectConnection(ctx context.Context, arg InsertDirectCo
 		arg.DefinedBy,
 		arg.DefinedAt,
 	)
+	return err
+}
+
+const insertNode = `-- name: InsertNode :exec
+INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
+VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply))
+`
+
+type InsertNodeParams struct {
+	ID         string
+	TargetName string
+}
+
+// Once the allotments of any node apply, those of a new one do from the start: it takes no work until somebody says whose.
+func (q *Queries) InsertNode(ctx context.Context, arg InsertNodeParams) error {
+	_, err := q.db.Exec(ctx, insertNode, arg.ID, arg.TargetName)
 	return err
 }
 
@@ -1091,6 +1150,30 @@ func (q *Queries) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
 	return items, nil
 }
 
+const listSystemTargets = `-- name: ListSystemTargets :many
+SELECT id, name, node_id FROM system_target
+`
+
+func (q *Queries) ListSystemTargets(ctx context.Context) ([]SystemTarget, error) {
+	rows, err := q.db.Query(ctx, listSystemTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SystemTarget
+	for rows.Next() {
+		var i SystemTarget
+		if err := rows.Scan(&i.ID, &i.Name, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUpdaterQuestions = `-- name: ListUpdaterQuestions :many
 SELECT node_id, asked_at FROM agent_updater_question
 `
@@ -1331,20 +1414,19 @@ func (q *Queries) PutSuggestion(ctx context.Context, arg PutSuggestionParams) er
 	return err
 }
 
-const putTarget = `-- name: PutTarget :exec
-INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
-VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply))
-ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name
+const putSystemTarget = `-- name: PutSystemTarget :exec
+INSERT INTO system_target (id, name, node_id) VALUES ($1, $2, $3)
+ON CONFLICT (id) DO UPDATE SET name = excluded.name, node_id = excluded.node_id
 `
 
-type PutTargetParams struct {
-	ID         string
-	TargetName string
+type PutSystemTargetParams struct {
+	ID     string
+	Name   string
+	NodeID *string
 }
 
-// Once the allotments of any node apply, those of a new one do from the start: it takes no work until somebody says whose.
-func (q *Queries) PutTarget(ctx context.Context, arg PutTargetParams) error {
-	_, err := q.db.Exec(ctx, putTarget, arg.ID, arg.TargetName)
+func (q *Queries) PutSystemTarget(ctx context.Context, arg PutSystemTargetParams) error {
+	_, err := q.db.Exec(ctx, putSystemTarget, arg.ID, arg.Name, arg.NodeID)
 	return err
 }
 
@@ -1481,6 +1563,20 @@ func (q *Queries) SetReport(ctx context.Context, arg SetReportParams) error {
 		arg.Port,
 		arg.Version,
 	)
+	return err
+}
+
+const setTargetName = `-- name: SetTargetName :exec
+UPDATE node SET target_name = $2 WHERE id = $1
+`
+
+type SetTargetNameParams struct {
+	ID         string
+	TargetName string
+}
+
+func (q *Queries) SetTargetName(ctx context.Context, arg SetTargetNameParams) error {
+	_, err := q.db.Exec(ctx, setTargetName, arg.ID, arg.TargetName)
 	return err
 }
 

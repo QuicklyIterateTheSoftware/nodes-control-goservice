@@ -1613,6 +1613,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.SystemTarget",
+      "table": "system_target",
+      "marking": "technical",
+      "reason": "the targets of qits-system that were seen, and which node each is; a node that was deleted does not come back with its target",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.TaskContainer",
       "table": "task_container",
       "marking": "domain",

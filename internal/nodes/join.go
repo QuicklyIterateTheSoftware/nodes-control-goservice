@@ -45,11 +45,11 @@ func hash(token string) []byte {
 	return sum[:]
 }
 
-// Invite makes a join token for a target. It is in the answer and nowhere else. With memory, the node
+// Invite makes a join token for a node, or with create for a new one of that name. It is in the answer and nowhere else. With memory, the node
 // gets that limit when it joins; with nil it keeps its own. open is for a machine outside, and nil for one inside: it
 // returns once the public address answers with key, a download key of no token, and has to keep it open until Invite
-// returns. When it fails, no token is made and an earlier one still works.
-func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, memory *int32, by string, open func(ctx context.Context, key string) error) (apigen.JoinToken, error) {
+// returns. When it fails, no node and no token is made, and an earlier token still works.
+func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time.Duration, memory *int32, by string, open func(ctx context.Context, key string) error) (apigen.JoinToken, error) {
 	if ttl < MinTTL || ttl > MaxTTL {
 		return apigen.JoinToken{}, Invalid("a join token works for %d to %d minutes", int(MinTTL.Minutes()), int(MaxTTL.Minutes()))
 	}
@@ -61,7 +61,17 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	if target == "" {
 		return apigen.JoinToken{}, Invalid("target is missing")
 	}
-	if _, err := n.Get(ctx, target); errors.Is(err, ErrUnknownNode) {
+	if create {
+		if err := validName(target); err != nil {
+			return apigen.JoinToken{}, err
+		}
+		n.lookForTarget(ctx)
+		if _, err := n.Get(ctx, target); err == nil {
+			return apigen.JoinToken{}, ErrNodeNameTaken // before the public address opens
+		} else if !errors.Is(err, ErrUnknownNode) {
+			return apigen.JoinToken{}, err
+		}
+	} else if _, err := n.Get(ctx, target); errors.Is(err, ErrUnknownNode) {
 		// It can be new, or have a new name.
 		if err := n.Sync(ctx); err != nil {
 			n.Log.WarnContext(ctx, "qits-system cannot be asked for a target that is to join", "error", err)
@@ -98,7 +108,17 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 	token, expires := TokenPrefix+base64.RawURLEncoding.EncodeToString(raw[:32]), n.now().Add(ttl)
 	id := [16]byte(raw[32:])
 	keyID, download := downloadkey.IDText(id), downloadkey.Issue(issuer, id, expires)
-	node, err := n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+	var out apigen.Node
+	err = n.write(ctx, func(t *tx) error {
+		if create {
+			if target, err = n.newNode(ctx, t, target, by); err != nil {
+				return err
+			}
+		}
+		node, err := find(ctx, t.Queries, target)
+		if err != nil {
+			return err
+		}
 		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "keyId", keyID, "outside", outside, "by", by)
 		if err := n.endKey(ctx, t, node.ID, 0); err != nil { // of the token it replaces
 			return err
@@ -108,13 +128,17 @@ func (n *Nodes) Invite(ctx context.Context, target string, ttl time.Duration, me
 		}); err != nil {
 			return err
 		}
-		return t.tell(ctx, changeInvitation, node.ID)
+		if err := t.tell(ctx, changeInvitation, node.ID); err != nil {
+			return err
+		}
+		out, err = n.viewOf(ctx, t.Queries, node.ID)
+		return err
 	})
 	if err != nil {
 		return apigen.JoinToken{}, err
 	}
 	full := TokenPrefix + download + keyEnd + strings.TrimPrefix(token, TokenPrefix) + keySeparator + keyText(key)
-	return apigen.JoinToken{Token: full, ExpiresAt: expires, Node: node,
+	return apigen.JoinToken{Token: full, ExpiresAt: expires, Node: out,
 		Line: "", // the server knows where its script is
 	}, nil
 }
