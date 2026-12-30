@@ -226,3 +226,12 @@ DELETE FROM log_question WHERE id = $1;
 
 -- name: ListOldLogQuestions :many
 SELECT id, node_id FROM log_question WHERE asked_at < sqlc.arg(before)::timestamptz;
+
+-- name: ListVolumeNamesOf :many
+-- What is on a node by its Docker name, as far as is known: its own volumes of containers, and those that others use too.
+SELECT docker_name FROM container_volume v WHERE v.node_id = $1 UNION SELECT docker_name FROM reported_volume r WHERE r.node_id = $1;
+
+-- name: ListContainersLeftOn :many
+-- Those that were given up and whose end the node has not confirmed, and those that it reported and nobody requested.
+SELECT id::text FROM container c WHERE c.node_id = $1 AND c.wanted = 'ended'
+UNION SELECT id::text FROM reported_container r WHERE r.node_id = $1 AND r.state <> 'gone' ORDER BY 1;

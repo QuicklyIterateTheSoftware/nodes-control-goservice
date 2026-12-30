@@ -356,3 +356,15 @@ INSERT INTO task_container (node_id, id, task, state, health, exit_code, out_of_
 -- To another acting manager.
 UPDATE orphan_removal o SET node_id = sqlc.arg(new_node), revision = sqlc.arg(revision) WHERE o.kind = 'service' AND o.node_id = sqlc.arg(old_node)
   AND NOT EXISTS (SELECT 1 FROM orphan_removal x WHERE x.kind = 'service' AND x.node_id = sqlc.arg(new_node) AND x.id = o.id);
+
+-- name: ListServiceNamesOf :many
+-- The services that are wanted in a swarm whose last manager a node is. A node that has left the network can still be the one that acted for it.
+SELECT coalesce(s.name, s.application, s.id::text)::text AS name FROM service s
+WHERE s.wanted = 'running'
+  AND (EXISTS (SELECT 1 FROM swarm w WHERE w.id = s.swarm_id AND w.acting_node = sqlc.arg(node)::uuid)
+    OR EXISTS (SELECT 1 FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id WHERE n.swarm_id = s.swarm_id AND n.role = 'manager' AND d.node_id = sqlc.arg(node)::uuid))
+  AND NOT EXISTS (SELECT 1 FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id WHERE n.swarm_id = s.swarm_id AND n.role = 'manager' AND d.node_id <> sqlc.arg(node)::uuid)
+ORDER BY 1;
+
+-- name: CountRunningTasksOf :one
+SELECT count(*) FROM task_container WHERE node_id = $1 AND state = 'running';

@@ -273,9 +273,7 @@ func TestResourcesGoWithTheNode(t *testing.T) {
 		t.Errorf("after a new join: %+v", r)
 	}
 
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
-		t.Fatal(err)
-	}
+	e.Delete(t, testkit.ID(1))
 	var left int
 	if err := e.Pool.QueryRow(context.Background(), "SELECT count(*) FROM node_resources").Scan(&left); err != nil || left != 0 {
 		t.Errorf("%d rows left, %v", left, err)

@@ -1845,6 +1845,19 @@ type FileSystemUsage struct {
 	AvailableBytes int64 `json:"availableBytes"`
 }
 
+// DeletedNode: A node that is no more, and what its machine still has of the platform, as far
+// as was known here. What is on a machine that never reported it is not known.
+type DeletedNode struct {
+	ID string `json:"id"`
+	// The name that it had.
+	Target string `json:"target"`
+	// The volumes, by their names in Docker.
+	Volumes []string `json:"volumes"`
+	// The ids of the containers that were given up and whose end the machine has not confirmed,
+	// or that nobody requested.
+	Containers []string `json:"containers"`
+}
+
 // Join is the document's schema.
 type Join struct {
 	// The join token.
@@ -1869,8 +1882,11 @@ type JoinToken struct {
 
 // JoinTokenRequest is the document's schema.
 type JoinTokenRequest struct {
-	// The target the new node is, by its name in qits-system or its id.
+	// The node that the machine becomes, by its name or its id.
 	Target string `json:"target"`
+	// The node is new: target is its name, which no other may have. The node and its token are
+	// made together, or none of them.
+	Create *bool `json:"create,omitempty"`
 	// The machine has no way to the private network: the line takes the script and the agent from
 	// the public files, and joins at the public address. That is open only while such an
 	// invitation is: this call opens it, and answers once it does, which can take 15 seconds.
@@ -2367,13 +2383,14 @@ func (e *NewSwarmState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// Node: A target of qits-system as a node of the network, joined or not.
+// Node: A node of the network, joined or not.
 type Node struct {
-	// The id of its target. It stays after a rename.
+	// It never changes. A node that came with a target of qits-system has the target's id.
 	ID string `json:"id"`
-	// The target's name in qits-system.
+	// The name of the node. The field is called so because it was always that of a target in
+	// qits-system.
 	Target string `json:"target"`
-	// Its label below the project's domain: the target's name, or null with a nameProblem.
+	// Its label below the project's domain: the same name, or null with a nameProblem.
 	Name        *string      `json:"name"`
 	NameProblem *NameProblem `json:"nameProblem"`
 	// Its address in the network. Null until it joins.
@@ -2404,8 +2421,8 @@ type Node struct {
 	Capabilities NodeCapabilities `json:"capabilities"`
 }
 
-// NameProblem: not-a-dns-label: the target's name cannot be a DNS name. in-use: another node
-// still has it.
+// NameProblem: Only of a node that has its name from a target of qits-system.
+// not-a-dns-label: it cannot be a DNS name. in-use: another node still has it.
 type NameProblem struct{ isNameProblem string }
 
 // The values of NameProblem. There are no others: the zero NameProblem is no value, and is not written.
@@ -2443,6 +2460,13 @@ func (e NameProblem) MarshalText() ([]byte, error) {
 func (e *NameProblem) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseNameProblem(string(text))
 	return err
+}
+
+// NodeNaming is the document's schema.
+type NodeNaming struct {
+	// The name of the node: a DNS label, so 1 to 63 characters of a-z, 0-9 and -, with none of -
+	// at its ends. It is no id.
+	Name string `json:"name"`
 }
 
 // NodeCapabilities: What the agent found out about its machine. Nobody sets it by hand.
@@ -6039,7 +6063,7 @@ func (a ListNodesAnswer) With(name, value string) ListNodesAnswer {
 	return ListNodesAnswer{a.isListNodesAnswer.With(name, value)}
 }
 
-// ListNodes200 answers 200. Every target as a node, by the target's name
+// ListNodes200 answers 200. Every node, joined or not, by its name
 func ListNodes200(body []Node) ListNodesAnswer { return ListNodesAnswer{apicall.JSON(200, body)} }
 
 // ListNodes401 answers 401. Not signed in
@@ -6047,6 +6071,43 @@ func ListNodes401() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(401)}
 
 // ListNodes403 answers 403. The caller has none of the roles
 func ListNodes403() ListNodesAnswer { return ListNodesAnswer{apicall.Empty(403)} }
+
+// OpCreateNode is the operation createNode.
+var OpCreateNode = apicall.Operation{ID: "createNode", Pattern: "POST /nodes/api/nodes"}
+
+// CreateNodeCall is a call of createNode.
+type CreateNodeCall struct{ isCreateNodeCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c CreateNodeCall) Body(limit int64) (NodeNaming, error) {
+	return apicall.Body[NodeNaming](c.isCreateNodeCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c CreateNodeCall) ContentType() string { return c.isCreateNodeCall.ContentType() }
+
+// CreateNodeAnswer is an answer of createNode. Only the functions below make one.
+type CreateNodeAnswer struct{ isCreateNodeAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CreateNodeAnswer) With(name, value string) CreateNodeAnswer {
+	return CreateNodeAnswer{a.isCreateNodeAnswer.With(name, value)}
+}
+
+// CreateNode201 answers 201. The node
+func CreateNode201(body Node) CreateNodeAnswer { return CreateNodeAnswer{apicall.JSON(201, body)} }
+
+// CreateNode400 answers 400. invalid-request: the message says what is wrong
+func CreateNode400(body Problem) CreateNodeAnswer { return CreateNodeAnswer{apicall.JSON(400, body)} }
+
+// CreateNode401 answers 401. Not signed in
+func CreateNode401() CreateNodeAnswer { return CreateNodeAnswer{apicall.Empty(401)} }
+
+// CreateNode403 answers 403. The caller has none of the roles
+func CreateNode403() CreateNodeAnswer { return CreateNodeAnswer{apicall.Empty(403)} }
+
+// CreateNode409 answers 409. name-taken: another node has this name
+func CreateNode409(body Problem) CreateNodeAnswer { return CreateNodeAnswer{apicall.JSON(409, body)} }
 
 // OpListNodeResources is the operation listNodeResources.
 var OpListNodeResources = apicall.Operation{ID: "listNodeResources", Pattern: "GET /nodes/api/resources"}
@@ -6184,6 +6245,102 @@ func RemoveNode403() RemoveNodeAnswer { return RemoveNodeAnswer{apicall.Empty(40
 
 // RemoveNode404 answers 404. unknown-node: no target of that name or id is known
 func RemoveNode404(body Problem) RemoveNodeAnswer { return RemoveNodeAnswer{apicall.JSON(404, body)} }
+
+// OpPutNodeName is the operation putNodeName.
+var OpPutNodeName = apicall.Operation{ID: "putNodeName", Pattern: "PUT /nodes/api/nodes/{node}/name"}
+
+// PutNodeNameCall is a call of putNodeName.
+type PutNodeNameCall struct{ isPutNodeNameCall apicall.Call }
+
+// Node is the path parameter node. The node, by its name or its id.
+func (c PutNodeNameCall) Node() string { return c.isPutNodeNameCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutNodeNameCall) Body(limit int64) (NodeNaming, error) {
+	return apicall.Body[NodeNaming](c.isPutNodeNameCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutNodeNameCall) ContentType() string { return c.isPutNodeNameCall.ContentType() }
+
+// PutNodeNameAnswer is an answer of putNodeName. Only the functions below make one.
+type PutNodeNameAnswer struct{ isPutNodeNameAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutNodeNameAnswer) With(name, value string) PutNodeNameAnswer {
+	return PutNodeNameAnswer{a.isPutNodeNameAnswer.With(name, value)}
+}
+
+// PutNodeName200 answers 200. The node with its name
+func PutNodeName200(body Node) PutNodeNameAnswer { return PutNodeNameAnswer{apicall.JSON(200, body)} }
+
+// PutNodeName400 answers 400. invalid-request: the message says what is wrong
+func PutNodeName400(body Problem) PutNodeNameAnswer {
+	return PutNodeNameAnswer{apicall.JSON(400, body)}
+}
+
+// PutNodeName401 answers 401. Not signed in
+func PutNodeName401() PutNodeNameAnswer { return PutNodeNameAnswer{apicall.Empty(401)} }
+
+// PutNodeName403 answers 403. The caller has none of the roles
+func PutNodeName403() PutNodeNameAnswer { return PutNodeNameAnswer{apicall.Empty(403)} }
+
+// PutNodeName404 answers 404. unknown-node: no node of that name or id is known
+func PutNodeName404(body Problem) PutNodeNameAnswer {
+	return PutNodeNameAnswer{apicall.JSON(404, body)}
+}
+
+// PutNodeName409 answers 409. name-taken: another node has this name
+func PutNodeName409(body Problem) PutNodeNameAnswer {
+	return PutNodeNameAnswer{apicall.JSON(409, body)}
+}
+
+// OpDeleteNode is the operation deleteNode.
+var OpDeleteNode = apicall.Operation{ID: "deleteNode", Pattern: "DELETE /nodes/api/nodes/{node}/entry"}
+
+// DeleteNodeCall is a call of deleteNode.
+type DeleteNodeCall struct{ isDeleteNodeCall apicall.Call }
+
+// Node is the path parameter node. The node, by its name or its id.
+func (c DeleteNodeCall) Node() string { return c.isDeleteNodeCall.Text("path", "node") }
+
+// LeaveBehind is the query parameter leaveBehind. Delete it although volumes or ended
+// containers of the platform are still on the machine, as far as is known.
+func (c DeleteNodeCall) LeaveBehind() (*bool, error) {
+	return apicall.Optional(c.isDeleteNodeCall, "query", "leaveBehind", apicall.Bool)
+}
+
+// DeleteNodeAnswer is an answer of deleteNode. Only the functions below make one.
+type DeleteNodeAnswer struct{ isDeleteNodeAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a DeleteNodeAnswer) With(name, value string) DeleteNodeAnswer {
+	return DeleteNodeAnswer{a.isDeleteNodeAnswer.With(name, value)}
+}
+
+// DeleteNode200 answers 200. What is still on the machine
+func DeleteNode200(body DeletedNode) DeleteNodeAnswer {
+	return DeleteNodeAnswer{apicall.JSON(200, body)}
+}
+
+// DeleteNode400 answers 400. invalid-request: the message says what is wrong
+func DeleteNode400(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(400, body)} }
+
+// DeleteNode401 answers 401. Not signed in
+func DeleteNode401() DeleteNodeAnswer { return DeleteNodeAnswer{apicall.Empty(401)} }
+
+// DeleteNode403 answers 403. The caller has none of the roles
+func DeleteNode403() DeleteNodeAnswer { return DeleteNodeAnswer{apicall.Empty(403)} }
+
+// DeleteNode404 answers 404. unknown-node: no node of that name or id is known
+func DeleteNode404(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(404, body)} }
+
+// DeleteNode409 answers 409. has-containers: containers have their place there; has-services:
+// it is the last manager of the swarm of services, or tasks run there; has-allotments:
+// services still have an allotment there; share-in-use: other nodes or the devices use its
+// network; has-leftovers: volumes or ended containers are still there, and leaveBehind is not
+// set
+func DeleteNode409(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(409, body)} }
 
 // OpRevokeJoinToken is the operation revokeJoinToken.
 var OpRevokeJoinToken = apicall.Operation{ID: "revokeJoinToken", Pattern: "DELETE /nodes/api/nodes/{node}/join-token"}
@@ -8095,21 +8252,24 @@ func CreateJoinToken401() CreateJoinTokenAnswer { return CreateJoinTokenAnswer{a
 // CreateJoinToken403 answers 403. The caller has none of the roles
 func CreateJoinToken403() CreateJoinTokenAnswer { return CreateJoinTokenAnswer{apicall.Empty(403)} }
 
-// CreateJoinToken404 answers 404. unknown-node: qits-system has no such target
+// CreateJoinToken404 answers 404. unknown-node: there is no such node, and qits-system has no
+// such target
 func CreateJoinToken404(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(404, body)}
 }
 
-// CreateJoinToken409 answers 409. outside-unavailable: a machine outside cannot join now,
-// because this service has no public address, or because that did not open within 15 seconds.
-// The message says which. No token was made, an earlier one still works, and the public
-// address closes again when no other invitation for a machine outside is open
+// CreateJoinToken409 answers 409. name-taken: with create, a node of this name is there
+// already; outside-unavailable: a machine outside cannot join now, because this service has
+// no public address, or because that did not open within 15 seconds. The message says which.
+// No token was made, an earlier one still works, and the public address closes again when no
+// other invitation for a machine outside is open
 func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(409, body)}
 }
 
-// CreateJoinToken503 answers 503. system-unavailable: the target is not known here and
-// qits-system cannot be asked
+// CreateJoinToken503 answers 503. system-unavailable: the node is not known here, and
+// qits-system cannot be asked whether it has a new target of this name. With create it is not
+// needed
 func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }
@@ -10618,6 +10778,9 @@ type NodesEndpoints interface {
 	// ListNodes answers GET /nodes/api/nodes.
 	// Every node
 	ListNodes(ctx context.Context, call ListNodesCall) (ListNodesAnswer, error)
+	// CreateNode answers POST /nodes/api/nodes.
+	// Create a node
+	CreateNode(ctx context.Context, call CreateNodeCall) (CreateNodeAnswer, error)
 	// ListNodeResources answers GET /nodes/api/resources.
 	// What the agent of each node last measured of its machine
 	ListNodeResources(ctx context.Context, call ListNodeResourcesCall) (ListNodeResourcesAnswer, error)
@@ -10633,6 +10796,12 @@ type NodesEndpoints interface {
 	// RemoveNode answers DELETE /nodes/api/nodes/{node}.
 	// Take a node out of the network
 	RemoveNode(ctx context.Context, call RemoveNodeCall) (RemoveNodeAnswer, error)
+	// PutNodeName answers PUT /nodes/api/nodes/{node}/name.
+	// Rename a node
+	PutNodeName(ctx context.Context, call PutNodeNameCall) (PutNodeNameAnswer, error)
+	// DeleteNode answers DELETE /nodes/api/nodes/{node}/entry.
+	// Delete a node from the list
+	DeleteNode(ctx context.Context, call DeleteNodeCall) (DeleteNodeAnswer, error)
 	// RevokeJoinToken answers DELETE /nodes/api/nodes/{node}/join-token.
 	// Take back a join token
 	RevokeJoinToken(ctx context.Context, call RevokeJoinTokenCall) (RevokeJoinTokenAnswer, error)
@@ -10716,7 +10885,7 @@ type NodesEndpoints interface {
 	// Switch a node to a swarm of its own
 	CreateNodeSwarm(ctx context.Context, call CreateNodeSwarmCall) (CreateNodeSwarmAnswer, error)
 	// CreateJoinToken answers POST /nodes/api/join-tokens.
-	// Make a join token for a target
+	// Invite a machine, by a join token for a node
 	CreateJoinToken(ctx context.Context, call CreateJoinTokenCall) (CreateJoinTokenAnswer, error)
 	// ListNodePaths answers GET /nodes/api/nodes/{node}/paths.
 	// How a node reaches its peers
@@ -10742,6 +10911,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 		a, err := h.ListNodes(ctx, ListNodesCall{c})
 		return a.isListNodesAnswer, err
 	}, options...)))
+	mux.Handle(OpCreateNode.Pattern, gate(OpCreateNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CreateNode(ctx, CreateNodeCall{c})
+		return a.isCreateNodeAnswer, err
+	}, options...)))
 	mux.Handle(OpListNodeResources.Pattern, gate(OpListNodeResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListNodeResources(ctx, ListNodeResourcesCall{c})
 		return a.isListNodeResourcesAnswer, err
@@ -10761,6 +10934,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpRemoveNode.Pattern, gate(OpRemoveNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RemoveNode(ctx, RemoveNodeCall{c})
 		return a.isRemoveNodeAnswer, err
+	}, options...)))
+	mux.Handle(OpPutNodeName.Pattern, gate(OpPutNodeName, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutNodeName(ctx, PutNodeNameCall{c})
+		return a.isPutNodeNameAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteNode.Pattern, gate(OpDeleteNode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteNode(ctx, DeleteNodeCall{c})
+		return a.isDeleteNodeAnswer, err
 	}, options...)))
 	mux.Handle(OpRevokeJoinToken.Pattern, gate(OpRevokeJoinToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RevokeJoinToken(ctx, RevokeJoinTokenCall{c})

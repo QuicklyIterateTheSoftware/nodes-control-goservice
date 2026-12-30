@@ -658,6 +658,12 @@ type SwarmSwitch struct {
 	EndedAt     *time.Time
 }
 
+type SystemTarget struct {
+	ID     string
+	Name   string
+	NodeID *string
+}
+
 type TaskContainer struct {
 	NodeID      string
 	ID          string

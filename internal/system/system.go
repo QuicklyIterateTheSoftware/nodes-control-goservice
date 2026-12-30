@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 )
 
 // maxAnswer bounds an answer: a target is about 2 KiB.
@@ -39,16 +38,6 @@ func (c *Client) Targets(ctx context.Context) ([]Target, error) {
 		err = errors.New("qits-system's answer is no list of targets")
 	}
 	return out, err
-}
-
-// Exists reports whether there is a target with this id. Only qits-system's own 404 says no.
-func (c *Client) Exists(ctx context.Context, id string) (bool, error) {
-	var out Target
-	found, err := c.get(ctx, "/api/targets/"+url.PathEscape(id), &out)
-	if err == nil && found && out.ID != id {
-		err = errors.New("qits-system answered for another target")
-	}
-	return found, err
 }
 
 // get reads path into out. A 404 with qits-system's error body is false.

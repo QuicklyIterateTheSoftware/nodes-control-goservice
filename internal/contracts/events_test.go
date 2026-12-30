@@ -27,15 +27,10 @@ import (
 
 // told is what the listeners of the events of qits-system and qits-idp did.
 type told struct {
-	deleted []string
 	users   []string
 	pokes   int
 }
 
-func (n *told) TargetDeleted(_ context.Context, id string) error {
-	n.deleted = append(n.deleted, id)
-	return nil
-}
 func (n *told) Poke() { n.pokes++ }
 func (n *told) UserDeleted(_ context.Context, id string) error {
 	n.users = append(n.users, id)
@@ -50,24 +45,7 @@ func tell(ctx context.Context, consumer, name string, payload []byte) (*told, er
 	return n, listeners[i].Handle(ctx, nil, eventstream.Frame{Name: name, Payload: string(payload)})
 }
 
-// targetDeleted hands the event to its listener, which settles a payload that it cannot read without an error. So
-// what counts is the deletion.
-func targetDeleted(ctx context.Context, payload []byte) error {
-	var event struct{ TargetID string }
-	if err := json.Unmarshal(payload, &event); err != nil {
-		return err
-	}
-	n, err := tell(ctx, bus.DeletedConsumerID, bus.TargetDeleted, payload)
-	if err != nil {
-		return err
-	}
-	if len(n.deleted) != 1 || n.deleted[0] != event.TargetID {
-		return fmt.Errorf("deleted the nodes of %q, not of the target %q", n.deleted, event.TargetID)
-	}
-	return nil
-}
-
-// userDeleted hands the event to its listener. What counts is whose devices go, as with targetDeleted.
+// userDeleted hands the event to its listener, which settles a payload that it cannot read without an error. So what counts is whose devices go.
 func userDeleted(ctx context.Context, payload []byte) error {
 	var event struct{ UserID string }
 	if err := json.Unmarshal(payload, &event); err != nil {

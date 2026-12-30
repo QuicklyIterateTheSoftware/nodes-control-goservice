@@ -582,9 +582,10 @@ func TestANodeIsAway(t *testing.T) {
 	if c := view(t, e, cid(2)); c.State != "waiting" {
 		t.Errorf("reported again: %+v", c)
 	}
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{cid(1), cid(2)} {
+		e.Call(t, testkit.Admin, "DELETE", containersPath+"/"+id, nil)
 	}
+	e.Delete(t, "alpha")
 	for _, table := range []string{"container", "docker_agent", "reported_container", "container_volume"} {
 		if n := count(t, e, table); n != 0 {
 			t.Errorf("%s has %d rows", table, n)

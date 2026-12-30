@@ -288,7 +288,7 @@ func call(t *testing.T, client *http.Client, method, url, token string, headers 
 	return resp.StatusCode, buf.Bytes()
 }
 
-// The whole service, with its certificate and the gate on.
+// The whole service, with its certificate and the gate on. Nothing listens at the address of qits-system.
 func TestTheServiceAsItIsDeployed(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	dsn := tempDB(t)
@@ -358,7 +358,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 			t.Errorf("%s = %d %s, want %d with %s", tc.name, code, body, tc.want, tc.body)
 		}
 	}
-	theCycleOfAnAgent(t, client, secure, dsn, person)
+	theCycleOfAnAgent(t, client, secure, person)
 
 	// A read that waits for a change does not hold up the shutdown.
 	conn, err := pgx.Connect(t.Context(), dsn)
@@ -425,23 +425,16 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 }
 
 // theCycleOfAnAgent is all an agent does, through the certificate and the gate: it joins, reads its list and
-// reports, and none of it has a credential of the platform.
-func theCycleOfAnAgent(t *testing.T, client *http.Client, base, dsn, person string) {
+// reports, and none of it has a credential of the platform. Its node is made with the invitation (nodes-143): qits-system is not there.
+func theCycleOfAnAgent(t *testing.T, client *http.Client, base, person string) {
 	t.Helper()
-	conn, err := pgx.Connect(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(context.Background())
-	if _, err := conn.Exec(t.Context(), "INSERT INTO node (id, target_name, name, revision) VALUES ($1, 'box', 'box', 1)", testkit.ID(2)); err != nil {
-		t.Fatal(err)
-	}
+	id := ""
 	step := func(method, path, token string, body any, out any) {
 		t.Helper()
 		headers := map[string]string{"Host": servedHost}
 		if strings.HasPrefix(path, "/nodes/api/agent/") {
 			headers["Nodes-Agent-Token"] = testkit.Sign(t, "box", jwt.MapClaims{
-				"sub": testkit.ID(2), "aud": "nodes-control.example.test", "jti": rand.Text(),
+				"sub": id, "aud": "nodes-control.example.test", "jti": rand.Text(),
 				"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
 			})
 		}
@@ -462,15 +455,19 @@ func theCycleOfAnAgent(t *testing.T, client *http.Client, base, dsn, person stri
 			}
 		}
 	}
-	var invited struct{ Token string }
-	step("POST", "/nodes/api/join-tokens", person, map[string]any{"target": "box"}, &invited)
+	var invited struct {
+		Token string
+		Node  struct{ ID string }
+	}
+	step("POST", "/nodes/api/join-tokens", person, map[string]any{"target": "box", "create": true}, &invited)
+	id = invited.Node.ID
 	step("POST", "/join", "", testkit.JoinBody(invited.Token, "box"), nil)
 	var list struct{ Self struct{ ID string } }
 	step("GET", "/nodes/api/agent/peers", "", nil, &list)
 	step("PUT", "/nodes/api/agent/report", "", testkit.ReportBody(27812, []string{"192.168.1.5"}), nil)
 	var node struct{ Report *struct{ Port int } }
 	step("GET", "/nodes/api/nodes/box", person, nil, &node)
-	if list.Self.ID != testkit.ID(2) || node.Report == nil || node.Report.Port != 27812 {
+	if list.Self.ID != id || node.Report == nil || node.Report.Port != 27812 {
 		t.Errorf("list %+v, node %+v", list, node)
 	}
 
@@ -482,6 +479,8 @@ func theCycleOfAnAgent(t *testing.T, client *http.Client, base, dsn, person stri
 	if update.State != "install" || update.Version != "2027.101.1" {
 		t.Errorf("%+v", update)
 	}
+	step("PUT", "/nodes/api/nodes/box/name", person, map[string]any{"name": "case"}, nil)
+	step("DELETE", "/nodes/api/nodes/case/entry", person, nil, nil)
 }
 
 // storeOfAgents has the agent of the service, and a newer one.
