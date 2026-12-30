@@ -296,6 +296,21 @@ func TestInstallUpdaterFastPathAndHandoff(t *testing.T) {
 	}
 }
 
+// betweenAttempts is the log of an installUpdaterRetry. Its first line comes once the first attempt has ended, and before the wait for the next one, in the same
+// goroutine: what do changes is complete when the next attempt starts, however slow the machine is.
+type betweenAttempts struct {
+	do  func()
+	log bytes.Buffer
+}
+
+func (b *betweenAttempts) Write(line []byte) (int, error) {
+	if do := b.do; do != nil {
+		b.do = nil
+		do()
+	}
+	return b.log.Write(line)
+}
+
 func TestInstallUpdaterRetry(t *testing.T) {
 	origBackoff := retryBackoff
 	t.Cleanup(func() { retryBackoff = origBackoff })
@@ -306,54 +321,31 @@ func TestInstallUpdaterRetry(t *testing.T) {
 		_ = os.Remove(p.Keeper())
 		_ = os.Remove(p.LifeFile())
 
-		retryBackoff = []time.Duration{80 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 		var attempts atomic.Int32
-		sleeping := make(chan struct{}, 1)
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" && args[1] == service.TrialUnit {
-				n := attempts.Add(1)
-				if n == 1 {
-					select {
-					case sleeping <- struct{}{}:
-					default:
-					}
-					return fmt.Errorf("systemctl start %s: %w", service.TrialUnit, context.DeadlineExceeded)
-				}
+			if args[0] == "start" && args[1] == service.TrialUnit && attempts.Add(1) == 1 {
+				return fmt.Errorf("systemctl start %s: %w", service.TrialUnit, context.DeadlineExceeded)
 			}
 			return nil
 		}
 
-		// Verify lock is NOT held while installUpdaterRetry sleeps between attempts 1 and 2.
-		var lockAcquiredDuringSleep atomic.Bool
-		done := make(chan error, 1)
-		var logBuf bytes.Buffer
-		go func() {
-			done <- installUpdaterRetry(t.Context(), &logBuf, s)
-		}()
-
-		<-sleeping
-		// Give attempt 1 a brief moment to unwind defer unlock() and enter the 80ms sleep.
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			if unlock, err := p.Lock(t.Context(), 0); err == nil {
-				lockAcquiredDuringSleep.Store(true)
-				unlock()
-				break
+		errs := &betweenAttempts{do: func() {
+			unlock, err := p.Lock(t.Context(), 0)
+			if err != nil {
+				t.Errorf("lock was held between two attempts: %v", err)
+				return
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-
-		if err := <-done; err != nil {
-			t.Fatalf("installUpdaterRetry: %v\nlog:\n%s", err, logBuf.String())
-		}
-		if !lockAcquiredDuringSleep.Load() {
-			t.Error("lock was held during retry sleep")
+			unlock()
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
+			t.Fatalf("installUpdaterRetry: %v\nlog:\n%s", err, errs.log.String())
 		}
 		if attempts.Load() != 2 || !p.UpdaterEnabled() {
 			t.Errorf("attempts=%d enabled=%v", attempts.Load(), p.UpdaterEnabled())
 		}
-		logs := logBuf.String()
+		logs := errs.log.String()
 		if !strings.Contains(logs, "level=INFO") || strings.Contains(logs, "level=WARN") {
 			t.Errorf("expected concise INFO retry log without WARN, got:\n%s", logs)
 		}
@@ -388,24 +380,23 @@ func TestInstallUpdaterRetry(t *testing.T) {
 	t.Run("stops cleanly when uninstalled during sleep without recreating UpdateDir", func(t *testing.T) {
 		p := joined(t)
 		_ = os.Remove(p.UnitPath(service.UpdateUnit))
-		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 		var attempts atomic.Int32
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" {
-				if attempts.Add(1) == 1 {
-					// Simulate uninstall removing the unit and UpdateDir right after attempt 1 fails.
-					time.AfterFunc(10*time.Millisecond, func() {
-						_ = os.Remove(p.UnitPath(service.Unit))
-						_ = os.RemoveAll(p.UpdateDir())
-					})
-					return errors.New("slow")
-				}
+			if args[0] == "start" && attempts.Add(1) == 1 {
+				return errors.New("slow")
 			}
 			return nil
 		}
-		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+		errs := &betweenAttempts{do: func() {
+			// An uninstall takes the unit and, last, UpdateDir.
+			if err := errors.Join(os.Remove(p.UnitPath(service.Unit)), os.RemoveAll(p.UpdateDir())); err != nil {
+				t.Errorf("uninstall: %v", err)
+			}
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 			t.Fatalf("expected clean nil after uninstall, got %v", err)
 		}
 		if attempts.Load() != 1 {
@@ -419,25 +410,24 @@ func TestInstallUpdaterRetry(t *testing.T) {
 	t.Run("stops cleanly when binary is replaced during sleep", func(t *testing.T) {
 		p := joined(t)
 		_ = os.Remove(p.UnitPath(service.UpdateUnit))
-		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 		var attempts atomic.Int32
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" {
-				if attempts.Add(1) == 1 {
-					// Atomically replace s.Binary() with a new inode, as an upgrade does.
-					time.AfterFunc(10*time.Millisecond, func() {
-						tmp := p.Binary() + ".next"
-						_ = os.WriteFile(tmp, []byte("newer-agent"), 0o755)
-						_ = os.Rename(tmp, p.Binary())
-					})
-					return errors.New("slow")
-				}
+			if args[0] == "start" && attempts.Add(1) == 1 {
+				return errors.New("slow")
 			}
 			return nil
 		}
-		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+		errs := &betweenAttempts{do: func() {
+			// Atomically replace s.Binary() with a new inode, as an upgrade does.
+			tmp := p.Binary() + ".next"
+			if err := errors.Join(os.WriteFile(tmp, []byte("newer-agent"), 0o755), os.Rename(tmp, p.Binary())); err != nil {
+				t.Errorf("replace the binary: %v", err)
+			}
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 			t.Fatalf("expected clean nil after binary swap, got %v", err)
 		}
 		if attempts.Load() != 1 || p.UpdaterInstalled() {
@@ -457,26 +447,28 @@ func TestInstallUpdaterRetry(t *testing.T) {
 					_ = os.Remove(p.UnitPath(service.UpdateUnit))
 					_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
 				}
-				retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+				retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 				var attempts atomic.Int32
 				s := p.Service
 				s.Systemctl = func(args ...string) error {
-					if args[0] == "start" {
-						if attempts.Add(1) == 1 {
-							time.AfterFunc(10*time.Millisecond, func() {
-								if mode == "disabled" {
-									_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
-								} else {
-									_ = os.Symlink("/dev/null", p.UnitPath(service.UpdateUnit))
-								}
-							})
-							return errors.New("slow")
-						}
+					if args[0] == "start" && attempts.Add(1) == 1 {
+						return errors.New("slow")
 					}
 					return nil
 				}
-				if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+				errs := &betweenAttempts{do: func() {
+					var err error
+					if mode == "disabled" {
+						err = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
+					} else {
+						err = os.Symlink("/dev/null", p.UnitPath(service.UpdateUnit))
+					}
+					if err != nil {
+						t.Errorf("%s: %v", mode, err)
+					}
+				}}
+				if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 					t.Fatalf("%s: expected clean nil, got %v", mode, err)
 				}
 				if attempts.Load() != 1 || p.UpdaterEnabled() {
