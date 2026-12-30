@@ -9968,6 +9968,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "streamLive",
+          "method": "GET",
+          "path": "/nodes/api/live?of=containers",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "containers-asked-by-an-admin-with-wrong-values/streamLive.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },

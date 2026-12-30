@@ -6441,17 +6441,31 @@ paths:
         last one never. There is no replay: after a reconnect the whole state comes again, and a
         container or a swarm service that is not in it is gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
         module qits.wohlben.eu/nodes-control-golib reads it.
+
+        With of=nodes nothing of the above comes but "ready" and "ping", and instead {"kind":"nodes","ids":["..."]} with the
+        ids of the nodes that changed: read again what you show of them. There is no state before "ready", so read
+        everything then. The same roles get all nodes.
       operationId: streamLive
       tags: [Containers]
       x-qits-raw: "a stream of events"
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: of
+        in: query
+        description: "nodes: only which nodes changed. Without it: the containers, the swarm services and the free memory."
+        schema: { type: string, enum: [nodes] }
       responses:
         "200":
           description: "The stream. It stays open"
           content:
             text/event-stream:
               schema: { type: string }
+        "400":
+          description: "invalid-request: of has another value"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "503":

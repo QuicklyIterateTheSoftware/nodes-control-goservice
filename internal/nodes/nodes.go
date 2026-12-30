@@ -218,9 +218,7 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 	for _, suggestion := range fresh {
 		n.Announce(ctx, suggestion)
 	}
-	if changed != nil {
-		n.Changed(ctx, changed)
-	}
+	n.tellOut(ctx, changed)
 	if t.removals {
 		if err := n.TellRemovals(ctx); err != nil {
 			n.Log.WarnContext(ctx, "the removal of a device cannot be told now; KeepTelling tries again", "error", err)

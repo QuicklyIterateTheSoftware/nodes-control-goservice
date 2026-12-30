@@ -872,6 +872,23 @@ the last change, and a reader that reads again after each event ends with the pr
 - An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
 - qits-events keeps the event for 30 days.
 
+### 11.1 The same on the live stream
+
+`GET /nodes/api/live?of=nodes` tells a page the same without the event bus. The event goes once every page reads this (nodes-104).
+
+```
+data:{"kind":"ready"}
+
+data:{"kind":"nodes","ids":["0198c0de-0000-7000-8000-000000000002","0198c0de-0000-7000-8000-000000000003"]}
+```
+
+- **Read everything at each `ready`**, and again after each `nodes`. Nothing says what changed. There is no state before `ready`, and what changed while you were away is not told later.
+- It comes when the event above does, so at most every 5 s, or every 60 s while only agents report. A slow reader gets the ids of several tellings in one frame.
+- During a deployment two tasks serve streams. What the other one told is seen within 5 s, and then `ids` has **every** node. A deleted node is not among them, so read the list again, not only the named nodes.
+- Nothing about containers, swarm services or free memory comes here, and no `nodes` comes without `of`. Another value of `of` is a `400` with `invalid-request`.
+- The roles are those of `GET /nodes/api/nodes`. `ping`, the end of the stream and `503` are as in section 14.10. A control service from before nodes-104 ignores `of` and sends the stream of section 14.10, which
+  never says `nodes`: a frame of the kind `node`, `container` or `service` means that there is no such stream there.
+
 ## 12. Updates of the agent
 
 Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**

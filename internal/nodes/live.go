@@ -39,6 +39,7 @@ type liveStream struct {
 	reads atomic.Int64
 
 	containers, services *liveRows
+	changes              *changesStream
 
 	// taken is what the swarm services take of the nodes, for the rows of these: the read of the services leaves it here, so that the containers never wait for that one.
 	taking sync.Mutex
@@ -87,7 +88,7 @@ type liveRows struct {
 
 // StartLive opens the live stream until ctx ends, which ends every open stream at once.
 func (n *Nodes) StartLive(ctx context.Context) {
-	l := &liveStream{n: n}
+	l := &liveStream{n: n, changes: newChangesStream(ctx, n)}
 	rows := func(kind string, gap time.Duration, frames func(context.Context, int64) ([]live.Frame, error)) *liveRows {
 		return &liveRows{l: l, kind: kind, gap: gap, frames: frames, changed: make(chan struct{}, 1), known: map[string]struct{}{}}
 	}
