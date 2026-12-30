@@ -931,8 +931,9 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"reported_container":   entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			"reported_volume":      entitydocs.Domain("getContainer", "listContainers", "listOrphans"),
 			// The agent has blanked the secrets of the document before it left the machine.
-			"container_inspect": entitydocs.Domain("getContainer"),
-			"orphan_removal":    entitydocs.Domain("listOrphans", "getAgentContainers"),
+			"container_inspect":      entitydocs.Domain("getContainer"),
+			"container_usage_series": entitydocs.Domain("getContainerUsage"),
+			"orphan_removal":         entitydocs.Domain("listOrphans", "getAgentContainers"),
 			// As with the containers: salt and request_mac go nowhere, and of spec only the image, the memory and the readable environment are shown to
 			// others than the agent.
 			"swarm":          entitydocs.Domain("listSwarms", "listSwarmVolumeNodes", "listSubnets"),

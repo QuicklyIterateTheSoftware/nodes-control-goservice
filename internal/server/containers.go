@@ -131,6 +131,38 @@ func (d Deps) GetContainerLogs(ctx context.Context, call apigen.GetContainerLogs
 	return apigen.GetContainerLogs200(page).With("Cache-Control", "no-store"), nil
 }
 
+func (d Deps) GetContainerUsage(ctx context.Context, call apigen.GetContainerUsageCall) (apigen.GetContainerUsageAnswer, error) {
+	from, err := call.From()
+	var to *time.Time
+	if err != nil {
+		err = nodes.Invalid("from must be an RFC3339 timestamp")
+	} else if to, err = call.To(); err != nil {
+		err = nodes.Invalid("to must be an RFC3339 timestamp")
+	}
+	var series apigen.ContainerUsageSeries
+	if err == nil {
+		claims := auth.ClaimsFrom(ctx)
+		only := claims.Subject
+		if !claims.PlainServiceClient() {
+			for _, role := range readers {
+				if claims.HasRole(role) {
+					only = ""
+					break
+				}
+			}
+		}
+		series, err = d.Nodes.ContainerUsage(ctx, call.Container(), only, from, to)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetContainerUsageAnswer]{
+			400: apigen.GetContainerUsage400,
+			403: apigen.GetContainerUsage403,
+			404: apigen.GetContainerUsage404,
+		})
+	}
+	return apigen.GetContainerUsage200(series).With("Cache-Control", "no-store"), nil
+}
+
 func (d Deps) ListOrphans(ctx context.Context, _ apigen.ListOrphansCall) (none apigen.ListOrphansAnswer, _ error) {
 	list, err := d.Nodes.Orphans(ctx)
 	if err != nil {

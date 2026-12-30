@@ -193,6 +193,7 @@ func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	e.Nodes.Usage = nil
 	e.Exec(t, "DELETE FROM service")
+	e.Exec(t, "DELETE FROM container_usage_series")
 	e.Exec(t, "DELETE FROM swarm")
 	e.Exec(t, "DELETE FROM system_target")
 	e.Exec(t, "SELECT set_config('nodes.delete', 'on', true); DELETE FROM node") // without arguments it is one transaction

@@ -18,19 +18,24 @@ type ContainersUsage struct {
 	// Node is what the whole machine used at the moment of the readings.
 	Node       *MachineUsage    `json:"node"`
 	Containers []ContainerUsage `json:"containers"`
+	// Series holds buffered 5 s samples of managed containers (with qits.nodes.id) and their node (qits-5973).
+	Series []ContainerUsageSeries `json:"series,omitempty"`
 	// Live is a report in between, for those who look at it now (nodes-153).
 	Live bool `json:"live,omitempty"`
 }
 
 // MachineUsage are the totals of the machine since it started, and its memory now.
 type MachineUsage struct {
-	At          time.Time `json:"at"`
-	Cores       *int      `json:"cores"`
-	CPUMs       *int64    `json:"cpuMs"`
-	MemoryBytes *int64    `json:"memoryBytes"`
-	UsedBytes   *int64    `json:"usedBytes"`
-	ReadBytes   *int64    `json:"readBytes"`
-	WriteBytes  *int64    `json:"writeBytes"`
+	At           time.Time `json:"at"`
+	Cores        *int      `json:"cores"`
+	CPUMs        *int64    `json:"cpuMs"`
+	MemoryBytes  *int64    `json:"memoryBytes"`
+	UsedBytes    *int64    `json:"usedBytes"`
+	ReadBytes    *int64    `json:"readBytes"`
+	WriteBytes   *int64    `json:"writeBytes"`
+	WaitCPUMs    *int64    `json:"waitCpuMs,omitempty"`
+	WaitDiskMs   *int64    `json:"waitDiskMs,omitempty"`
+	WaitMemoryMs *int64    `json:"waitMemoryMs,omitempty"`
 }
 
 // ContainerUsage is one container. The names that say whose it is are labels of Docker, as they came.
@@ -56,9 +61,43 @@ type ContainerUsage struct {
 	EndedAt  *time.Time `json:"endedAt"`
 	ExitCode *int       `json:"exitCode"`
 
-	Memory MemoryUse `json:"memory"`
-	CPUMs  *int64    `json:"cpuMs"`
-	Disk   *DiskUse  `json:"disk"` // nil where the kernel does not count it for a container, as on ZFS
+	Memory       MemoryUse `json:"memory"`
+	CPUMs        *int64    `json:"cpuMs"`
+	Disk         *DiskUse  `json:"disk"` // nil where the kernel does not count it for a container, as on ZFS
+	WaitCPUMs    *int64    `json:"waitCpuMs,omitempty"`
+	WaitDiskMs   *int64    `json:"waitDiskMs,omitempty"`
+	WaitMemoryMs *int64    `json:"waitMemoryMs,omitempty"`
+}
+
+// ContainerUsageSeries is a batch of 5 s samples for one managed container and its node.
+type ContainerUsageSeries struct {
+	Container       string                `json:"container"`
+	Consumer        *string               `json:"consumer,omitempty"`
+	StartedAt       time.Time             `json:"startedAt"`
+	EndedAt         *time.Time            `json:"endedAt,omitempty"`
+	Cores           *int                  `json:"cores,omitempty"`
+	NodeMemoryBytes *int64                `json:"nodeMemoryBytes,omitempty"`
+	DiskMeasured    bool                  `json:"diskMeasured"`
+	Points          []ContainerUsagePoint `json:"points"`
+}
+
+// ContainerUsagePoint is one 5 s reading of a managed container and its node at the same timestamp.
+type ContainerUsagePoint struct {
+	At               time.Time `json:"at"`
+	CPUMs            *int64    `json:"cpuMs"`
+	MemoryBytes      *int64    `json:"memoryBytes"`
+	ReadBytes        *int64    `json:"readBytes"`
+	WriteBytes       *int64    `json:"writeBytes"`
+	WaitCPUMs        *int64    `json:"waitCpuMs"`
+	WaitDiskMs       *int64    `json:"waitDiskMs"`
+	WaitMemoryMs     *int64    `json:"waitMemoryMs"`
+	NodeCPUMs        *int64    `json:"nodeCpuMs"`
+	NodeMemoryBytes  *int64    `json:"nodeMemoryBytes"`
+	NodeReadBytes    *int64    `json:"nodeReadBytes"`
+	NodeWriteBytes   *int64    `json:"nodeWriteBytes"`
+	NodeWaitCPUMs    *int64    `json:"nodeWaitCpuMs"`
+	NodeWaitDiskMs   *int64    `json:"nodeWaitDiskMs"`
+	NodeWaitMemoryMs *int64    `json:"nodeWaitMemoryMs"`
 }
 
 // MemoryUse is the memory of a container's cgroup.
@@ -110,6 +149,21 @@ func (u ContainersUsage) shifted(skew time.Duration) ContainersUsage {
 		if c.EndedAt != nil {
 			ended := c.EndedAt.Add(skew)
 			c.EndedAt = &ended
+		}
+	}
+	if len(u.Series) > 0 {
+		u.Series = slices.Clone(u.Series)
+		for i := range u.Series {
+			s := &u.Series[i]
+			s.StartedAt = s.StartedAt.Add(skew)
+			if s.EndedAt != nil {
+				ended := s.EndedAt.Add(skew)
+				s.EndedAt = &ended
+			}
+			s.Points = slices.Clone(s.Points)
+			for j := range s.Points {
+				s.Points[j].At = s.Points[j].At.Add(skew)
+			}
 		}
 	}
 	return u

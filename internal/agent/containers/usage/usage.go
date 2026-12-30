@@ -34,10 +34,13 @@ const (
 	readEvery   = 5 * time.Second
 	lookEvery   = time.Minute
 	reportEvery = time.Minute
+	seriesEvery = 15 * time.Second
 	// endedFor is how long after its end a container that was killed for memory is still told of when this process has not seen it run.
 	endedFor = 24 * time.Hour
 	// maxClosing bounds the closing records that wait while the control service is away. The oldest go first.
 	maxClosing = 1000
+	// maxSeriesPoints bounds buffered 5 s points per managed container while the control service is away.
+	maxSeriesPoints = 500
 )
 
 const (
@@ -78,12 +81,14 @@ type Loop struct {
 	disk    bool          // the kernel counts the disk use of a container
 	said    map[string]bool
 
-	mu       sync.Mutex
-	known    map[string]*container
-	closing  []control.ContainerUsage
-	past     map[string]past // of all containers here that have ended once, which a restart of this process must not lose
-	reported time.Time
-	watched  time.Time // until when each reading is sent
+	mu             sync.Mutex
+	known          map[string]*container
+	closing        []control.ContainerUsage
+	closingSeries  []control.ContainerUsageSeries
+	past           map[string]past // of all containers here that have ended once, which a restart of this process must not lose
+	reported       time.Time
+	seriesReported time.Time
+	watched        time.Time // until when each reading is sent
 }
 
 // past is what ended runs of a container leave: the kernel's counters begin anew when the same container starts again.
@@ -99,6 +104,10 @@ type container struct {
 	last                      reading
 	highestAnon, highestInUse *int64
 	pendingAnon, pendingInUse *int64 // of a report that is under way
+	series                    []control.ContainerUsagePoint
+	pendingSeries             []control.ContainerUsagePoint
+	cores                     *int
+	nodeMemoryBytes           *int64
 }
 
 func newLoop(h Host, o Options) *Loop {
@@ -312,6 +321,25 @@ func (l *Loop) end(k *container, at time.Time, code *int, killed bool) {
 	p := l.past[k.is.ID]
 	p.Ended = at
 	defer func() { l.past[k.is.ID] = p }()
+	if k.is.Container != nil {
+		m := l.machine(at)
+		pts := slices.Clone(k.series)
+		k.series = nil
+		if !k.last.at.IsZero() && (len(pts) == 0 || !pts[len(pts)-1].At.Equal(at)) {
+			pts = append(pts, usagePoint(at, k.last, m))
+		}
+		ended := at
+		l.closeSeries(control.ContainerUsageSeries{
+			Container:       *k.is.Container,
+			Consumer:        k.is.Consumer,
+			StartedAt:       k.is.StartedAt,
+			EndedAt:         &ended,
+			Cores:           cmp.Or(m.Cores, k.cores),
+			NodeMemoryBytes: cmp.Or(m.MemoryBytes, k.nodeMemoryBytes),
+			DiskMeasured:    l.disk,
+			Points:          pts,
+		})
+	}
 	if k.last.at.IsZero() && !killed {
 		return // too short for one reading: nothing is known of it
 	}
@@ -335,6 +363,39 @@ func (l *Loop) close(c control.ContainerUsage) {
 	l.wake()
 }
 
+func (l *Loop) closeSeries(s control.ContainerUsageSeries) {
+	l.closingSeries = append(l.closingSeries, s)
+	if over := len(l.closingSeries) - maxClosing; over > 0 {
+		l.closingSeries = slices.Delete(l.closingSeries, 0, over)
+	}
+	l.wake()
+}
+
+func usagePoint(at time.Time, r reading, m *control.MachineUsage) control.ContainerUsagePoint {
+	p := control.ContainerUsagePoint{
+		At:           at,
+		CPUMs:        r.cpuMs,
+		MemoryBytes:  r.inUse,
+		WaitCPUMs:    r.waitCpuMs,
+		WaitDiskMs:   r.waitDiskMs,
+		WaitMemoryMs: r.waitMemoryMs,
+	}
+	if r.disk != nil {
+		rb, wb := r.disk.ReadBytes, r.disk.WriteBytes
+		p.ReadBytes, p.WriteBytes = &rb, &wb
+	}
+	if m != nil {
+		p.NodeCPUMs = m.CPUMs
+		p.NodeMemoryBytes = m.UsedBytes
+		p.NodeReadBytes = m.ReadBytes
+		p.NodeWriteBytes = m.WriteBytes
+		p.NodeWaitCPUMs = m.WaitCPUMs
+		p.NodeWaitDiskMs = m.WaitDiskMs
+		p.NodeWaitMemoryMs = m.WaitMemoryMs
+	}
+	return p
+}
+
 func (l *Loop) save() {
 	raw, err := json.Marshal(l.past)
 	if err == nil {
@@ -356,7 +417,9 @@ func (l *Loop) wake() {
 func (l *Loop) read(ctx context.Context) {
 	at := l.host.Now().UTC()
 	l.mu.Lock()
+	m := l.machine(at)
 	var gone []string
+	hasSeries := false
 	for id, k := range l.known {
 		if k.dir == "" {
 			continue
@@ -369,8 +432,17 @@ func (l *Loop) read(ctx context.Context) {
 		}
 		r.at = at
 		k.last, k.highestAnon, k.highestInUse = r, higher(k.highestAnon, r.anon), higher(k.highestInUse, r.inUse)
+		if k.is.Container != nil {
+			k.cores, k.nodeMemoryBytes = m.Cores, m.MemoryBytes
+			k.series = append(k.series, usagePoint(at, r, m))
+			if over := len(k.series) - maxSeriesPoints; over > 0 {
+				k.series = slices.Delete(k.series, 0, over)
+			}
+			hasSeries = true
+		}
 	}
-	if at.Sub(l.reported) >= reportEvery || at.Before(l.reported) || at.Before(l.watched) {
+	if at.Sub(l.reported) >= reportEvery || at.Before(l.reported) || at.Before(l.watched) ||
+		hasSeries && (at.Sub(l.seriesReported) >= seriesEvery || at.Before(l.seriesReported)) {
 		l.wake()
 	}
 	l.mu.Unlock()
@@ -406,11 +478,11 @@ func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 	now := l.host.Now().UTC()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	u = &control.ContainersUsage{Containers: slices.Clone(l.closing)}
-	closing := len(l.closing)
-	l.closing = nil
+	u = &control.ContainersUsage{Containers: slices.Clone(l.closing), Series: slices.Clone(l.closingSeries)}
+	closing, closingSeries := len(l.closing), len(l.closingSeries)
+	l.closing, l.closingSeries = nil, nil
 	all := now.Sub(l.reported) >= reportEvery || now.Before(l.reported)
-	var sent []*container
+	var sent, seriesSent []*container
 	if all {
 		u.Node = l.machine(now)
 		for _, id := range slices.Sorted(maps.Keys(l.known)) {
@@ -422,10 +494,31 @@ func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 		}
 		l.reported = now // a failure waits for the next minute as well
 	}
+	seriesDue := all || closing > 0 || closingSeries > 0 || now.Sub(l.seriesReported) >= seriesEvery || now.Before(l.seriesReported)
+	if seriesDue {
+		for _, id := range slices.Sorted(maps.Keys(l.known)) {
+			if k := l.known[id]; k.is.Container != nil && len(k.series) > 0 {
+				u.Series = append(u.Series, control.ContainerUsageSeries{
+					Container:       *k.is.Container,
+					Consumer:        k.is.Consumer,
+					StartedAt:       k.is.StartedAt,
+					Cores:           k.cores,
+					NodeMemoryBytes: k.nodeMemoryBytes,
+					DiskMeasured:    l.disk,
+					Points:          k.series,
+				})
+				k.pendingSeries, k.series = k.series, nil
+				seriesSent = append(seriesSent, k)
+			}
+		}
+		if len(u.Series) > 0 {
+			l.seriesReported = now
+		}
+	}
 	watched := now.Before(l.watched)
 	switch {
 	case all:
-	case len(u.Containers) > 0: // what ended goes on to everybody, so it is no live report
+	case len(u.Containers) > 0 || len(u.Series) > 0: // what ended or buffered series goes on to the control service, so it is no live report
 		if watched {
 			l.wake()
 		}
@@ -445,10 +538,23 @@ func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 			}
 			k.pendingAnon, k.pendingInUse = nil, nil
 		}
+		for _, k := range seriesSent {
+			if !ok {
+				k.series = append(k.pendingSeries, k.series...)
+				if over := len(k.series) - maxSeriesPoints; over > 0 {
+					k.series = slices.Delete(k.series, 0, over)
+				}
+			}
+			k.pendingSeries = nil
+		}
 		if !ok {
 			l.closing = append(u.Containers[:closing:closing], l.closing...)
 			if over := len(l.closing) - maxClosing; over > 0 {
 				l.closing = slices.Delete(l.closing, 0, over)
+			}
+			l.closingSeries = append(u.Series[:closingSeries:closingSeries], l.closingSeries...)
+			if over := len(l.closingSeries) - maxClosing; over > 0 {
+				l.closingSeries = slices.Delete(l.closingSeries, 0, over)
 			}
 		}
 	}
@@ -469,6 +575,7 @@ func (l *Loop) usageOf(k *container) control.ContainerUsage {
 	c, r := k.is, k.last
 	events := l.past[c.ID].plus(r.events)
 	c.At, c.CPUMs, c.Disk = r.at, r.cpuMs, r.disk
+	c.WaitCPUMs, c.WaitDiskMs, c.WaitMemoryMs = r.waitCpuMs, r.waitDiskMs, r.waitMemoryMs
 	c.Memory = control.MemoryUse{CurrentBytes: r.current, AnonBytes: r.anon, FileBytes: r.file, InUseBytes: r.inUse, PeakBytes: r.peak, LimitBytes: r.limit,
 		HighestAnonBytes: higher(higher(k.pendingAnon, k.highestAnon), r.anon), HighestInUseBytes: higher(higher(k.pendingInUse, k.highestInUse), r.inUse),
 		Kills: events.Kills, LimitHits: events.LimitHits, OutEvents: events.Out}

@@ -761,6 +761,9 @@ type AgentContainersUsage struct {
 	// containers.
 	Node       *AgentMachineUsage    `json:"node"`
 	Containers []AgentContainerUsage `json:"containers"`
+	// Buffered 5 s samples of managed containers (with qits.nodes.id) and their node, batched
+	// periodically and flushed on exit (qits-5973).
+	Series []AgentContainerSeries `json:"series,omitempty"`
 	// A report in between, since the wanted list says watchUntil. It is for the open streams
 	// only, and nothing of it is passed on. Left out: false.
 	Live *bool `json:"live,omitempty"`
@@ -777,6 +780,12 @@ type AgentMachineUsage struct {
 	// Of its whole disks since its start. Null on ZFS.
 	ReadBytes  *int64 `json:"readBytes"`
 	WriteBytes *int64 `json:"writeBytes"`
+	// Linux PSI /proc/pressure/cpu some total in ms.
+	WaitCpuMs *int64 `json:"waitCpuMs"`
+	// Linux PSI /proc/pressure/io some total in ms.
+	WaitDiskMs *int64 `json:"waitDiskMs"`
+	// Linux PSI /proc/pressure/memory some total in ms.
+	WaitMemoryMs *int64 `json:"waitMemoryMs"`
 }
 
 // AgentContainerUsage: One container: its last reading, and the labels that say whose it is.
@@ -806,6 +815,67 @@ type AgentContainerUsage struct {
 	CpuMs    *int64         `json:"cpuMs"`
 	// Null where the kernel does not count it for a container, as on ZFS.
 	Disk *AgentDiskUse `json:"disk"`
+	// Linux PSI cpu.pressure some total in ms.
+	WaitCpuMs *int64 `json:"waitCpuMs"`
+	// Linux PSI io.pressure some total in ms.
+	WaitDiskMs *int64 `json:"waitDiskMs"`
+	// Linux PSI memory.pressure some total in ms.
+	WaitMemoryMs *int64 `json:"waitMemoryMs"`
+}
+
+// AgentContainerSeries: Buffered 5 s samples of one managed container and its node.
+type AgentContainerSeries struct {
+	// The container id at this service (qits.nodes.id).
+	Container string    `json:"container"`
+	Consumer  *string   `json:"consumer"`
+	StartedAt time.Time `json:"startedAt"`
+	// Non-null on the closing flush after the container exited.
+	EndedAt *time.Time `json:"endedAt"`
+	Cores   *int32     `json:"cores"`
+	// Total RAM of the node, in bytes.
+	NodeMemoryBytes *int64 `json:"nodeMemoryBytes"`
+	// Whether the kernel counts per-container disk I/O on this node (false on ZFS).
+	DiskMeasured bool                  `json:"diskMeasured"`
+	Points       []ContainerUsagePoint `json:"points"`
+}
+
+// ContainerUsageSeries: The 5 s course over time of a managed container and its node, kept
+// for 24 h after the container ends (qits-5973).
+type ContainerUsageSeries struct {
+	ContainerID string `json:"containerId"`
+	Node        string `json:"node"`
+	Cores       *int32 `json:"cores"`
+	// Total RAM of the node, in bytes.
+	NodeMemoryBytes *int64 `json:"nodeMemoryBytes"`
+	// Whether the kernel counts per-container disk I/O on this node (false on ZFS).
+	DiskMeasured bool `json:"diskMeasured"`
+	// When the container ended, or null while it is still running.
+	EndedAt *time.Time `json:"endedAt"`
+	// Nominal spacing of points in seconds (starts at 5 and doubles when thinned to stay within
+	// 200 points).
+	EverySeconds int32                 `json:"everySeconds"`
+	Points       []ContainerUsagePoint `json:"points"`
+}
+
+// ContainerUsagePoint is the document's schema.
+type ContainerUsagePoint struct {
+	At    time.Time `json:"at"`
+	CpuMs *int64    `json:"cpuMs"`
+	// Container in-use memory (memory.current less active_file and inactive_file).
+	MemoryBytes  *int64 `json:"memoryBytes"`
+	ReadBytes    *int64 `json:"readBytes"`
+	WriteBytes   *int64 `json:"writeBytes"`
+	WaitCpuMs    *int64 `json:"waitCpuMs"`
+	WaitDiskMs   *int64 `json:"waitDiskMs"`
+	WaitMemoryMs *int64 `json:"waitMemoryMs"`
+	NodeCpuMs    *int64 `json:"nodeCpuMs"`
+	// Node used memory (MemTotal less MemAvailable).
+	NodeMemoryBytes  *int64 `json:"nodeMemoryBytes"`
+	NodeReadBytes    *int64 `json:"nodeReadBytes"`
+	NodeWriteBytes   *int64 `json:"nodeWriteBytes"`
+	NodeWaitCpuMs    *int64 `json:"nodeWaitCpuMs"`
+	NodeWaitDiskMs   *int64 `json:"nodeWaitDiskMs"`
+	NodeWaitMemoryMs *int64 `json:"nodeWaitMemoryMs"`
 }
 
 // AgentDiskUse is the document's schema.
@@ -10063,6 +10133,62 @@ func GetContainerLogs504(body Problem) GetContainerLogsAnswer {
 	return GetContainerLogsAnswer{apicall.JSON(504, body)}
 }
 
+// OpGetContainerUsage is the operation getContainerUsage.
+var OpGetContainerUsage = apicall.Operation{ID: "getContainerUsage", Pattern: "GET /nodes/api/containers/{container}/usage"}
+
+// GetContainerUsageCall is a call of getContainerUsage.
+type GetContainerUsageCall struct{ isGetContainerUsageCall apicall.Call }
+
+// Container is the path parameter container. Its id, a UUID.
+func (c GetContainerUsageCall) Container() string {
+	return c.isGetContainerUsageCall.Text("path", "container")
+}
+
+// From is the query parameter from. Include only points at or after this RFC3339 timestamp.
+func (c GetContainerUsageCall) From() (*time.Time, error) {
+	return apicall.Optional(c.isGetContainerUsageCall, "query", "from", apicall.Time)
+}
+
+// To is the query parameter to. Include only points at or before this RFC3339 timestamp.
+func (c GetContainerUsageCall) To() (*time.Time, error) {
+	return apicall.Optional(c.isGetContainerUsageCall, "query", "to", apicall.Time)
+}
+
+// GetContainerUsageAnswer is an answer of getContainerUsage. Only the functions below make one.
+type GetContainerUsageAnswer struct{ isGetContainerUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetContainerUsageAnswer) With(name, value string) GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{a.isGetContainerUsageAnswer.With(name, value)}
+}
+
+// GetContainerUsage200 answers 200. The container's usage series, oldest point first
+func GetContainerUsage200(body ContainerUsageSeries) GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{apicall.JSON(200, body)}
+}
+
+// GetContainerUsage400 answers 400. invalid-request: invalid container UUID or time range
+func GetContainerUsage400(body Problem) GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{apicall.JSON(400, body)}
+}
+
+// GetContainerUsage401 answers 401. Not signed in
+func GetContainerUsage401() GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{apicall.Empty(401)}
+}
+
+// GetContainerUsage403 answers 403. The caller has none of the roles, or other-container:
+// another service requested this container
+func GetContainerUsage403(body Problem) GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{apicall.JSON(403, body)}
+}
+
+// GetContainerUsage404 answers 404. unknown-container: none has this id, or its usage series
+// expired
+func GetContainerUsage404(body Problem) GetContainerUsageAnswer {
+	return GetContainerUsageAnswer{apicall.JSON(404, body)}
+}
+
 // OpListOrphans is the operation listOrphans.
 var OpListOrphans = apicall.Operation{ID: "listOrphans", Pattern: "GET /nodes/api/orphans"}
 
@@ -12219,6 +12345,9 @@ type ContainersEndpoints interface {
 	// GetContainerLogs answers GET /nodes/api/containers/{container}/logs.
 	// A page of the logs of a container
 	GetContainerLogs(ctx context.Context, call GetContainerLogsCall) (GetContainerLogsAnswer, error)
+	// GetContainerUsage answers GET /nodes/api/containers/{container}/usage.
+	// The 5 s usage series of a managed container and its node
+	GetContainerUsage(ctx context.Context, call GetContainerUsageCall) (GetContainerUsageAnswer, error)
 	// ListOrphans answers GET /nodes/api/orphans.
 	// Containers, volumes and services that nobody has a place for
 	ListOrphans(ctx context.Context, call ListOrphansCall) (ListOrphansAnswer, error)
@@ -12267,6 +12396,10 @@ func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gat
 	mux.Handle(OpGetContainerLogs.Pattern, gate(OpGetContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetContainerLogs(ctx, GetContainerLogsCall{c})
 		return a.isGetContainerLogsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetContainerUsage.Pattern, gate(OpGetContainerUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetContainerUsage(ctx, GetContainerUsageCall{c})
+		return a.isGetContainerUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpListOrphans.Pattern, gate(OpListOrphans, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListOrphans(ctx, ListOrphansCall{c})

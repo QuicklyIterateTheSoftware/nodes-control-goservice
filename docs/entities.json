@@ -288,6 +288,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ContainerUsageSeries",
+      "table": "container_usage_series",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getContainerUsage",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/usage",
+          "dto": "ContainerUsageSeries",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.ContainerVolume",
       "table": "container_volume",
       "marking": "domain",

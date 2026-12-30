@@ -6,7 +6,9 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -117,4 +119,94 @@ func TestUsageIsRefused(t *testing.T) {
 	e.Refused(t, 503, "unavailable", "", "PUT", usagePath, good, alpha.headers(t)...)
 	e.Nodes.Usage = nil // a service that has no qits-observability
 	e.Must(t, "", "PUT", usagePath, good, nil, alpha.headers(t)...)
+}
+
+func TestContainerUsageSeriesEndpoint(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+
+	// Request a container as service client "dev-qits-release".
+	id := cid(11)
+	e.Must(t, "dev-qits-release", "PUT", "/nodes/api/containers/"+id, request(512, map[string]any{"consumer": "qits-release", "reference": "qits-5973-c1"}), nil)
+
+	// Before any usage report arrives, owning service and admin get 200 with empty points; another service gets 403.
+	var empty apigen.ContainerUsageSeries
+	e.Must(t, "dev-qits-release", "GET", "/nodes/api/containers/"+id+"/usage", nil, &empty)
+	if empty.ContainerID != id || empty.Node != "alpha" || len(empty.Points) != 0 || empty.EverySeconds != 5 {
+		t.Fatalf("empty series: %+v", empty)
+	}
+	e.Refused(t, 403, "other-container", "dev-qits-workspaces", "GET", "/nodes/api/containers/"+id+"/usage", nil)
+
+	// Series-only PUT does not trigger OTLP forwarding (e.Nodes.Usage).
+	otlpCalls := 0
+	e.Nodes.Usage = func(context.Context, nodes.UsageOf) error { otlpCalls++; return nil }
+
+	t0 := e.Clock.Now().UTC().Add(-15 * time.Second).Truncate(time.Second)
+	t1 := t0.Add(5 * time.Second)
+	t2 := t0.Add(10 * time.Second)
+	pt := func(at time.Time, cpu, mem, waitCpu, nodeMem int64) map[string]any {
+		return map[string]any{
+			"at": at.Format(time.RFC3339), "cpuMs": cpu, "memoryBytes": mem, "readBytes": 100, "writeBytes": 200,
+			"waitCpuMs": waitCpu, "waitDiskMs": 2, "waitMemoryMs": 3,
+			"nodeCpuMs": 500, "nodeMemoryBytes": nodeMem, "nodeReadBytes": 1000, "nodeWriteBytes": 2000,
+			"nodeWaitCpuMs": 10, "nodeWaitDiskMs": 20, "nodeWaitMemoryMs": 30,
+		}
+	}
+	e.Must(t, "", "PUT", usagePath, map[string]any{
+		"node":       nil,
+		"containers": []any{},
+		"series": []any{map[string]any{
+			"container": id, "consumer": "qits-release", "startedAt": t0.Format(time.RFC3339),
+			"cores": 8, "nodeMemoryBytes": 16 << 30, "diskMeasured": true,
+			"points": []any{pt(t0, 10, 1000, 1, 4000), pt(t1, 20, 2000, 2, 5000)},
+		}},
+	}, nil, alpha.headers(t)...)
+	if otlpCalls != 0 {
+		t.Fatalf("series-only report called OTLP %d times, want 0", otlpCalls)
+	}
+
+	// Give up the container (deletes container row on next agent report), then send closing series record.
+	e.Must(t, "dev-qits-release", "DELETE", "/nodes/api/containers/"+id, nil, nil)
+	e.Must(t, "", "PUT", usagePath, map[string]any{
+		"node":       nil,
+		"containers": []any{},
+		"series": []any{map[string]any{
+			"container": id, "consumer": "qits-release", "startedAt": t0.Format(time.RFC3339), "endedAt": t2.Format(time.RFC3339),
+			"cores": 8, "nodeMemoryBytes": 16 << 30, "diskMeasured": true,
+			"points": []any{pt(t2, 30, 1500, 3, 4500)},
+		}},
+	}, nil, alpha.headers(t)...)
+
+	// Owning service and admin still read all 3 points with endedAt set.
+	var got apigen.ContainerUsageSeries
+	e.Must(t, "dev-qits-release", "GET", "/nodes/api/containers/"+id+"/usage", nil, &got)
+	if got.ContainerID != id || got.Node != "alpha" || got.Cores == nil || *got.Cores != 8 || !got.DiskMeasured || got.EndedAt == nil || !got.EndedAt.Equal(t2) || len(got.Points) != 3 {
+		t.Fatalf("unexpected series: %+v", got)
+	}
+	e.Must(t, testkit.Admin, "GET", "/nodes/api/containers/"+id+"/usage", nil, &got)
+	if len(got.Points) != 3 {
+		t.Fatalf("admin got %d points, want 3", len(got.Points))
+	}
+
+	// Filtering with from and to.
+	var filtered apigen.ContainerUsageSeries
+	e.Must(t, "dev-qits-release", "GET", "/nodes/api/containers/"+id+"/usage?from="+t1.Format(time.RFC3339)+"&to="+t1.Format(time.RFC3339), nil, &filtered)
+	if len(filtered.Points) != 1 || !filtered.Points[0].At.Equal(t1) {
+		t.Fatalf("filtered points: %+v", filtered.Points)
+	}
+
+	// Auth and validation errors.
+	e.Refused(t, 403, "other-container", "dev-qits-workspaces", "GET", "/nodes/api/containers/"+id+"/usage", nil)
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "GET", "/nodes/api/containers/not-a-uuid/usage", nil)
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "GET", "/nodes/api/containers/"+id+"/usage?from=nope", nil)
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "GET", "/nodes/api/containers/"+id+"/usage?from="+t2.Format(time.RFC3339)+"&to="+t0.Format(time.RFC3339), nil)
+	e.Refused(t, 404, "unknown-container", testkit.Admin, "GET", "/nodes/api/containers/"+cid(99)+"/usage", nil)
+
+	// After 24 h past endedAt, series expires (404) and PruneUsageSeries removes it.
+	e.Clock.Set(t2.Add(24*time.Hour + time.Minute))
+	e.Refused(t, 404, "unknown-container", "dev-qits-release", "GET", "/nodes/api/containers/"+id+"/usage", nil)
+	if err := e.Nodes.PruneUsageSeries(t.Context()); err != nil {
+		t.Fatalf("PruneUsageSeries: %v", err)
+	}
 }

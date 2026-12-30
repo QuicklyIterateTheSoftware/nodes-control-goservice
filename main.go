@@ -194,6 +194,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
 	go network.KeepDiskHistoryPruned(ctx, time.Hour)
+	go network.KeepUsageSeriesPruned(ctx, time.Hour)
 	go network.KeepMaintenance(ctx, time.Second)
 	go network.KeepMirrorClients(ctx, 10*time.Second)
 	go network.Terminals.RunReaper(ctx)

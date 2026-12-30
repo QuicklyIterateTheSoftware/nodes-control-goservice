@@ -103,8 +103,15 @@ func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentCont
 		}
 		u.Owners[i] = containerOwner(c, consumer, reference)
 	}
-	n.use.take(u, all)
-	if n.Usage == nil || is(r.Live) {
+	if all || len(u.Containers) > 0 {
+		n.use.take(u, all)
+	}
+	if !is(r.Live) && len(r.Series) > 0 {
+		if err := n.recordSeries(ctx, node.TargetName, known, r.Series, n.now().UTC()); err != nil {
+			return err
+		}
+	}
+	if n.Usage == nil || is(r.Live) || (u.Machine == nil && len(u.Containers) == 0) {
 		return nil
 	}
 	if err := n.Usage(ctx, u); err != nil {
@@ -119,11 +126,14 @@ func saneUsage(r apigen.AgentContainersUsage, now time.Time) (sane apigen.AgentC
 	if len(r.Containers) > maxReportedThings {
 		return r, nil, Invalid("%d containers, more than %d", len(r.Containers), maxReportedThings)
 	}
+	if len(r.Series) > maxReportedThings {
+		return r, nil, Invalid("%d series, more than %d", len(r.Series), maxReportedThings)
+	}
 	late := now.Add(5 * time.Minute)
 	negative := func(values ...*int64) bool {
 		return slices.ContainsFunc(values, func(v *int64) bool { return v != nil && *v < 0 })
 	}
-	if m := r.Node; m != nil && (negative(m.CpuMs, m.MemoryBytes, m.UsedBytes, m.ReadBytes, m.WriteBytes) || m.Cores != nil && *m.Cores < 1 || m.At.IsZero() || m.At.After(late)) {
+	if m := r.Node; m != nil && (negative(m.CpuMs, m.MemoryBytes, m.UsedBytes, m.ReadBytes, m.WriteBytes, m.WaitCpuMs, m.WaitDiskMs, m.WaitMemoryMs) || m.Cores != nil && *m.Cores < 1 || m.At.IsZero() || m.At.After(late)) {
 		r.Node, wrong = nil, append(wrong, "node has a figure below 0, or no time that can be")
 	}
 	fault := func(c apigen.AgentContainerUsage) string {
@@ -135,7 +145,7 @@ func saneUsage(r apigen.AgentContainersUsage, now time.Time) (sane apigen.AgentC
 			return "name has 1 to 255 bytes"
 		case c.At.IsZero() || c.At.After(late):
 			return "at is missing or of the future"
-		case negative(m.CurrentBytes, m.AnonBytes, m.FileBytes, m.InUseBytes, m.HighestAnonBytes, m.HighestInUseBytes, m.PeakBytes, m.LimitBytes, &m.Kills, &m.LimitHits, &m.OutOfMemoryEvents, c.CpuMs),
+		case negative(m.CurrentBytes, m.AnonBytes, m.FileBytes, m.InUseBytes, m.HighestAnonBytes, m.HighestInUseBytes, m.PeakBytes, m.LimitBytes, &m.Kills, &m.LimitHits, &m.OutOfMemoryEvents, c.CpuMs, c.WaitCpuMs, c.WaitDiskMs, c.WaitMemoryMs),
 			c.Disk != nil && negative(&c.Disk.ReadBytes, &c.Disk.WriteBytes):
 			return "a figure is below 0"
 		}
@@ -155,6 +165,43 @@ func saneUsage(r apigen.AgentContainersUsage, now time.Time) (sane apigen.AgentC
 		containers = append(containers, c)
 	}
 	r.Containers = containers
+
+	if len(r.Series) > 0 {
+		series := make([]apigen.AgentContainerSeries, 0, len(r.Series))
+		for i, s := range r.Series {
+			id, ok := containerID(s.Container)
+			switch {
+			case !ok:
+				wrong = append(wrong, fmt.Sprintf("series[%d]: container is no UUID", i))
+				continue
+			case s.StartedAt.IsZero() || s.StartedAt.After(late):
+				wrong = append(wrong, fmt.Sprintf("series[%d]: startedAt is missing or of the future", i))
+				continue
+			case s.EndedAt != nil && (s.EndedAt.IsZero() || s.EndedAt.After(late)):
+				wrong = append(wrong, fmt.Sprintf("series[%d]: endedAt is missing or of the future", i))
+				continue
+			case s.Cores != nil && *s.Cores < 1 || negative(s.NodeMemoryBytes):
+				wrong = append(wrong, fmt.Sprintf("series[%d]: node metadata out of range", i))
+				continue
+			case len(s.Points) > maxReportedThings:
+				wrong = append(wrong, fmt.Sprintf("series[%d]: too many points", i))
+				continue
+			}
+			s.Container = id
+			pts := make([]apigen.ContainerUsagePoint, 0, len(s.Points))
+			for j, p := range s.Points {
+				if p.At.IsZero() || p.At.After(late) || negative(p.CpuMs, p.MemoryBytes, p.ReadBytes, p.WriteBytes, p.WaitCpuMs, p.WaitDiskMs, p.WaitMemoryMs,
+					p.NodeCpuMs, p.NodeMemoryBytes, p.NodeReadBytes, p.NodeWriteBytes, p.NodeWaitCpuMs, p.NodeWaitDiskMs, p.NodeWaitMemoryMs) {
+					wrong = append(wrong, fmt.Sprintf("series[%d].points[%d]: bad time or figure below 0", i, j))
+					continue
+				}
+				pts = append(pts, p)
+			}
+			s.Points = pts
+			series = append(series, s)
+		}
+		r.Series = series
+	}
 	return r, wrong, nil
 }
 

@@ -1141,6 +1141,7 @@ agent runs it with the machine's own Docker. The calls are in `docs/openapi.yml`
 | `POST /nodes/api/containers/<id>/stop`, `/start` | stops it, starts it again |
 | `PUT /nodes/api/containers/<id>/memory` `{"memoryMb": 4096}` | changes its memory without a restart |
 | `GET /nodes/api/containers/<id>/logs?cursor=&limit=` | a page of its logs |
+| `GET /nodes/api/containers/<id>/usage?from=&to=` | 5 s usage series of the container and its node (up to 200 points, kept 24 h after end; owning service or admin) |
 | `GET /nodes/api/allotments?node=&service=` | shows what each service may use on each node, and what it can still get: section 14.11 |
 | `GET /nodes/api/live` | a stream that tells each change at once: section 14.10 |
 | `GET /nodes/api/nodes/<name or id>/maintenance` | shows the maintenance windows of a node: section 14.13 |

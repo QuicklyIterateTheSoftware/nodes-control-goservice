@@ -452,3 +452,94 @@ func TestDiskUseIsThatOfWholeDisks(t *testing.T) {
 		}
 	}
 }
+
+func TestPSIAndManagedSeries(t *testing.T) {
+	w := newWorld(t)
+	w.write(filepath.Join(w.o.Proc, "pressure", "cpu"), "some avg10=0.10 avg60=0.05 avg300=0.01 total=12000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+	w.write(filepath.Join(w.o.Proc, "pressure", "io"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=34000\n")
+	w.write(filepath.Join(w.o.Proc, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=56000\n")
+
+	managedUUID := "0c000000-0000-4000-8000-000000000099"
+	managed := w.run("managed", map[string]string{labelContainer: managedUUID, labelConsumer: "qits-release"})
+	unmanaged := w.run("unmanaged", nil)
+
+	w.uses(managed, 10*mib, 4*mib, 20*mib, 0)
+	w.uses(unmanaged, 5*mib, 2*mib, 10*mib, 0)
+	w.write(filepath.Join(w.cgroup(managed), "cpu.pressure"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=7000\n")
+	w.write(filepath.Join(w.cgroup(managed), "io.pressure"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=8000\n")
+	w.write(filepath.Join(w.cgroup(managed), "memory.pressure"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=9000\n")
+
+	w.l.look(t.Context())
+	w.l.read(t.Context())
+	t0 := w.now
+	// First report is a full minute report (reported is zero); ack it.
+	u, arrived := w.l.Report()
+	if u == nil || len(u.Series) != 1 {
+		t.Fatalf("expected 1 managed series on initial report, got %+v", u)
+	}
+	s := u.Series[0]
+	if s.Container != managedUUID || !s.DiskMeasured || s.EndedAt != nil || len(s.Points) != 1 {
+		t.Fatalf("unexpected series: %+v", s)
+	}
+	p := s.Points[0]
+	if !p.At.Equal(t0) || p.WaitCPUMs == nil || *p.WaitCPUMs != 7 || p.WaitDiskMs == nil || *p.WaitDiskMs != 8 || p.WaitMemoryMs == nil || *p.WaitMemoryMs != 9 {
+		t.Errorf("container PSI mismatch: %+v", p)
+	}
+	if p.NodeWaitCPUMs == nil || *p.NodeWaitCPUMs != 12 || p.NodeWaitDiskMs == nil || *p.NodeWaitDiskMs != 34 || p.NodeWaitMemoryMs == nil || *p.NodeWaitMemoryMs != 56 {
+		t.Errorf("node PSI mismatch: %+v", p)
+	}
+	if p.ReadBytes == nil || *p.ReadBytes != 101 || p.WriteBytes == nil || *p.WriteBytes != 202 {
+		t.Errorf("container disk mismatch: %+v", p)
+	}
+	if p.NodeReadBytes == nil || *p.NodeReadBytes != 5120 || p.NodeWriteBytes == nil || *p.NodeWriteBytes != 10240 {
+		t.Errorf("node disk mismatch: %+v", p)
+	}
+	// Fail delivery once and verify series points are restored on retry.
+	arrived(false)
+	w.now = w.now.Add(5 * time.Second)
+	w.l.read(t.Context())
+	w.now = w.now.Add(15 * time.Second)
+	w.l.read(t.Context())
+	u, arrived = w.l.Report()
+	if u == nil || u.Node != nil || len(u.Containers) != 0 || len(u.Series) != 1 || len(u.Series[0].Points) != 3 {
+		t.Fatalf("expected 3 buffered points in series-only flush, got %+v", u)
+	}
+	arrived(true)
+
+	// Container exits: closing series is flushed immediately with EndedAt and node reading at exit.
+	w.now = w.now.Add(5 * time.Second)
+	exitAt := w.now
+	w.ends(managed)
+	_, _ = w.cli.Stop(t.Context(), managed, 0)
+	w.l.read(t.Context())
+	u, arrived = w.l.Report()
+	if u == nil || len(u.Series) != 1 {
+		t.Fatalf("expected closing series on exit, got %+v", u)
+	}
+	if u.Series[0].EndedAt == nil || !u.Series[0].EndedAt.Equal(exitAt) {
+		t.Errorf("endedAt = %v, want %v", u.Series[0].EndedAt, exitAt)
+	}
+	if len(u.Series[0].Points) == 0 || u.Series[0].Points[len(u.Series[0].Points)-1].NodeWaitCPUMs == nil {
+		t.Errorf("closing series missing node reading at exit: %+v", u.Series[0].Points)
+	}
+	arrived(true)
+}
+
+func TestZFSSeriesOmitsDisk(t *testing.T) {
+	w := newWorld(t)
+	w.l.disk = false
+	managedUUID := "0c000000-0000-4000-8000-000000000098"
+	id := w.run("zfs-managed", map[string]string{labelContainer: managedUUID})
+	w.uses(id, 10*mib, 4*mib, 20*mib, 0)
+	w.l.look(t.Context())
+	w.l.read(t.Context())
+	u, arrived := w.l.Report()
+	arrived(true)
+	if u == nil || len(u.Series) != 1 || u.Series[0].DiskMeasured {
+		t.Fatalf("expected DiskMeasured=false on ZFS, got %+v", u)
+	}
+	p := u.Series[0].Points[0]
+	if p.ReadBytes != nil || p.WriteBytes != nil || p.NodeReadBytes != nil || p.NodeWriteBytes != nil {
+		t.Errorf("expected nil disk fields on ZFS, got %+v", p)
+	}
+}

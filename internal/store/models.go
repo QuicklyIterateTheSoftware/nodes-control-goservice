@@ -141,6 +141,20 @@ type ContainerInspect struct {
 	Document   []byte
 }
 
+type ContainerUsageSeries struct {
+	ContainerID     string
+	OwnerService    *string
+	Node            string
+	Cores           *int32
+	NodeMemoryBytes *int64
+	DiskMeasured    bool
+	EverySeconds    int32
+	Points          []byte
+	StartedAt       time.Time
+	UpdatedAt       time.Time
+	EndedAt         *time.Time
+}
+
 type ContainerVolume struct {
 	ID              string
 	NodeID          string

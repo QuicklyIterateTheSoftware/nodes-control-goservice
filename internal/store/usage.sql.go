@@ -7,19 +7,72 @@ package store
 
 import (
 	"context"
+	"time"
 )
 
+const getContainerUsageSeries = `-- name: GetContainerUsageSeries :one
+SELECT container_id, owner_service, node, cores, node_memory_bytes, disk_measured, every_seconds, points, started_at, updated_at, ended_at
+FROM container_usage_series
+WHERE container_id = $1
+`
+
+func (q *Queries) GetContainerUsageSeries(ctx context.Context, containerID string) (ContainerUsageSeries, error) {
+	row := q.db.QueryRow(ctx, getContainerUsageSeries, containerID)
+	var i ContainerUsageSeries
+	err := row.Scan(
+		&i.ContainerID,
+		&i.OwnerService,
+		&i.Node,
+		&i.Cores,
+		&i.NodeMemoryBytes,
+		&i.DiskMeasured,
+		&i.EverySeconds,
+		&i.Points,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getContainerUsageSeriesForUpdate = `-- name: GetContainerUsageSeriesForUpdate :one
+SELECT container_id, owner_service, node, cores, node_memory_bytes, disk_measured, every_seconds, points, started_at, updated_at, ended_at
+FROM container_usage_series
+WHERE container_id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetContainerUsageSeriesForUpdate(ctx context.Context, containerID string) (ContainerUsageSeries, error) {
+	row := q.db.QueryRow(ctx, getContainerUsageSeriesForUpdate, containerID)
+	var i ContainerUsageSeries
+	err := row.Scan(
+		&i.ContainerID,
+		&i.OwnerService,
+		&i.Node,
+		&i.Cores,
+		&i.NodeMemoryBytes,
+		&i.DiskMeasured,
+		&i.EverySeconds,
+		&i.Points,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const listContainerReferences = `-- name: ListContainerReferences :many
-SELECT id, consumer, reference FROM container WHERE node_id = $1
+SELECT id, consumer, reference, owner FROM container WHERE node_id = $1
 `
 
 type ListContainerReferencesRow struct {
 	ID        string
 	Consumer  string
 	Reference *string
+	Owner     *string
 }
 
-// What the consumers call their containers on a node.
+// What the consumers call their containers on a node, and which service owns each.
 func (q *Queries) ListContainerReferences(ctx context.Context, nodeID string) ([]ListContainerReferencesRow, error) {
 	rows, err := q.db.Query(ctx, listContainerReferences, nodeID)
 	if err != nil {
@@ -29,7 +82,12 @@ func (q *Queries) ListContainerReferences(ctx context.Context, nodeID string) ([
 	var items []ListContainerReferencesRow
 	for rows.Next() {
 		var i ListContainerReferencesRow
-		if err := rows.Scan(&i.ID, &i.Consumer, &i.Reference); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Consumer,
+			&i.Reference,
+			&i.Owner,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -38,4 +96,63 @@ func (q *Queries) ListContainerReferences(ctx context.Context, nodeID string) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneContainerUsageSeries = `-- name: PruneContainerUsageSeries :exec
+DELETE FROM container_usage_series WHERE coalesce(ended_at, updated_at) < $1
+`
+
+func (q *Queries) PruneContainerUsageSeries(ctx context.Context, endedAt *time.Time) error {
+	_, err := q.db.Exec(ctx, pruneContainerUsageSeries, endedAt)
+	return err
+}
+
+const upsertContainerUsageSeries = `-- name: UpsertContainerUsageSeries :exec
+INSERT INTO container_usage_series (
+  container_id, owner_service, node, cores, node_memory_bytes, disk_measured, every_seconds, points, started_at, updated_at, ended_at
+) VALUES (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+ON CONFLICT (container_id) DO UPDATE SET
+  owner_service     = coalesce(container_usage_series.owner_service, EXCLUDED.owner_service),
+  node              = EXCLUDED.node,
+  cores             = coalesce(EXCLUDED.cores, container_usage_series.cores),
+  node_memory_bytes = coalesce(EXCLUDED.node_memory_bytes, container_usage_series.node_memory_bytes),
+  disk_measured     = EXCLUDED.disk_measured,
+  every_seconds     = EXCLUDED.every_seconds,
+  points            = EXCLUDED.points,
+  started_at        = LEAST(container_usage_series.started_at, EXCLUDED.started_at),
+  updated_at        = EXCLUDED.updated_at,
+  ended_at          = coalesce(EXCLUDED.ended_at, container_usage_series.ended_at)
+`
+
+type UpsertContainerUsageSeriesParams struct {
+	ContainerID     string
+	OwnerService    *string
+	Node            string
+	Cores           *int32
+	NodeMemoryBytes *int64
+	DiskMeasured    bool
+	EverySeconds    int32
+	Points          []byte
+	StartedAt       time.Time
+	UpdatedAt       time.Time
+	EndedAt         *time.Time
+}
+
+func (q *Queries) UpsertContainerUsageSeries(ctx context.Context, arg UpsertContainerUsageSeriesParams) error {
+	_, err := q.db.Exec(ctx, upsertContainerUsageSeries,
+		arg.ContainerID,
+		arg.OwnerService,
+		arg.Node,
+		arg.Cores,
+		arg.NodeMemoryBytes,
+		arg.DiskMeasured,
+		arg.EverySeconds,
+		arg.Points,
+		arg.StartedAt,
+		arg.UpdatedAt,
+		arg.EndedAt,
+	)
+	return err
 }

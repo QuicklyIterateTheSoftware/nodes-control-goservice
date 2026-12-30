@@ -16,6 +16,7 @@ import (
 type reading struct {
 	at                                             time.Time
 	current, anon, file, inUse, peak, limit, cpuMs *int64
+	waitCpuMs, waitDiskMs, waitMemoryMs            *int64
 	disk                                           *control.DiskUse
 	events                                         counters
 }
@@ -55,7 +56,33 @@ func readCgroup(dir, sys string, disk bool) (reading, bool) {
 			r.disk = diskUse(string(raw), sys)
 		}
 	}
+	r.waitCpuMs = pressure(filepath.Join(dir, "cpu.pressure"))
+	r.waitDiskMs = pressure(filepath.Join(dir, "io.pressure"))
+	r.waitMemoryMs = pressure(filepath.Join(dir, "memory.pressure"))
 	return r, true
+}
+
+// pressure reads the Linux PSI "some" line total= (microseconds) and returns milliseconds, or nil when absent/unreadable.
+func pressure(path string) *int64 {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	for line := range strings.Lines(string(raw)) {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "some" {
+			continue
+		}
+		for _, field := range f[1:] {
+			if text, ok := strings.CutPrefix(field, "total="); ok {
+				if usec, err := strconv.ParseInt(text, 10, 64); err == nil && usec >= 0 {
+					ms := usec / 1000
+					return &ms
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func value(p *int64) int64 {
@@ -166,6 +193,9 @@ func (l *Loop) machine(at time.Time) *control.MachineUsage {
 	if l.disk {
 		m.ReadBytes, m.WriteBytes = l.disks()
 	}
+	m.WaitCPUMs = pressure(filepath.Join(l.o.Proc, "pressure", "cpu"))
+	m.WaitDiskMs = pressure(filepath.Join(l.o.Proc, "pressure", "io"))
+	m.WaitMemoryMs = pressure(filepath.Join(l.o.Proc, "pressure", "memory"))
 	return m
 }
 

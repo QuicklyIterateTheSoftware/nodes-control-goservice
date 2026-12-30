@@ -326,6 +326,50 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			e.now.Store(e.hasty)
 			return params(admin)
 		},
+		"a container with usage series" + byAdmin: func() map[string]any {
+			d := laptop()
+			d.requestAs(t, "dev-qits-release", nil)
+			d.runs(t)
+			t0 := e.Clock.Now().UTC().Add(-10 * time.Second).Truncate(time.Second)
+			t1 := t0.Add(5 * time.Second)
+			pt := func(at time.Time, cpu, mem int64) map[string]any {
+				return map[string]any{
+					"at": at.Format(time.RFC3339), "cpuMs": cpu, "memoryBytes": mem, "readBytes": 4096, "writeBytes": 8192,
+					"waitCpuMs": 1, "waitDiskMs": 2, "waitMemoryMs": 0,
+					"nodeCpuMs": 500, "nodeMemoryBytes": 4 << 30, "nodeReadBytes": 16384, "nodeWriteBytes": 32768,
+					"nodeWaitCpuMs": 3, "nodeWaitDiskMs": 4, "nodeWaitMemoryMs": 0,
+				}
+			}
+			d.Must(t, "", "PUT", "/nodes/api/agent/container-usage", map[string]any{
+				"node": nil, "containers": []any{},
+				"series": []any{map[string]any{
+					"container": containerID, "consumer": "qits-release", "startedAt": t0.Format(time.RFC3339), "endedAt": t1.Format(time.RFC3339),
+					"cores": 4, "nodeMemoryBytes": 16 << 30, "diskMeasured": true,
+					"points": []any{pt(t0, 100, 128<<20), pt(t1, 250, 256<<20)},
+				}},
+			}, nil, d.headers(t)...)
+			return params(admin)
+		},
+		"a container with usage series, asked by another service": func() map[string]any {
+			d := laptop()
+			d.requestAs(t, "dev-qits-release", nil)
+			d.runs(t)
+			t0 := e.Clock.Now().UTC().Add(-5 * time.Second).Truncate(time.Second)
+			d.Must(t, "", "PUT", "/nodes/api/agent/container-usage", map[string]any{
+				"node": nil, "containers": []any{},
+				"series": []any{map[string]any{
+					"container": containerID, "consumer": "qits-release", "startedAt": t0.Format(time.RFC3339),
+					"cores": 4, "nodeMemoryBytes": 16 << 30, "diskMeasured": true,
+					"points": []any{map[string]any{
+						"at": t0.Format(time.RFC3339), "cpuMs": 100, "memoryBytes": 128 << 20, "readBytes": 4096, "writeBytes": 8192,
+						"waitCpuMs": 1, "waitDiskMs": 2, "waitMemoryMs": 0,
+						"nodeCpuMs": 500, "nodeMemoryBytes": 4 << 30, "nodeReadBytes": 16384, "nodeWriteBytes": 32768,
+						"nodeWaitCpuMs": 3, "nodeWaitDiskMs": 4, "nodeWaitMemoryMs": 0,
+					}},
+				}},
+			}, nil, d.headers(t)...)
+			return params(service)
+		},
 		"a stopped container" + byAdmin: func() map[string]any { stopped(); return params(admin, "volume", "work") },
 		"a container that ended by itself" + byAdmin: func() map[string]any {
 			d := running()

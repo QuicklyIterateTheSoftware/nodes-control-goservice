@@ -474,6 +474,11 @@ components:
           type: array
           maxItems: 10000
           items: { $ref: "#/components/schemas/AgentContainerUsage" }
+        series:
+          type: array
+          maxItems: 1000
+          description: "Buffered 5 s samples of managed containers (with qits.nodes.id) and their node, batched periodically and flushed on exit (qits-5973)."
+          items: { $ref: "#/components/schemas/AgentContainerSeries" }
         live: { type: boolean, description: "A report in between, since the wanted list says watchUntil. It is for the open streams only, and nothing of it is passed on. Left out: false." }
     AgentMachineUsage:
       type: object
@@ -486,6 +491,9 @@ components:
         usedBytes: { type: [integer, "null"], format: int64, minimum: 0 }
         readBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of its whole disks since its start. Null on ZFS." }
         writeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        waitCpuMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI /proc/pressure/cpu some total in ms." }
+        waitDiskMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI /proc/pressure/io some total in ms." }
+        waitMemoryMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI /proc/pressure/memory some total in ms." }
     AgentContainerUsage:
       type: object
       required: [id, name, container, consumer, application, service, part, version, environment, instance, startedAt, at, endedAt, exitCode, memory, cpuMs, disk]
@@ -512,6 +520,59 @@ components:
           oneOf:
           - $ref: "#/components/schemas/AgentDiskUse"
           - type: "null"
+        waitCpuMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI cpu.pressure some total in ms." }
+        waitDiskMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI io.pressure some total in ms." }
+        waitMemoryMs: { type: [integer, "null"], format: int64, minimum: 0, description: "Linux PSI memory.pressure some total in ms." }
+    AgentContainerSeries:
+      type: object
+      required: [container, startedAt, diskMeasured, points]
+      description: "Buffered 5 s samples of one managed container and its node."
+      properties:
+        container: { type: string, format: uuid, description: "The container id at this service (qits.nodes.id)." }
+        consumer: { type: [string, "null"] }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, "null"], format: date-time, description: "Non-null on the closing flush after the container exited." }
+        cores: { type: [integer, "null"], format: int32, minimum: 1 }
+        nodeMemoryBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Total RAM of the node, in bytes." }
+        diskMeasured: { type: boolean, description: "Whether the kernel counts per-container disk I/O on this node (false on ZFS)." }
+        points:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/ContainerUsagePoint" }
+    ContainerUsageSeries:
+      type: object
+      required: [containerId, node, cores, nodeMemoryBytes, diskMeasured, endedAt, everySeconds, points]
+      description: "The 5 s course over time of a managed container and its node, kept for 24 h after the container ends (qits-5973)."
+      properties:
+        containerId: { type: string, format: uuid }
+        node: { type: string }
+        cores: { type: [integer, "null"], format: int32, minimum: 1 }
+        nodeMemoryBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Total RAM of the node, in bytes." }
+        diskMeasured: { type: boolean, description: "Whether the kernel counts per-container disk I/O on this node (false on ZFS)." }
+        endedAt: { type: [string, "null"], format: date-time, description: "When the container ended, or null while it is still running." }
+        everySeconds: { type: integer, format: int32, minimum: 1, description: "Nominal spacing of points in seconds (starts at 5 and doubles when thinned to stay within 200 points)." }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerUsagePoint" }
+    ContainerUsagePoint:
+      type: object
+      required: [at, cpuMs, memoryBytes, readBytes, writeBytes, waitCpuMs, waitDiskMs, waitMemoryMs, nodeCpuMs, nodeMemoryBytes, nodeReadBytes, nodeWriteBytes, nodeWaitCpuMs, nodeWaitDiskMs, nodeWaitMemoryMs]
+      properties:
+        at: { type: string, format: date-time }
+        cpuMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        memoryBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Container in-use memory (memory.current less active_file and inactive_file)." }
+        readBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        writeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        waitCpuMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        waitDiskMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        waitMemoryMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeCpuMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeMemoryBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Node used memory (MemTotal less MemAvailable)." }
+        nodeReadBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeWriteBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeWaitCpuMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeWaitDiskMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        nodeWaitMemoryMs: { type: [integer, "null"], format: int64, minimum: 0 }
     AgentDiskUse:
       type: object
       required: [readBytes, writeBytes]
@@ -7789,6 +7850,52 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "504":
           description: "no-answer: the node has not answered in time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/containers/{container}/usage:
+    get:
+      summary: "The 5 s usage series of a managed container and its node"
+      description: >-
+        Returns the 5 s course over time of a managed container and its node, thinned to at most 200 points while preserving peak container and node memory and the newest or closing sample. Kept for 24 h after the container ends so consumers can snapshot it after give-up and across restarts.
+      operationId: getContainerUsage
+      tags: [Containers]
+      x-qits-no-action: "For consumers such as qits-release, which read the 5 s usage series of their containers for reports and snapshots."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: container
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: from
+        in: query
+        description: "Include only points at or after this RFC3339 timestamp."
+        schema: { type: string, format: date-time }
+      - name: to
+        in: query
+        description: "Include only points at or before this RFC3339 timestamp."
+        schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: "The container's usage series, oldest point first"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContainerUsageSeries" }
+        "400":
+          description: "invalid-request: invalid container UUID or time range"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "The caller has none of the roles, or other-container: another service requested this container"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-container: none has this id, or its usage series expired"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
