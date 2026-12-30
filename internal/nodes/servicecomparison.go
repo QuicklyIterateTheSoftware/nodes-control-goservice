@@ -29,9 +29,13 @@ var (
 )
 
 // CompareService asks the acting manager what a definition would change. The question is part of its wanted list, as one about logs is, and nothing else changes.
-// service is the caller as in PutService, and replaces has the names of the services that the caller removes before it requests this one, with commas between them.
-func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, replaces, service string) (none apigen.ServiceComparison, _ error) {
+// callerProject and service are the caller as in PutService, and replaces has the names of the services that the caller removes before it requests this one, with commas between them.
+func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, replaces, callerProject, service string) (none apigen.ServiceComparison, _ error) {
 	if err := validService(r); err != nil {
+		return none, err
+	}
+	project, err := n.serviceDirectoryAccess(r, callerProject, service)
+	if err != nil {
 		return none, err
 	}
 	question, err := n.newID()
@@ -49,6 +53,8 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, rep
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	out, node := apigen.ServiceComparison{Swarm: "", Name: r.Name, Service: nil, Found: nil, Changes: []apigen.ServiceChange{}, ReplacesTasks: nil, Problems: []string{}, Problem: nil, Room: nil}, ""
+	var dirConflicts []string
+	replacesList := slices.DeleteFunc(strings.Split(replaces, ","), func(name string) bool { return name == "" })
 	err = n.work(ctx, func(w *work) error {
 		swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
 		if err != nil {
@@ -59,15 +65,21 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, rep
 		if err != nil {
 			return err
 		}
+		if len(r.Directories) > 0 && !slices.Contains(manager.ServiceAbilities, abilityServiceDirectories) {
+			return errAgentNoDirectories
+		}
 		node = manager.NodeID
-		asked, err := n.asIfRequested(ctx, w, swarm, manager, r, stranger)
+		asked, err := n.asIfRequested(ctx, w, swarm, manager, r, project, stranger)
 		if err != nil {
 			return err
 		}
 		if asked.ID != stranger {
 			out.Service = &asked.ID
 		}
-		if out.Room, err = n.roomFor(ctx, w, out.Service, askedOf("", service, swarm.ID, *asked.Definition), strings.Split(replaces, ",")); err != nil {
+		if dirConflicts, err = w.directoryConflicts(ctx, swarm.ID, asked.ID, *asked.Definition, replacesList); err != nil {
+			return err
+		}
+		if out.Room, err = n.roomFor(ctx, w, out.Service, askedOf("", service, swarm.ID, *asked.Definition), replacesList); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(asked)
@@ -99,7 +111,7 @@ func (n *Nodes) CompareService(ctx context.Context, r apigen.ServiceRequest, rep
 		return none, err
 	}
 	if out.Problem = answer.Problem; out.Problem == nil {
-		out.Found, out.ReplacesTasks, out.Changes, out.Problems = &answer.Found, &answer.ReplacesTasks, answer.Changes, answer.Problems
+		out.Found, out.ReplacesTasks, out.Changes, out.Problems = &answer.Found, &answer.ReplacesTasks, answer.Changes, append(answer.Problems, dirConflicts...)
 	}
 	return out, nil
 }
@@ -169,7 +181,7 @@ func (w *work) whoCompares(ctx context.Context, s store.Swarm, now time.Time) (n
 }
 
 // asIfRequested is a definition as the wanted list would have it. A service that is unknown here gets the id stranger.
-func (n *Nodes) asIfRequested(ctx context.Context, w *work, swarm store.Swarm, manager store.DockerAgent, r apigen.ServiceRequest, stranger string) (none apigen.WantedService, _ error) {
+func (n *Nodes) asIfRequested(ctx context.Context, w *work, swarm store.Swarm, manager store.DockerAgent, r apigen.ServiceRequest, project, stranger string) (none apigen.WantedService, _ error) {
 	var node *string
 	if r.Node != "" {
 		found, err := memberOf(ctx, w.Queries, swarm.ID, r.Node)
@@ -178,7 +190,7 @@ func (n *Nodes) asIfRequested(ctx context.Context, w *work, swarm store.Swarm, m
 		}
 		node = &found
 	}
-	d := define(r, swarm.ID, node)
+	d := define(r, project, swarm.ID, node)
 	v := apigen.WantedService{ID: stranger, Generation: 1, Operation: apigen.ServiceOperationDeploy, Wanted: apigen.ServiceWantedRunning, Consumer: r.Consumer,
 		Name: &r.Name, Application: nil, Replicas: r.Replicas, Settled: false, Begun: false, Recreate: false, DataNodes: []string{}, Definition: &d,
 		SecretNames: secretNames(r.Secrets), Sealed: nil, SealedFor: nil, KeepSecrets: nil}

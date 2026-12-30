@@ -433,7 +433,7 @@ to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDAT
 
 The script (`internal/server/join.sh`) downloads the agent from the service, checks its SHA-256 and runs
 `nodes-agent join`, which installs the three systemd services, says whether the node works, and compares the machine before and
-after (`internal/agent/surroundings`: routes, DNS, firewall and the old tunnel, which it also watches meanwhile). `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
+after (`internal/agent/surroundings`: routes, DNS and firewall). `status`, `install` and `uninstall` are the other commands. It needs systemd; a WSL2 has it with
 `systemd=true` in `/etc/wsl.conf`.
 
 **Releases.** Each release publishes the agent as the daemons `nodes-agent-linux-amd64` and `nodes-agent-linux-arm64`

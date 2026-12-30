@@ -31,6 +31,10 @@ type dev struct {
 type door struct {
 	Node                                *struct{ Target string }
 	Endpoint, PublicKey, SetBy, Problem *string
+	Lost                                *struct {
+		Node, Reason string
+		At           time.Time
+	}
 }
 
 // theDevice is a request for one. Its key is no node's.
@@ -293,7 +297,7 @@ func TestTheEntranceIsOffByDefault(t *testing.T) {
 	}
 	putShare(t, e, map[string]any{"dns": "dns:53"})
 	e.Must(t, testkit.Admin, "PUT", entrancePath, set("alpha"), &got)
-	if got.Node == nil || got.Node.Target != "alpha" || got.Problem != nil || got.Endpoint == nil || !strings.HasPrefix(*got.Endpoint, "public.alpha.nodes.") {
+	if got.Node == nil || got.Node.Target != "alpha" || got.Problem != nil || got.Lost != nil || got.Endpoint == nil || !strings.HasPrefix(*got.Endpoint, "public.alpha.nodes.") {
 		t.Errorf("%+v", got)
 	}
 }
@@ -617,26 +621,30 @@ func TestAReportWithAnOddIDIsRefused(t *testing.T) {
 // The configs of the devices have the key of the machine that was the entrance: another one in its place is not it without a word.
 func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 	for what, c := range map[string]struct {
-		says string
-		do   func(t *testing.T, e *testkit.Env)
+		says, reason string
+		do           func(t *testing.T, e *testkit.Env)
 	}{
-		"removed": {"alpha was removed", func(t *testing.T, e *testkit.Env) {
+		"removed": {"alpha was removed", "removed", func(t *testing.T, e *testkit.Env) {
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
 		}},
-		"removed, back as new": {"alpha was removed", func(t *testing.T, e *testkit.Env) {
+		"removed, back as new": {"alpha was removed", "removed", func(t *testing.T, e *testkit.Env) {
 			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/alpha", nil, nil)
 			e.Join(t, "alpha", "new")
 		}},
-		"joined with new keys": {"alpha joined again with new keys", func(t *testing.T, e *testkit.Env) { e.Join(t, "alpha", "new") }},
+		"joined with new keys": {"alpha joined again with new keys", "new-keys", func(t *testing.T, e *testkit.Env) { e.Join(t, "alpha", "new") }},
 	} {
 		t.Run(what, func(t *testing.T) {
 			e, _, _ := entrance(t)
 			d := addDevice(t, e, ann, "phone", nil)
+			at := e.Clock.Now()
 			c.do(t, e)
 			var got door
 			e.Must(t, ann, "GET", entrancePath, nil, &got)
 			if got.Node != nil || got.PublicKey != nil || got.Problem == nil || !strings.Contains(*got.Problem, c.says) {
 				t.Fatalf("%+v", got)
+			}
+			if got.Lost == nil || got.Lost.Node != "alpha" || got.Lost.Reason != c.reason || !got.Lost.At.Equal(at) {
+				t.Fatalf("lost = %+v", got.Lost)
 			}
 			_, _, body := e.Call(t, ann, "GET", devicesPath+"/"+d.ID+"/connection", nil)
 			if !strings.Contains(string(body), "no-entrance") || !strings.Contains(string(body), c.says) {
@@ -644,11 +652,24 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 			}
 			e.Must(t, testkit.Admin, "DELETE", entrancePath, nil, nil)
 			got = door{}
-			if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Problem != nil {
-				t.Errorf("switched off by an admin: %s", *got.Problem)
+			if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Problem != nil || got.Lost != nil {
+				t.Errorf("switched off by an admin: problem=%v lost=%+v", got.Problem, got.Lost)
 			}
 		})
 	}
+	t.Run("deleted row from before nodes-143", func(t *testing.T) {
+		e := testkit.Start(t)
+		at := e.Clock.Now().UTC().Truncate(time.Second)
+		e.Exec(t, `INSERT INTO device_entrance_lost (one, target, reason, at) VALUES (true, 'alpha', 'deleted', $1)`, at)
+		var got door
+		e.Must(t, ann, "GET", entrancePath, nil, &got)
+		if got.Node != nil || got.Problem == nil || !strings.Contains(*got.Problem, "alpha was deleted") {
+			t.Fatalf("%+v", got)
+		}
+		if got.Lost == nil || got.Lost.Node != "alpha" || got.Lost.Reason != "deleted" || !got.Lost.At.Equal(at) {
+			t.Fatalf("lost = %+v", got.Lost)
+		}
+	})
 	t.Run("it is not deleted meanwhile", func(t *testing.T) {
 		e, _, _ := entrance(t)
 		e.Refused(t, 409, "share-in-use", testkit.Admin, "DELETE", "/nodes/api/nodes/alpha/entry?leaveBehind=true", nil)
@@ -657,7 +678,7 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 		e, _, _ := entrance(t)
 		e.Join(t, "alpha", "alpha")
 		var got door
-		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil {
+		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil || got.Lost != nil {
 			t.Errorf("the entrance is off: %+v", got)
 		}
 	})
@@ -666,7 +687,7 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 		e.Join(t, "alpha", "new")
 		e.Must(t, testkit.Admin, "PUT", entrancePath, map[string]any{"node": "alpha"}, nil)
 		var got door
-		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil || got.Problem != nil {
+		if e.Must(t, ann, "GET", entrancePath, nil, &got); got.Node == nil || got.Problem != nil || got.Lost != nil {
 			t.Errorf("%+v", got)
 		}
 	})

@@ -153,7 +153,10 @@ func (s Service) Install(program string) error {
 	if err := s.begin(Unit); err != nil {
 		return err
 	}
-	err := write(s.dockerUnitFile(), bytes.NewReader(dockerUnit), 0o644)
+	err := os.MkdirAll(s.path("/srv"), 0o755)
+	if err == nil {
+		err = write(s.dockerUnitFile(), bytes.NewReader(dockerUnit), 0o644)
+	}
 	if err == nil {
 		err = s.begin(DockerUnit)
 	}

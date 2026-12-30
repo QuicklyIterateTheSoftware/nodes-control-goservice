@@ -35,6 +35,11 @@ func cleanLive(l *apigen.ServiceLive) *apigen.ServiceLive {
 	}) {
 		return nil
 	}
+	if slices.ContainsFunc(l.Mounts, func(m apigen.ServiceLiveMount) bool {
+		return m.Type.IsZero() || len(m.Source) > maxPath || len(m.Target) > maxPath
+	}) {
+		return nil
+	}
 	out := *l
 	out.UpdatedAt = moment(l.UpdatedAt)
 	if raw, err := json.Marshal(out); err != nil || len(raw) > maxLive {

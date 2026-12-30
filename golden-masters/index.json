@@ -6739,7 +6739,7 @@
       "slug": "a-release-of-the-agent",
       "params": {
         "platform": "linux-amd64",
-        "sha256": "2a301d8831e6a4dabdf4c0731df90c703b574fbbbcef88fe734d69cfbb9e2990",
+        "sha256": "b54b87187a319e68d4f3bf4878e6732f97bee9283b4e01597824e8017f2a3182",
         "version": "2026.1224.93000"
       },
       "dependsOn": [],
@@ -7880,6 +7880,30 @@
               "$.joinedAt",
               "$.lastContactAt",
               "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-health-check-fails-asked-by-an-admin/listNodes.json",
+          "frozen": {
+            "ids": [
+              "$[*].id"
+            ],
+            "instants": [
+              "$[*].capabilities.dockerReportedAt",
+              "$[*].health.since",
+              "$[*].joinedAt",
+              "$[*].lastContactAt",
+              "$[*].report.reportedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -15829,6 +15853,160 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service whose directory another one mounts, asked by an admin",
+      "slug": "a-service-whose-directory-another-one-mounts-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000002",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-other",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-service-whose-directory-another-one-mounts-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm without services, asked by a service of the project qits for a directory of another project",
+      "slug": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -21547,6 +21725,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
@@ -21873,6 +22052,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
@@ -23441,7 +23621,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "laptop",
-        "other": "platform"
+        "other": "platform",
+        "trial": "00000000-0000-4000-8000-000000000001"
       },
       "dependsOn": [],
       "operations": [
@@ -23480,7 +23661,8 @@
             "Authorization": "{authorization}"
           },
           "body": {
-            "state": "on"
+            "state": "on",
+            "id": "{trial}"
           },
           "status": 200,
           "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/putShareUse.json",
@@ -25607,6 +25789,38 @@
       ]
     },
     {
+      "name": "an entrance for devices whose node joined with new keys, asked by an admin",
+      "slug": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "device": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "other": "platform",
+        "owner": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getDeviceEntrance",
+          "method": "GET",
+          "path": "/nodes/api/device-entrance",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin/getDeviceEntrance.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.lost.at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a node that can be the entrance for devices, asked by an admin",
       "slug": "a-node-that-can-be-the-entrance-for-devices-asked-by-an-admin",
       "params": {
@@ -26677,7 +26891,8 @@
           "frozen": {
             "ids": [],
             "instants": [
-              "$.images[*].createdAt"
+              "$.images[*].createdAt",
+              "$.lookedAt"
             ],
             "strings": [],
             "listFilteredTo": null
@@ -26735,6 +26950,55 @@
           },
           "headers": {
             "Authorization": "{authorization}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a removed node whose machine had images, asked by an admin",
+      "slug": "a-removed-node-whose-machine-had-images-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listNodeImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.images[*].createdAt",
+              "$.lookedAt",
+              "$.removedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          }
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/nodes/api/pins/images",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-removed-node-whose-machine-had-images-asked-by-an-admin/listImagePins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
           }
         }
       ]

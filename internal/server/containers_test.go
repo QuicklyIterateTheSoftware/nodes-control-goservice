@@ -133,6 +133,7 @@ type machine struct {
 	cleanup    any      // nil for an agent from before nodes-16
 	mirror     any      // nil for an agent from before nodes-18
 	memory     any      // nil for an agent from before nodes-64
+	managed    any      // nil for an agent from before nodes-20, or one that has not looked yet
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -193,6 +194,9 @@ func (m *machine) body() map[string]any {
 	}
 	if m.memory != nil {
 		out["memory"] = m.memory
+	}
+	if m.managed != nil {
+		out["managed"] = m.managed
 	}
 	return out
 }

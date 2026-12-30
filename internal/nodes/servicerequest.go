@@ -40,6 +40,8 @@ var (
 	serviceName    = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9_-]{0,61}[a-zA-Z0-9])?$`)
 	secretName     = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9_.-]{0,62}[a-zA-Z0-9])?$`)
 	capabilityName = regexp.MustCompile(`^[A-Z][A-Z_]{0,63}$`)
+	slugName       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	dirName        = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 )
 
 // validService checks a request. As validRequest, it names the field and never shows a value.
@@ -55,6 +57,12 @@ func validService(r apigen.ServiceRequest) error {
 		return Invalid("deployment is not 1 to %d printable characters", maxDeployment)
 	case r.MemoryMb != nil && (*r.MemoryMb < minServiceMemory || *r.MemoryMb > maxContainerMemory):
 		return Invalid("memoryMb is %d, not %d to %d", *r.MemoryMb, minServiceMemory, maxContainerMemory)
+	case r.Project != "" && !slugName.MatchString(r.Project):
+		return Invalid("project is not of the form %s", slugName)
+	case r.Component != "" && !slugName.MatchString(r.Component):
+		return Invalid("component is not of the form %s", slugName)
+	case len(r.Directories) > 0 && r.Component == "":
+		return Invalid("component is required when directories are requested")
 	}
 	if err := validReplicas(r.Replicas); err != nil {
 		return err
@@ -214,8 +222,8 @@ func protocolOf(p apigen.ServicePort) apigen.ServiceProtocol {
 }
 
 func validServiceMounts(r apigen.ServiceRequest) error {
-	if len(r.Volumes) > maxMounts || len(r.Binds) > maxMounts {
-		return Invalid("volumes or binds has more than %d entries", maxMounts)
+	if len(r.Volumes) > maxMounts || len(r.Binds) > maxMounts || len(r.Directories) > maxMounts {
+		return Invalid("volumes, binds or directories has more than %d entries", maxMounts)
 	}
 	seen := map[string]bool{}
 	for _, v := range r.Volumes {
@@ -242,7 +250,60 @@ func validServiceMounts(r apigen.ServiceRequest) error {
 		}
 		seen[b.Path] = true
 	}
+	for i, d := range r.Directories {
+		switch {
+		case !dirName.MatchString(d.Name):
+			return Invalid("the name of directory %d is not of the form %s", i+1, dirName)
+		case !mountable(d.Path):
+			return Invalid("the path of the directory %s is not absolute and in its shortest form, or it is /", d.Name)
+		case seen[d.Path]:
+			return Invalid("two things are mounted at the path of the directory %s", d.Name)
+		}
+		seen[d.Path] = true
+	}
 	return nil
+}
+
+// serviceDirectoryAccess enforces project ownership and /srv layout rules for Swarm services, returning the resolved project slug.
+func (n *Nodes) serviceDirectoryAccess(r apigen.ServiceRequest, callerProject, callerService string) (string, error) {
+	crossProject := callerService == "" || (n.Core.Owner != "" && callerService == n.Core.Owner)
+	for _, b := range r.Binds {
+		if b.Source == "/srv" || strings.HasPrefix(b.Source, "/srv/") {
+			rest := strings.TrimPrefix(b.Source, "/srv")
+			rest = strings.TrimPrefix(rest, "/")
+			parts := strings.Split(rest, "/")
+			if rest == "" || len(parts) < 3 {
+				return "", refusal("directory-refused", "the bind source %q is not allowed: /srv mounts must be under /srv/<project>/<component>/<name>", b.Source)
+			}
+			if !crossProject {
+				if callerProject == "" {
+					return "", refusal("directory-refused", "the caller's token names no project, and a /srv bind has to be in /srv/<project>/<component>/<name>")
+				}
+				if parts[0] != callerProject {
+					return "", refusal("directory-refused", "the bind source %q is not allowed: a service of the project %s may only mount under /srv/%s/<component>/<name>", b.Source, callerProject, callerProject)
+				}
+			}
+		}
+	}
+	project := r.Project
+	if !crossProject {
+		if project != "" {
+			if callerProject == "" || project != callerProject {
+				return "", refusal("directory-refused", "project %q is not allowed: a service of the project %q may only request directories for its own project", project, callerProject)
+			}
+		} else if len(r.Directories) > 0 {
+			if callerProject == "" {
+				return "", refusal("directory-refused", "the caller's token names no project, and a directory has to be in /srv/<project>/<component>/<name>")
+			}
+			if !slugName.MatchString(callerProject) {
+				return "", refusal("directory-refused", "the project %q of the caller's token is not a valid project slug", callerProject)
+			}
+			project = callerProject
+		}
+	} else if len(r.Directories) > 0 && project == "" {
+		return "", Invalid("project is required when directories are requested")
+	}
+	return project, nil
 }
 
 func mountable(p string) bool { return absolute(p) && path.Clean(p) == p && p != "/" }
@@ -356,12 +417,13 @@ func list[T any](s []T) []T { return append([]T{}, s...) }
 
 // define is what may be stored of a request in the open, and what the agent gets of it: without its secrets, with the
 // defaults, and with the swarm and the node as Docker names them.
-func define(r apigen.ServiceRequest, swarm string, node *string) apigen.ServiceDefinition {
+func define(r apigen.ServiceRequest, project, swarm string, node *string) apigen.ServiceDefinition {
 	d := apigen.ServiceDefinition{
 		Consumer: r.Consumer, Swarm: swarm, Name: r.Name, Deployment: r.Deployment, Replicas: *r.Replicas, Image: r.Image, Node: node, MemoryMb: r.MemoryMb,
 		Init: is(r.Init), Entrypoint: r.Entrypoint, Command: r.Command, WorkingDirectory: orNil(r.WorkingDirectory), User: orNil(r.User), Groups: list(r.Groups),
 		Environment: all(r.Environment), Labels: all(r.Labels), ContainerLabels: all(r.ContainerLabels), Capabilities: list(r.Capabilities), Sysctls: all(r.Sysctls),
 		Networks: []apigen.DefinedNetwork{}, Dns: nil, Ports: []apigen.DefinedPort{}, Volumes: []apigen.DefinedVolume{}, Binds: []apigen.DefinedBind{},
+		Project: project, Component: r.Component,
 		SecretFiles: []apigen.DefinedSecretFile{}, Health: nil, Update: apigen.DefinedUpdate{Order: apigen.ServiceUpdateOrderStopFirst, MonitorSeconds: defaultMonitor},
 		StopGraceSeconds: or(r.StopGraceSeconds, defaultGrace), TimeoutSeconds: or(r.TimeoutSeconds, defaultTimeout),
 		Volatile: apigen.DefinedVolatile{Environment: []string{}, ContainerLabels: []string{}},
@@ -388,6 +450,15 @@ func define(r apigen.ServiceRequest, swarm string, node *string) apigen.ServiceD
 	}
 	for _, b := range r.Binds {
 		d.Binds = append(d.Binds, apigen.DefinedBind{Source: b.Source, Path: b.Path, ReadOnly: is(b.ReadOnly)})
+	}
+	for _, dir := range r.Directories {
+		d.Directories = append(d.Directories, apigen.DefinedDirectory{
+			Name:     dir.Name,
+			Source:   "/srv/" + project + "/" + r.Component + "/" + dir.Name,
+			Path:     dir.Path,
+			ReadOnly: is(dir.ReadOnly),
+			Shared:   is(dir.Shared),
+		})
 	}
 	for _, f := range r.SecretFiles {
 		v := apigen.DefinedSecretFile{Secret: f.Secret, Path: f.Path, Mode: or(f.Mode, defaultSecretMode), Uid: f.Uid, Gid: f.Gid, Labels: all(f.Labels), Existing: nil}

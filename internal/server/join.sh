@@ -79,7 +79,7 @@ main() {
   [ -n "$token" ] || ( : </dev/tty ) 2>/dev/null ||
     die 'there is no token, and no terminal to ask for it. Get the whole line with `qits nodes invite --node <this machine>`, and paste it on this machine.'
 
-  mkdir -p /usr/local/bin
+  mkdir -p /usr/local/bin /srv
   file="$(mktemp /usr/local/bin/.nodes-agent.XXXXXX)"
   trap 'rm -f "$file"' EXIT
   trap 'exit 1' HUP INT TERM

@@ -145,6 +145,7 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err := cleanManaged(r.Managed); err != nil {
 		return missing, err
 	}
+	looked := n.looked(r.Managed)
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return missing, err
@@ -182,6 +183,11 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 		if err := q.SetDockerSame(ctx, store.SetDockerSameParams{NodeID: agent.id, Now: n.now()}); err != nil {
 			return err
 		}
+		if looked != nil && r.Docker != nil { // else the list was not taken over
+			if err := q.SetManagedLooked(ctx, store.SetManagedLookedParams{NodeID: agent.id, Looked: *looked}); err != nil {
+				return err
+			}
+		}
 		if due, err = n.switchDue(ctx, q, agent.id); err != nil {
 			return err
 		}
@@ -200,7 +206,7 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 		if err := hold(ctx, w.Queries, agent); err != nil {
 			return err
 		}
-		if err := n.takeReport(ctx, w, agent.id, r, sum[:]); err != nil {
+		if err := n.takeReport(ctx, w, agent.id, r, looked, sum[:]); err != nil {
 			return err
 		}
 		if err := n.takeCleanup(ctx, w, agent.id, r.Cleanup); err != nil { // also while Docker is silent
@@ -217,7 +223,7 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	return missing, err
 }
 
-func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.AgentContainerReport, hash []byte) error {
+func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.AgentContainerReport, looked *time.Time, hash []byte) error {
 	was, err := w.GetDockerAgent(ctx, node)
 	if err != nil {
 		return err
@@ -250,6 +256,9 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		if err := w.SetSwarmSilent(ctx, node); err != nil {
 			return err
 		}
+		if err := n.takeManaged(ctx, w, node, nil, nil, was.ReportedAt); err != nil { // the list is not of now either
+			return err
+		}
 		if err := n.takeSubnets(ctx, w, was, r); err != nil {
 			return err
 		}
@@ -276,7 +285,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if err := n.takeSwarm(ctx, w, was, r); err != nil {
 		return err
 	}
-	if err := n.takeManaged(ctx, w, node, r.Managed); err != nil {
+	if err := n.takeManaged(ctx, w, node, r.Managed, looked, was.ReportedAt); err != nil {
 		return err
 	}
 	return n.takeSubnets(ctx, w, was, r) // after the swarm, whose range it may have

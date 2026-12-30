@@ -340,7 +340,7 @@ components:
       required: [image, version, targets]
       properties:
         image: { type: string, description: "Without the registry of this platform: qits/qits-mirror-node-go. One of another registry has its whole name." }
-        version: { type: string, description: "The tag, or the digest of an image that was named by it. Without either it is latest." }
+        version: { type: string, description: "The tag, or the digest of an image that was named by it. One that was named by both has an entry for each. Without either it is latest." }
         targets:
           type: array
           description: The nodes that need it, by name
@@ -353,8 +353,10 @@ components:
         reason: { $ref: "#/components/schemas/ImagePinReason" }
     ImagePinReason:
       type: string
-      enum: [PINNED, RUNNING]
-      description: "PINNED: the node is to run it. RUNNING: its agent last said that it does."
+      enum: [PINNED, RUNNING, ROLLBACK, REMOVED]
+      description: >-
+        PINNED: the node is to run it, also when it has not pulled it yet. RUNNING: its agent last said that it does. ROLLBACK: a service can go back to it, also after a rollback that fails.
+        REMOVED: the machine had it when its node was removed, deleted or joined again, less than 24 hours ago.
     AgentReport:
       type: object
       required: [agentVersion, port, wsl2Nat, addresses, paths]
@@ -971,6 +973,16 @@ components:
         source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
+    DefinedDirectory:
+      type: object
+      required: [name, source, path, readOnly, shared]
+      description: "A managed host directory under /srv/<project>/<component>/<name>."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        source: { type: string, minLength: 1, maxLength: 4096, description: "Resolved host path /srv/<project>/<component>/<name>." }
+        path: { type: string, minLength: 2, maxLength: 4096 }
+        readOnly: { type: boolean }
+        shared: { type: boolean }
     DefinedDns:
       type: object
       required: [servers, resolver]
@@ -1105,7 +1117,7 @@ components:
         config: { type: string, description: "The same as the text of a WireGuard config. The device puts its own private key in the place of <PRIVATE_KEY>." }
     DeviceEntrance:
       type: object
-      required: [node, endpoint, publicKey, setAt, setBy, problem]
+      required: [node, endpoint, publicKey, setAt, setBy, problem, lost]
       description: "The one node that devices call."
       properties:
         node:
@@ -1116,6 +1128,21 @@ components:
         setAt: { type: [string, "null"], format: date-time }
         setBy: { type: [string, "null"] }
         problem: { type: [string, "null"], description: "Why no config can be made now, although it is on: what it needs is gone since. While it is off: why the service switched it off itself, as its node was removed or has new keys. Null: nothing." }
+        lost:
+          description: "Why the service switched the entrance off itself. Null while it is on, never opened, or closed by an admin."
+          anyOf: [{ $ref: "#/components/schemas/DeviceEntranceLost" }, { type: "null" }]
+    DeviceEntranceLost:
+      type: object
+      required: [node, reason, at]
+      description: "Why the service switched the device entrance off itself."
+      properties:
+        node: { type: string, description: "The target name of the node that was the entrance." }
+        reason: { $ref: "#/components/schemas/DeviceEntranceLostReason" }
+        at: { type: string, format: date-time, description: "When the service switched it off." }
+    DeviceEntranceLostReason:
+      type: string
+      enum: [removed, new-keys, deleted]
+      description: "removed: the node was removed from the network. new-keys: the node joined again with new keys. deleted: the node was deleted."
     DeviceEntranceRequest:
       type: object
       required: [node]
@@ -2556,14 +2583,27 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ServiceLive"
           - type: "null"
+        directories:
+          type: array
+          description: "The managed host directories of the last definition, resolved to /srv/<project>/<component>/<name>. Omitted when none."
+          items: { $ref: "#/components/schemas/DefinedDirectory" }
     ServiceBind:
       type: object
       required: [source, path]
-      description: "A file or directory of the machine that the service runs on. It keeps the service there."
+      description: "A file or directory of the machine that the service runs on. It keeps the service there. Paths equal to /srv or with fewer than three segments below /srv are refused."
       properties:
         source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
+    ServiceDirectory:
+      type: object
+      required: [name, path]
+      description: "A managed host directory under /srv/<project>/<component>/<name>. It keeps the service on one node."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: "Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit, followed by letters, digits, ., _, or - (never . or .., no /)." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+        shared: { type: boolean, description: "Allow other active services in this swarm that also set shared: true to mount the same directory." }
     ServiceDefinition:
       type: object
       required: [consumer, swarm, name, deployment, replicas, image, node, memoryMb, init, entrypoint, command, workingDirectory, user, groups, environment, labels, containerLabels, capabilities, sysctls, networks, dns, ports, volumes, binds, secretFiles, health, update, stopGraceSeconds, timeoutSeconds, volatile]
@@ -2638,6 +2678,12 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/DefinedBind" }
+        project: { type: string, maxLength: 63, description: "Project slug for managed directories under /srv/<project>/<component>/<name>." }
+        component: { type: string, maxLength: 63, description: "Component slug for managed directories under /srv/<project>/<component>/<name>." }
+        directories:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedDirectory" }
         secretFiles:
           type: array
           maxItems: 64
@@ -2776,7 +2822,7 @@ components:
     ServiceLive:
       type: object
       required: [labels, image, replicas, ports, networks, dns, updatedAt]
-      description: "A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its environment, its command, its mounts and its other labels."
+      description: "A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its environment, its command and its other labels."
       properties:
         labels:
           type: object
@@ -2794,7 +2840,19 @@ components:
           type: array
           description: "The DNS servers of its tasks, by address. None: Docker's own."
           items: { type: string }
+        mounts:
+          type: array
+          description: "The volume and bind mounts of its containers. Omitted by agents from before nodes-158."
+          items: { $ref: "#/components/schemas/ServiceLiveMount" }
         updatedAt: { type: [string, "null"], format: date-time, description: "When Docker last changed the service, by its own clock." }
+    ServiceLiveMount:
+      type: object
+      required: [type, source, target, readOnly]
+      properties:
+        type: { type: string, enum: [volume, bind] }
+        source: { type: string, maxLength: 4096 }
+        target: { type: string, maxLength: 4096 }
+        readOnly: { type: boolean }
     ServiceLiveNetwork:
       type: object
       required: [name, address]
@@ -2914,6 +2972,12 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/ServiceBind" }
+        project: { type: string, maxLength: 63, description: "Project slug for managed directories under /srv/<project>/<component>/<name>. Cross-project deployers and human admins may set any valid slug; ordinary service callers are locked to their token's service_project." }
+        component: { type: string, maxLength: 63, description: "Component slug for managed directories under /srv/<project>/<component>/<name>. Required whenever directories is non-empty." }
+        directories:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceDirectory" }
         secretFiles:
           type: array
           maxItems: 64
@@ -3330,7 +3394,7 @@ components:
           items: { type: string }
         abilities:
           type: array
-          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-directories (managed /srv/<project>/<component>/<name> directories on services), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -3436,6 +3500,16 @@ components:
         repository: { type: string, maxLength: 512 }
         tag: { type: string, maxLength: 255 }
         digest: { type: [string, "null"], maxLength: 512 }
+        tags:
+          type: array
+          maxItems: 10000
+          description: "Every tag of the image, as a full name: registry.example.org/qits/example:1. repository and tag are one of them. Left out when it has none, and by an agent from before nodes-154 in its report."
+          items: { type: string, maxLength: 512 }
+        digests:
+          type: array
+          maxItems: 10000
+          description: "Every digest of the image, as a full name: registry.example.org/qits/example@sha256:... digest is that of one of them. Left out when it has none, and by an agent from before nodes-154 in its report."
+          items: { type: string, maxLength: 512 }
         sizeBytes: { type: integer, format: int64, minimum: 0 }
         createdAt: { type: [string, "null"], format: date-time }
         containers: { type: integer, format: int32, minimum: 0, description: "How many platform containers on this node use this image." }
@@ -3471,8 +3545,18 @@ components:
           items: { $ref: "#/components/schemas/ManagedConfig" }
     NodeImageList:
       type: object
-      required: [images]
+      required: [images, lookedAt, removedAt]
       properties:
+        lookedAt:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When the agent last looked at its Docker with success, by the clock of the machine: the images are those of then. For an agent that does not say it, the older of its last
+            report with the list and the last look of its clean-up. Null: there is no list yet, so nobody knows what the node has. With a time and no images it has none.
+        removedAt:
+          type: [string, "null"]
+          format: date-time
+          description: "Not null: the node was removed then, and these are the images that its machine had. They are told for 24 hours."
         images:
           type: array
           items: { $ref: "#/components/schemas/ManagedImage" }
@@ -3495,6 +3579,7 @@ components:
       required: [images, volumes, configs, secrets]
       description: "The platform's images, volumes, configs and secrets on a node, as its agent last saw them. Nothing of somebody else is in it, and a secret has only its name."
       properties:
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent began the look that found this, by the clock of the machine. Without it the agent is from before nodes-154." }
         images:
           type: array
           maxItems: 10000
@@ -4151,7 +4236,7 @@ paths:
       summary: The images that the agents run
       description: >-
         For the clean-up of the registry, which must keep them: the images of the mirrors, containers and services that the agents run or are to run,
-        also while a node is away. The runners of qits-system have others, in GET /system/api/pins.
+        also while a node is away, those that a service can go back to, the agent that a node was told to install, and for 24 hours what a machine had whose node was removed. The runners of qits-system have others, in GET /system/api/pins.
       operationId: listImagePins
       tags: [Nodes]
       x-qits-no-action: "Only the clean-up of the registry reads it. `qits nodes mirrors list`, `qits nodes containers list` and `qits nodes services list` show the images."
@@ -6651,7 +6736,8 @@ paths:
     get:
       summary: The platform images on a node
       description: >-
-        The images of the platform on this node, as its agent last reported them. Images that belong to somebody else are not listed.
+        The images of the platform on this node, as its agent last reported them, and when it looked. Images that belong to somebody else are not listed.
+        After an agent has started, the list is that of before until it has looked again. For 24 hours after a node was removed it is what its machine had.
       operationId: listNodeImages
       tags: [Nodes]
       x-qits-action:
@@ -7872,14 +7958,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
+        "403":
+          description: "directory-refused: the request names a project or /srv bind that the caller may not mount, or a /srv bind with fewer than three segments below /srv. A caller with none of the roles gets a 403 too, from the check of its token, with another body"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-swarm, or unknown-node: the request names one that is not known"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
+          description: "agent-too-old: the agent of the acting manager cannot compare yet or does not support service directories yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7970,14 +8060,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
+        "403":
+          description: "directory-refused: the request names a project or /srv bind that the caller may not mount, or a /srv bind with fewer than three segments below /srv. A caller with none of the roles gets a 403 too, from the check of its token, with another body"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-swarm, or unknown-node: the request names one that is not known"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; no-space: the allotment of the service that requests it has not so much memory left on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a node whose allotments apply; ended: it is removed or handed back"
+          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; no-space: the allotment of the service that requests it has not so much memory left on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a node whose allotments apply; ended: it is removed or handed back; directory-in-use: another active service in this swarm mounts the same /srv/<project>/<component>/<name> directory without both setting shared: true; agent-too-old: the acting manager does not support service directories yet"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

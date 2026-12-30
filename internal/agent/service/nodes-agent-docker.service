@@ -10,9 +10,9 @@ ExecStart=/usr/local/bin/nodes-agent docker
 Restart=always
 RestartSec=2
 
-# Docker's socket is as good as root, so this is root. Its one right beyond its own files: to read those of the other
-# service, which has a user of its own.
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+# Docker's socket is as good as root, so this is root. Its rights beyond its own files: to read those of the other
+# service, which has a user of its own, and to chown newly created /srv service directories.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
 NoNewPrivileges=yes
 # It opens no device. PrivateDevices would hide /dev/kvm, and it has to see whether that is there.
 DevicePolicy=closed
@@ -29,8 +29,8 @@ ConfigurationDirectoryMode=0700
 UMask=0077
 
 ProtectSystem=strict
-# For the one-time copy of the control service address on nodes that joined before.
-ReadWritePaths=/etc/nodes-agent
+# For the one-time copy of the control service address on nodes that joined before, and managed service directories under /srv.
+ReadWritePaths=/etc/nodes-agent /srv
 ProtectHome=yes
 PrivateTmp=yes
 ProtectProc=invisible

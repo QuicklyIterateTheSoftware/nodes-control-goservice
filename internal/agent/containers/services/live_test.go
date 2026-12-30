@@ -44,7 +44,10 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 	}
 	w.foreign("dev-other", map[string]string{labelApplication: "env:other", hostclaim: "other.example", "com.example.token": "hush-label"}, func(s *engine.ServiceSpec) {
 		s.Networks, s.DNS = []engine.ServiceNetwork{{Target: network}}, []string{"192.0.2.53"}
-		s.Args, s.Mounts = []string{"hush-argument"}, []engine.ServiceMount{{Type: "volume", Source: "hush-volume", Target: "/data"}}
+		s.Args, s.Mounts = []string{"hush-argument"}, []engine.ServiceMount{
+			{Type: "volume", Source: "other-data", Target: "/data"},
+			{Type: "bind", Source: "/srv/qits/other/state", Target: "/state", ReadOnly: true},
+		}
 		s.Ports = []engine.Port{{Target: 8443, Published: 443, Mode: "host"}, {Target: 53, Protocol: "udp"}}
 	})
 	w.until("the other one has its address", func() bool {
@@ -54,10 +57,11 @@ func TestTheLiveFactsOfServices(t *testing.T) {
 	live := w.unmanaged("dev-other").Live
 	if written(t, live.Labels) != `{"qits.platform.deployments.application":"env:other","qits.platform.deployments.hostclaim":"other.example"}` || live.Image != "app:1" || *live.Replicas != 1 ||
 		text(live.Networks[0].Name) != "dev-net" || !strings.HasPrefix(*live.Networks[0].Address, "10.") || strings.Contains(*live.Networks[0].Address, "/") || written(t, live.DNS) != `["192.0.2.53"]` ||
+		written(t, live.Mounts) != `[{"type":"volume","source":"other-data","target":"/data","readOnly":false},{"type":"bind","source":"/srv/qits/other/state","target":"/state","readOnly":true}]` ||
 		live.UpdatedAt == nil || written(t, live.Ports[0]) != `{"published":443,"target":8443,"protocol":"tcp","mode":"host"}` || *live.Ports[1].Published < 30000 || live.Ports[1].Protocol != "udp" {
 		t.Errorf("%s", written(t, live))
 	}
-	// The names of the volumes of the machine are told on purpose, beside the swarm, once they have been read.
+	// Secrets, non-platform labels, and arguments stay out of live facts.
 	if all := written(t, w.whole().Swarm); strings.Contains(all, "hush") || strings.Contains(all, "PASSWORD") {
 		t.Errorf("it says more than it may: %s", all)
 	}

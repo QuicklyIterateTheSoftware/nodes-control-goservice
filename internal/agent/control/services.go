@@ -104,6 +104,9 @@ type ServiceDefinition struct {
 	Ports           []ServicePort       `json:"ports"`
 	Volumes         []ServiceVolume     `json:"volumes"`
 	Binds           []ServiceBind       `json:"binds"`
+	Project         string              `json:"project,omitempty"`
+	Component       string              `json:"component,omitempty"`
+	Directories     []ServiceDirectory  `json:"directories,omitempty"`
 	SecretFiles     []ServiceSecretFile `json:"secretFiles"`
 	// Health is nil for that of the image.
 	Health           *ServiceHealth  `json:"health"`
@@ -160,6 +163,15 @@ type ServiceBind struct {
 	Source   string `json:"source"`
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly"`
+}
+
+// ServiceDirectory is a managed host directory under /srv/<project>/<component>/<name>.
+type ServiceDirectory struct {
+	Name     string `json:"name"`
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+	Shared   bool   `json:"shared"`
 }
 
 // ServiceSecretFile is a Docker secret as a file. Its content is in Sealed.
@@ -311,8 +323,8 @@ func (d *ServiceDefinition) check() error {
 	if len(d.Capabilities) > maxEntries || slices.ContainsFunc(d.Capabilities, func(c string) bool { return !capabilityForm.MatchString(c) }) {
 		return errors.New("its capabilities break a limit")
 	}
-	if len(d.Networks) > maxEntries || len(d.Ports) > maxEntries || len(d.Volumes) > maxEntries || len(d.Binds) > maxEntries || len(d.SecretFiles) > maxEntries {
-		return errors.New("it has too many networks, ports, volumes, binds or secret files")
+	if len(d.Networks) > maxEntries || len(d.Ports) > maxEntries || len(d.Volumes) > maxEntries || len(d.Binds) > maxEntries || len(d.Directories) > maxEntries || len(d.SecretFiles) > maxEntries {
+		return errors.New("it has too many networks, ports, volumes, binds, directories or secret files")
 	}
 	for _, n := range d.Networks {
 		if err := n.check(); err != nil {
@@ -336,6 +348,12 @@ func (d *ServiceDefinition) check() error {
 	for _, b := range d.Binds {
 		if !absolute(b.Source) || !absolute(b.Path) {
 			return fmt.Errorf("it has the path %.80q of the machine at %.80q", b.Source, b.Path)
+		}
+	}
+	for _, dir := range d.Directories {
+		if dir.Name == "" || len(dir.Name) > 128 || strings.ContainsAny(dir.Name, "/\x00") || dir.Name == "." || dir.Name == ".." ||
+			!absolute(dir.Source) || !strings.HasPrefix(dir.Source, "/srv/") || !absolute(dir.Path) {
+			return fmt.Errorf("it has the directory %.80q (%.80q) at %.80q", dir.Name, dir.Source, dir.Path)
 		}
 	}
 	for _, f := range d.SecretFiles {
@@ -471,8 +489,17 @@ type ServiceLive struct {
 	Ports    []LivePort    `json:"ports"`
 	Networks []LiveNetwork `json:"networks"`
 	DNS      []string      `json:"dns"`
+	Mounts   []LiveMount   `json:"mounts,omitempty"`
 	// UpdatedAt is when Docker last changed the service.
 	UpdatedAt *time.Time `json:"updatedAt"`
+}
+
+// LiveMount is a volume or bind mount of a service.
+type LiveMount struct {
+	Type     string `json:"type"`
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 // PlatformLabels is what the labels of a service begin with that ServiceLive has.

@@ -5,6 +5,7 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
 
 const (
@@ -36,10 +37,10 @@ func (d Deps) PutService(ctx context.Context, call apigen.PutServiceCall) (apige
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		s, created, err = d.Nodes.PutService(ctx, call.Service(), body, by(ctx), service(ctx))
+		s, created, err = d.Nodes.PutService(ctx, call.Service(), body, by(ctx), auth.ClaimsFrom(ctx).ServiceProject, service(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.PutServiceAnswer]{400: apigen.PutService400, 404: apigen.PutService404, 409: apigen.PutService409})
+		return refused(err, problems[apigen.PutServiceAnswer]{400: apigen.PutService400, 403: apigen.PutService403, 404: apigen.PutService404, 409: apigen.PutService409})
 	}
 	if created {
 		return apigen.PutService201(s), nil
@@ -201,10 +202,10 @@ func (d Deps) CompareService(ctx context.Context, call apigen.CompareServiceCall
 	if err != nil {
 		err = unreadableContainer(err)
 	} else {
-		c, err = d.Nodes.CompareService(ctx, body, call.Replaces(), service(ctx))
+		c, err = d.Nodes.CompareService(ctx, body, call.Replaces(), auth.ClaimsFrom(ctx).ServiceProject, service(ctx))
 	}
 	if err != nil {
-		return refused(err, problems[apigen.CompareServiceAnswer]{400: apigen.CompareService400, 404: apigen.CompareService404, 409: apigen.CompareService409,
+		return refused(err, problems[apigen.CompareServiceAnswer]{400: apigen.CompareService400, 403: apigen.CompareService403, 404: apigen.CompareService404, 409: apigen.CompareService409,
 			503: apigen.CompareService503, 504: apigen.CompareService504})
 	}
 	return apigen.CompareService200(c), nil

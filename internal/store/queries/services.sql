@@ -127,7 +127,7 @@ UPDATE service SET changed_revision = $2 WHERE swarm_id = $1 AND wanted <> 'runn
 UPDATE service SET begun = true WHERE id = $1;
 
 -- name: SetServiceHealthy :exec
-UPDATE service SET spec_healthy = true WHERE id = $1;
+UPDATE service SET spec_healthy = true, left_image = NULL WHERE id = $1;
 
 -- name: SetServiceTaken :exec
 -- A takeover is done: the name, and how many replicas it had then.
@@ -183,7 +183,8 @@ SELECT * FROM service_version WHERE sqlc.narg(service)::uuid IS NULL OR service_
 
 -- name: ReturnService :exec
 -- The present generation has the definition of an earlier one again.
-UPDATE service SET spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
+-- What runs is the definition that was healthy last: after a rollback that failed it is still the one that the first rollback left.
+UPDATE service SET left_image = CASE WHEN service.spec_healthy THEN service.spec->>'image' ELSE coalesce(service.left_image, service.spec->>'image') END, spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
   secret_names = v.secret_names, asked_swarm = v.asked_swarm, asked_node = v.asked_node, asked_replicas = v.asked_replicas, salt = v.salt, request_mac = v.request_mac
 FROM service_version v WHERE service.id = $1 AND v.service_id = service.id AND v.generation = $2;
 
@@ -293,7 +294,7 @@ ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = exclud
 -- when the result is older than that, as a version of this service from before nodes-75 writes none. docker_fresh: the memory is of the document that Docker has now.
 SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.operation, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
   (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
-  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') + coalesce(jsonb_array_length(s.spec->'directories'), 0) > 0, false)::boolean AS has_data,
   (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
   (b.service_id IS NOT NULL)::boolean AS has_before, coalesce(ran.ran_replicas, CASE WHEN b.service_id IS NOT NULL THEN b.replicas END) AS ran_replicas,
   coalesce(ran.ran_memory_bytes, CASE WHEN b.service_id IS NOT NULL THEN coalesce((b.spec->>'memoryMb')::bigint * 1048576, 0) END) AS ran_memory_bytes,

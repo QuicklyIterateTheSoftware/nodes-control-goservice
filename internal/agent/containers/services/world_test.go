@@ -32,11 +32,13 @@ const (
 
 // world is a manager with a Docker, the loop, and a clock that the test moves on.
 type world struct {
-	t   *testing.T
-	d   *enginetest.Engine
-	l   *Loop
-	dir string
-	log syncBuffer
+	t       *testing.T
+	d       *enginetest.Engine
+	l       *Loop
+	dir     string
+	srvRoot string
+	fchown  func(fd, uid, gid int) error
+	log     syncBuffer
 
 	mu      sync.Mutex
 	ahead   time.Duration
@@ -113,6 +115,8 @@ func (w *world) start() {
 	w.t.Helper()
 	l := newLoop(w, Options{Docker: engine.New(w.d.Socket), Tick: 2 * time.Millisecond, Poll: 3 * time.Millisecond,
 		DaemonStart: w.d.StartedAt,
+		SrvRoot:     w.srvRoot,
+		Fchown:      w.fchown,
 		Servers: func() []string {
 			w.mu.Lock()
 			hook, servers := w.hook, slices.Clone(w.servers)

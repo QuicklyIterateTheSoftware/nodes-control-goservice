@@ -102,7 +102,7 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 	if err := validRequest(r); err != nil {
 		return out, false, err
 	}
-	if err := mayMount(project, r); err != nil {
+	if err := mayMount(project, n.RefuseProjectRootMount, r); err != nil {
 		return out, false, err
 	}
 	err = n.work(ctx, func(w *work) error {

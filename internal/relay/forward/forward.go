@@ -7,6 +7,9 @@
 //   - port 53 of the first address of the network, UDP and TCP, goes to the DNS
 //     that the share names, while that resolves; else a TCP client gets a RST
 //     and a UDP query no answer;
+//   - any other open TCP port of the share on the first address is a liveness
+//     probe: while the relay has an interface in the network, it accepts the
+//     TCP connection and closes it immediately without dialling upstream;
 //   - the address of a service, on a TCP port of the share, is dialled as
 //     addressed;
 //   - everything else is refused: single containers, the relay itself, the
@@ -83,6 +86,10 @@ type Forwarder struct {
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Dial dials a target; nil is Through of the shared network.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// HasInterface checks whether the relay has an active interface in the
+	// shared network when answering TCP probes on Self. When nil, it calls
+	// interfaceIn if Dial is nil, and is a no-op when Dial is set (tests).
+	HasInterface func(netip.Prefix) error
 	// Flows is the flow log.
 	Flows *flowlog.Log
 	// DialTimeout bounds the relay's own dial; zero is 5 s.
@@ -148,6 +155,13 @@ func (f *Forwarder) Rules() Rules {
 		return *r
 	}
 	return Rules{}
+}
+
+// Probe reports whether dst is a TCP liveness probe on the first address of
+// the shared network (Self) on an open non-53 port of the share. Probes are
+// accepted and closed immediately by the relay without dialling upstream.
+func (r Rules) Probe(proto string, dst netip.AddrPort) bool {
+	return proto == "tcp" && r.Subnet.IsValid() && dst.Addr() == r.Self() && dst.Port() != 53 && slices.Contains(r.Ports, dst.Port())
 }
 
 // Static decides what can be decided without a lookup: whether a rule takes
@@ -219,6 +233,17 @@ func (f *Forwarder) resolve(ctx context.Context, alias string) (netip.Addr, bool
 	return c.addr, c.ok
 }
 
+func (f *Forwarder) hasInterface(subnet netip.Prefix) error {
+	if f.HasInterface != nil {
+		return f.HasInterface(subnet)
+	}
+	if f.Dial != nil {
+		return nil
+	}
+	_, err := interfaceIn(subnet)
+	return err
+}
+
 func (f *Forwarder) dial(ctx context.Context, network string, t Target) (net.Conn, error) {
 	timeout := f.DialTimeout
 	if timeout <= 0 {
@@ -275,6 +300,21 @@ func (f *Forwarder) TCP(req *tcp.ForwarderRequest) {
 	}
 	defer f.release(sl)
 	ctx := f.context()
+	if r := f.Rules(); r.Probe("tcp", dst) {
+		if err := f.hasInterface(r.Subnet); err != nil {
+			refuse()
+			flow.End(sl.result(flowlog.Unreachable))
+			return
+		}
+		peer, ok := f.acceptPeer(ctx, req, src, dst)
+		if !ok {
+			flow.End(flowlog.Reset)
+			return
+		}
+		_ = peer.Close()
+		flow.End(sl.result(flowlog.OK))
+		return
+	}
 	target, err := f.Resolve(ctx, "tcp", dst)
 	if target.Alias != "" {
 		flow.Alias(target.Alias)

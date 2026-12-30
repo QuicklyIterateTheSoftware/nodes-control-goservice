@@ -21,13 +21,15 @@ const (
 	AbilityExistingSecret = "existing-secret"
 	// AbilityLive: it reports ServiceLive, and when a machine of the swarm changed.
 	AbilityLive = "live"
+	// AbilityServiceDirectories: it creates and mounts managed /srv/<project>/<component>/<name> directories on services.
+	AbilityServiceDirectories = "service-directories"
 	// AbilityServiceLogs: it answers a ServiceLogQuestion.
 	AbilityServiceLogs = "service-logs"
 )
 
 // Abilities are all that this agent has.
 func Abilities() []string {
-	return []string{AbilityCompare, AbilityExistingSecret, AbilityHealthySince, AbilityImageHere, AbilityLive, AbilityServiceLogs}
+	return []string{AbilityCompare, AbilityExistingSecret, AbilityHealthySince, AbilityImageHere, AbilityLive, AbilityServiceDirectories, AbilityServiceLogs}
 }
 
 // MaxComparison is the largest answer to a ServiceQuestion that the control service takes, in bytes of JSON.

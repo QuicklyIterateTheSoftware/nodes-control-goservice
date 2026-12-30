@@ -213,7 +213,13 @@ func leftOn(ctx context.Context, q *store.Queries, node store.Node) (out apigen.
 	} else if err != nil {
 		return out, false, err
 	} else {
-		known = true
+		agent, err := q.GetDockerAgent(ctx, node.ID)
+		if err != nil {
+			return out, false, err
+		}
+		// Else it is a list of before: the agent has started again, its Docker is silent, or its looks fail and it repeats the last one. The time is
+		// compared with its last report and not with now: of a machine that is away, the last list is all that there is to know.
+		known = managed.SilentSince == nil && (managed.LookedAt == nil || agent.ReportedAt == nil || agent.ReportedAt.Sub(*managed.LookedAt) < managedLooksWithin)
 		var list []apigen.ManagedVolume
 		if err := json.Unmarshal(managed.Volumes, &list); err != nil {
 			return out, false, err
@@ -232,6 +238,10 @@ func leftOn(ctx context.Context, q *store.Queries, node store.Node) (out apigen.
 // drop deletes a node with all that is known of it here. unused has seen that it is not the entrance for devices.
 func (n *Nodes) drop(ctx context.Context, t *tx, node store.Node) error {
 	if err := n.endKey(ctx, t, node.ID, 0); err != nil {
+		return err
+	}
+	// Its machine may run on with them.
+	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node.ID, Now: n.now()}); err != nil {
 		return err
 	}
 	sharers, err := t.SharersAllowingNode(ctx, node.ID)

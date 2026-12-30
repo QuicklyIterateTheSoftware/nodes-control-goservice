@@ -121,6 +121,9 @@ func (n *Nodes) viewService(s store.Service, d servicesRead) (none apigen.Servic
 		Tasks: nil, Inspect: nil, Live: nil}
 	if definition != nil {
 		out.Image, out.MemoryMb, out.Environment = &definition.Image, definition.MemoryMb, definition.Environment
+		if len(definition.Directories) > 0 {
+			out.Directories = definition.Directories
+		}
 	}
 	if out.VersionBefore, err = viewVersion(versionBefore(d.versions, s.ID)); err != nil {
 		return none, err

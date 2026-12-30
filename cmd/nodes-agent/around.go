@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,8 +29,6 @@ const (
 // comparison is of the machine before a join and after it.
 type comparison struct {
 	before surroundings.Snapshot
-	end    func() []time.Time // of the watch, nil without one
-	old    bool               // the control service is reached through the old tunnel
 }
 
 // begin asks whether the control service is there, and then takes the first look. Nothing has changed until here.
@@ -43,31 +39,16 @@ func begin(ctx context.Context, url string) (*comparison, error) {
 		if asking == nil {
 			asking = agent.HTTPClient()
 		}
-		status, old, err := surroundings.Ready(ctx, asking, url, 10*time.Second)
+		status, err := surroundings.Ready(ctx, asking, url, 10*time.Second)
 		switch {
 		case err != nil:
-			err = fmt.Errorf("the control service does not answer: %w\nNothing was changed", err)
-			if state := look.Old(); state != "" && state != "active" {
-				err = fmt.Errorf("%w. The old tunnel does not run here (%s), and the way to it may be through that: `sudo systemctl start %s`", err, state, surroundings.OldTunnel)
-			}
-			return nil, err
+			return nil, fmt.Errorf("the control service does not answer: %w\nNothing was changed", err)
 		case status >= 500:
 			return nil, errors.New("the control service is not ready. Nothing was changed. Run the line again in a minute")
-		case status == http.StatusOK && look.Old() != "":
-			c.old, c.end = old, surroundings.Watch(asking, url)
 		}
 	}
 	c.before = look.Look()
 	return c, nil
-}
-
-// stop ends the watch.
-func (c *comparison) stop() (missed []time.Time) {
-	if c.end != nil {
-		missed = c.end()
-		c.end = nil
-	}
-	return missed
 }
 
 func looks(s service.Service) (before, after string) {
@@ -82,8 +63,6 @@ func (c *comparison) keep(s service.Service) error {
 
 // tell says what changed on the machine besides the agent.
 func (c *comparison) tell(out io.Writer, s service.Service) {
-	watched := c.end != nil
-	missed := c.stop()
 	now := look.Look()
 	changes, docker := surroundings.Changes(c.before, now)
 	if len(changes) == 0 {
@@ -110,19 +89,6 @@ func (c *comparison) tell(out io.Writer, s service.Service) {
 			}
 			fmt.Fprintln(out, undo)
 		}
-	}
-	way := "The way to the control service"
-	if c.old {
-		way = "The old tunnel"
-	}
-	switch {
-	case len(missed) > 1: // one can be anything
-		fmt.Fprintf(out, "%s WAS INTERRUPTED: %d questions without an answer, the first at %s.\n", strings.ToUpper(way), len(missed), missed[0].Format(time.TimeOnly))
-		if s.Installed() && len(changes) == 0 {
-			fmt.Fprintln(out, undo)
-		}
-	case watched && c.old:
-		fmt.Fprintln(out, "The old tunnel worked all the time.")
 	}
 	advise(out, s)
 }
@@ -193,37 +159,6 @@ func surrounded(out io.Writer, s service.Service, st *agent.Status) bool {
 	line(unit["UnitFileState"] == "enabled", "after a restart", "the agent starts by itself", "THE AGENT DOES NOT START: sudo systemctl enable nodes-agent")
 	if peak, limit := mib(unit["MemoryPeak"]), mib(unit["MemoryMax"]); peak != "" && limit != "" {
 		line(true, "memory", "at most "+peak+" so far, of "+limit, "")
-	}
-	switch state := look.Old(); state {
-	case "":
-	case "active":
-		good := "runs"
-		var err error
-		controlURL := ""
-		ctrl, e := agent.LoadControl(s.ControlFile())
-		switch {
-		case e == nil:
-			controlURL = ctrl.URL
-		case errors.Is(e, fs.ErrNotExist):
-			if own, e := agent.Load(s.StateDir()); e == nil {
-				controlURL = own.URL
-			}
-		default:
-			err = e
-		}
-		if controlURL != "" {
-			asking := client
-			if asking == nil {
-				asking = agent.HTTPClient()
-			}
-			var through bool
-			if _, through, err = surroundings.Ready(context.Background(), asking, controlURL, 10*time.Second); through && err == nil {
-				good = "works: the control service answers through it"
-			}
-		}
-		line(err == nil, "old tunnel", good, "RUNS, BUT THE CONTROL SERVICE DOES NOT ANSWER")
-	default:
-		line(false, "old tunnel", "", "DOES NOT RUN ("+state+"): sudo systemctl restart "+surroundings.OldTunnel)
 	}
 	return !advise(out, s) && well
 }

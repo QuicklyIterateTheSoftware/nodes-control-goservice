@@ -167,7 +167,7 @@ func (n *Nodes) RemoveOrphan(ctx context.Context, target string, kind apigen.Orp
 }
 
 // CleanUp removes the volumes whose time has come, has another manager act for a swarm whose own is away, ends switches to a swarm
-// that take too long and clean-ups of agents that are not heard of, and drops old removals of the agents and what is left of questions about logs. Only a volume whose place was
+// that take too long and clean-ups of agents that are not heard of, and drops old removals of the agents, the images of nodes that were removed a day ago and what is left of questions about logs. Only a volume whose place was
 // given up here has a time: one that is unknown here, as after a lost database, stays until somebody removes it.
 func (n *Nodes) CleanUp(ctx context.Context) error {
 	return n.work(ctx, func(w *work) error {
@@ -207,6 +207,9 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 			return err
 		}
 		if err := n.dropOldServiceLogQuestions(ctx, w); err != nil {
+			return err
+		}
+		if err := w.DeleteOldRemovedImages(ctx, n.now().Add(-removedImagesFor)); err != nil {
 			return err
 		}
 		now := n.now()

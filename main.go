@@ -133,11 +133,12 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		Random:  rand.Reader,
 		Log:     log,
 
-		OrphanVolumesFor: cfg.OrphanVolumesFor,
-		RemoveUnused:     cfg.RemoveUnused,
-		OwnUpdates:       cfg.OwnUpdates,
-		UnusedImagesFor:  cfg.UnusedImagesFor,
-		Core:             nodes.CoreServices{Owner: cfg.Deployer(), Names: strings.Split(cfg.CoreServices, ",")},
+		OrphanVolumesFor:       cfg.OrphanVolumesFor,
+		RemoveUnused:           cfg.RemoveUnused,
+		OwnUpdates:             cfg.OwnUpdates,
+		UnusedImagesFor:        cfg.UnusedImagesFor,
+		Core:                   nodes.CoreServices{Owner: cfg.Deployer(), Names: strings.Split(cfg.CoreServices, ",")},
+		RefuseProjectRootMount: cfg.RefuseProjectRootMount,
 
 		MirrorVersion:   config.MirrorVersion(),
 		MirrorClients:   idpClient,

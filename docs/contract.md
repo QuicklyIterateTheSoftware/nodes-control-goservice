@@ -1952,11 +1952,13 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   keeps the specification that the tasks run with when nothing but its wording differs. So a service that was taken over and is defined as it is keeps its tasks: `kept` is `true`.
 - **When the registry does not give the image,** as while it is away, also after three tries in 25 s, and the node of the acting manager has an image of this name, the version is made with that one, and the result says
   `imageLocal: true`. An image that the registry says it does not have is still `image-missing`.
+- **`directories`** are managed host directories under `/srv/<project>/<component>/<name>`. Cross-project deployers (`<env>-qits-deployments-goservice`) and human admin writers may specify any valid `project` and `component` slugs; ordinary service callers are locked to their token's `service_project` (`403 directory-refused` otherwise) and default `project` to it when omitted. `component` is required whenever `directories` is non-empty. Two active services in the same swarm cannot mount the same resolved directory unless both set `shared: true` (`409 directory-in-use`). `binds` refuse `/srv` and any path with fewer than three segments below `/srv` (`403 directory-refused`).
 - **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.
 
 | Status | Code | Meaning |
 |---|---|---|
 | `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
+| `403` | `directory-refused` | the request names a `project` or `/srv` bind that the caller may not mount, or a `/srv` bind with fewer than three segments below `/srv` |
 | `404` | `unknown-service`, `unknown-swarm`, `unknown-node` | there is none. A service is also unknown when it was removed |
 | `409` | `update-running` | the generation before has no result yet. One that has not begun is overtaken by a new definition, but not by a restart or a scale. A takeover is never overtaken. Ask again when it has a result |
 | `409` | `name-taken`, `name-fixed` | another service here has the name in this swarm; the name or the swarm of a service cannot change. Also `name-fixed`: its takeover failed, so it has no name |
@@ -1964,6 +1966,8 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 | `409` | `swarm-away` | only for a request with secrets, when no manager of the swarm ever reported a key for them |
 | `409` | `no-space` | the allotment of the service that requests it has no room for it: section 16.10 |
 | `409` | `no-memory-limit` | the service has no `memoryMb` and needs one there: section 16.10. To wait does not help |
+| `409` | `directory-in-use` | another active service in this swarm mounts the same `/srv/<project>/<component>/<name>` directory without both setting `shared: true` |
+| `409` | `agent-too-old` | the acting manager's agent lacks `service-directories` |
 | `409` | `ended` | the service is being removed or handed back. After a removal take a new id |
 
 `400` is also the answer when `node` is known and not in the swarm. `DELETE` and `handback` answer `202` while the manager has not confirmed it, and `204` when
@@ -2027,7 +2031,7 @@ no manager had heard of the service yet: it is unknown at once then.
 ```
 
 - **It is of no generation.** While an update runs it is the new version, after a rollback the old one with its labels, and it is there before a new request is taken up. `image` beside it is that of the definition.
-- `labels` are only those that begin with `qits.platform.deployments.`. **There is no environment in it, not even a name, no command, no mounts and no other label.**
+- `labels` are only those that begin with `qits.platform.deployments.`. **There is no environment in it, not even a name, no command and no other label.** `mounts` lists the volume and bind mounts (`type`, `source`, `target`, `readOnly`) reported by agents with `service-directories` (omitted by older agents). `directories` on `Service` exposes the resolved managed directories of the last definition.
 - `replicas` is null for a global service. `published` is null when Docker chose the port and does not say it. The `name` of a network is null when it could not be read: the service has it all the same.
   `address` is the virtual address of the service there, null when it has none or not yet.
 - **`live: null` means not known,** never that there is nothing: the agent is from before nodes-74, or it is more than 16 KiB of JSON, of which nothing is cut. A service is never left out for that.
@@ -2039,7 +2043,7 @@ no manager had heard of the service yet: it is unknown at once then.
 
 ### 16.4 Where it runs
 
-Swarm places the tasks. **A service with a volume or a bind mount stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
+Swarm places the tasks. **A service with a volume, a bind mount, or a managed directory stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
 or the one where it runs, or `node` of the request, or the only one that has all its volumes, or, when no node has one, the acting manager's. When several have
 them and nothing decides, it fails and says so. Swarm does not look at the memory. What the allotments of the nodes say to it is in section 16.10.
 
@@ -2143,6 +2147,7 @@ The agents are updated one after the other. `abilities` in `GET /nodes/api/swarm
 | `image-here` | a version fails with `registry-refused` or `pull-failed` while the registry is away, and `imageLocal` is always null |
 | `healthy-since` | `healthySince` is always null, which does not say that the tasks are not healthy |
 | `live` | `live`, `liveAt` and `changedAt` are null, tasks that ended with exit code 0 are missing, and no network is removed |
+| `service-directories` | requests with `directories` are refused with `agent-too-old`, and `live.mounts` is omitted |
 | `existing-secret` | a secret file without content works when the secret is there. When it is not, the version fails too, with another `reason` |
 
 A rollback needs no ability. An older agent can have removed a Docker secret of the version before: it is made again from the content that is kept sealed.
@@ -2449,7 +2454,7 @@ The roles are those of section 18. Read again when the stream of section 11 name
 - `subnet` confirms the network: an IPv4 prefix without host bits, from `/16` to `/28`, inside `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. Never of `100.64.0.0/10`, where the VPNs are.
   **An agent checks this again**, and refuses another one whatever the list says.
 - `ports` are open-to-all TCP ports of the services, `[443]` when left out. `restrictedPorts` are TCP ports open only to named nodes (`[{"port": 5432, "nodes": ["<target-or-id>"]}]`); port 443 is refused there because devices reach it through the entrance (`nodes-137`), no port may appear twice or in both lists, each entry names at least one node, and `len(ports) + len(restrictedPorts)` is 1 to 16. Everything else in that network stays closed, and so do the ports of the machine, of single containers and of Docker.
-- `dns` is a service in that network with its port. Port 53 of the first address of the subnet leads to it. Without it nothing answers there.
+- `dns` is a service in that network with its port. Port 53 of the first address of the subnet leads to it. Without it nothing answers there. On any other open TCP port of the share, the first address of the subnet answers liveness probes while the relay is attached to the shared network: the relay completes the TCP handshake and closes the connection immediately without dialling upstream. Devices remain blocked from that address on port 443.
 
 | Status and `code` | When |
 |---|---|
@@ -2494,7 +2499,7 @@ In the peer list, each field left out where there is nothing:
 |---|---|
 | `self.shares` | what this node shares: `network`, `subnet`, `ports` (open-to-all), optional `restrictedPorts` (`[{"port": 5432, "nodes": ["100.97.0.x"]}]`, left out when empty; only joined named nodes, empty `nodes` closes the port), `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node; one that is no user any more has two more minutes, because it hears of that over this very way. For `restrictedPorts`, the sharing node's agent enforces named-node access immediately on `toRelay`, `departToShare` (own share) and `fromRelay` with no grace period; DNS to `subnet.Addr().Next():53` is never blocked, and non-first TCP fragments or truncated TCP headers are dropped. Without `users`, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off. With an upload limit also `uploadLimit`: `mbit`, and `until` or null. The agent hands it to the relay; one from before it does nothing with it |
 | `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
-| `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself |
+| `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself. When no service answers on a check port yet (for example on an empty shared network), the relay falls back to the first address of the subnet on an open non-53 check port, and promotes `check` to a service address as soon as one answers |
 
 - **The wanted list** (section 15.1) has `shares` without `users` for the second process, which makes the container: `ports` contains only open-to-all ports and optional `restrictedPorts` lists the restricted port numbers (omitted when empty). An older agent ignores `restrictedPorts` (and skips a share with empty `ports`), so every restricted port stays closed. A new agent merges both into the relay's open ports and keeps the health `check` on open-to-all ports when any exist.
 - A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
@@ -2845,7 +2850,7 @@ they agree through Docker (section 23.4). Whoever runs it, the agent says how it
 | `PUT /nodes/api/nodes/<node>/mirror` `{"manager": "agent", "version": null}` | `qits nodes mirrors switch --node <node> --manager agent` | the same, after the switch. `version` is another release of the mirror than the one that this service has, only with `agent`. `409` `no-mirror`: the agent there has not said how the mirror is, so it cannot run it |
 | `POST /nodes/api/nodes/<node>/mirror/resets` `{"part": "git"}` | `qits nodes mirrors reset --node <node> --part git` | empties `git`, `packages` or `images` once. `409` `not-managed`: the runner has it, use `qits targets reset-mirror` |
 | `DELETE /nodes/api/nodes/<node>/mirror/resets/git` | `qits nodes mirrors cancel-reset --node <node> --part git` | takes back a reset that waits or failed, whoever has the mirror. Without one it changes nothing. `409` `no-mirror`: the agent there has not said which resets are done |
-| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, for the clean-up of the registry |
+| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, those of the versions that a service can go back to (`ROLLBACK`; after a rollback also the one that was left, until the service is healthy), the agent that a node was told to install, and for 24 hours those of a removed node (`REMOVED`), for the clean-up of the registry. An image named by tag and digest has an entry for each |
 
 Whoever may read nodes may read these. Only the admin roles may switch, reset and take a reset back.
 
@@ -3032,7 +3037,14 @@ Two features added for `qits-5352` so operators can open a shell or machine load
 
 ### 24.1 What the agents manage (`managed` in `AgentContainerReport`)
 
-Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports.
+Each docker agent collects `managed` (`ReportedManaged`) from the local Docker Engine and includes it in `PUT /nodes/api/agent/containers` once it has looked. Older agents omit `managed`, and the control service answers empty lists until a newer agent reports. A report without `managed` changes nothing: after a start of the agent the list of before stays until it has looked.
+
+For the clean-up of the registry (nodes-154):
+
+- `images[].tags` and `images[].digests` are **all** full names of an image; `repository`, `tag` and `digest` are one of each. A list is left out when the image has none. For an agent from before, the control service fills them from that one.
+- `lookedAt` is when the agent began its last good look, by the clock of the machine but never later than its report. A new time alone makes no new report. An agent from before does not say it, and repeats its list with every report. For it `lookedAt` is the older of the last report that had the list and the last look of its clean-up (every 10 minutes), which fails when its looks do. Without a clean-up it is the former.
+- `lookedAt: null` is **no list yet**, so nobody knows what the node has. `lookedAt` with `images: []` is a node without images.
+- When a node is removed, deleted or joins again, the images that its machine had count as in use for 24 hours: `GET /nodes/api/pins/images` names them with the reason `REMOVED`. A removed node also still lists them, with `removedAt`. One that joined again does not: its list is empty and without a time until the new agent has looked.
 
 - **Platform objects only.** Everything that belongs to somebody else on the machine is excluded:
   - **Images (`GET /nodes/api/nodes/{node}/images`):** images used by a platform container (managed `qits.nodes.id`, mirror `qits.nodes.mirror` / `qits.system.runner.mirror`, relay `qits.nodes.relay`, or a Swarm task container of a platform service), images used by a platform Swarm service (`qits.nodes.id` or `qits.platform.deployments.application`), images matching `cleanup.imagePrefixes`, or untagged images remembered as platform-owned.
