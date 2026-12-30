@@ -359,7 +359,7 @@ func (l *Loop) read(ctx context.Context) {
 		if k.dir == "" {
 			continue
 		}
-		r, ok := readCgroup(k.dir, l.disk)
+		r, ok := readCgroup(k.dir, l.o.Sys, l.disk)
 		if !ok {
 			k.dir = ""
 			gone = append(gone, id)

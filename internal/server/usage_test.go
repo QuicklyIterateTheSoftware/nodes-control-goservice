@@ -68,12 +68,16 @@ func TestWhoseAContainerIs(t *testing.T) {
 	}
 }
 
-func TestUsageIsRefused(t *testing.T) {
+// One bad entry keeps nothing else back: neither the containers beside it nor the node.
+func TestABadEntryIsLeftOut(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha")
 	alpha := withDocker(t, e, 1, "alpha", 4000)
-	sent := 0
-	e.Nodes.Usage = func(context.Context, nodes.UsageOf) error { sent++; return nil }
+	var got nodes.UsageOf
+	e.Nodes.Usage = func(_ context.Context, u nodes.UsageOf) error { got = u; return nil }
+	node := func(at string) map[string]any {
+		return map[string]any{"at": at, "cores": 2, "cpuMs": 1, "memoryBytes": 1, "usedBytes": 1, "readBytes": nil, "writeBytes": nil}
+	}
 	for name, c := range map[string]any{
 		"an id that is none":    used("x", map[string]any{"id": "../etc"}),
 		"no name":               used("", nil),
@@ -83,9 +87,27 @@ func TestUsageIsRefused(t *testing.T) {
 		"a name that is a book": used("x", map[string]any{"version": strings.Repeat("v", 256)}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			e.Refused(t, 400, "invalid-request", "", "PUT", usagePath, map[string]any{"node": nil, "containers": []any{c}}, alpha.headers(t)...)
+			got = nodes.UsageOf{}
+			body := map[string]any{"node": node("2026-01-05T07:59:00Z"), "containers": []any{used("before", nil), c, used("behind", map[string]any{"application": "shop"})}}
+			e.Must(t, "", "PUT", usagePath, body, nil, alpha.headers(t)...)
+			if len(got.Containers) != 2 || got.Containers[0].Name != "before" || got.Containers[1].Name != "behind" || got.Owners[1].ID != "shop" || got.Machine == nil {
+				t.Errorf("passed on: %+v", got)
+			}
 		})
 	}
+	e.Must(t, "", "PUT", usagePath, map[string]any{"node": node("2036-01-05T07:59:00Z"), "containers": []any{used("x", nil)}}, nil, alpha.headers(t)...)
+	if got.Machine != nil || len(got.Containers) != 1 {
+		t.Errorf("a node of the future: %+v", got)
+	}
+}
+
+func TestUsageIsRefused(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	sent := 0
+	e.Nodes.Usage = func(context.Context, nodes.UsageOf) error { sent++; return nil }
+	e.Refused(t, 400, "invalid-request", "", "PUT", usagePath, map[string]any{"node": nil, "containers": "none"}, alpha.headers(t)...)
 	good := map[string]any{"node": nil, "containers": []any{used("x", nil)}}
 	e.Refused(t, 401, "agent-refused", "", "PUT", usagePath, good, e.Agent(t, testkit.ID(1), "another")...)
 	if sent != 0 {

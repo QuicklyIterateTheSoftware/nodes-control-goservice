@@ -463,6 +463,28 @@ func (u *usageLoop) Report() (*control.ContainersUsage, func(bool)) {
 	return &control.ContainersUsage{Containers: []control.ContainerUsage{{ID: "a", Name: "box"}}}, func(ok bool) { u.arrived = append(u.arrived, ok) }
 }
 
+// A report that the control service cannot read is not sent again: it would keep back everything after it.
+func TestAUsageReportThatIsRefusedIsDropped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := joined(t)
+		u, loop := &usageLoop{due: make(chan struct{}), runs: 1}, m.o.Loop
+		m.o.Loop = func(p *Process) (Loop, error) {
+			l, err := loop(p)
+			l.(*joint).usage = u
+			return l, err
+		}
+		m.service.change(func() { m.service.usageStatus = http.StatusBadRequest })
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		_ = stop()
+		if len(u.arrived) == 0 || slices.Contains(u.arrived, false) || !strings.Contains(m.log.String(), "this report is dropped") {
+			t.Errorf("arrived %v", u.arrived)
+		}
+	})
+}
+
 // What the containers use is sent beside the report of the containers. A control service that does not know the call ends nothing, and its loop starts
 // again after a fault.
 func TestTheUsageInTheProcess(t *testing.T) {

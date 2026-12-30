@@ -134,7 +134,11 @@ func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
 		s.inspect = nil
 		return answer(204, "")
 	case path == "container-usage" && s.usageStatus != 0:
-		return answer(s.usageStatus, "")
+		body := ""
+		if s.usageStatus == http.StatusBadRequest {
+			body = `{"code":"invalid-request","message":"it is none"}`
+		}
+		return answer(s.usageStatus, body)
 	case strings.HasPrefix(path, "container-logs/"):
 		var a control.LogAnswer
 		_ = json.NewDecoder(r.Body).Decode(&a)

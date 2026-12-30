@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -82,10 +83,32 @@ type DiskUse struct {
 	WriteBytes int64 `json:"writeBytes"`
 }
 
-// PutContainersUsage sends a report. A control service from before nodes-146 refuses it.
+// PutContainersUsage sends a report, with its times by the service's clock. A control service from before nodes-146 refuses it.
 func (c *Client) PutContainersUsage(ctx context.Context, u ContainersUsage) error {
 	u.Containers = list(u.Containers)
-	body := func(time.Time) ([]byte, error) { return json.Marshal(u) }
+	body := func(time.Time) ([]byte, error) { return json.Marshal(u.shifted(c.Skew())) }
 	_, _, err := c.signed(ctx, http.MethodPut, usagePath, body, http.Header{"Content-Type": {"application/json"}}, 0, http.StatusNoContent)
 	return err
+}
+
+// shifted is the report with skew added to each time that is of this machine's clock.
+func (u ContainersUsage) shifted(skew time.Duration) ContainersUsage {
+	if skew == 0 {
+		return u
+	}
+	if u.Node != nil {
+		node := *u.Node
+		node.At = node.At.Add(skew)
+		u.Node = &node
+	}
+	u.Containers = slices.Clone(u.Containers)
+	for i := range u.Containers {
+		c := &u.Containers[i]
+		c.At, c.StartedAt = c.At.Add(skew), c.StartedAt.Add(skew)
+		if c.EndedAt != nil {
+			ended := c.EndedAt.Add(skew)
+			c.EndedAt = &ended
+		}
+	}
+	return u
 }

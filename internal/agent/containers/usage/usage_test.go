@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,9 @@ func newWorld(t *testing.T) *world {
 	w.write(filepath.Join(w.o.Proc, "stat"), "cpu  100 20 30 5000 700 6 4 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\ncpu1 1 1 1 1 1 1 1 1 1 1\n")
 	w.write(filepath.Join(w.o.Proc, "meminfo"), "MemTotal:       8000 kB\nMemFree: 1 kB\nMemAvailable:   3000 kB\n")
 	w.write(filepath.Join(w.o.Proc, "diskstats"), "8 0 sda 1 0 10 0 1 0 20 0 0 0 0\n8 1 sda1 1 0 10 0 1 0 20 0 0 0 0\n")
-	w.write(filepath.Join(w.o.Sys, "block/sda/device/model"), "x")
+	for _, disk := range []string{"block/sda", "dev/block/8:0", "dev/block/8:16"} {
+		w.write(filepath.Join(w.o.Sys, disk, "device/model"), "x")
+	}
 	w.restart()
 	return w
 }
@@ -354,5 +357,24 @@ func BenchmarkRead(b *testing.B) {
 	}
 	for b.Loop() {
 		l.read(context.Background())
+	}
+}
+
+// The kernel counts what goes through LVM, dm-crypt or md twice: for that device and for the disk below it.
+func TestDiskUseIsThatOfWholeDisks(t *testing.T) {
+	w := newWorld(t)
+	for name, c := range map[string]struct {
+		stat string
+		want *control.DiskUse
+	}{
+		"dm on a disk":         {"253:0 rbytes=100 wbytes=200 rios=1 wios=1\n8:0 rbytes=100 wbytes=200 rios=1 wios=1 dbytes=7\n", &control.DiskUse{ReadBytes: 100, WriteBytes: 200}},
+		"two disks":            {"8:0 rbytes=1 wbytes=2\n8:16 rbytes=3 wbytes=4\n", &control.DiskUse{ReadBytes: 4, WriteBytes: 6}},
+		"nothing yet":          {"", &control.DiskUse{}},
+		"a disk without any":   {"8:0 \n", &control.DiskUse{}},
+		"only md, with parity": {"9:0 rbytes=5 wbytes=6\n", nil},
+	} {
+		if got := diskUse(c.stat, w.o.Sys); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, not %+v", name, got, c.want)
+		}
 	}
 }

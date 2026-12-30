@@ -1632,7 +1632,11 @@ amounts only. Schema: `AgentContainersUsage` in `openapi.yml`.
   report that arrived, and the kernel's own peak. A container that ended is sent at once, with `endedAt` and its last reading, and again until that arrives.
 - Totals (`cpuMs`, `disk`, `kills`, `limitHits`, `outOfMemoryEvents`) only grow while a container runs. So a lost report costs detail and no amount. The
   counters of memory go on when the same container starts again; `peakBytes` begins anew.
-- `null` is not known, and never 0. `disk` is `null` on ZFS, which does its work outside of the containers' cgroups.
+- `null` is not known, and never 0. `disk` is `null` on ZFS, which does its work outside of the containers' cgroups. Only whole disks are counted, as for
+  the machine: the kernel counts what goes through LVM, dm-crypt or md for that device and for the disk below it.
+- The times are by the service's clock: the agent adds the difference that a `clock-skew` told it.
+- One entry that cannot be (a label over 255 bytes, a figure below 0, a time more than 5 minutes ahead) is left out, and the service's log says so. The
+  others are passed on, and the answer is `204`. Only a body that cannot be read, or one over the limits, is a `400`, and the agent drops that report.
 - The service keeps none of it. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
 
 | Kind | Id | From |

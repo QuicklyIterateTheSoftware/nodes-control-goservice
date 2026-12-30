@@ -32,7 +32,7 @@ func (c counters) plus(o counters) counters {
 }
 
 // readCgroup reads seven small files. false when there is no memory.current: the container has ended, or its cgroup moved.
-func readCgroup(dir string, disk bool) (reading, bool) {
+func readCgroup(dir, sys string, disk bool) (reading, bool) {
 	r := reading{current: number(filepath.Join(dir, "memory.current"))}
 	if r.current == nil {
 		return r, false
@@ -52,7 +52,7 @@ func readCgroup(dir string, disk bool) (reading, bool) {
 	}
 	if disk {
 		if raw, err := os.ReadFile(filepath.Join(dir, "io.stat")); err == nil {
-			r.disk = &control.DiskUse{ReadBytes: sum(string(raw), "rbytes="), WriteBytes: sum(string(raw), "wbytes=")}
+			r.disk = diskUse(string(raw), sys)
 		}
 	}
 	return r, true
@@ -98,15 +98,41 @@ func keyed(path string, names ...string) map[string]*int64 {
 	return out
 }
 
-// sum adds up the values behind key, such as "rbytes=", over all lines.
-func sum(text, key string) (total int64) {
-	for _, field := range strings.Fields(text) {
-		if v, ok := strings.CutPrefix(field, key); ok {
-			n, _ := strconv.ParseInt(v, 10, 64)
-			total += n
+// diskUse adds up io.stat over the whole disks, as disks does for the machine: what goes through LVM, dm-crypt or md is counted for that device and once
+// more for the disk below it. nil when only such devices are listed: their work reached the disks outside of the cgroup (md with parity).
+func diskUse(stat, sys string) *control.DiskUse {
+	use, listed, counted := control.DiskUse{}, false, false
+	for line := range strings.Lines(stat) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue // a device without a figure
+		}
+		listed = true
+		if !wholeDisk(filepath.Join(sys, "dev", "block", f[0])) {
+			continue
+		}
+		counted = true
+		for _, field := range f[1:] {
+			key, text, _ := strings.Cut(field, "=")
+			n, _ := strconv.ParseInt(text, 10, 64)
+			switch key {
+			case "rbytes":
+				use.ReadBytes += n
+			case "wbytes":
+				use.WriteBytes += n
+			}
 		}
 	}
-	return total
+	if listed && !counted {
+		return nil
+	}
+	return &use
+}
+
+// wholeDisk says whether a block device of /sys is a disk, and not a part of one or something on top of one (loop, dm, md).
+func wholeDisk(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "device"))
+	return err == nil
 }
 
 // countsDisk says whether the kernel counts for a cgroup what is read and written below dir. ZFS does its work in threads of its own, outside of every
@@ -191,7 +217,7 @@ func (l *Loop) disks() (read, written *int64) {
 		if len(f) < 10 {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(l.o.Sys, "block", f[2], "device")); err != nil {
+		if !wholeDisk(filepath.Join(l.o.Sys, "block", f[2])) {
 			continue
 		}
 		seen = true

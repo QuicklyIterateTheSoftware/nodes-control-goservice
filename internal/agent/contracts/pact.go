@@ -423,7 +423,10 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		if err := json.Unmarshal([]byte(op.Example(string(op.Body))), &body); err != nil {
 			return err
 		}
-		return client(base, op).PutContainersUsage(ctx, body)
+		// The serverTime of the recordings: the times of a report move with what a clock-skew tells, and the recorded body has to be the one sent.
+		c, recorded := client(base, op), func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+		c.Now, c.HTTP.Transport.(*swap).now = recorded, recorded
+		return c.PutContainersUsage(ctx, body)
 	}
 	const (
 		theirs          = "containers, asked by the agent of their node"
@@ -762,7 +765,7 @@ func containerRows(trigger contracts.Trigger, call string, client func(string, c
 		{theirs + " whose clock is ten minutes slow", 401, control.ClockSkew, nil},
 		{theirs + " with a token that was used", 401, control.TokenReplayed, nil},
 		{"containers, asked too often by the agent of their node", 429, control.RateLimited, nil},
-		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerUsage", "putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs"}},
+		{theirs + " with wrong values", 400, control.InvalidRequest, []string{"putAgentContainers", "putAgentContainerInspect", "putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs"}},
 		{theirs + ", while qits-observability does not answer", 503, "unavailable", []string{"putAgentContainerUsage"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-container", []string{"putAgentContainerInspect"}},
 		{"no such container, asked by the agent of a node", 404, "unknown-question", []string{"putAgentContainerLogs", "putAgentServiceComparison", "putAgentServiceLogs"}},

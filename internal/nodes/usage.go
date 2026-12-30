@@ -2,7 +2,9 @@ package nodes
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,10 +64,15 @@ func containerOwner(c apigen.AgentContainerUsage, consumer, reference string) Ow
 	return Owner{OwnerUnknown, c.Name}
 }
 
-// ReportUsage passes on what the containers of a node use. Nothing of it is kept here.
+// ReportUsage passes on what the containers of a node use. Nothing of it is kept here. What cannot be is left out and told in the log: a refusal would
+// keep back the figures of all the others, and the agent would send the same again.
 func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentContainersUsage) error {
-	if err := validUsage(r, n.now()); err != nil {
+	r, wrong, err := saneUsage(r, n.now())
+	if err != nil {
 		return err
+	}
+	if len(wrong) > 0 {
+		n.Log.WarnContext(ctx, "figures of a node were left out", "node", agent.id, "count", len(wrong), "first", wrong[0])
 	}
 	if n.Usage == nil {
 		return nil
@@ -105,42 +112,48 @@ func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentCont
 	return nil
 }
 
-func validUsage(r apigen.AgentContainersUsage, now time.Time) error {
+// saneUsage is the report without the entries that cannot be, and what was wrong with each.
+func saneUsage(r apigen.AgentContainersUsage, now time.Time) (sane apigen.AgentContainersUsage, wrong []string, err error) {
 	if len(r.Containers) > maxReportedThings {
-		return Invalid("%d containers, more than %d", len(r.Containers), maxReportedThings)
+		return r, nil, Invalid("%d containers, more than %d", len(r.Containers), maxReportedThings)
 	}
 	late := now.Add(5 * time.Minute)
 	negative := func(values ...*int64) bool {
-		for _, v := range values {
-			if v != nil && *v < 0 {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(values, func(v *int64) bool { return v != nil && *v < 0 })
 	}
-	if m := r.Node; m != nil && (negative(m.CpuMs, m.MemoryBytes, m.UsedBytes, m.ReadBytes, m.WriteBytes) || m.Cores != nil && *m.Cores < 1 || m.At.After(late)) {
-		return Invalid("node has a figure below 0, or is of the future")
+	if m := r.Node; m != nil && (negative(m.CpuMs, m.MemoryBytes, m.UsedBytes, m.ReadBytes, m.WriteBytes) || m.Cores != nil && *m.Cores < 1 || m.At.IsZero() || m.At.After(late)) {
+		r.Node, wrong = nil, append(wrong, "node has a figure below 0, or no time that can be")
 	}
-	for i, c := range r.Containers {
+	fault := func(c apigen.AgentContainerUsage) string {
 		m := c.Memory
 		switch {
 		case !dockerID.MatchString(c.ID):
-			return Invalid("containers[%d].id is no id of Docker", i)
+			return "id is no id of Docker"
 		case c.Name == "" || len(c.Name) > 255:
-			return Invalid("containers[%d].name has 1 to 255 bytes", i)
+			return "name has 1 to 255 bytes"
 		case c.At.IsZero() || c.At.After(late):
-			return Invalid("containers[%d].at is missing or of the future", i)
+			return "at is missing or of the future"
 		case negative(m.CurrentBytes, m.AnonBytes, m.FileBytes, m.InUseBytes, m.HighestAnonBytes, m.HighestInUseBytes, m.PeakBytes, m.LimitBytes, &m.Kills, &m.LimitHits, &m.OutOfMemoryEvents, c.CpuMs),
 			c.Disk != nil && negative(&c.Disk.ReadBytes, &c.Disk.WriteBytes):
-			return Invalid("containers[%d] has a figure below 0", i)
+			return "a figure is below 0"
 		}
 		for _, text := range []*string{c.Container, c.Consumer, c.Application, c.Service, c.Part, c.Version, c.Environment, c.Instance} {
 			if text != nil && len(*text) > 255 {
-				return Invalid("a name of containers[%d] has more than 255 bytes", i)
+				return "a label has more than 255 bytes"
 			}
 		}
+		return ""
 	}
-	return nil
+	containers := make([]apigen.AgentContainerUsage, 0, len(r.Containers))
+	for i, c := range r.Containers {
+		if f := fault(c); f != "" {
+			wrong = append(wrong, fmt.Sprintf("containers[%d]: %s", i, f))
+			continue
+		}
+		containers = append(containers, c)
+	}
+	r.Containers = containers
+	return r, wrong, nil
 }
 
 var dockerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)

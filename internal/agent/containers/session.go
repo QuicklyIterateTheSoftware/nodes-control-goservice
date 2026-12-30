@@ -228,6 +228,10 @@ func (s *session) sendUsage(ctx context.Context, u Usage) {
 			continue
 		}
 		err := s.c.PutContainersUsage(ctx, *r)
+		if control.Is(err, http.StatusBadRequest, control.InvalidRequest) { // the same again is refused again, and everything after it too
+			s.p.o.Log.Error("the control service cannot read what the containers use; this report is dropped", "error", err)
+			err = nil
+		}
 		arrived(err == nil)
 		if err != nil && !failing && ctx.Err() == nil {
 			s.p.o.Log.Info("what the containers use did not arrive; it is sent again with the next report", "error", err)
