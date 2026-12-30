@@ -152,11 +152,7 @@ func TestADownloadKeyEnds(t *testing.T) {
 		}
 	})
 	deleted := e.Token(t, "gone")
-	now("deleted with its target", deleted, func() {
-		if err := e.Nodes.TargetDeleted(ctx, testkit.ID(5)); err != nil {
-			t.Fatal(err)
-		}
-	})
+	now("deleted", deleted, func() { e.Delete(t, "gone") })
 	used = e.Token(t, "laptop") // a used one, replaced before its end
 	if _, err := e.Nodes.Join(ctx, used, keysOf("laptop")); err != nil {
 		t.Fatal(err)

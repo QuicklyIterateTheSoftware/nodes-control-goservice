@@ -158,3 +158,31 @@ func TestTheOnlyNodeThatCanTakeItIsUnwell(t *testing.T) {
 	alpha.reportsHealth(t, diskFull())
 	refusedContainer(t, e, "no-space", cid(1), request(100, map[string]any{"tmpfs": []any{map[string]any{"path": "/work", "sizeMb": 10}}}))
 }
+
+// Another machine joins under the name of a node, and its Docker is slow: nothing goes there by what the old one had said, above all no secret sealed for its key.
+// The same machine that joins again keeps what is known of it.
+func TestAnotherMachineJoinsAndItsDockerIsSlow(t *testing.T) {
+	secret := request(100, map[string]any{"node": "alpha", "secrets": map[string]string{"PASSWORD": "x"}})
+	for name, another := range map[string]bool{"another": true, "the same": false} {
+		t.Run(name, func(t *testing.T) {
+			e := testkit.Start(t)
+			e.Sync(t, "alpha")
+			alpha := withDocker(t, e, 1, "alpha", 4000)
+			put(t, e, cid(2), request(100, map[string]any{"node": "alpha"}))
+			if another {
+				alpha.name = "alpha-new"
+			}
+			e.Join(t, "alpha", alpha.name)
+			alpha.free(t, 4000)
+			alpha.take(t) // it calls, and has nothing to report yet
+			if !another {
+				put(t, e, cid(1), secret)
+				return
+			}
+			refusedContainer(t, e, "node-unfit", cid(1), secret)
+			refusedContainer(t, e, "node-unfit", cid(2), secret) // one that has its place there
+			alpha.report(t)
+			put(t, e, cid(1), secret)
+		})
+	}
+}

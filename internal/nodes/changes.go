@@ -13,7 +13,7 @@ import (
 type change string
 
 const (
-	changeName        change = "name" // the target is new or has another name, or the node has
+	changeName        change = "name" // the node is new or has another name
 	changeInvitation  change = "invitation"
 	changeJoined      change = "joined"
 	changeRemoved     change = "removed"

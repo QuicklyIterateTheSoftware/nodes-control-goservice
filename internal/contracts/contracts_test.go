@@ -456,6 +456,20 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			network()
 			return params(admin, "node", "laptop", "other", "platform", "address", "192.168.1.5")
 		},
+		"nodes without the one that is to be created, asked by an admin": func() map[string]any {
+			network()
+			e.System.Fail(errors.New("away")) // it is not needed
+			return params(admin, "node", "buildbox")
+		},
+		"a node to create or rename whose name another has, asked by an admin": func() map[string]any {
+			network()
+			return params(admin, "node", "laptop", "other", "platform")
+		},
+		"a node that has allotments, asked by an admin who deletes it": func() map[string]any {
+			network()
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments/dev-qits-release", `{"percent":40}`, nil)
+			return params(admin, "node", "laptop")
+		},
 		"a node whose proxy has no port, asked by an admin": func() map[string]any {
 			network()
 			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/proxy", `{"state":"on"}`, nil)
@@ -631,19 +645,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			},
 		}
 	}
-	exists := func(want bool) func(context.Context, *system.Client, contracts.Operation) error {
-		return func(ctx context.Context, c *system.Client, op contracts.Operation) error {
-			id := op.Params["targetId"]
-			if id == "" {
-				id = op.Params["target"]
-			}
-			got, err := c.Exists(ctx, id)
-			if err == nil && got != want {
-				err = fmt.Errorf("the target %s exists: %t", id, got)
-			}
-			return err
-		}
-	}
 	// The two calls for a program are one after the other in the client; each is recorded by itself.
 	program := func(operation string, call func(context.Context, *programs.Programs, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
 		return contracts.GoldenRow{
@@ -726,7 +727,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody, Newest: eventstream.PactNewest,
 			After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
-				{ConsumerID: bus.DeletedConsumerID, Names: []string{bus.TargetDeleted}, ReplayFromEpoch: true},
 				{ConsumerID: bus.RenamedConsumerID, Names: []string{bus.TargetRenamed}},
 				{ConsumerID: bus.UserConsumerID, Names: []string{bus.UserDeleted}, ReplayFromEpoch: true},
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
@@ -747,14 +747,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		),
 		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").Pact(t, "nodes-control-goservice", nil,
 			list,
-			row("a declared target", "getTarget", exists(true), "id"),
-			row("no target of that name", "getTarget", exists(false), "message"),
 		),
 		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").EventPact(t, "nodes-control-goservice",
-			contracts.GoldenEvent{
-				Event: bus.TargetDeleted, State: "a declared target", OperationID: "deleteTarget", Listener: bus.DeletedConsumerID,
-				Consumes: []string{"targetId"}, Handle: targetDeleted,
-			},
 			// The listener reads nothing of it, and a pact has to name something: the target is what it is about.
 			contracts.GoldenEvent{
 				Event: bus.TargetRenamed, State: "a declared target to rename", OperationID: "patchTarget", Listener: bus.RenamedConsumerID,
@@ -805,6 +799,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Tables: map[string]entitydocs.Marking{
 			"network":                entitydocs.Domain("getAgentPeers", "join"),
 			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
+			"system_target":          entitydocs.Technical("the targets of qits-system that were seen, and which node each is; a node that was deleted does not come back with its target"),
 			"reported_address":       view,
 			"path":                   entitydocs.Domain("listNodePaths"),
 			"direct_connection":      entitydocs.Domain("listDirectConnections", "putDirectConnection"),

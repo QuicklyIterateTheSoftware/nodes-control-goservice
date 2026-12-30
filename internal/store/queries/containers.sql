@@ -32,6 +32,10 @@ ON CONFLICT (node_id) DO UPDATE SET last_call_at = excluded.last_call_at;
 -- Another machine can come with the next call, and be in another swarm: it gets no services before its first report.
 UPDATE docker_agent SET last_call_at = NULL, report_hash = NULL, swarm_node_id = NULL, swarm_before = NULL, memory_others_bytes = NULL, container_networks = NULL, health = NULL, health_since = NULL WHERE node_id = $1;
 
+-- name: ForgetDocker :exec
+-- After a join by another machine: until its first report nobody knows its Docker, nor what to seal its secrets with.
+UPDATE docker_agent SET sealing_key = NULL, docker_version = NULL, architecture = NULL WHERE node_id = $1;
+
 -- name: ListDockerAgents :many
 SELECT * FROM docker_agent;
 
@@ -230,3 +234,12 @@ DELETE FROM log_question WHERE id = $1;
 
 -- name: ListOldLogQuestions :many
 SELECT id, node_id FROM log_question WHERE asked_at < sqlc.arg(before)::timestamptz;
+
+-- name: ListVolumeNamesOf :many
+-- What is on a node by its Docker name, as far as is known: its own volumes of containers, and those that others use too.
+SELECT docker_name FROM container_volume v WHERE v.node_id = $1 UNION SELECT docker_name FROM reported_volume r WHERE r.node_id = $1;
+
+-- name: ListContainersLeftOn :many
+-- Those that were given up and whose end the node has not confirmed, and those that it reported and nobody requested.
+SELECT id::text FROM container c WHERE c.node_id = $1 AND c.wanted = 'ended'
+UNION SELECT id::text FROM reported_container r WHERE r.node_id = $1 AND r.state <> 'gone' ORDER BY 1;

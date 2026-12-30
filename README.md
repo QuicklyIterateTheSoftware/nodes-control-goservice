@@ -8,13 +8,17 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 [docs/contract.md](docs/contract.md) is the contract with the agents, qits-dns and the services that request containers.
 `docs/openapi.yml` has every operation and who may call it.
 
-- **A node is a target of qits-system**, by the target's id. Every target is listed, joined or not.
-  The targets are read at the start, every three minutes, after a `TargetRenamed`, and when a token is
-  made for an unknown one. `TargetDeleted` deletes the node. While qits-system is away, everything known
-  stays as it is.
-- **Its name is the target's.** A name that is no DNS label, or that another node still has, gives no
-  name: the node says so in `nameProblem`, and a warning is logged. It works without one.
-- **Joining.** An admin makes a token for one target: one use, an hour by default, and only its sha256
+- **The list of nodes is this service's own** (`internal/nodes/list.go`, nodes-143, contract section 25): an admin creates, renames and deletes a node here, and it
+  needs no target in qits-system. A deletion is refused while something counts on the node, and removes nothing on the machine.
+- **A new target of qits-system still gives a node** (`internal/nodes/sync.go`), with the target's id, or is the node that has its name already. The targets are read at the
+  start, every three minutes, after a `TargetRenamed`, and before a node is made. A deleted target leaves its node. Without qits-system only that is missing:
+  after 90 s one warning is logged. `system_target` has every target that was seen, so that a node deleted here does not come back.
+- **Its name** follows a new name of its target until somebody renames it here: whoever does that means this list, and no later sync may undo it.
+  A target's name that is no DNS label, or that another node still has, gives no name: the node says so in `nameProblem`, and a warning is logged. It works without one.
+- **Going back to a version from before nodes-143** keeps every node with its id, keys, containers and services, also those without a target. That version tries to delete
+  these at each sync, and the trigger `node_stays` keeps them. But it takes back an open invitation of such a node, switches the entrance for devices off when it is there, cannot rename or
+  delete it, and gives a node that was renamed here the name of its target again. A node that was deleted here comes back empty if its target is still there.
+- **Joining.** An admin makes a token for one node, which can be a new one: one use, an hour by default, and only its sha256
   is stored. A new token replaces an open one. A join replaces the node's keys and keeps its address. The
   same token with the same keys answers again until it expires, for a machine that lost the answer.
 - **Agents** sign each call with an Ed25519 key of their own, whose public half came with the join. Such a
@@ -123,7 +127,7 @@ after that comes over the inside ([Without the old tunnel](#without-the-old-tunn
 - **The ingress ends the TLS, but it cannot give a machine another list.** The service signs the answer to a join together
   with the request (`internal/server/sign.go`), and the key to check it with is in the join token, which comes from the
   admin. An agent refuses an answer that is not signed.
-- **What an ingress in wrong hands still can do:** keep the join token and join a machine of its own as that target. The real
+- **What an ingress in wrong hands still can do:** keep the join token and join a machine of its own as that node. The real
   join then fails. Make a new token then, and join at the private address: that replaces the strange machine.
 - **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
   platform's own network.
@@ -186,7 +190,7 @@ token.
 
 | Variable | Default |
 | --- | --- |
-| `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets are read without an event |
+| `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets of qits-system are read without an event |
 | `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
 | `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
 | `QITS_NODES_CLEANUP` | `remove`: the agents report what is unused, and remove it for ever once it is due. `report`: they only report it. This turns the removing off without a release: store it as a setting of the application in qits-deployments and redeploy. Empty is the default, and with another value the service does not start |
