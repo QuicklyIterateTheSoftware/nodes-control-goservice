@@ -64,6 +64,10 @@ func (l *servicesLoop) Compare(context.Context, control.ServiceQuestion) control
 	return control.ServiceComparison{}
 }
 
+func (l *servicesLoop) ServiceLogs(context.Context, control.ServiceLogQuestion) control.ServiceLogAnswer {
+	return control.ServiceLogAnswer{}
+}
+
 func (l *servicesLoop) InspectService(_ context.Context, id string) ([]byte, string, error) {
 	return []byte(`{"of":"` + id + `"}`), strings.Repeat("a", 64), nil
 }

@@ -25,6 +25,7 @@ func without(problem string) control.ServiceComparison {
 
 func (l *Loop) compare(ctx context.Context, w *control.WantedService) control.ServiceComparison {
 	d := w.Definition
+	l.looked(ctx)
 	l.mu.Lock()
 	s := &situation{id: w.ID, it: &item{}, want: w, facts: l.facts}
 	notes := l.notes

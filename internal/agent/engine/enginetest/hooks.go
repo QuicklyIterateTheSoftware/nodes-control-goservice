@@ -67,6 +67,19 @@ func (e *Engine) Exit(name string, code int) {
 	e.withRunning(name, func(c *container) { e.end(c, code, true) })
 }
 
+// ExitIfRunning ends a running container by itself if it is still there, running, and not restarting.
+// It returns whether the container was ended without failing the test otherwise. Its restart policy may start it again.
+func (e *Engine) ExitIfRunning(name string, code int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c, err := e.find(name)
+	if err != nil || !c.state.Running || c.state.Restarting {
+		return false
+	}
+	e.end(c, code, true)
+	return true
+}
+
 // OutOfMemory lets the kernel kill it.
 func (e *Engine) OutOfMemory(name string) {
 	e.t.Helper()

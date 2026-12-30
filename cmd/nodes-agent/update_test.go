@@ -16,7 +16,9 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
@@ -296,6 +298,21 @@ func TestInstallUpdaterFastPathAndHandoff(t *testing.T) {
 	}
 }
 
+// betweenAttempts is the log of an installUpdaterRetry. Its first line comes once the first attempt has ended, and before the wait for the next one, in the same
+// goroutine: what do changes is complete when the next attempt starts, however slow the machine is.
+type betweenAttempts struct {
+	do  func()
+	log bytes.Buffer
+}
+
+func (b *betweenAttempts) Write(line []byte) (int, error) {
+	if do := b.do; do != nil {
+		b.do = nil
+		do()
+	}
+	return b.log.Write(line)
+}
+
 func TestInstallUpdaterRetry(t *testing.T) {
 	origBackoff := retryBackoff
 	t.Cleanup(func() { retryBackoff = origBackoff })
@@ -306,54 +323,31 @@ func TestInstallUpdaterRetry(t *testing.T) {
 		_ = os.Remove(p.Keeper())
 		_ = os.Remove(p.LifeFile())
 
-		retryBackoff = []time.Duration{80 * time.Millisecond, 20 * time.Millisecond, 20 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 		var attempts atomic.Int32
-		sleeping := make(chan struct{}, 1)
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" && args[1] == service.TrialUnit {
-				n := attempts.Add(1)
-				if n == 1 {
-					select {
-					case sleeping <- struct{}{}:
-					default:
-					}
-					return fmt.Errorf("systemctl start %s: %w", service.TrialUnit, context.DeadlineExceeded)
-				}
+			if args[0] == "start" && args[1] == service.TrialUnit && attempts.Add(1) == 1 {
+				return fmt.Errorf("systemctl start %s: %w", service.TrialUnit, context.DeadlineExceeded)
 			}
 			return nil
 		}
 
-		// Verify lock is NOT held while installUpdaterRetry sleeps between attempts 1 and 2.
-		var lockAcquiredDuringSleep atomic.Bool
-		done := make(chan error, 1)
-		var logBuf bytes.Buffer
-		go func() {
-			done <- installUpdaterRetry(t.Context(), &logBuf, s)
-		}()
-
-		<-sleeping
-		// Give attempt 1 a brief moment to unwind defer unlock() and enter the 80ms sleep.
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			if unlock, err := p.Lock(t.Context(), 0); err == nil {
-				lockAcquiredDuringSleep.Store(true)
-				unlock()
-				break
+		errs := &betweenAttempts{do: func() {
+			unlock, err := p.Lock(t.Context(), 0)
+			if err != nil {
+				t.Errorf("lock was held between two attempts: %v", err)
+				return
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-
-		if err := <-done; err != nil {
-			t.Fatalf("installUpdaterRetry: %v\nlog:\n%s", err, logBuf.String())
-		}
-		if !lockAcquiredDuringSleep.Load() {
-			t.Error("lock was held during retry sleep")
+			unlock()
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
+			t.Fatalf("installUpdaterRetry: %v\nlog:\n%s", err, errs.log.String())
 		}
 		if attempts.Load() != 2 || !p.UpdaterEnabled() {
 			t.Errorf("attempts=%d enabled=%v", attempts.Load(), p.UpdaterEnabled())
 		}
-		logs := logBuf.String()
+		logs := errs.log.String()
 		if !strings.Contains(logs, "level=INFO") || strings.Contains(logs, "level=WARN") {
 			t.Errorf("expected concise INFO retry log without WARN, got:\n%s", logs)
 		}
@@ -388,24 +382,23 @@ func TestInstallUpdaterRetry(t *testing.T) {
 	t.Run("stops cleanly when uninstalled during sleep without recreating UpdateDir", func(t *testing.T) {
 		p := joined(t)
 		_ = os.Remove(p.UnitPath(service.UpdateUnit))
-		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 		var attempts atomic.Int32
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" {
-				if attempts.Add(1) == 1 {
-					// Simulate uninstall removing the unit and UpdateDir right after attempt 1 fails.
-					time.AfterFunc(10*time.Millisecond, func() {
-						_ = os.Remove(p.UnitPath(service.Unit))
-						_ = os.RemoveAll(p.UpdateDir())
-					})
-					return errors.New("slow")
-				}
+			if args[0] == "start" && attempts.Add(1) == 1 {
+				return errors.New("slow")
 			}
 			return nil
 		}
-		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+		errs := &betweenAttempts{do: func() {
+			// An uninstall takes the unit and, last, UpdateDir.
+			if err := errors.Join(os.Remove(p.UnitPath(service.Unit)), os.RemoveAll(p.UpdateDir())); err != nil {
+				t.Errorf("uninstall: %v", err)
+			}
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 			t.Fatalf("expected clean nil after uninstall, got %v", err)
 		}
 		if attempts.Load() != 1 {
@@ -419,25 +412,24 @@ func TestInstallUpdaterRetry(t *testing.T) {
 	t.Run("stops cleanly when binary is replaced during sleep", func(t *testing.T) {
 		p := joined(t)
 		_ = os.Remove(p.UnitPath(service.UpdateUnit))
-		retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+		retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 		var attempts atomic.Int32
 		s := p.Service
 		s.Systemctl = func(args ...string) error {
-			if args[0] == "start" {
-				if attempts.Add(1) == 1 {
-					// Atomically replace s.Binary() with a new inode, as an upgrade does.
-					time.AfterFunc(10*time.Millisecond, func() {
-						tmp := p.Binary() + ".next"
-						_ = os.WriteFile(tmp, []byte("newer-agent"), 0o755)
-						_ = os.Rename(tmp, p.Binary())
-					})
-					return errors.New("slow")
-				}
+			if args[0] == "start" && attempts.Add(1) == 1 {
+				return errors.New("slow")
 			}
 			return nil
 		}
-		if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+		errs := &betweenAttempts{do: func() {
+			// Atomically replace s.Binary() with a new inode, as an upgrade does.
+			tmp := p.Binary() + ".next"
+			if err := errors.Join(os.WriteFile(tmp, []byte("newer-agent"), 0o755), os.Rename(tmp, p.Binary())); err != nil {
+				t.Errorf("replace the binary: %v", err)
+			}
+		}}
+		if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 			t.Fatalf("expected clean nil after binary swap, got %v", err)
 		}
 		if attempts.Load() != 1 || p.UpdaterInstalled() {
@@ -457,26 +449,28 @@ func TestInstallUpdaterRetry(t *testing.T) {
 					_ = os.Remove(p.UnitPath(service.UpdateUnit))
 					_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
 				}
-				retryBackoff = []time.Duration{40 * time.Millisecond, 40 * time.Millisecond}
+				retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
 
 				var attempts atomic.Int32
 				s := p.Service
 				s.Systemctl = func(args ...string) error {
-					if args[0] == "start" {
-						if attempts.Add(1) == 1 {
-							time.AfterFunc(10*time.Millisecond, func() {
-								if mode == "disabled" {
-									_ = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
-								} else {
-									_ = os.Symlink("/dev/null", p.UnitPath(service.UpdateUnit))
-								}
-							})
-							return errors.New("slow")
-						}
+					if args[0] == "start" && attempts.Add(1) == 1 {
+						return errors.New("slow")
 					}
 					return nil
 				}
-				if err := installUpdaterRetry(t.Context(), io.Discard, s); err != nil {
+				errs := &betweenAttempts{do: func() {
+					var err error
+					if mode == "disabled" {
+						err = os.Remove(filepath.Join(p.Root, "etc/systemd/system/multi-user.target.wants", service.UpdateUnit))
+					} else {
+						err = os.Symlink("/dev/null", p.UnitPath(service.UpdateUnit))
+					}
+					if err != nil {
+						t.Errorf("%s: %v", mode, err)
+					}
+				}}
+				if err := installUpdaterRetry(t.Context(), errs, s); err != nil {
 					t.Fatalf("%s: expected clean nil, got %v", mode, err)
 				}
 				if attempts.Load() != 1 || p.UpdaterEnabled() {
@@ -1471,13 +1465,43 @@ exec %s 60
 	}
 }
 
-func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
-	sleepBin, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
+// expiring is a context whose deadline passes when the test calls expire, not when a clock says so. context.WithTimeout asks a parent for its Deadline once,
+// so budgets is the number of time budgets that were made from it.
+type expiring struct {
+	context.Context
+	done    chan struct{}
+	budgets atomic.Int32
+}
+
+func newExpiring(ctx context.Context) *expiring {
+	return &expiring{Context: ctx, done: make(chan struct{})}
+}
+
+func (e *expiring) expire() { close(e.done) }
+
+func (e *expiring) Done() <-chan struct{} { return e.done }
+
+func (e *expiring) Err() error {
+	select {
+	case <-e.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
-	oldHash := strings.Repeat("c", 64)
-	oldDesc := updaterInstallDescription(oldHash)
+}
+
+func (e *expiring) Deadline() (time.Time, bool) {
+	e.budgets.Add(1)
+	return time.Time{}, false
+}
+
+// The deadline passes while systemctl stop hangs: the launch ends there and does nothing more. The check for an old helper (is-active and show) and its
+// replacement (stop, reset-failed and systemd-run) share one budget. No clock decides here: the deadline passes once stop has begun, and stop ends only when it
+// is killed. In the bubble of synctest the time stands still while the launch waits for a process, so a time limit of its own never ends stop either. A launch
+// that does not end stop at the deadline hangs, and hung makes a failure of that.
+func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
+	const hung = time.Minute
+	oldDesc := updaterInstallDescription(strings.Repeat("c", 64))
 
 	for _, holdLock := range []bool{false, true} {
 		name := "lock_free"
@@ -1485,10 +1509,6 @@ func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 			name = "lock_held"
 		}
 		t.Run(name, func(t *testing.T) {
-			origTimeout := installLaunchTimeout
-			installLaunchTimeout = 300 * time.Millisecond
-			t.Cleanup(func() { installLaunchTimeout = origTimeout })
-
 			p := newPlace(t)
 			s := service.Service{Root: p.Root}
 			if holdLock {
@@ -1500,11 +1520,26 @@ func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 			}
 
 			bin, state := t.TempDir(), t.TempDir()
-			ctlLog := filepath.Join(state, "systemctl.log")
+			callLog := filepath.Join(state, "calls.log")
+			// stop writes a line to begun, and then waits for one from held.
+			fifo := func(name string) *os.File {
+				path := filepath.Join(state, name)
+				if err := syscall.Mkfifo(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.OpenFile(path, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				return f
+			}
+			begun, held := fifo("begun"), fifo("held")
 			runScript := fmt.Sprintf(`#!/bin/sh
+echo systemd-run >> %q
 echo "Failed to start transient service unit: Unit %s was already loaded." >&2
 exit 1
-`, service.UpdateInstallUnit)
+`, callLog, service.UpdateInstallUnit)
 			ctlScript := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> %q
 if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
@@ -1516,10 +1551,12 @@ if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = 
 	exit 0
 fi
 if [ "$1" = "stop" ] && [ "$2" = %q ]; then
-	exec %s 60
+	echo >> %q
+	read line < %q
+	exit 0
 fi
 exit 1
-`, ctlLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, sleepBin)
+`, callLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, begun.Name(), held.Name())
 			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1528,85 +1565,55 @@ exit 1
 			}
 			t.Setenv("PATH", bin)
 
-			begin := time.Now()
-			err := installUpdater(t.Context(), s, 10*time.Second)
-			took := time.Since(begin)
-			if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("expected deadline error from slow systemctl stop, got %v", err)
+			calls := func() string {
+				raw, _ := os.ReadFile(callLog)
+				return string(raw)
 			}
-			if took > 2*time.Second {
-				t.Errorf("slow systemctl stop delayed network startup: took %s (budget %s)", took, installLaunchTimeout)
-			}
+			// Made outside the bubble, so this one runs on the real clock.
+			tooLong := make(chan struct{})
+			defer time.AfterFunc(hung, func() { close(tooLong) }).Stop()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx := newExpiring(t.Context())
+				ended := make(chan error, 1)
+				go func() {
+					ended <- installUpdaterOnce(ctx, time.Now().Add(time.Hour), time.Hour, s, nil)
+					begun.Close()
+				}()
+				if _, err := begun.Read(make([]byte, 1)); err != nil {
+					t.Fatalf("the launch ended before systemctl stop: %v\n%s", <-ended, calls())
+				}
+				expired := time.Now()
+				ctx.expire()
+
+				var err error
+				select {
+				case err = <-ended:
+				case <-tooLong:
+					t.Error("systemctl stop delays the network start: it goes on after the deadline of the launch")
+					if _, err := held.WriteString("\n"); err != nil {
+						t.Error(err)
+					}
+					err = <-ended
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("expected deadline error from slow systemctl stop, got %v", err)
+				}
+				if took := time.Since(expired); took != 0 {
+					t.Errorf("the launch waited %s after its deadline", took)
+				}
+				if n := ctx.budgets.Load(); n != 1 {
+					t.Errorf("the launch made %d time budgets, want one for all its calls", n)
+				}
+			})
 			if s.UpdaterInstalled() {
 				t.Error("unexpected inline fallback installation on slow stop")
 			}
-			ctls, _ := os.ReadFile(ctlLog)
-			if !strings.Contains(string(ctls), "stop "+service.UpdateInstallUnit) {
-				t.Errorf("expected systemctl stop call in log:\n%s", ctls)
-			}
-			if strings.Contains(string(ctls), "reset-failed "+service.UpdateInstallUnit) {
-				t.Errorf("unexpected reset-failed after stop timed out:\n%s", ctls)
+			if !strings.HasSuffix(calls(), "stop "+service.UpdateInstallUnit+"\n") {
+				t.Errorf("the launch went on after its deadline:\n%s", calls())
 			}
 		})
 	}
-
-	// Verify ErrBusy stale-check (is-active + show) and replacement (stop + reset-failed + systemd-run)
-	// share a single installLaunchTimeout deadline rather than getting separate budgets.
-	t.Run("errbusy_shares_single_launch_deadline", func(t *testing.T) {
-		origTimeout := installLaunchTimeout
-		installLaunchTimeout = 400 * time.Millisecond
-		t.Cleanup(func() { installLaunchTimeout = origTimeout })
-
-		p := newPlace(t)
-		s := service.Service{Root: p.Root}
-		unlock, err := s.Lock(t.Context(), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer unlock()
-
-		bin, state := t.TempDir(), t.TempDir()
-		ctlLog := filepath.Join(state, "systemctl.log")
-		runScript := "#!/bin/sh\nexit 0\n"
-		ctlScript := fmt.Sprintf(`#!/bin/sh
-printf '%%s\n' "$*" >> %q
-if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
-	%s 0.15
-	echo "active"
-	exit 0
-fi
-if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
-	%s 0.15
-	printf '%%s\n' %q
-	exit 0
-fi
-if [ "$1" = "stop" ] && [ "$2" = %q ]; then
-	exec %s 0.3
-fi
-exit 0
-`, ctlLog, service.UpdateInstallUnit, sleepBin, service.UpdateInstallUnit, sleepBin, oldDesc, service.UpdateInstallUnit, sleepBin)
-		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin)
-
-		begin := time.Now()
-		err = installUpdater(t.Context(), s, 10*time.Second)
-		took := time.Since(begin)
-		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected deadline error from shared 400ms budget, got %v (after %s)", err, took)
-		}
-		if took > 2*time.Second {
-			t.Errorf("shared deadline exceeded expected bound: took %s", took)
-		}
-		ctls, _ := os.ReadFile(ctlLog)
-		if strings.Contains(string(ctls), "reset-failed "+service.UpdateInstallUnit) {
-			t.Errorf("reset-failed should not have run after shared deadline expired:\n%s", ctls)
-		}
-	})
 }
 
 // With a slow systemctl/systemd-run (~1.1s per call) and a stale helper active, the raised 15s installLaunchTimeout

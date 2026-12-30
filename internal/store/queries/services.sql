@@ -227,6 +227,27 @@ DELETE FROM service_question WHERE id = $1;
 -- name: DropOldServiceQuestions :many
 DELETE FROM service_question WHERE asked_at < sqlc.arg(before)::timestamptz RETURNING node_id;
 
+-- name: InsertServiceLogQuestion :exec
+INSERT INTO service_log_question (id, service_id, node_id, task_id, lines, asked_at) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListServiceLogQuestionsOf :many
+SELECT id, service_id, task_id, lines FROM service_log_question WHERE node_id = $1 AND answer IS NULL ORDER BY asked_at, id LIMIT 100;
+
+-- name: AnswerServiceLogQuestion :execrows
+UPDATE service_log_question SET answer = $3 WHERE id = $1 AND node_id = $2 AND answer IS NULL;
+
+-- name: GetServiceLogAnswer :one
+SELECT answer FROM service_log_question WHERE id = $1;
+
+-- name: DeleteServiceLogQuestion :execrows
+DELETE FROM service_log_question WHERE id = $1 AND answer IS NOT NULL;
+
+-- name: DropServiceLogQuestion :execrows
+DELETE FROM service_log_question WHERE id = $1;
+
+-- name: DropOldServiceLogQuestions :many
+DELETE FROM service_log_question WHERE asked_at < sqlc.arg(before)::timestamptz RETURNING node_id;
+
 -- name: GetServiceResult :one
 SELECT * FROM service_result WHERE service_id = $1 AND generation = $2;
 

@@ -43,7 +43,9 @@ How the agents build and choose the paths between them is in section 10. The con
   **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
   `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
-  and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
+  and takes off. Nothing else is there, everything else is a `404`. **They are open only while an invitation with `outside`
+  is** (section 5), or 15 minutes after its token was used. At other times the ingress answers `401`, `404` or `503`, and nothing
+  reaches the control service. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
   address that it was started with.
 
 | What | Value |
@@ -467,7 +469,7 @@ Refusals are not signed: a hostile ingress can keep a machine from joining in an
   with the old keys loses its tunnels. A gateway that was only detected is an ordinary node until the new agent has reported.
 - **A repeated join does no harm.** The same token with the same two keys gets the current list again,
   until the token expires or the node's keys change. So an agent whose answer was lost sends the same
-  request again.
+  request again. At the public address that works for 15 minutes after the first join, because it closes then.
 
 A token is made for one target by an admin: `POST /nodes/api/join-tokens`
 `{"target": "<name or id>", "ttlMinutes": 60, "memoryLimitMb": 128}`. `ttlMinutes` is optional, 5 to 1440,
@@ -490,9 +492,13 @@ The public address has a port only when it is not 443: with the ingress on 8443 
 in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.
 
 A token of before has no download key, and its line no `-H`. The token itself is the same and works at both addresses. The
-control service makes a join without a token at the public address first, and answers `409` `outside-unavailable` when that
-does not reach it. No token is made then, and an earlier one still works. The `message` is a sentence for
-people.
+control service opens the public address first. It answers once a join without a token reaches it there and the script comes
+with a download key, which can take 15 seconds, and `409` `outside-unavailable` when they do not in that time. No token is made
+then, and an earlier one still works. The `message` is a sentence for people.
+
+**The public address closes** when no invitation with `outside` is open: within seconds after the last one has expired, was
+taken back or replaced by one without `outside`, or its node was removed, and 15 minutes after its token was used, or when the token
+expires if that is sooner. A join or a download that is under way then still gets its answer, for up to 5 minutes.
 
 The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
 there. A token has only the characters `A-Z a-z 0-9 _ - . = + / ~`, so it needs no quoting of its own. The script works as a
@@ -865,6 +871,23 @@ the last change, and a reader that reads again after each event ends with the pr
   every change.
 - An event can be lost when the service stops at the wrong moment. Read again when you connect to the events anew.
 - qits-events keeps the event for 30 days.
+
+### 11.1 The same on the live stream
+
+`GET /nodes/api/live?of=nodes` tells a page the same without the event bus. The event goes once every page reads this (nodes-104).
+
+```
+data:{"kind":"ready"}
+
+data:{"kind":"nodes","ids":["0198c0de-0000-7000-8000-000000000002","0198c0de-0000-7000-8000-000000000003"]}
+```
+
+- **Read everything at each `ready`**, and again after each `nodes`. Nothing says what changed. There is no state before `ready`, and what changed while you were away is not told later.
+- It comes when the event above does, so at most every 5 s, or every 60 s while only agents report. A slow reader gets the ids of several tellings in one frame.
+- During a deployment two tasks serve streams. What the other one told is seen within 5 s, and then `ids` has **every** node. A deleted node is not among them, so read the list again, not only the named nodes.
+- Nothing about containers, swarm services or free memory comes here, and no `nodes` comes without `of`. Another value of `of` is a `400` with `invalid-request`.
+- The roles are those of `GET /nodes/api/nodes`. `ping`, the end of the stream and `503` are as in section 14.10. A control service from before nodes-104 ignores `of` and sends the stream of section 14.10, which
+  never says `nodes`: a frame of the kind `node`, `container` or `service` means that there is no such stream there.
 
 ## 12. Updates of the agent
 
@@ -1528,6 +1551,7 @@ A machine that is only switched off needs none: it is away, and gets nothing (se
 | `DELETE` of the same path | ends it, also before it has started |
 | `GET`, `POST` `.../maintenance/schedules` `{"days": ["SAT", "SUN"], "start": "22:00", "end": "06:00", "zone": "Europe/Berlin", "reason": "backups", "containers": "keep"}` | the recurring ones, and another one |
 | `DELETE .../maintenance/schedules/<id>` | removes one. It ends when it holds |
+| `DELETE .../maintenance/schedules/<id>/occurrence?startedAt=` | ends one that holds for this time only. It starts again when it would anyway |
 
 The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits:system`. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
 
@@ -1537,6 +1561,10 @@ The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits
   holds already, its start stays, so the same call makes it longer or shorter. The new window replaces all of the old one: give `reason` and `containers` again.
 - A recurring window starts on its `days` (none: every day) at `start` and ends at `end`, in the local time of `zone`, so it keeps its hours over daylight saving time. An `end` at or before `start` is on the next day; an equal one makes a whole day. The day is
   the one on which it starts. A time that the clocks leave out in spring is the moment at which they are put forward, and one that they show twice in autumn is one of the two, always the same in a zone.
+- **A recurring window that is ended for this time** ends at that moment as it does by the clock: the containers that it has stopped start again, unless another window still holds. `endedAt` of the schedule is that moment, until the end that was planned, and
+  `nextStartsAt` is as ever. The same call again changes nothing until then, and answers `200`. A window that does not hold is refused with `409` and `not-holding`. What takes place is always one occurrence, so of a window of whole days on every day only the rest of this day is ended.
+  - **`startedAt` says which occurrence is meant.** The schedule has it: when the occurrence started whose hours are now, or `null`. When another one is on by the time the call arrives, the answer is `409` with `other-occurrence`, and nothing is ended. So always give it for what a
+    person has seen: of windows that follow one another without a gap, the next one could else be ended just after it started. Without it, the one that holds is ended. When none is on, it is `not-holding`, with or without it.
 - A window by hand starts and ends at most ten years from now. One without `until` lasts until somebody ends it.
 - **Windows that overlap or follow one another without a gap are one maintenance**, with one start and one end: `until` is when the last one ends. These are the rules of the windows of targets in qits-system.
 - It holds by the clock, from the first moment to the last. Nobody has to call, and this service may be down when it starts or ends.
@@ -1628,8 +1656,9 @@ the node from the first one's state, and goes through another node as that does 
 | `registryPrefix` | how the names of all images begin that came through the registry of this platform, those of others too |
 | `networks` | for the acting manager of a swarm: the names and IDs of the networks that the control service needs, `[]` for none. They are those in the definitions of the services of this swarm (also the version before, and the network of a `resolver`), in the requests of containers on any node of the swarm, of all shares (section 19), and of every container on another node of the swarm. `null`: the node acts for no swarm, or another node of the swarm cannot be asked and this agent is from before nodes-106. Left out: a control service from before nodes-74. **With `null` or without it the agent neither looks for networks nor reports any,** also none that it removed before: a control service from before them refuses a report with a `kind` that it does not know |
 | `keepNetworks` | `true` when at least one other node of the swarm cannot be asked what its containers use (not joined here, silent, Docker down, or an agent from before nodes-106): the acting manager stops counting unused time for networks and removes none until all other nodes can be asked. Left out when `false` |
+| `run` | `{"id": "<uuid>", "remove": true, "unusedForSeconds": 3600}`: a clean-up that somebody asked for (section 20.5), from 600 to 2592000 seconds. Left out without one, and by a control service from before nodes-109. An agent from before ignores it |
 
-`cleanup` is the same for every node but for `networks` and `keepNetworks`. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
+`cleanup` is the same for every node but for `networks`, `keepNetworks` and `run`. Another setting changes the `ETag` and not the `revision`, so each agent gets it with its next call, and does nothing again because of it.
 
 **Directories:** `spec.directories` has `source`, `path`, `readOnly` and `create` for each one, and is `[]` for none. The control service has
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
@@ -1669,7 +1698,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
-| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.12). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
+| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
@@ -1706,6 +1735,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `found` | the images of this platform, the stopped containers that nobody knows and, of the acting manager, the networks that an agent made, each once, by `state`, `name` and `id`. At most 1000: of more, those with the largest `ownBytes`. Section 20 has the states and the sizes |
 | `others` | how many other images there are, and their sizes: `mirrored`, whose names all begin with `registryPrefix`, and `foreign`, all the rest. **Only numbers: the name of such an image never leaves the machine.** `null`: not known yet |
 | `removals` | what was removed or could not be, at most 200, the newest first. `kind` is `image`, `container` or `network`, and `id` a UUID that the agent makes. A thing that cannot be removed keeps its `id`; `at` and `problem` are those of the last try. Once it is removed, `problem` is `null` |
+| `run` | how the run that the wanted list names does (section 20.5): `id`, `state` (`running`, `done` or `stopped`), `lookedAt`, `things` (what was due at its look, at most 1000), `removed`, `freedBytes`, `failed` and `problem`. **Left out unless the list names it,** so a control service from before nodes-109 never gets it |
 
 - **`memory`** is measured every 15 s, both numbers **at one moment**: `usedBytes` is `MemTotal` less `MemAvailable`, read before and after the containers, and `ownBytes` the sum of their usage
   without the file cache and the slabs that the kernel can take back. When a container starts or ends meanwhile, or the memory in use moves by more than 64 MiB, the agent measures again, up to three times. A running container
@@ -1791,6 +1821,15 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   networks, limits and labels alike.
 - **`deployment`** is the caller's own word for this version. The result has it. Another `deployment` makes another request, so that is how a
   version is tried again on purpose.
+- **A deployment is decided once.** When the definition of this `deployment` has a result other than `pending`, another request with it changes nothing, whatever else it says: no new generation, the stored definition stays,
+  and the answer is `200` with the service as it is. So a caller that lost the result, or that builds its definition from what it finds and says it in other words the next time, never starts a version again that was rolled back.
+  - **The result** is `result` of the answer while that generation is the present one, and in any case the newest one with the operation `deploy` and no `returnsTo` in `results?deployment=`. Read it there before you ask again.
+  - `superseded` is a result too, but it counts only when the deployment has no other one: nobody began that request. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
+  - **One exception:** the last deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+    An older one that was `healthy` is not taken again: request its definition with another `deployment`.
+    After a rollback that got `healthy` (section 16.8) there can be two: the last one that was requested and was `healthy`, and the one whose definition the rollback put back.
+  - The memory of it is that of the results: the last 20 generations of the service, and nothing once the service is removed or handed back.
+  - While the result is `pending`, another definition with the same `deployment` is a new request, as with any other: it overtakes one that has not begun, and gets `update-running` after that.
 - Each request that changes something, each restart and each change of `replicas` is a new **generation** with one **result**.
 - **After a change of `replicas`** both the old and the new number count as the same request, as with the memory of a container.
 - **`deployment` of a restart or a change of `replicas`** can be left out. With it, the same call again changes nothing while it is the last one. Without
@@ -1838,7 +1877,7 @@ no manager had heard of the service yet: it is unknown at once then.
 |---|---|
 | `pending` | not begun, or not decided yet |
 | `healthy` | all tasks run this version, and are healthy where it has a health check. `kept` says that they are the old ones |
-| `rolled-back` | Swarm has put the version before back. That one runs |
+| `rolled-back` | Swarm has put the version before back. That one runs, and has for `update.monitorSeconds` |
 | `failed` | it was not applied, or did not get healthy in time. `problem` says why. What there is of it stays |
 | `superseded` | the next request came before this one was begun |
 
@@ -1850,6 +1889,13 @@ no manager had heard of the service yet: it is unknown at once then.
 - **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
 - It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
   check may take. When Swarm is rolling back at that moment, the agent waits as long once more.
+- **What Swarm says of its rollback is not the result.** It pauses it at the first task of the old version that fails, and still starts tasks again. And it can say `rollback_completed` while a task of the old
+  version is only starting, or never starts. So the agent goes on watching for the same time. The result is `rolled-back` once all tasks of the old version have run for `update.monitorSeconds`: at once when they ran
+  all along. When the time is over without that, it is `failed` with the reason `unhealthy`, and `problem` says that the old version did not come back either, with the state and the error of
+  its task. When Swarm itself is not done with its rollback by then, the reason is `timeout`. An old version that runs at the end of that time, but not for long enough yet, gets up to
+  `update.monitorSeconds` more, once, and 10 seconds on top while Swarm still watches it (`rollback_started`). Until then it is `pending`. One that does not run gets no more time.
+  `failedTasks` are those of the new version with their logs, also when Swarm has forgotten them, or a log cannot be read any more, by the time of the result; only an agent that was restarted in
+  between has no more than what Swarm still has.
 
 ### 16.3 What a service shows
 
@@ -1981,7 +2027,7 @@ somebody changes with Docker by hand stays until the next generation.
 - It is a new generation with the operation `deploy` and a result of its own, whose `returnsTo` is the generation that brought the definition. Its secrets are kept sealed for this, so nobody has to send them, and the
   Docker secrets of the version before are not removed as long as it can be put back.
 - **`deployment`** can be left out. With it, the same call again changes nothing.
-- **There is one step back.** Once the version before is healthy again, `versionBefore` is null, and another call answers `409` with `no-version-before`. The version that was left does not come back by this call: request it.
+- **There is one step back.** Once the version before is healthy again, `versionBefore` is null, and another call answers `409` with `no-version-before`. The version that was left does not come back by this call: request it, with a new `deployment`.
 - A definition that failed is never the version before. One that differed only in its `deployment`, its `volatile` values and the name of an image with the same content is the same version.
 - While the present generation is pending, the answer is `409` with `update-running`, also while Swarm still watches tasks that are healthy.
 - **A service that was only taken over has none,** as nobody has told this service its definition. Neither has one after the first definition.
@@ -2064,6 +2110,16 @@ this service: without them nobody could repair anything. A service is one when b
 
 **Before the allotments of a node with swarm services are switched on,** give the service that they are of a percentage there, and read `usedMb` of its row: with less than that, no service there can grow and no new one comes.
 
+- `abilities` of a swarm lists what its acting manager can do beyond the first version: `compare` (`compareService`), `existing-secret`, `healthy-since`, `image-here`, `live`, `service-logs` (`getServiceLogs`).
+
+### 16.10 Logs of a running service: `GET /nodes/api/services/<id>/logs`
+
+Asks the acting manager of the service's swarm for the end of the log of its tasks (on whichever node of the swarm each task runs), up to 20 s. `Cache-Control: no-store`. Roles: `readers`.
+
+- Query parameters: `task` (optional Swarm task ID; omitted reads each active running task with a container, up to 10, falling back to up to 3 most recent ended tasks with a container), `limit` (1 to 200, default 200 lines per task).
+- Response `200`: `{"tasks": [{"id", "slot", "node", "state", "problem"}], "lines": [{"at", "task", "slot", "node", "stream", "text"}], "problem": null}`. Lines are sorted stably by `at` ascending; secret values are redacted by the agent before leaving the manager.
+- Refusals: `400 invalid-request`, `404 unknown-service`, `409 ended`, `409 agent-too-old`, `503 node-away`, `504 no-answer`.
+
 ## 17. Swarm services: what the agent calls
 
 The wanted list and the report of section 15 have these fields more. An agent from before does not send `volumeNames`, and gets no `services`.
@@ -2094,6 +2150,8 @@ The wanted list and the report of section 15 have these fields more. An agent fr
 `comparisons` has the definitions that somebody waits to have compared, each `{"id": "...", "service": {...}}`, where `service` is like an entry of `services`, for the generation that is there. It is left out when there are none, and
 only comes to an agent with the ability `compare`, one at a time. The answer is `PUT /nodes/api/agent/service-comparisons/<id>`, up to 1 MiB, with `found`, `changes`, `replacesTasks`, `problems` and `problem` as in section 16.7.
 `404` with `unknown-question`: nobody waits any more.
+
+`serviceLogs` has questions about the end of a service's log, each `{"id": "...", "service": "<uuid>", "task": "<task id or null>", "limit": 200}`. It is left out when there are none, and only comes to an agent with the ability `service-logs`. The answer is `PUT /nodes/api/agent/service-logs/<id>`, up to 1 MiB, with `tasks` (`id`, `slot`, `nodeId`, `state`, `problem`), `lines` (`at`, `task`, `slot`, `nodeId`, `stream`, `text`) and `problem`. `404` with `unknown-question`: nobody waits any more.
 
 **What the agent does** is one thing after the other for each service, and it finishes what it has begun:
 
@@ -2443,7 +2501,7 @@ The first one that fits counts, from the top.
 | `GET /nodes/api/cleanups` | `qits nodes cleanups list` | `remove`, `unusedForSeconds` and, in `nodes`, the sums of every node, joined or not |
 | `GET /nodes/api/nodes/<node>/cleanup` | `qits nodes cleanups show --node <node>` | the same of one node, with `found` and `removals`. `404` `unknown-node` |
 
-The five roles of section 14 may read them. Nothing here is written by a call.
+The five roles of section 14 may read them. Neither of them writes anything. Section 20.5 has the call that starts a clean-up.
 
 | Field of a node | Meaning |
 |---|---|
@@ -2458,6 +2516,53 @@ The five roles of section 14 may read them. Nothing here is written by a call.
 - `lookedAt`, `found` and `others` are those of the last report only. A removal of the node and a new join drop them.
 - **`removals` are history:** the control service has each one once, for 30 days, also when the agent has forgotten it or the node has left the network.
 - Nobody is told of a change here: there is no `NodesChanged`. Read again.
+
+### 20.5 A clean-up that somebody asks for
+
+When a disk fills up, somebody can have a node clean up at once with a shorter time (nodes-109). It is a **run**. The rules of 20.1 to 20.3 hold for it too.
+
+| Call | Command | Who |
+|---|---|---|
+| `POST /nodes/api/nodes/<node>/cleanup/runs` | `qits nodes cleanups run --node <node> [--unused-for 1h] [--no-dry-run]` | `qits:admin`, `qits:admin-agent`, `qits:desk-admin`; for a dry run too |
+| `GET /nodes/api/nodes/<node>/cleanup/runs` | `qits nodes cleanups runs --node <node>` | the five roles of section 14 |
+
+The body is `{"dryRun": true, "unusedFor": "1h"}`, and these are the defaults: **without a body nothing is removed.** `unusedFor` is a duration (`30m`, `2h`, `1d`, `PT2H`) from 10 minutes to 30 days.
+10 minutes is the pause between two looks: with less, an image would go that was pulled just now and is about to be used.
+
+The answer has `things`, what was due when the agent looked. It comes once the agent has looked, or after 20 seconds with the run as it is then. A real run goes on without the caller. `GET` has the runs of the last 30 days
+without `things`. The names of what was removed and the reasons of failures are in `removals` (20.4).
+
+| `state` | Meaning |
+|---|---|
+| `asked` | the agent has not taken it up |
+| `running` | it looks, while `lookedAt` is `null`, or removes |
+| `done` | it is through |
+| `stopped` | it ended before that. `problem` says why, and it does not go on |
+
+| Refusal | When. **Nothing is stored, so nothing happens later** |
+|---|---|
+| `503` `node-away` | the agent was silent for a minute, or its Docker does not answer |
+| `409` `agent-too-old` | the agent does not report the ability `cleanup-run` |
+| `409` `cleanup-running` | another run of the node has not ended |
+| `409` `cleanup-off` | a real run while `QITS_NODES_CLEANUP` is `report`. A dry run works |
+
+**What a run removes** is less than what the regular clean-up may:
+
+- Only what was due at its own look, by its time: images of this platform, and stopped containers that nobody knows. Containers go first, then the largest images, 2 seconds apart. **No networks:** they free no space.
+- The newest image of a repository stays seven times the time of the run, and `previous` stays for ever.
+- Each thing is read and checked again right before it goes. What something has begun to use stays.
+- An image that only a removed container had begins to count at 0.
+
+The regular clean-up goes on counting meanwhile and removes nothing. After the run it uses its own time again, and the states of `found` are always those of that time.
+
+**Each run happens once:**
+
+- The agent writes the id to `cleanup.state` before it removes anything, and keeps the last 100 ids. After a start in the middle of a run it reports `stopped`.
+- It begins a run and goes on with it only while the control service itself confirmed the list less than 5 minutes ago and the list names the run, never by the saved list alone. It stops when Docker cannot be read completely.
+- The control service names a run for 90 seconds at most when the agent does not take it up, and calls it `stopped` after 2 minutes. Once it was taken up, each report has it: it is `stopped` with the first report
+  without it, as of an agent that was put back to a version from before, and after 10 minutes without any report.
+- With the end of the run it leaves the list. What an agent says of it later does not count.
+- While a new version of the control service takes over, a list of the old version does not name the run, and then it is `stopped`. Ask again.
 
 ## 21. Devices
 
@@ -2497,8 +2602,7 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 | a person: `credential_type` is `cli`, and there is no `context_kind` | all calls, without any role | `404` `unknown-device`; adding one for them is `403` `owner-refused` |
 | `qits:admin`, `qits:admin-agent`, `qits:desk-admin` | all calls. Who adds one without an `owner` is its owner | all calls but adding one: that is `403` `owner-refused` |
 | qits-idp: the client `<environment>-qits-idp-goservice` with its own token (no `act`) | none: it has to say the `owner` | all calls. It alone adds devices for others, when it connects them |
-| another service, `qits:system` | none | all calls but adding one: that is `403` `owner-refused` |
-| everybody else, also `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
+| everybody else, also other `qits:system` services, `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
 
 **The token of the qits app adds its own phone and nothing else.** qits-idp puts the id of the phone into it as the claim `peer_id`. With that claim
 `POST` needs the same `id`, or it is `403` `other-device`, for an admin too: the token outlives the removal of its phone by minutes. A token without the

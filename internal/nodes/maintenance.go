@@ -28,6 +28,10 @@ const (
 // ErrUnknownSchedule is a recurring window that the node does not have.
 var ErrUnknownSchedule = refusal("unknown-schedule", "the node has no such recurring maintenance window")
 
+var errNotHolding = refusal("not-holding", "the recurring maintenance window does not hold now, so there is nothing to end")
+
+var errOtherOccurrence = refusal("other-occurrence", "the occurrence of the recurring maintenance window that started then is over, and another one is on now: nothing was ended")
+
 // readWindows reads the windows of every node that has one.
 func readWindows(ctx context.Context, q *store.Queries) (map[string]windows, error) {
 	out := map[string]windows{}
@@ -510,6 +514,42 @@ func (n *Nodes) AddMaintenanceSchedule(ctx context.Context, target string, r Sch
 	return out.Schedules[slices.IndexFunc(out.Schedules, func(s apigen.MaintenanceSchedule) bool { return s.ID == id })], nil
 }
 
+// EndMaintenanceOccurrence ends a recurring window that holds for this time only. For one that was ended already it changes nothing.
+// startedAt says which occurrence is meant, "" for the one that holds: a call can come after the next one has started.
+func (n *Nodes) EndMaintenanceOccurrence(ctx context.Context, target, schedule, startedAt, by string) (none apigen.NodeMaintenance, _ error) {
+	var meant time.Time
+	if startedAt != "" {
+		var err error
+		if meant, err = time.Parse(time.RFC3339, startedAt); err != nil {
+			return none, Invalid("startedAt is the startedAt of the recurring window, such as 2026-12-31T22:00:00Z, and not %.40q", startedAt)
+		}
+	}
+	return n.changeMaintenance(ctx, target, func(t *tx, node store.Node, of windows, now time.Time) error {
+		id, _ := containerID(schedule)
+		i := slices.IndexFunc(of.schedules, func(r recurring) bool { return r.ID == id })
+		if i < 0 {
+			return ErrUnknownSchedule
+		}
+		r := of.schedules[i]
+		if on, ok := r.planned(now); ok && startedAt != "" && !on.from.Equal(meant) {
+			return errOtherOccurrence
+		}
+		if r.ended(now) != nil {
+			return nil
+		}
+		held, ok := r.at(now)
+		if !ok {
+			return errNotHolding
+		}
+		n.Log.InfoContext(ctx, "a recurring maintenance window of a node is ended for this time", "node", node.ID, "target", node.TargetName, "schedule", id, "planned", held.until, "by", by)
+		// As the database keeps it, or it could be after now.
+		if err := t.EndMaintenanceOccurrence(ctx, store.EndMaintenanceOccurrenceParams{ID: id, NodeID: node.ID, At: now.Truncate(time.Microsecond)}); err != nil {
+			return err
+		}
+		return t.tell(ctx, changeMaintenance, node.ID)
+	})
+}
+
 // RemoveMaintenanceSchedule takes a recurring window from a node.
 func (n *Nodes) RemoveMaintenanceSchedule(ctx context.Context, target, schedule, by string) error {
 	_, err := n.changeMaintenance(ctx, target, func(t *tx, node store.Node, _ windows, _ time.Time) error {
@@ -554,7 +594,7 @@ func maintenanceView(ctx context.Context, q *store.Queries, node store.Node, now
 	for _, r := range of.schedules {
 		_, holds := r.at(now)
 		v := apigen.MaintenanceSchedule{ID: r.ID, Days: []apigen.Weekday{}, Start: r.StartTime, End: r.EndTime, Zone: r.Zone, Reason: r.Reason, Containers: containersOf(stops(r.Containers)),
-			CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Holds: holds, NextStartsAt: r.next(now)}
+			CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, Holds: holds, StartedAt: r.started(now), EndedAt: r.ended(now), NextStartsAt: r.next(now)}
 		for _, d := range r.Days {
 			v.Days = append(v.Days, week[d-1])
 		}

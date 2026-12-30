@@ -13,7 +13,14 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-const noTerminal = "00000000-0000-4000-8000-0000000000fe"
+const (
+	noTerminal = "00000000-0000-4000-8000-0000000000fe"
+
+	// terminalContainerID is the container of the states whose recorded openTerminal has it in the body. It is the id
+	// that a recording shows in place of the state's own: qits-landing-app's pact has that one fixed in the body and
+	// does not ask the state for it, as it does for a path (qits-5952). Any other id is a 404 for that pact.
+	terminalContainerID = "00000000-0000-4000-8000-000000000001"
+)
 
 // managedReport is what laptop's agent says of the platform objects it manages.
 func managedReport(now time.Time) map[string]any {
@@ -118,21 +125,21 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 		return d
 	}
 
-	withRunningContainer := func() *docker {
+	withRunningContainer := func(id string) *docker {
 		d := readyNode()
-		d.Must(t, serviceOfQits, "PUT", containersPath+"/"+containerID, containerRequest(), nil)
+		d.Must(t, serviceOfQits, "PUT", containersPath+"/"+id, containerRequest(), nil)
 		d.containers = []any{map[string]any{
-			"id": containerID, "generation": 1, "consumer": "qits-workspaces", "state": "running", "health": "none",
+			"id": id, "generation": 1, "consumer": "qits-workspaces", "state": "running", "health": "none",
 			"image": "registry.example.org/workspace:1",
 		}}
 		d.report(t)
 		return d
 	}
 
-	openLive := func(kind string) string {
+	openLive := func(kind, container string) string {
 		body := map[string]any{"kind": kind}
 		if kind == "EXEC" {
-			body["container"] = containerID
+			body["container"] = container
 			body["shell"] = "sh"
 		}
 		var out struct{ ID string }
@@ -155,24 +162,24 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 			return map[string]any{"agentToken": agent, "node": testkit.ID(2)}
 		},
 		"a node ready for a terminal, asked by an admin": func() map[string]any {
-			d := withRunningContainer()
+			d := withRunningContainer(terminalContainerID)
 			responder(d)
-			return map[string]any{"authorization": admin, "node": "laptop", "container": containerID}
+			return map[string]any{"authorization": admin, "node": "laptop", "container": terminalContainerID}
 		},
 		"a node ready for a terminal, asked with an invalid request": func() map[string]any {
-			withRunningContainer()
+			withRunningContainer(containerID)
 			return map[string]any{"authorization": admin, "node": "laptop"}
 		},
 		"a node with a live glances terminal, asked by an admin": func() map[string]any {
-			d := withRunningContainer()
+			d := withRunningContainer(containerID)
 			responder(d)
-			tid := openLive("GLANCES")
+			tid := openLive("GLANCES", "")
 			return map[string]any{"authorization": admin, "node": "laptop", "terminal": tid}
 		},
 		"a live terminal to close, asked by an admin": func() map[string]any {
-			d := withRunningContainer()
+			d := withRunningContainer(containerID)
 			responder(d)
-			tid := openLive("GLANCES")
+			tid := openLive("GLANCES", "")
 			return map[string]any{"authorization": admin, "terminal": tid}
 		},
 		"a node whose agent has no terminal ability, asked by an admin": func() map[string]any {
@@ -181,28 +188,28 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 		},
 		"a node with a stopped container, asked for a terminal": func() map[string]any {
 			d := readyNode()
-			d.Must(t, serviceOfQits, "PUT", containersPath+"/"+containerID, containerRequest(), nil)
+			d.Must(t, serviceOfQits, "PUT", containersPath+"/"+terminalContainerID, containerRequest(), nil)
 			d.containers = []any{map[string]any{
-				"id": containerID, "generation": 1, "consumer": "qits-workspaces", "state": "stopped", "health": "none",
+				"id": terminalContainerID, "generation": 1, "consumer": "qits-workspaces", "state": "stopped", "health": "none",
 				"image": "registry.example.org/workspace:1",
 			}}
 			d.report(t)
-			return map[string]any{"authorization": admin, "node": "laptop", "container": containerID}
+			return map[string]any{"authorization": admin, "node": "laptop", "container": terminalContainerID}
 		},
 		"a node at its terminal limit, asked by an admin": func() map[string]any {
-			d := withRunningContainer()
+			d := withRunningContainer(terminalContainerID)
 			responder(d)
 			for range terminals.DefaultMaxPerNode {
-				openLive("EXEC")
+				openLive("EXEC", terminalContainerID)
 			}
-			return map[string]any{"authorization": admin, "node": "laptop", "container": containerID}
+			return map[string]any{"authorization": admin, "node": "laptop", "container": terminalContainerID}
 		},
 		"a node without a docker agent, asked for a terminal": func() map[string]any {
 			e.Sync(t, "platform", "laptop", "spare")
 			return map[string]any{"authorization": admin, "node": "spare"}
 		},
 		"a node whose agent does not answer a terminal, asked by an admin": func() map[string]any {
-			withRunningContainer()
+			withRunningContainer(containerID)
 			e.now.Store(e.hasty)
 			return map[string]any{"authorization": admin, "node": "laptop"}
 		},
@@ -211,7 +218,7 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 			return map[string]any{"authorization": admin, "node": "laptop", "terminal": noTerminal}
 		},
 		"a node with a pending terminal, asked by its agent": func() map[string]any {
-			d := withRunningContainer()
+			d := withRunningContainer(containerID)
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			e.leave = func() {

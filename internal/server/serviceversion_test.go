@@ -84,6 +84,7 @@ func TestTheVersionBeforeComesBack(t *testing.T) {
 	if s := putService(t, e, id, 200, first); s.Generation != 3 {
 		t.Errorf("%+v", s)
 	}
+	second["deployment"] = "d2 again"
 	if s := alpha.becomes(t, id, "healthy", nil, second); s.Generation != 4 || versionOf(s) != "d1 example:one" {
 		t.Errorf("%+v", s)
 	}

@@ -165,6 +165,15 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 	if same && r.Swarm == s.AskedSwarm && r.Node == s.AskedNode {
 		return nil // also when a target has another name since
 	}
+	if !created {
+		if done, err := w.decided(ctx, id, r.Deployment); err != nil {
+			return err
+		} else if done != nil {
+			n.Log.InfoContext(ctx, "a definition is not taken, as its deployment has a result already", "service", id, "deployment", r.Deployment,
+				"generation", done.Generation, "outcome", done.Outcome, "by", by)
+			return nil
+		}
+	}
 	swarm, err := findSwarm(ctx, w.Queries, r.Swarm)
 	if err != nil {
 		return err
@@ -206,6 +215,48 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 		return no
 	}
 	return n.define(ctx, w, s, r, d)
+}
+
+// decided is the result of a deployment whose definition was tried already, nil when it is to be tried: whoever lost the answer or the result asks again, and may say
+// it in other words then (nodes-127). Only what was healthy last can come back by its own name over a definition that failed, as nothing good may run.
+// A superseded result counts only when the deployment has no other one: nobody began that request, so it takes nothing away from an earlier result (nodes-141).
+func (w *work) decided(ctx context.Context, id, deployment string) (*store.ServiceResult, error) {
+	results, err := w.ListServiceResults(ctx, id) // the newest first
+	if err != nil {
+		return nil, err
+	}
+	results = slices.DeleteFunc(results, func(r store.ServiceResult) bool { return r.Operation != apigen.ServiceOperationDeploy.String() })
+	of := func(r store.ServiceResult) bool { return r.ReturnsTo == nil && deref(r.Deployment) == deployment }
+	i := slices.IndexFunc(results, func(r store.ServiceResult) bool {
+		return of(r) && r.Outcome != apigen.ServiceOutcomeSuperseded.String()
+	})
+	if i < 0 {
+		i = slices.IndexFunc(results, of)
+	}
+	switch {
+	case i < 0 || results[i].Outcome == apigen.ServiceOutcomePending.String():
+		return nil, nil
+	case results[i].Outcome == apigen.ServiceOutcomeHealthy.String() && results[0].Outcome == apigen.ServiceOutcomeFailed.String() &&
+		healthyLast(results, deployment):
+		return nil, nil
+	}
+	return &results[i], nil
+}
+
+// healthyLast reports whether a deployment has the last healthy definition that was requested, or the one that a later rollback put back (nodes-134). Both count: a consumer
+// that did not hear of the rollback still asks for the first. The results are those of definitions, the newest first.
+func healthyLast(results []store.ServiceResult, deployment string) bool {
+	healthy := func(r store.ServiceResult) bool { return r.Outcome == apigen.ServiceOutcomeHealthy.String() }
+	requested := slices.IndexFunc(results, func(r store.ServiceResult) bool { return healthy(r) && r.ReturnsTo == nil })
+	if requested >= 0 && deref(results[requested].Deployment) == deployment {
+		return true
+	}
+	ran := slices.IndexFunc(results, healthy)
+	for ran >= 0 && results[ran].ReturnsTo != nil { // to an earlier one each time, which can be a rollback too
+		to := *results[ran].ReturnsTo
+		ran = slices.IndexFunc(results, func(r store.ServiceResult) bool { return r.Generation == to })
+	}
+	return ran >= 0 && deref(results[ran].Deployment) == deployment
 }
 
 // memberOf is the id in a swarm of a node that a request names.

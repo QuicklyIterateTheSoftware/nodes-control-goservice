@@ -92,14 +92,43 @@ func localTime(wall time.Time, zone *time.Location) time.Time {
 	return at.UTC()
 }
 
-// at is the occurrence that holds at a time. One lasts a day at most.
-func (r recurring) at(at time.Time) (windowSpan, bool) {
+// planned is the occurrence that would hold at a time if nobody ended it. One lasts a day at most.
+func (r recurring) planned(at time.Time) (windowSpan, bool) {
 	for _, offset := range []int{-1, 0} {
 		if s, ok := r.on(at, offset); ok && s.holds(at) {
 			return s, true
 		}
 	}
 	return windowSpan{}, false
+}
+
+// at is the occurrence that holds at a time.
+func (r recurring) at(at time.Time) (windowSpan, bool) {
+	s, ok := r.planned(at)
+	if ok && r.EndedAt != nil && !r.EndedAt.Before(s.from) && r.EndedAt.Before(*s.until) { // somebody ended this one
+		s.until = r.EndedAt
+		ok = s.holds(at)
+	}
+	return s, ok
+}
+
+// started is when the occurrence started that would hold at a time, nil when there is none.
+func (r recurring) started(at time.Time) *time.Time {
+	if s, ok := r.planned(at); ok {
+		return &s.from
+	}
+	return nil
+}
+
+// ended is when somebody ended the occurrence that would hold at a time, nil when nobody did or when there is none.
+func (r recurring) ended(at time.Time) *time.Time {
+	if _, planned := r.planned(at); !planned {
+		return nil
+	}
+	if _, holds := r.at(at); holds {
+		return nil
+	}
+	return r.EndedAt
 }
 
 // next is when it starts next after a time.
@@ -243,15 +272,23 @@ func timeOrDuration(field, s string, from time.Time) (none time.Time, _ error) {
 			return at.UTC().Truncate(time.Microsecond), nil
 		}
 	}
-	m := durationForm.FindStringSubmatch(text)
-	if m == nil || m[1]+m[2]+m[3]+m[4] == "" {
+	took, ok := durationOf(text)
+	if !ok {
 		return none, Invalid("%s is a time such as 2026-12-31T22:00:00Z, or a duration such as 30m, 2h, 1d, 1h30m or PT2H, and not %.40q", field, s)
 	}
-	took := amount(m[1])*24*time.Hour + amount(m[2])*time.Hour + amount(m[3])*time.Minute + amount(m[4])*time.Second
 	if took <= 0 {
 		return none, Invalid("%s is a duration of nothing", field)
 	}
 	return from.Add(took), nil
+}
+
+// durationOf reads a duration such as 30m, 2h, 1d, 1h30m or PT2H, in any case.
+func durationOf(s string) (time.Duration, bool) {
+	m := durationForm.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil || m[1]+m[2]+m[3]+m[4] == "" {
+		return 0, false
+	}
+	return amount(m[1])*24*time.Hour + amount(m[2])*time.Hour + amount(m[3])*time.Minute + amount(m[4])*time.Second, true
 }
 
 var week = []apigen.Weekday{apigen.WeekdayMonday, apigen.WeekdayTuesday, apigen.WeekdayWednesday, apigen.WeekdayThursday, apigen.WeekdayFriday,

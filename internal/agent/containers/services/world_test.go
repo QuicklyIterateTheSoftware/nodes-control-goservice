@@ -40,6 +40,7 @@ type world struct {
 
 	mu      sync.Mutex
 	ahead   time.Duration
+	stands  time.Time // zero while the clock goes
 	listed  time.Time
 	secrets map[string]containers.ServiceSecrets
 	openErr error
@@ -74,6 +75,9 @@ func (w *world) Changed()          {}
 func (w *world) Now() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if !w.stands.IsZero() {
+		return w.stands.Add(w.ahead)
+	}
 	return time.Now().Add(w.ahead)
 }
 func (w *world) Listed() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.listed }
@@ -226,6 +230,9 @@ func (w *world) settled(id string) {
 	})
 	w.until("the result is not reported any more", func() bool { r := w.report(id); return r.ID != "" && r.Result == nil })
 }
+
+// halt stops the clock: from now on only later moves it, however long the test takes.
+func (w *world) halt() { w.mu.Lock(); w.stands = time.Now(); w.mu.Unlock() }
 
 func (w *world) later(d time.Duration) { w.mu.Lock(); w.ahead += d; w.mu.Unlock() }
 

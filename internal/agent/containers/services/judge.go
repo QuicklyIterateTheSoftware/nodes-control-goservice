@@ -28,16 +28,28 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 	case label > n.Generation:
 		return l.fails(ctx, s, control.ReasonRefused, "somebody else has put a newer generation into Docker")
 	case label < n.Generation: // the old specification is back, with its labels
-		switch state {
-		case engine.UpdateRollbackStarted:
+		l.keep(ctx, s)
+		if state == engine.UpdateRollbackStarted {
 			if n.Message == "" && message != "" {
 				next := n
 				next.Message = clip(l.redactor(s).Text(message))
 				return l.note(ctx, s, next)
 			}
+			if res, more := l.runsOn(s, moreForWatching); more { // Swarm watches the old version too before it is done
+				return res
+			}
 			return l.waits(ctx, s, true)
-		case engine.UpdateRollbackPaused:
-			return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, "the old version did not come back either: "+message, false)
+		}
+		// Whatever Swarm says of its rollback, the tasks tell whether the old version runs. It gives up at the first one that fails, and the restart policy goes on. And it is done at once
+		// when the restart policy has made the tasks already, whether they ever run or not.
+		if !l.cameBack(s, l.host.Now()) {
+			if !n.Longer || l.host.Now().Before(n.Until) {
+				return l.waits(ctx, s, true)
+			}
+			if res, more := l.runsOn(s, 0); more {
+				return res
+			}
+			return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, staysDown(s), false)
 		}
 		why := n.Message
 		if why == "" {
@@ -80,6 +92,48 @@ func healthySince(s *situation) *time.Time {
 	return &since
 }
 
+// runsAgain reports whether all tasks are of the version that the service has again, and run. When Swarm says that its rollback is completed there are no others, and as in done the templates
+// need not be written alike.
+func (l *Loop) runsAgain(s *situation) bool {
+	u := s.live.Update
+	return converged(s) || u != nil && u.State == engine.UpdateRollbackCompleted && l.allRun(s)
+}
+
+// cameBack reports whether they have also run for as long as Swarm would watch them.
+func (l *Loop) cameBack(s *situation, now time.Time) bool {
+	return l.runsAgain(s) && !slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && now.Sub(t.At) < s.note.Monitor })
+}
+
+// runsOn gives an old version that runs when all the time is over the time to run on for as long as Swarm would watch it, and more. That is once, as it counts from the end of all the time.
+func (l *Loop) runsOn(s *situation, more time.Duration) (result, bool) {
+	n, now := s.note, l.host.Now()
+	if !n.Longer || now.Before(n.Until) {
+		return result{}, false
+	}
+	if end := n.Until.Add(n.Monitor + more); l.runsAgain(s) && now.Before(end) {
+		return result{pause: min(l.o.Poll, end.Sub(now))}, true
+	}
+	return result{}, false
+}
+
+// staysDown says why Swarm rolled back, and what is wrong with the version that it put back.
+func staysDown(s *situation) string {
+	why := "the old version did not come back either"
+	if u := s.live.Update; u != nil && u.State == engine.UpdateRollbackPaused {
+		why += ": " + u.Message
+	}
+	if s.note.Message != "" {
+		why = s.note.Message + "; " + why
+	}
+	bad := unwell(s, true, true)
+	if len(bad) == 0 {
+		return why
+	}
+	// One that Swarm has only just made again says nothing yet, but the one before it does.
+	i := max(slices.IndexFunc(bad, func(t engine.Task) bool { return t.Err != "" }), 0)
+	return why + "; " + describe(bad[i])
+}
+
 // waits lets Swarm go on until the time is over.
 func (l *Loop) waits(ctx context.Context, s *situation, rolling bool) result {
 	n := s.note
@@ -109,7 +163,7 @@ func (l *Loop) broken(ctx context.Context, s *situation, outcome, reason, proble
 	if len(bad) > 0 && (timeout || problem == "") {
 		problem = strings.TrimPrefix(problem+"; "+describe(bad[0]), "; ")
 	}
-	return l.settle(ctx, s, outcome, reason, problem, l.evidence(ctx, s, bad))
+	return l.settle(ctx, s, outcome, reason, problem, l.remains(ctx, s, bad))
 }
 
 // wanted says that Swarm wants a task to run.
@@ -123,6 +177,14 @@ func (l *Loop) running(s *situation) (n uint64) {
 		}
 	}
 	return n
+}
+
+// allRun reports whether every task that is wanted runs, and there are enough, of whichever version they are.
+func (l *Loop) allRun(s *situation) bool {
+	if slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && t.State != engine.TaskRunning }) {
+		return false
+	}
+	return s.live.Replicated && l.running(s) >= s.live.Replicas
 }
 
 // converged reports whether what runs is what the service is now: every task that is wanted is one of it and runs, and there are enough.
@@ -152,16 +214,17 @@ func (l *Loop) done(s *situation) bool {
 	if u := s.live.Update; !created && (u == nil || u.State != engine.UpdateCompleted || u.StartedAt.Equal(s.note.Before.Started)) {
 		return false
 	}
-	for _, t := range s.tasks {
-		if wanted(t) && t.State != engine.TaskRunning {
-			return false
-		}
-	}
-	return s.live.Replicated && l.running(s) >= s.live.Replicas
+	return l.allRun(s)
 }
 
 // suspects are the tasks of this generation that did not work, the newest first.
 func suspects(s *situation, timeout bool) []engine.Task {
+	bad := unwell(s, timeout, false)
+	return bad[:min(len(bad), control.MaxFailedTasks)]
+}
+
+// unwell are the tasks since this generation that failed, and with waiting also those that do not run yet, the newest first: its own, or those of the version that was put back.
+func unwell(s *situation, waiting, old bool) []engine.Task {
 	n := s.note
 	since := n.Before.Started
 	if n.Adopted && s.live.Update != nil {
@@ -172,15 +235,15 @@ func suspects(s *situation, timeout bool) []engine.Task {
 	for _, t := range s.tasks {
 		failed := t.State == engine.TaskFailed || t.State == engine.TaskRejected || t.State == "complete"
 		switch {
-		case !failed && !(timeout && wanted(t) && t.State != engine.TaskRunning):
+		case !failed && !(waiting && wanted(t) && t.State != engine.TaskRunning):
 			continue
 		case slices.Contains(n.Before.Tasks, t.ID), n.Adopted && t.CreatedAt.Before(since.Add(-time.Second)):
 			continue
-		case back && engine.SameTemplate(s.live.Spec.TaskTemplate(), t.Spec, engine.Ignoring{Placement: true}):
-			continue // of the version that was put back
+		case old != (back && engine.SameTemplate(s.live.Spec.TaskTemplate(), t.Spec, engine.Ignoring{Placement: true})):
+			continue
 		}
 		bad = append(bad, t)
 	}
 	slices.SortFunc(bad, func(a, b engine.Task) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	return bad[:min(len(bad), control.MaxFailedTasks)]
+	return bad
 }

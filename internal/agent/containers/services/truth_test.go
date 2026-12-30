@@ -126,6 +126,7 @@ func TestAnImageOfSomebodyElseIsSeen(t *testing.T) {
 	t.Run("after a rollback", func(t *testing.T) {
 		w := newWorld(t)
 		w.runs(of(one, 1, "app:1"))
+		w.later(time.Minute) // the old task has run for long
 		w.d.Break("app:2")
 		w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
 		w.gets(one, control.OutcomeRolledBack, 2)

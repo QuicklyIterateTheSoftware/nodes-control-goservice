@@ -125,6 +125,34 @@ func TestWhenAMaintenanceHolds(t *testing.T) {
 	}
 }
 
+func TestWhichOccurrenceIsEnded(t *testing.T) {
+	endedAt := func(r recurring, when string) windows {
+		at := utc(t, when)
+		r.EndedAt = &at
+		return windows{schedules: []recurring{r}}
+	}
+	night, always := every(t, nil, "22:00", "02:00", "UTC", "keep"), every(t, nil, "00:00", "00:00", "UTC", "keep")
+	for _, c := range []struct {
+		what      string
+		of        windows
+		now, want string
+	}{
+		{"before it was ended", endedAt(night, "2026-12-18T01:00:00Z"), "2026-12-18T00:59:59Z", "2026-12-17T22:00:00Z to 2026-12-18T01:00:00Z"},
+		{"at that moment, on the next day", endedAt(night, "2026-12-18T01:00:00Z"), "2026-12-18T01:00:00Z", "-"},
+		{"later in its hours", endedAt(night, "2026-12-17T23:00:00Z"), "2026-12-18T01:59:00Z", "-"},
+		{"at its very start", endedAt(night, "2026-12-17T22:00:00Z"), "2026-12-17T22:00:00Z", "-"},
+		{"the next one", endedAt(night, "2026-12-17T23:00:00Z"), "2026-12-18T22:00:00Z", "2026-12-18T22:00:00Z to 2026-12-19T02:00:00Z"},
+		{"the rest of a whole day", endedAt(always, "2026-12-17T12:00:00Z"), "2026-12-17T23:59:59Z", "-"},
+	} {
+		if got := at(t, c.of, c.now); got != c.want {
+			t.Errorf("%s: %s, want %s", c.what, got, c.want)
+		}
+	}
+	if s := endedAt(always, "2026-12-17T12:00:00Z").at(utc(t, "2026-12-18T00:00:00Z")); s == nil || !s.from.Equal(utc(t, "2026-12-18T00:00:00Z")) {
+		t.Errorf("the next whole day: %+v", s)
+	}
+}
+
 func TestWhatPeopleWriteOfAMaintenance(t *testing.T) {
 	from := utc(t, "2026-12-17T10:00:00Z")
 	for in, want := range map[string]string{"2h": "2026-12-17T12:00:00Z", "90m": "2026-12-17T11:30:00Z", "1d": "2026-12-18T10:00:00Z", "1h30m": "2026-12-17T11:30:00Z",

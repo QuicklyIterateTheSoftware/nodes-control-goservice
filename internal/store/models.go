@@ -84,6 +84,25 @@ type CleanupRemoval struct {
 	Problem    *string
 }
 
+type CleanupRun struct {
+	ID               string
+	NodeID           string
+	Remove           bool
+	UnusedForSeconds int64
+	AskedBy          string
+	AskedAt          time.Time
+	State            string
+	LookedAt         *time.Time
+	Things           []byte
+	DueCount         int64
+	DueBytes         int64
+	Removed          int64
+	FreedBytes       int64
+	Failed           int64
+	EndedAt          *time.Time
+	Problem          *string
+}
+
 type Container struct {
 	ID                string
 	NodeID            string
@@ -222,6 +241,7 @@ type JoinToken struct {
 	UsedAt        *time.Time
 	KeyID         *string
 	KeyExpiresAt  *time.Time
+	Outside       *bool
 }
 
 type LogQuestion struct {
@@ -245,6 +265,7 @@ type MaintenanceSchedule struct {
 	Containers string
 	CreatedBy  string
 	CreatedAt  time.Time
+	EndedAt    *time.Time
 }
 
 type MaintenanceStop struct {
@@ -506,6 +527,16 @@ type ServiceKey struct {
 	One       bool
 	Seed      []byte
 	CreatedAt time.Time
+}
+
+type ServiceLogQuestion struct {
+	ID        string
+	ServiceID string
+	NodeID    string
+	TaskID    *string
+	Lines     int32
+	AskedAt   time.Time
+	Answer    []byte
 }
 
 type ServiceQuestion struct {

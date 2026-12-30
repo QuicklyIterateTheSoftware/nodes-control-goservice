@@ -16,6 +16,19 @@ import (
 // the same join again when its answer was lost.
 const UsedKeyLife = 15 * time.Minute
 
+// questionKeyLife is that of the key which asks whether the public address is open.
+const questionKeyLife = time.Minute
+
+// OutsideUntil is until when a machine outside may need the public address: the end of the last invitation for one, or
+// that of its download key once it is used. It is the zero time without any.
+func (n *Nodes) OutsideUntil(ctx context.Context) (time.Time, error) {
+	until, err := store.New(n.Pool).GetOutsideUntil(ctx, UsedKeyLife.Seconds())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return until, err
+}
+
 // EndedKey is a download key that ended before its expiry. The public ingress refuses it until then.
 type EndedKey struct {
 	// ID is the key id as text, 22 characters.

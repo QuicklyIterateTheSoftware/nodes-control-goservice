@@ -79,6 +79,9 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 			}
 		}
 	}
+	if list.Cleanup.Run, err = wantedRun(ctx, q, agent, n.now()); err != nil {
+		return out, err
+	}
 	for _, v := range volumes {
 		if v.Remove {
 			list.Removals = append(list.Removals, apigen.WantedRemoval{Kind: apigen.OrphanKindVolume, ID: v.ID})
@@ -101,6 +104,9 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 	}
 	for _, l := range questions {
 		list.Logs = append(list.Logs, apigen.LogQuestion{ID: l.ID, Container: l.ContainerID, Cursor: l.Cursor, Limit: l.Lines})
+	}
+	if list.ServiceLogs, err = serviceLogQuestions(ctx, q, node); err != nil {
+		return out, err
 	}
 	if list.Comparisons, err = serviceQuestions(ctx, q, node); err != nil {
 		return out, err

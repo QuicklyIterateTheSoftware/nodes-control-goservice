@@ -16,28 +16,3 @@ publish:
         cyclonedx-gomod app -json -output "$copy.$program.json" -main "cmd/$program" "$copy"
       done
       GO111MODULE=off go run docker/mergesbom/main.go "$copy.nodes-agent.json" "$copy.nodes-relay.json" > .sbom/agent/sbom.json
-  # The go-service recipe does this in its step `publish image`, which does not run: the platform builds the image outside of the
-  # steps. The tag is the version that the Go module is published as: v0.YYYYMMDD.HMMSS.
-  - name: SBOM of the Go module
-    memory: 1000
-    script: |
-      year=${QITS_VERSION%%.*}
-      month_day=${QITS_VERSION#*.}
-      time=${month_day#*.}
-      month_day=${month_day%%.*}
-      case "$month_day" in ???) month_day=0$month_day ;; esac
-      go_version=v0.$year$month_day.$time
-      case "$go_version" in
-        v0.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*) ;;
-        *)
-          echo "release $QITS_VERSION makes no Go version (v0.YYYYMMDD.HMMSS): $go_version" >&2
-          exit 1 ;;
-      esac
-      tree=$(pwd -P)
-      copy=$(mktemp -d)/tree
-      git -c advice.detachedHead=false clone --quiet --no-tags --depth 1 "file://$tree" "$copy"
-      git -C "$copy" tag "$go_version"
-      (cd golib && go build ./...)
-      mkdir -p golib/.sbom
-      cyclonedx-gomod mod -json -output "$tree/golib/.sbom/sbom.json" "$copy/golib"
-      echo "wrote golib/.sbom/sbom.json at $go_version"

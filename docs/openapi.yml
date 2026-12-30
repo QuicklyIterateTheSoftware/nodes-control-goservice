@@ -47,7 +47,8 @@ x-qits-action-groups:
   nodes cleanups:
     summary: "What the agents find unused on their nodes, images of this platform and stopped containers, and what they have removed of it."
     notes:
-    - "Reading is open to qits:agent and qits:desk. Nothing here removes anything: the service says with its settings whether the agents remove, or only report."
+    - "Reading is open to qits:agent and qits:desk. run needs qits:admin, qits:admin-agent or qits:desk-admin, for a dry run too."
+    - "The agents remove by themselves what is unused for a day, when the settings of the service say so. `qits nodes cleanups run` does it once with a shorter time."
   nodes mirrors:
     summary: "The mirror of each node, from which releases and image builds there read git, packages and images: who runs it, how it does, and to switch or empty it."
     notes:
@@ -123,7 +124,7 @@ components:
         abilities:
           type: array
           maxItems: 100
-          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
           items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
@@ -438,6 +439,16 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    CleanupDueThing:
+      type: object
+      required: [kind, id, name, ownBytes, unusedForSeconds]
+      description: "An image of this platform, or a stopped container that nobody knows, that was due at the look of a run."
+      properties:
+        kind: { $ref: "#/components/schemas/CleanupKind" }
+        id: { type: string, minLength: 1, maxLength: 128, description: "Docker's." }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it has none. The name of the container." }
+        ownBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What its removal alone would free: without the layers that other images share. Null: not known." }
+        unusedForSeconds: { type: integer, format: int64, minimum: 0, description: "How long the agent has watched it unused." }
     CleanupKind:
       type: string
       enum: [image, container, network]
@@ -474,6 +485,67 @@ components:
         at: { type: string, format: date-time, description: "When it was removed, or when the last try failed, by the clock of the machine." }
         freedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "How much space that freed. Null: not known, of a network, and of a failure." }
         problem: { type: [string, "null"], maxLength: 1000, description: "Why it could not be removed. The agent tries again with each look. Null: it is removed." }
+    CleanupRun:
+      type: object
+      required: [id, node, dryRun, unusedForSeconds, askedBy, askedAt, lookedAt, endedAt, state, dueCount, dueBytes, removed, freedBytes, failed, problem]
+      description: "A clean-up of a node that somebody asked for."
+      properties:
+        id: { type: string }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        dryRun: { type: boolean, description: "It removes nothing." }
+        unusedForSeconds: { type: integer, format: int64, description: "How long something had to be unused. The newest image of a repository: seven times as long." }
+        askedBy: { type: string, description: "The subject of the caller." }
+        askedAt: { type: string, format: date-time }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is due." }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null: it goes on." }
+        state: { $ref: "#/components/schemas/CleanupRunState" }
+        dueCount: { type: integer, format: int64, description: "How many things were due at the look." }
+        dueBytes: { type: integer, format: int64, description: "The sum of their ownBytes. Images that share layers only with each other free more." }
+        removed: { type: integer, format: int64, description: "How many of them it has removed." }
+        freedBytes: { type: integer, format: int64, description: "The sum of what each of them freed, as far as Docker says it." }
+        failed: { type: integer, format: int64, description: "How many could not be removed. removals of getNodeCleanup has the reasons." }
+        problem: { type: [string, "null"], description: "Why it was stopped, for people. Null: it was not." }
+    CleanupRunDetails:
+      type: object
+      required: [id, node, dryRun, unusedForSeconds, askedBy, askedAt, lookedAt, endedAt, state, dueCount, dueBytes, removed, freedBytes, failed, problem, things]
+      description: "CleanupRun with the things."
+      properties:
+        id: { type: string }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        dryRun: { type: boolean, description: "It removes nothing." }
+        unusedForSeconds: { type: integer, format: int64, description: "How long something had to be unused. The newest image of a repository: seven times as long." }
+        askedBy: { type: string, description: "The subject of the caller." }
+        askedAt: { type: string, format: date-time }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is due." }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null: it goes on." }
+        state: { $ref: "#/components/schemas/CleanupRunState" }
+        dueCount: { type: integer, format: int64, description: "How many things were due at the look." }
+        dueBytes: { type: integer, format: int64, description: "The sum of their ownBytes. Images that share layers only with each other free more." }
+        removed: { type: integer, format: int64, description: "How many of them it has removed." }
+        freedBytes: { type: integer, format: int64, description: "The sum of what each of them freed, as far as Docker says it." }
+        failed: { type: integer, format: int64, description: "How many could not be removed. removals of getNodeCleanup has the reasons." }
+        problem: { type: [string, "null"], description: "Why it was stopped, for people. Null: it was not." }
+        things:
+          type: array
+          description: "What was due when the agent looked, in the order in which it goes: containers first, then the largest images. At most 1000. [] until it has looked. A run leaves what something has begun to use since."
+          items: { $ref: "#/components/schemas/CleanupDueThing" }
+    CleanupRunRequest:
+      type: object
+      properties:
+        dryRun: { type: boolean, default: true, description: "Only list what is due by this time, and remove nothing. false (--no-dry-run) removes it for ever." }
+        unusedFor: { type: string, default: "1h", description: "How long something has to be unused: a duration such as 30m, 2h, 1d or PT2H, from 10 minutes to 30 days. The newest image of a repository stays seven times as long." }
+    CleanupRunState:
+      type: string
+      enum: [asked, running, done, stopped]
+      description: "asked: the agent has not taken it up yet. running: it looks, or removes. done: it is through. stopped: it ended before that, and problem says why. It does not go on."
+    CleanupRuns:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          description: "The newest first."
+          items: { $ref: "#/components/schemas/CleanupRun" }
     CleanupState:
       type: string
       enum: [in-use, previous, newest, waiting, due]
@@ -1016,7 +1088,7 @@ components:
       required: [target]
       properties:
         target: { type: string, description: "The target the new node is, by its name in qits-system or its id." }
-        outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. Machines that matter join at the private one." }
+        outside: { type: boolean, default: false, description: "The machine has no way to the private network: the line takes the script and the agent from the public files, and joins at the public address. That is open only while such an invitation is: this call opens it, and answers once it does, which can take 15 seconds. Machines that matter join at the private one." }
         memoryLimitMb: { type: integer, format: int32, minimum: 64, maximum: 4096, description: "The memory in MiB that the node's agent may use, from this join on. Left out, the node keeps its value, which is 128 at first." }
         ttlMinutes: { type: integer, format: int32, minimum: 5, maximum: 1440, description: "How long the token works. 60 when left out." }
     LiveContainer:
@@ -1184,7 +1256,7 @@ components:
       description: "What becomes of the containers that run when a window starts. keep: they run on. stop: they are stopped, and start again when the maintenance ends."
     MaintenanceSchedule:
       type: object
-      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, nextStartsAt]
+      required: [id, days, start, end, zone, reason, containers, createdBy, createdAt, holds, startedAt, endedAt, nextStartsAt]
       description: "A recurring window."
       properties:
         id: { type: string }
@@ -1200,6 +1272,8 @@ components:
         createdBy: { type: string }
         createdAt: { type: string, format: date-time }
         holds: { type: boolean, description: "It holds now." }
+        startedAt: { type: [string, "null"], format: date-time, description: "When the occurrence started whose hours are now, also when somebody has ended it. Null: none is on. endMaintenanceOccurrence takes it." }
+        endedAt: { type: [string, "null"], format: date-time, description: "It would hold now, and somebody ended it for this time at that moment. Null otherwise." }
         nextStartsAt: { type: string, format: date-time, description: "When it starts next, after now." }
     MaintenanceScheduleRequest:
       type: object
@@ -1882,6 +1956,25 @@ components:
           maxItems: 200
           description: "The newest first, each id once, from the notes of the agent. One that is older than 30 days, or more than 5 minutes ahead of the clock of the service, is not taken over."
           items: { $ref: "#/components/schemas/CleanupRemoval" }
+        run:
+          description: "The run that the wanted list names. Left out when it names none, and until the agent has taken it up. A run that was taken up and is not here any more counts as stopped: the agent does not know it."
+          $ref: "#/components/schemas/ReportedCleanupRun"
+    ReportedCleanupRun:
+      type: object
+      required: [id, state, lookedAt, things, removed, freedBytes, failed, problem]
+      properties:
+        id: { type: string }
+        state: { $ref: "#/components/schemas/CleanupRunState", description: "Not asked: the agent has it." }
+        lookedAt: { type: [string, "null"], format: date-time, description: "Null: it has not looked yet." }
+        things:
+          type: array
+          maxItems: 1000
+          description: "What was due at the look. It stays the same after that."
+          items: { $ref: "#/components/schemas/CleanupDueThing" }
+        removed: { type: integer, format: int64, minimum: 0 }
+        freedBytes: { type: integer, format: int64, minimum: 0 }
+        failed: { type: integer, format: int64, minimum: 0 }
+        problem: { type: [string, "null"], maxLength: 1000, description: "Why it was stopped." }
     ReportedContainer:
       type: object
       required: [id, generation, consumer, state, health, startedAt, finishedAt, exitCode, outOfMemory, image, imageDigest, memoryUsedBytes, problem, pull, inspectHash]
@@ -1936,6 +2029,38 @@ components:
         error: { type: [string, "null"] }
         exitCode: { type: [integer, "null"], format: int32 }
         log: { type: [string, "null"], description: "The end of its output. The service keeps the last 6 KiB. Null when there is none." }
+    ReportedServiceLogLine:
+      type: object
+      required: [at, task, slot, nodeId, stream, text]
+      properties:
+        at: { type: string, format: date-time }
+        task: { type: string, minLength: 1, maxLength: 64 }
+        slot: { type: integer, format: int32, minimum: 0 }
+        nodeId: { type: [string, "null"], maxLength: 64 }
+        stream: { $ref: "#/components/schemas/ContainerLogStream" }
+        text: { type: string, description: "One line. A longer one is cut after 16 KiB." }
+    ReportedServiceLogs:
+      type: object
+      required: [tasks, lines, problem]
+      properties:
+        tasks:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ReportedServiceLogTask" }
+        lines:
+          type: array
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/ReportedServiceLogLine" }
+        problem: { type: [string, "null"], description: "Why no logs could be read at all, for people." }
+    ReportedServiceLogTask:
+      type: object
+      required: [id, slot, nodeId, state, problem]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        slot: { type: integer, format: int32, minimum: 0 }
+        nodeId: { type: [string, "null"], maxLength: 64 }
+        state: { type: string, maxLength: 64 }
+        problem: { type: [string, "null"], description: "Why the log of this task could not be read, for people." }
     ReportedMemory:
       type: object
       required: [usedBytes, ownBytes]
@@ -2606,6 +2731,51 @@ components:
         service:
           description: "As if it was requested. Its id is that of the service with this name, or one that nobody has."
           $ref: "#/components/schemas/WantedService"
+    ServiceLogLine:
+      type: object
+      required: [at, task, slot, node, stream, text]
+      properties:
+        at: { type: string, format: date-time }
+        task: { type: string, description: "The Swarm task ID." }
+        slot: { type: integer, format: int32, minimum: 0 }
+        node: { type: [string, "null"], description: "Display label of the node: target name if known, else hostname, else swarm node ID." }
+        stream: { $ref: "#/components/schemas/ContainerLogStream" }
+        text: { type: string, description: "One line. A longer one is cut after 16 KiB." }
+    ServiceLogQuestion:
+      type: object
+      required: [id, service, task, limit]
+      description: "Somebody waits for the end of the log of a swarm service. The agent answers with putAgentServiceLogs."
+      properties:
+        id: { type: string }
+        service: { type: string }
+        task: { type: [string, "null"], description: "One Swarm task ID, or null for the active tasks of the service." }
+        limit: { type: integer, format: int32, minimum: 1, maximum: 200 }
+    ServiceLogs:
+      type: object
+      required: [tasks, lines, problem]
+      properties:
+        tasks:
+          type: array
+          description: "Each queried task, in slot and newest-first order."
+          items: { $ref: "#/components/schemas/ServiceLogTask" }
+        lines:
+          type: array
+          description: "The oldest first, across all queried tasks."
+          items: { $ref: "#/components/schemas/ServiceLogLine" }
+        problem: { type: [string, "null"], description: "Why no logs could be read at all, for people." }
+    ServiceLogTask:
+      type: object
+      required: [id, slot, node, state, problem]
+      properties:
+        id: { type: string }
+        slot: { type: integer, format: int32, minimum: 0 }
+        node:
+          description: "The machine of the swarm that the task runs on. Null when Swarm does not name one."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceTaskNode"
+          - type: "null"
+        state: { type: string }
+        problem: { type: [string, "null"], description: "Why the log of this task could not be read, for people." }
     ServiceResult:
       type: object
       required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at, healthySince, imageLocal, returnsTo]
@@ -2919,7 +3089,7 @@ components:
           items: { type: string }
         abilities:
           type: array
-          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -3193,6 +3363,10 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+        serviceLogs:
+          type: array
+          description: "Questions about the logs of swarm services that somebody waits for. Only for an agent that has the ability service-logs. Left out: none."
+          items: { $ref: "#/components/schemas/ServiceLogQuestion" }
         comparisons:
           type: array
           description: "Definitions that somebody waits to have compared. Only for an agent that has the ability compare. Left out: none."
@@ -3234,6 +3408,17 @@ components:
         keepNetworks:
           type: boolean
           description: "True when another node of the swarm cannot be asked what its containers use: the acting manager stops counting unused time for networks and removes none until all other nodes can be asked. Left out when false."
+        run:
+          description: "A clean-up that somebody asked for. Left out without one. Only for an agent that has the ability cleanup-run."
+          $ref: "#/components/schemas/WantedCleanupRun"
+    WantedCleanupRun:
+      type: object
+      required: [id, remove, unusedForSeconds]
+      description: "The agent looks at once with this time, and does so only once for each id, also after a restart."
+      properties:
+        id: { type: string }
+        remove: { type: boolean, description: "What is due goes. Else it is only reported." }
+        unusedForSeconds: { type: integer, format: int64, minimum: 600, maximum: 2592000 }
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -4423,7 +4608,7 @@ paths:
         command: nodes maintenance end
         summary: "End the maintenance window by hand of a node, also before it has started. What it has stopped starts again."
         notes:
-        - "A recurring window goes on: `qits nodes maintenance schedule remove` removes one."
+        - "A recurring window goes on: `qits nodes maintenance schedule end` ends one for this time, and `qits nodes maintenance schedule remove` removes it."
         - "Without a window by hand it changes nothing and answers the same."
         examples:
         - qits nodes maintenance end --node buildbox
@@ -4557,6 +4742,8 @@ paths:
         version: 1
         command: nodes maintenance schedule remove
         summary: "Remove a recurring maintenance window of a node. When it holds now, it ends."
+        notes:
+        - "`qits nodes maintenance schedule end` ends it for this time only."
         examples:
         - qits nodes maintenance schedule remove --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
         args:
@@ -4581,6 +4768,70 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence:
+    delete:
+      summary: End a recurring maintenance window that holds, for this time only
+      description: >-
+        It ends now and starts again when it would anyway. Unless another window holds, the containers that the maintenance has stopped start again. Once it was ended, the
+        same call changes nothing until its planned end.
+      operationId: endMaintenanceOccurrence
+      tags: [Maintenance]
+      x-qits-action:
+        version: 1
+        command: nodes maintenance schedule end
+        summary: "End a recurring maintenance window that holds now, for this time only. What it has stopped starts again, and the window comes again as planned."
+        notes:
+        - "It is refused when the window does not hold now."
+        - "When another window holds, the node stays in maintenance."
+        - "With --started-at, the startedAt of `qits nodes maintenance schedule list`, it is refused when that occurrence is over and the next one has started."
+        examples:
+        - qits nodes maintenance schedule end --node buildbox --schedule 3f2a9c1e-0000-4000-8000-000000000003
+        args:
+          node: { option: --node, completes: nodes list }
+          schedule: { option: --schedule, completes: nodes maintenance schedule list }
+          startedAt: { option: --started-at }
+        output:
+          columns: *maintenance
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: The node's target, by its name in qits-system or its id.
+        schema: { type: string }
+      - name: schedule
+        in: path
+        required: true
+        description: The id of the recurring window.
+        schema: { type: string }
+      - name: startedAt
+        in: query
+        description: "The occurrence that is meant: startedAt of the recurring window. Give it when a person decides, as the next occurrence can start before the call arrives. Left out: the one that holds."
+        schema: { type: string }
+      responses:
+        "200":
+          description: "The windows as they are now"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeMaintenance" }
+        "400":
+          description: "invalid-request: startedAt is no time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known; unknown-schedule: the node has no such recurring window"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "not-holding: the window does not hold now; other-occurrence: another occurrence than the one that started at startedAt is on now"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -5300,6 +5551,118 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/cleanup/runs:
+    get:
+      summary: The clean-ups of a node that somebody asked for
+      description: >-
+        Those of the last 30 days, the newest first. What each of them removed is among removals of getNodeCleanup.
+      operationId: listCleanupRuns
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups runs
+        summary: "List the clean-ups of a node that somebody asked for in the last 30 days: who, when, and what they freed."
+        notes:
+        - "`qits nodes cleanups show --node <node> -o json` has the names of what was removed, and the reasons of failures, in removals."
+        examples:
+        - qits nodes cleanups runs --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: runs
+          columns: [askedAt, askedBy, dryRun, unusedForSeconds, state, dueCount, dueBytes, removed, freedBytes, failed, endedAt, problem]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The runs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CleanupRuns" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    post:
+      summary: Have the agent of a node clean up once, with a shorter time
+      description: >-
+        The agent looks at once, and removes what is unused for unusedFor, by the rules of the regular clean-up: docs/contract.md, section 20.5. Without a body it is a
+        dry run, which removes nothing. The answer comes when a dry run has ended, or when the agent has looked and begins to remove; after 20 seconds it is the run as it
+        is then. A run goes on without the caller. When it is refused nothing is kept, so nothing happens later.
+      operationId: runCleanup
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups run
+        summary: "Have a node clean up now what is unused for --unused-for, 1h by default. A dry run unless given --no-dry-run."
+        notes:
+        - "**With --no-dry-run the listed images of this platform and the stopped containers that nobody knows are removed for ever.** An image that is needed again is pulled again."
+        - "It never removes an image that anything uses or that is kept for a way back, another image, a volume, a network or the build cache."
+        - "--unused-for takes 30m, 2h, 1d or PT2H, from 10 minutes to 30 days. The newest image of a repository stays seven times as long."
+        - "ownBytes leaves out the layers that images share, so a run often frees more than the sum."
+        - "A real run removes one thing every 2 seconds and goes on by itself: `qits nodes cleanups runs --node <node>` shows how it does."
+        - "The table is empty when nothing is due, and also while state is asked or lookedAt is null: -o json has them."
+        examples:
+        - qits nodes cleanups run --node buildbox
+        - qits nodes cleanups run --node buildbox --unused-for 2h --no-dry-run
+        args:
+          node: { option: --node, completes: nodes list }
+          body.unusedFor: { option: --unused-for }
+          body.dryRun: { negate: true, default: true }
+        output:
+          rows: things
+          columns: [kind, name, ownBytes, unusedForSeconds, id]
+          text: problem
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CleanupRunRequest" }
+      responses:
+        "200":
+          description: The run as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CleanupRunDetails" }
+        "400":
+          description: "invalid-request: unusedFor is no duration from 10 minutes to 30 days"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "agent-too-old: the agent of the node cannot do it yet, and updates itself; cleanup-running: another run is going on there; cleanup-off: the settings of the service let the agents only report, so only a dry run works"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the agent of the node was not heard for a minute, or its Docker does not answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/mirrors:
     get:
       summary: The mirrors of all nodes
@@ -5691,8 +6054,9 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: >-
-            outside-unavailable: a machine outside cannot join now, because the public address of this service or the public
-            files do not answer. The message says which. No token was made, and an earlier one still works
+            outside-unavailable: a machine outside cannot join now, because this service has no public address, or because that
+            did not open within 15 seconds. The message says which. No token was made, an earlier one still works, and the
+            public address closes again when no other invitation for a machine outside is open
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -6303,17 +6667,31 @@ paths:
         last one never. There is no replay: after a reconnect the whole state comes again, and a
         container or a swarm service that is not in it is gone. The stream ends when the caller's token expires. Ignore a kind that you do not know. The Go
         module qits.wohlben.eu/nodes-control-golib reads it.
+
+        With of=nodes nothing of the above comes but "ready" and "ping", and instead {"kind":"nodes","ids":["..."]} with the
+        ids of the nodes that changed: read again what you show of them. There is no state before "ready", so read
+        everything then. The same roles get all nodes.
       operationId: streamLive
       tags: [Containers]
       x-qits-raw: "a stream of events"
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: of
+        in: query
+        description: "nodes: only which nodes changed. Without it: the containers, the swarm services and the free memory."
+        schema: { type: string, enum: [nodes] }
       responses:
         "200":
           description: "The stream. It stays open"
           content:
             text/event-stream:
               schema: { type: string }
+        "400":
+          description: "invalid-request: of has another value"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "503":
@@ -6979,7 +7357,7 @@ paths:
     put:
       summary: "Request a service"
       description: >-
-        The caller chooses the id, so the same call can be made again after a lost answer: it changes nothing, also when the version has failed. Another registryLogin alone makes no other request, another deployment does. The definition is complete: what it does not state, the service has no longer after the update. Swarm replaces one task after the other, and puts the version before back when the new one does not get healthy. The result says what came of it.
+        The caller chooses the id, so the same call can be made again after a lost answer: it changes nothing, also when the version has failed. Another registryLogin alone makes no other request, another deployment does. A deployment whose definition has a result other than pending is not tried again, whatever else the request says: the answer is the service as it is, and results?deployment= has the result. Only the last one that was healthy is taken again while the newest definition is failed. The definition is complete: what it does not state, the service has no longer after the update. Swarm replaces one task after the other, and puts the version before back when the new one does not get healthy. The result says what came of it.
       operationId: putService
       tags: [Services]
       x-qits-no-action: "For consumers such as qits-deployments, not people: they request their services with the whole definition."
@@ -7116,6 +7494,80 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/logs:
+    get:
+      summary: "The end of the log of a running swarm service"
+      description: >-
+        The acting manager of the swarm is asked for the end of the log of the service's tasks, on whatever node of the swarm they run, which takes up to 20 seconds. Without task it reads each active task of the service.
+      operationId: getServiceLogs
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services logs
+        summary: "Show the end of the log of a running swarm service, the oldest line first."
+        notes:
+        - "The acting manager of the swarm is asked for it, which takes up to 20 seconds."
+        - "Without `--task` it reads the end of the log of each active task of the service."
+        examples:
+        - qits nodes services logs 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes services logs 3f2a9c1e-0000-4000-8000-000000000001 --task t1k9m3c7r5b8n4d6f0ghw2x5y --limit 100
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          task: { option: --task }
+          limit: { option: --limit }
+        output:
+          rows: lines
+          columns: [at, slot, node, stream, text]
+          text: problem
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: task
+        in: query
+        description: "One Swarm task ID. When omitted, reads the end of the log of each active task of the service."
+        schema: { type: string }
+      - name: limit
+        in: query
+        description: "How many lines at most from the end of each task's log, 1 to 200. 200 when left out."
+        schema: { type: integer, format: int32, minimum: 1, maximum: 200, default: 200 }
+      responses:
+        "200":
+          description: "The end of the log, the oldest line first"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceLogs" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: the service is being removed or handed back; agent-too-old: the acting manager cannot read service logs yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: there is no acting manager, nothing new came from it for 60 s, or its Swarm does not answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: "no-answer: the acting manager has not answered in time"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7848,6 +8300,52 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ReportedComparison" }
+      responses:
+        "204": { description: Whoever asked gets it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-question: nobody waits for it any more"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/service-logs/{question}:
+    put:
+      summary: "The answer to a question about service logs"
+      description: >-
+        At most 1 MiB.
+      operationId: putAgentServiceLogs
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: question
+        in: path
+        required: true
+        description: "The id of the question in the wanted list."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportedServiceLogs" }
       responses:
         "204": { description: Whoever asked gets it }
         "400":

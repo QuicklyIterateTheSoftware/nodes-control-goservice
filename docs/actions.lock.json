@@ -177,6 +177,41 @@
       ]
     },
     "nodes cleanups list": {},
+    "nodes cleanups run": {
+      "args": [
+        {
+          "names": [
+            "--dry-run",
+            "--no-dry-run"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--unused-for"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "nodes cleanups runs": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes cleanups show": {
       "args": [
         {
@@ -402,6 +437,30 @@
           ],
           "type": "string",
           "required": true
+        }
+      ]
+    },
+    "nodes maintenance schedule end": {
+      "args": [
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--schedule"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--started-at"
+          ],
+          "type": "string"
         }
       ]
     },
@@ -694,6 +753,29 @@
             "--swarm"
           ],
           "type": "string"
+        }
+      ]
+    },
+    "nodes services logs": {
+      "args": [
+        {
+          "names": [
+            "--limit"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--task"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
         }
       ]
     },

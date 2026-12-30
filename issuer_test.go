@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -20,6 +21,7 @@ import (
 	"maps"
 	"math/big"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -324,7 +326,9 @@ func TestTheEntryRefusesTheDownloadKeysThatEnded(t *testing.T) {
 	}
 	t.Cleanup(func() { publicOptions = func(*publicingress.Options) {} })
 	serving, stop := context.WithCancel(ctx)
-	done := servePublic(serving, server.Deps{Nodes: e.Nodes, Log: quiet}, issuer, noToken{}, quiet)
+	entrance := newDoor(e.Nodes, quiet)
+	entrance.Hold() // one session for the whole test
+	done := servePublic(serving, entrance, server.Deps{Nodes: e.Nodes, Log: quiet}, issuer, noToken{}, quiet)
 	t.Cleanup(func() {
 		stop()
 		select {
@@ -455,5 +459,164 @@ func TestTheEntryRefusesTheDownloadKeysThatEnded(t *testing.T) {
 				t.Fatalf("the issuer's private key is in a line: %s", l)
 			}
 		}
+	}
+}
+
+// request sends a request to the service over the session that was granted last, as the entry does, and returns the
+// stream with the answer.
+func (f *entry) request(method, path string) net.Conn {
+	f.t.Helper()
+	f.mu.Lock()
+	s := f.cur
+	f.mu.Unlock()
+	stream, err := s.ys.OpenStream()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(stream, "%s %s HTTP/1.1\r\nHost: %s\r\n\r\n", method, path, entryHost); err != nil {
+		f.t.Fatal(err)
+	}
+	return stream
+}
+
+// The session lives as long as an invitation for a machine outside, with the real publicingress client.
+func TestTheSessionOfAnInvitation(t *testing.T) {
+	e := testkit.Start(t)
+	e.Clock.Set(time.Now().UTC().Truncate(time.Second))
+	e.Sync(t, "laptop", "nas")
+	e.Store.Extra = bytes.Repeat([]byte("x"), 4<<20) // more than what is on its way at once
+	ctx := t.Context()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	issuer, err := newIssuer(ctx, e.Nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Nodes.EndKey = issuer.End
+	p := newTestPKI(t)
+	f := startEntry(t, p)
+	t.Setenv("QITS_WORKLOAD_CERTIFICATE_URL", "https://127.0.0.1:1/x")
+	t.Setenv(publicingress.EnvEndpointHost, entryHost)
+	t.Setenv(publicingress.EnvEndpointPort, "8443")
+	publicOptions = func(o *publicingress.Options) {
+		o.Address, o.Roots, o.Workload = f.addr, p.pool, testWorkload{p.leaf(t, nil, "application:nodes-control")}
+		o.ReleaseGrace = 10 * time.Millisecond
+	}
+	t.Cleanup(func() { publicOptions = func(*publicingress.Options) {} })
+	serving, stop := context.WithCancel(ctx)
+	entrance := newDoor(e.Nodes, quiet)
+	done := servePublic(serving, entrance, server.Deps{Nodes: e.Nodes, Programs: e.Store, Log: quiet}, issuer, noToken{}, quiet)
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the registration did not end")
+		}
+	})
+	invite := func(target string, session int) string {
+		t.Helper()
+		var release func()
+		token, err := e.Nodes.Invite(ctx, target, time.Hour, nil, "a test", func(_ context.Context, key string) error {
+			release = entrance.Hold()
+			soon(t, "the entry takes the key of the question", func() bool { return f.session().n == session && f.check(key) == nil })
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		return token.Token
+	}
+	over := func(session int) {
+		t.Helper()
+		f.mu.Lock()
+		ys := f.sessions[session-1].ys
+		f.mu.Unlock()
+		soon(t, "the session is over", ys.IsClosed)
+	}
+	sessions := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.sessions)
+	}
+
+	// 1. Nothing is open, also with an invitation for a machine inside.
+	inside := e.Token(t, "nas")
+	time.Sleep(1500 * time.Millisecond)
+	if n := sessions(); n != 0 {
+		t.Fatalf("%d sessions without an invitation for outside", n)
+	}
+
+	// 2. The invitation opens a session, and keeps it.
+	token := invite("laptop", 1)
+	time.Sleep(2500 * time.Millisecond)
+	if f.session().ys.IsClosed() || sessions() != 1 {
+		t.Fatal("the invitation does not keep its session")
+	}
+
+	// 3. Taken back: the entry hears of the ended key and then of the release. A download under way gets its whole answer.
+	download := f.request("GET", "/join/nodes-agent/linux-amd64")
+	answer := bufio.NewReader(download)
+	if status, err := answer.ReadString('\n'); err != nil || !strings.Contains(status, " 200 ") {
+		t.Fatalf("%q %v", status, err)
+	}
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop/join-token", nil, nil)
+	released := func(session int) func() bool {
+		return func() bool { return slices.Contains(f.sessionLines(session), `{"op":"release"}`) }
+	}
+	soon(t, "the release", released(1))
+	lines := f.sessionLines(1)
+	key, _ := downloadkey.FromToken(token, nodes.TokenPrefix)
+	parsed, err := downloadkey.Parse(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := slices.IndexFunc(lines, func(l string) bool {
+		return strings.HasPrefix(l, `{"op":"ended"`) && strings.Contains(l, downloadkey.IDText(parsed.ID))
+	})
+	if ended < 0 || ended > slices.Index(lines, `{"op":"release"}`) {
+		t.Errorf("the ended key comes too late:\n%s", strings.Join(lines, "\n"))
+	}
+	if f.session().ys.IsClosed() {
+		t.Error("the session ends before the download does")
+	}
+	res, err := http.ReadResponse(bufio.NewReader(io.MultiReader(strings.NewReader("HTTP/1.1 200 OK\r\n"), answer)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := io.ReadAll(res.Body)
+	if want, _ := e.Store.Get("linux-amd64"); err != nil || !bytes.Equal(content, want.Content) {
+		t.Errorf("the download has %d bytes, %v", len(content), err)
+	}
+	over(1)
+
+	// 4. A key that ended without a session is told before the issuer's keys of the next one.
+	e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/nas/join-token", nil, nil)
+	insideKey, _ := downloadkey.FromToken(inside, nodes.TokenPrefix)
+	token = invite("laptop", 2)
+	for what, k := range map[string]string{"of the session before": key, "without a session": insideKey} {
+		if err := f.session().atKeys.check(k, time.Now()); !errors.Is(err, errEnded) {
+			t.Errorf("a key that ended %s: %v", what, err)
+		}
+	}
+
+	// 5. Used: the session lives for the 15 minutes of the key, and the entry hears of its end before the release.
+	if _, err := e.Nodes.Join(ctx, token, nodes.Keys{Tunnel: testkit.Key("laptop"), Signing: testkit.SigningKey("laptop")}); err != nil {
+		t.Fatal(err)
+	}
+	e.Clock.Add(nodes.UsedKeyLife - time.Second)
+	time.Sleep(2500 * time.Millisecond)
+	if released(2)() {
+		t.Fatal("the session ends before the key of the used token")
+	}
+	e.Clock.Add(time.Second)
+	soon(t, "the release after the use", released(2))
+	key, _ = downloadkey.FromToken(token, nodes.TokenPrefix)
+	if err := f.check(key); !errors.Is(err, errEnded) {
+		t.Errorf("the key of the used token at the release: %v", err)
+	}
+	over(2)
+	if n := sessions(); n != 2 {
+		t.Errorf("%d sessions", n)
 	}
 }

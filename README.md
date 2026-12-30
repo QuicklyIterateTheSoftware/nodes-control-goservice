@@ -42,6 +42,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   (`wanted.go`), and its agent reports what is there (`containerreport.go`).
 - **The live stream** (`live.go`, `GET /nodes/api/live`, contract section 14.10): each commit wakes one read of the containers and of the free memory of the nodes, and another one
   of the swarm services, which never holds the first one up. The open streams get what is new. A commit of another task is seen within 250 ms (`Watch`). `golib/` is the client for Go services, a module of its own that is released with the service.
+  With `of=nodes` it only says which nodes changed, for pages (`changesstream.go`, contract section 11.1): at the same moments as `NodesChanged`.
 - **The usable memory** of a node is a setting (`qits nodes usable-memory set --node <node> --memory <MiB>`, contract section 14.3). Without it, the machine keeps 2 GiB for itself. It is not the memory of the agent,
   `qits nodes memory`. It stays when the node is removed.
   - **How to choose it:** what is set aside (the memory of the machine less the setting) is room to grow for what runs there beside the containers. Its measured use is taken off as well, so it is not counted in.
@@ -51,7 +52,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
   service past it, a job (`job` in the request) may while memory is free. **They decide nothing until an admin switches them on for the node,** `qits nodes allotments switch --node <node> --state on`;
   `--state off` goes back. Set every percentage first: a service without one gets nothing there. Swarm services count too, for the service that defined them or took them over
   (`servicememory.go`, contract section 16.10), usually qits-deployments; its core services are never refused. `memory_turn` keeps whose turn it is, and is written by refusals only.
-- **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`.
+- **Maintenance** (`maintenance.go`, `maintenancerule.go`, contract section 14.13): the windows of a node, one by hand and any that recur, set with `qits nodes maintenance start` and `qits nodes maintenance schedule add`. `qits nodes maintenance schedule end` ends a recurring one for this time only.
   While one holds, the node gets nothing new. That is worked out from the clock with each placement (`maintain`), and nothing has to run for it. `TendMaintenance`, every second, only stops and starts
   the containers where a window says so, and tells of it. It can be late or done twice. Swarm services are not touched.
   - **Before this service goes back to a version from before nodes-19,** end every window: that version knows none, gives such nodes work, and never starts what a window has stopped (`qits nodes containers start` does).
@@ -71,7 +72,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **Logs of containers** are not kept: the node is asked for each page (`containerlogs.go`).
 - **Swarm services** (`services.go`, `swarms.go`, contract sections 16 and 17): a consumer such as qits-deployments sends the whole definition of a
   service and names the swarm (`/nodes/api/services`, `/nodes/api/swarms`). It can restart, scale, take over, hand back and remove one. It can also ask what a definition would change, which changes nothing,
-  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task, and with `networks` that the cleanup removes only networks nobody uses. The agent of
+  and put the version before back. `docs/trials/swarm-trial.sh <directory>` proves with a real Swarm that a takeover and the same definition replace no task, with `networks` that the cleanup removes only networks nobody uses, and with `rollback` that `rolled-back` comes only when the old version runs. The agent of
   one manager per swarm, the acting manager, carries it out.
 - **Subnets** (`subnets.go`, `subnetreport.go`, `swarmswitch.go`, contract section 18): the agents report the range of their swarm, their Docker networks and
   their local networks, and `GET /nodes/api/subnets` shows them, every conflict and a free subnet. An admin sets the subnet for a swarm of a node, and
@@ -127,8 +128,17 @@ after that comes over the inside ([Without the old tunnel](#without-the-old-tunn
 - **So machines that matter join at the private address** (`https://nodes.<domain>/join/sh`), through a tunnel or in the
   platform's own network.
 - **The script and the agent run as root**, so whoever joins from outside trusts the place they come from.
-- The registration (`public.go`) starts when the deployer names the public host. A failure is only logged: the private
-  network has the service without it.
+- **It is public only while somebody is invited from outside** (`internal/door`, nodes-31). The service is connected to the
+  public ingress while an invitation with `outside` is open, and for the 15 minutes in which the download key of a used token
+  still works, so that a machine whose answer was lost can run its line again. Each task reads the table `join_token` once a
+  second, and nothing else decides: so it is right after a restart, with two tasks side by side, and at an expiry, without
+  any call. While the database is away, the end that was read last counts. Before it closes, the ingress hears of every key
+  that has ended, and calls under way have 5 minutes to finish. The log says "opening the public join" and "closing the
+  public join". Readiness does not depend on it, and nodes that have joined do not use it.
+- **`on_demand: true`** in `.config/qits/endpoints.yml` says so to the deployer: without it the rule `public-path-down` opens
+  a ticket 3 minutes after the paths close.
+- The door (`public.go`) runs when the deployer names the public host. A failure is only logged: the private network has the
+  service without it.
 
 ## Join tokens
 
@@ -149,7 +159,9 @@ over its registration which keys ended (table `ended_download_key`); the ingress
 - The key of a used token ends 15 minutes after the join, so the downloads after it, and the same join again after a lost
   answer, still work. `KeepEnding` tells the ingress when that time has come.
 - The key of a token that is replaced by a new one, taken back, or whose node is removed or deleted ends at once.
-- A row goes when its key has expired. Each new registration session gets the whole list first.
+- A row goes when its key has expired. Each new registration session gets the whole list first, right after its claim: the
+  ingress takes it no sooner. So a key that ended while there was no session, one of an invitation inside, can work for some
+  milliseconds then, for the public script and agent only.
 
 ## The issuer key
 
@@ -232,9 +244,10 @@ The public address has the port that the deployer names (`QITS_PUBLIC_ENDPOINT_P
 The public ingress keeps 8443 open, so earlier lines and installed agents that name it go on working.
 
 It takes the script and the agent from the public address of this service, with the download key of the token, and joins
-there. The script sends the key to curl on its input, never in a command line. Before such an invite the service makes a join
-without a token there, as the new machine will (`internal/server/outside.go`). When it does not reach this service, it refuses
-with a sentence that says why, and an earlier token still works.
+there. The script sends the key to curl on its input, never in a command line. Such an invite opens the public address first
+([What is public](#what-is-public)). Then the service asks there for a join without a token and for the script, as the new machine
+will (`internal/server/outside.go`), and makes the token once both answer. When they do not within 15 seconds, it refuses with a
+sentence that says why, and an earlier token still works.
 
 The runner of qits-system keeps the agent up to date, or the agent does it itself ([The third process](#the-third-process-updates)). The same line
 without the token, with nothing entered when it asks for one, does it by hand.
@@ -353,7 +366,7 @@ from the control service, makes the machine's Docker look like it, and reports w
 - **It looks for what is unused** every 10 minutes: images of this platform (`registry.qits.<domain>/qits/`), stopped containers with the label that are in no
   list, and networks that it made for services and nothing needs. It reports them, and removes what is due while the control service says so, which it does by default (`QITS_NODES_CLEANUP`). It never removes a volume, a network that somebody else made or Docker's build
   cache. For each repository that a swarm service uses there, the newest unused image and the version before the running one stay for ever, for a way back. `qits nodes cleanups show --node <name>` has it all, and
-  its notes are in `cleanup.state` (contract, section 20).
+  its notes are in `cleanup.state` (contract, section 20). `qits nodes cleanups run --node <name>` has it look at once with a shorter time, as a dry run unless `--no-dry-run` is given (`run.go`, section 20.5).
 - **It looks after the mirror of the node** (`internal/agent/containers/mirror`, contract section 23) when the control service gives it that, and only says how it does otherwise. It replaces one
   only while no release step runs, and takes one back that does not serve. It makes the two networks whose addresses the mirror listens on, and leads workspaces past the mirror while that is away
   (sections 23.6 and 23.7). Its notes are in `mirror/notes.json`. Switch the node back to the runner before you uninstall the agent.

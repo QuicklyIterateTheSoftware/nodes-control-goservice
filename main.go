@@ -202,8 +202,9 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	validator := auth.NewValidator()
+	entrance := newDoor(network, log)
 	outside := server.NewOutside(os.Getenv(publicingress.EnvEndpointHost), os.Getenv(publicingress.EnvEndpointPort))
-	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Outside: outside, Probes: &probes, Log: log, Environment: cfg.Environment}
+	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Outside: outside, Hold: entrance.Hold, Probes: &probes, Log: log, Environment: cfg.Environment}
 	handler := ingress.Wrap(server.New(deps), ingressOptions(cfg, holder, validator, tokens, log))
 
 	plain, err := net.Listen("tcp", cfg.Addr)
@@ -234,7 +235,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 	publicCtx, stopPublic := context.WithCancel(ctx)
 	defer stopPublic()
-	public := servePublic(publicCtx, deps, issuer, tokens, log)
+	public := servePublic(publicCtx, entrance, deps, issuer, tokens, log)
 	err = tlsserve.Serve(ctx, handler, opts)
 	stopPublic()
 	select {

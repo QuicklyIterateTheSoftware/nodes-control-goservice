@@ -122,8 +122,9 @@ type AgentContainerReport struct {
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
 	// What the agent can do with containers beyond its first versions: tmpfs, swap,
-	// process-sandbox (docs/contract.md, section 14.12). Others are kept and mean nothing here.
-	// Left out by an agent from before nodes-70, which gets no container that needs one.
+	// process-sandbox (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others
+	// are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no
+	// container that needs one.
 	Abilities []string `json:"abilities,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
@@ -747,6 +748,21 @@ type AllowedPorts struct {
 	Ports []AllowedPort `json:"ports"`
 }
 
+// CleanupDueThing: An image of this platform, or a stopped container that nobody knows, that
+// was due at the look of a run.
+type CleanupDueThing struct {
+	Kind CleanupKind `json:"kind"`
+	// Docker's.
+	ID string `json:"id"`
+	// The first name of the image, or its Docker id when it has none. The name of the container.
+	Name string `json:"name"`
+	// What its removal alone would free: without the layers that other images share. Null: not
+	// known.
+	OwnBytes *int64 `json:"ownBytes"`
+	// How long the agent has watched it unused.
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+}
+
 // CleanupKind: network: one of a swarm that an agent made. Only the acting manager reports
 // those.
 type CleanupKind struct{ isCleanupKind string }
@@ -828,6 +844,136 @@ type CleanupRemoval struct {
 	FreedBytes *int64 `json:"freedBytes"`
 	// Why it could not be removed. The agent tries again with each look. Null: it is removed.
 	Problem *string `json:"problem"`
+}
+
+// CleanupRun: A clean-up of a node that somebody asked for.
+type CleanupRun struct {
+	ID   string  `json:"id"`
+	Node NodeRef `json:"node"`
+	// It removes nothing.
+	DryRun bool `json:"dryRun"`
+	// How long something had to be unused. The newest image of a repository: seven times as long.
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+	// The subject of the caller.
+	AskedBy string    `json:"askedBy"`
+	AskedAt time.Time `json:"askedAt"`
+	// When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is
+	// due.
+	LookedAt *time.Time `json:"lookedAt"`
+	// Null: it goes on.
+	EndedAt *time.Time      `json:"endedAt"`
+	State   CleanupRunState `json:"state"`
+	// How many things were due at the look.
+	DueCount int64 `json:"dueCount"`
+	// The sum of their ownBytes. Images that share layers only with each other free more.
+	DueBytes int64 `json:"dueBytes"`
+	// How many of them it has removed.
+	Removed int64 `json:"removed"`
+	// The sum of what each of them freed, as far as Docker says it.
+	FreedBytes int64 `json:"freedBytes"`
+	// How many could not be removed. removals of getNodeCleanup has the reasons.
+	Failed int64 `json:"failed"`
+	// Why it was stopped, for people. Null: it was not.
+	Problem *string `json:"problem"`
+}
+
+// CleanupRunDetails: CleanupRun with the things.
+type CleanupRunDetails struct {
+	ID   string  `json:"id"`
+	Node NodeRef `json:"node"`
+	// It removes nothing.
+	DryRun bool `json:"dryRun"`
+	// How long something had to be unused. The newest image of a repository: seven times as long.
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
+	// The subject of the caller.
+	AskedBy string    `json:"askedBy"`
+	AskedAt time.Time `json:"askedAt"`
+	// When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is
+	// due.
+	LookedAt *time.Time `json:"lookedAt"`
+	// Null: it goes on.
+	EndedAt *time.Time      `json:"endedAt"`
+	State   CleanupRunState `json:"state"`
+	// How many things were due at the look.
+	DueCount int64 `json:"dueCount"`
+	// The sum of their ownBytes. Images that share layers only with each other free more.
+	DueBytes int64 `json:"dueBytes"`
+	// How many of them it has removed.
+	Removed int64 `json:"removed"`
+	// The sum of what each of them freed, as far as Docker says it.
+	FreedBytes int64 `json:"freedBytes"`
+	// How many could not be removed. removals of getNodeCleanup has the reasons.
+	Failed int64 `json:"failed"`
+	// Why it was stopped, for people. Null: it was not.
+	Problem *string `json:"problem"`
+	// What was due when the agent looked, in the order in which it goes: containers first, then
+	// the largest images. At most 1000. [] until it has looked. A run leaves what something has
+	// begun to use since.
+	Things []CleanupDueThing `json:"things"`
+}
+
+// CleanupRunRequest is the document's schema.
+type CleanupRunRequest struct {
+	// Only list what is due by this time, and remove nothing. false (--no-dry-run) removes it for
+	// ever.
+	DryRun *bool `json:"dryRun,omitempty"`
+	// How long something has to be unused: a duration such as 30m, 2h, 1d or PT2H, from 10
+	// minutes to 30 days. The newest image of a repository stays seven times as long.
+	UnusedFor string `json:"unusedFor,omitempty"`
+}
+
+// CleanupRunState: asked: the agent has not taken it up yet. running: it looks, or removes.
+// done: it is through. stopped: it ended before that, and problem says why. It does not go
+// on.
+type CleanupRunState struct{ isCleanupRunState string }
+
+// The values of CleanupRunState. There are no others: the zero CleanupRunState is no value, and is not written.
+var (
+	CleanupRunStateAsked   = CleanupRunState{"asked"}
+	CleanupRunStateRunning = CleanupRunState{"running"}
+	CleanupRunStateDone    = CleanupRunState{"done"}
+	CleanupRunStateStopped = CleanupRunState{"stopped"}
+)
+
+// ParseCleanupRunState is the CleanupRunState that s names, or an *apicall.EnumError.
+func ParseCleanupRunState(s string) (CleanupRunState, error) {
+	switch s {
+	case "asked":
+		return CleanupRunStateAsked, nil
+	case "running":
+		return CleanupRunStateRunning, nil
+	case "done":
+		return CleanupRunStateDone, nil
+	case "stopped":
+		return CleanupRunStateStopped, nil
+	}
+	return CleanupRunState{}, &apicall.EnumError{Enum: "CleanupRunState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero CleanupRunState.
+func (e CleanupRunState) String() string { return e.isCleanupRunState }
+
+// IsZero reports whether e is no value.
+func (e CleanupRunState) IsZero() bool { return e == CleanupRunState{} }
+
+// MarshalText refuses the zero CleanupRunState.
+func (e CleanupRunState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "CleanupRunState"}
+	}
+	return []byte(e.isCleanupRunState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *CleanupRunState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseCleanupRunState(string(text))
+	return err
+}
+
+// CleanupRuns is the document's schema.
+type CleanupRuns struct {
+	// The newest first.
+	Runs []CleanupRun `json:"runs"`
 }
 
 // CleanupState: in-use: a container or a service has it, or, a network, something in the
@@ -1872,8 +2018,9 @@ type JoinTokenRequest struct {
 	// The target the new node is, by its name in qits-system or its id.
 	Target string `json:"target"`
 	// The machine has no way to the private network: the line takes the script and the agent from
-	// the public files, and joins at the public address. Machines that matter join at the private
-	// one.
+	// the public files, and joins at the public address. That is open only while such an
+	// invitation is: this call opens it, and answers once it does, which can take 15 seconds.
+	// Machines that matter join at the private one.
 	Outside *bool `json:"outside,omitempty"`
 	// The memory in MiB that the node's agent may use, from this join on. Left out, the node
 	// keeps its value, which is 128 at first.
@@ -2149,6 +2296,11 @@ type MaintenanceSchedule struct {
 	CreatedAt  time.Time             `json:"createdAt"`
 	// It holds now.
 	Holds bool `json:"holds"`
+	// When the occurrence started whose hours are now, also when somebody has ended it. Null:
+	// none is on. endMaintenanceOccurrence takes it.
+	StartedAt *time.Time `json:"startedAt"`
+	// It would hold now, and somebody ended it for this time at that moment. Null otherwise.
+	EndedAt *time.Time `json:"endedAt"`
 	// When it starts next, after now.
 	NextStartsAt time.Time `json:"nextStartsAt"`
 }
@@ -3451,6 +3603,26 @@ type ReportedCleanup struct {
 	// The newest first, each id once, from the notes of the agent. One that is older than 30
 	// days, or more than 5 minutes ahead of the clock of the service, is not taken over.
 	Removals []CleanupRemoval `json:"removals"`
+	// The run that the wanted list names. Left out when it names none, and until the agent has
+	// taken it up. A run that was taken up and is not here any more counts as stopped: the agent
+	// does not know it.
+	Run *ReportedCleanupRun `json:"run,omitempty"`
+}
+
+// ReportedCleanupRun is the document's schema.
+type ReportedCleanupRun struct {
+	ID string `json:"id"`
+	// Not asked: the agent has it.
+	State CleanupRunState `json:"state"`
+	// Null: it has not looked yet.
+	LookedAt *time.Time `json:"lookedAt"`
+	// What was due at the look. It stays the same after that.
+	Things     []CleanupDueThing `json:"things"`
+	Removed    int64             `json:"removed"`
+	FreedBytes int64             `json:"freedBytes"`
+	Failed     int64             `json:"failed"`
+	// Why it was stopped.
+	Problem *string `json:"problem"`
 }
 
 // ReportedContainer is the document's schema.
@@ -3563,6 +3735,35 @@ type ReportedFailedTask struct {
 	ExitCode *int32  `json:"exitCode"`
 	// The end of its output. The service keeps the last 6 KiB. Null when there is none.
 	Log *string `json:"log"`
+}
+
+// ReportedServiceLogLine is the document's schema.
+type ReportedServiceLogLine struct {
+	At     time.Time          `json:"at"`
+	Task   string             `json:"task"`
+	Slot   int32              `json:"slot"`
+	NodeID *string            `json:"nodeId"`
+	Stream ContainerLogStream `json:"stream"`
+	// One line. A longer one is cut after 16 KiB.
+	Text string `json:"text"`
+}
+
+// ReportedServiceLogs is the document's schema.
+type ReportedServiceLogs struct {
+	Tasks []ReportedServiceLogTask `json:"tasks"`
+	Lines []ReportedServiceLogLine `json:"lines"`
+	// Why no logs could be read at all, for people.
+	Problem *string `json:"problem"`
+}
+
+// ReportedServiceLogTask is the document's schema.
+type ReportedServiceLogTask struct {
+	ID     string  `json:"id"`
+	Slot   int32   `json:"slot"`
+	NodeID *string `json:"nodeId"`
+	State  string  `json:"state"`
+	// Why the log of this task could not be read, for people.
+	Problem *string `json:"problem"`
 }
 
 // ReportedMemory: Both at one moment, and without the files that Linux only keeps in memory.
@@ -4482,6 +4683,50 @@ type ServiceQuestion struct {
 	Service WantedService `json:"service"`
 }
 
+// ServiceLogLine is the document's schema.
+type ServiceLogLine struct {
+	At time.Time `json:"at"`
+	// The Swarm task ID.
+	Task string `json:"task"`
+	Slot int32  `json:"slot"`
+	// Display label of the node: target name if known, else hostname, else swarm node ID.
+	Node   *string            `json:"node"`
+	Stream ContainerLogStream `json:"stream"`
+	// One line. A longer one is cut after 16 KiB.
+	Text string `json:"text"`
+}
+
+// ServiceLogQuestion: Somebody waits for the end of the log of a swarm service. The agent
+// answers with putAgentServiceLogs.
+type ServiceLogQuestion struct {
+	ID      string `json:"id"`
+	Service string `json:"service"`
+	// One Swarm task ID, or null for the active tasks of the service.
+	Task  *string `json:"task"`
+	Limit int32   `json:"limit"`
+}
+
+// ServiceLogs is the document's schema.
+type ServiceLogs struct {
+	// Each queried task, in slot and newest-first order.
+	Tasks []ServiceLogTask `json:"tasks"`
+	// The oldest first, across all queried tasks.
+	Lines []ServiceLogLine `json:"lines"`
+	// Why no logs could be read at all, for people.
+	Problem *string `json:"problem"`
+}
+
+// ServiceLogTask is the document's schema.
+type ServiceLogTask struct {
+	ID   string `json:"id"`
+	Slot int32  `json:"slot"`
+	// The machine of the swarm that the task runs on. Null when Swarm does not name one.
+	Node  *ServiceTaskNode `json:"node"`
+	State string           `json:"state"`
+	// Why the log of this task could not be read, for people.
+	Problem *string `json:"problem"`
+}
+
 // ServiceResult is the document's schema.
 type ServiceResult struct {
 	Generation int64            `json:"generation"`
@@ -5199,8 +5444,9 @@ type Swarm struct {
 	// name: compare (compareService), existing-secret (a secret file without content),
 	// healthy-since and image-here (the fields of the result; and a version is made from an image
 	// that the node has when the registry does not give it), live (live of a service, and
-	// changedAt of a node). Agents are updated one after the other, so an entry can be missing
-	// for a while. Then healthySince and imageLocal say nothing.
+	// changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the
+	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
+	// nothing.
 	Abilities []string `json:"abilities"`
 	// What can be taken over, by name.
 	Unmanaged []UnmanagedService `json:"unmanaged"`
@@ -5619,6 +5865,9 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []WantedRemoval `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// Questions about the logs of swarm services that somebody waits for. Only for an agent that
+	// has the ability service-logs. Left out: none.
+	ServiceLogs []ServiceLogQuestion `json:"serviceLogs,omitempty"`
 	// Definitions that somebody waits to have compared. Only for an agent that has the ability
 	// compare. Left out: none.
 	Comparisons []ServiceQuestion `json:"comparisons,omitempty"`
@@ -5656,6 +5905,18 @@ type WantedCleanup struct {
 	// manager stops counting unused time for networks and removes none until all other nodes can
 	// be asked. Left out when false.
 	KeepNetworks *bool `json:"keepNetworks,omitempty"`
+	// A clean-up that somebody asked for. Left out without one. Only for an agent that has the
+	// ability cleanup-run.
+	Run *WantedCleanupRun `json:"run,omitempty"`
+}
+
+// WantedCleanupRun: The agent looks at once with this time, and does so only once for each
+// id, also after a restart.
+type WantedCleanupRun struct {
+	ID string `json:"id"`
+	// What is due goes. Else it is only reported.
+	Remove           bool  `json:"remove"`
+	UnusedForSeconds int64 `json:"unusedForSeconds"`
 }
 
 // WantedDirectory is the document's schema.
@@ -6938,6 +7199,74 @@ func RemoveMaintenanceSchedule404(body Problem) RemoveMaintenanceScheduleAnswer 
 	return RemoveMaintenanceScheduleAnswer{apicall.JSON(404, body)}
 }
 
+// OpEndMaintenanceOccurrence is the operation endMaintenanceOccurrence.
+var OpEndMaintenanceOccurrence = apicall.Operation{ID: "endMaintenanceOccurrence", Pattern: "DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence"}
+
+// EndMaintenanceOccurrenceCall is a call of endMaintenanceOccurrence.
+type EndMaintenanceOccurrenceCall struct{ isEndMaintenanceOccurrenceCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c EndMaintenanceOccurrenceCall) Node() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("path", "node")
+}
+
+// Schedule is the path parameter schedule. The id of the recurring window.
+func (c EndMaintenanceOccurrenceCall) Schedule() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("path", "schedule")
+}
+
+// StartedAt is the query parameter startedAt. The occurrence that is meant: startedAt of the
+// recurring window. Give it when a person decides, as the next occurrence can start before
+// the call arrives. Left out: the one that holds.
+func (c EndMaintenanceOccurrenceCall) StartedAt() string {
+	return c.isEndMaintenanceOccurrenceCall.Text("query", "startedAt")
+}
+
+// HasStartedAt reports whether the call has the parameter startedAt, be it empty.
+func (c EndMaintenanceOccurrenceCall) HasStartedAt() bool {
+	return c.isEndMaintenanceOccurrenceCall.Given("query", "startedAt")
+}
+
+// EndMaintenanceOccurrenceAnswer is an answer of endMaintenanceOccurrence. Only the functions below make one.
+type EndMaintenanceOccurrenceAnswer struct{ isEndMaintenanceOccurrenceAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a EndMaintenanceOccurrenceAnswer) With(name, value string) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{a.isEndMaintenanceOccurrenceAnswer.With(name, value)}
+}
+
+// EndMaintenanceOccurrence200 answers 200. The windows as they are now
+func EndMaintenanceOccurrence200(body NodeMaintenance) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(200, body)}
+}
+
+// EndMaintenanceOccurrence400 answers 400. invalid-request: startedAt is no time
+func EndMaintenanceOccurrence400(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(400, body)}
+}
+
+// EndMaintenanceOccurrence401 answers 401. Not signed in
+func EndMaintenanceOccurrence401() EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.Empty(401)}
+}
+
+// EndMaintenanceOccurrence403 answers 403. The caller has none of the roles
+func EndMaintenanceOccurrence403() EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.Empty(403)}
+}
+
+// EndMaintenanceOccurrence404 answers 404. unknown-node: no target of that name or id is
+// known; unknown-schedule: the node has no such recurring window
+func EndMaintenanceOccurrence404(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(404, body)}
+}
+
+// EndMaintenanceOccurrence409 answers 409. not-holding: the window does not hold now;
+// other-occurrence: another occurrence than the one that started at startedAt is on now
+func EndMaintenanceOccurrence409(body Problem) EndMaintenanceOccurrenceAnswer {
+	return EndMaintenanceOccurrenceAnswer{apicall.JSON(409, body)}
+}
+
 // OpPutProxy is the operation putProxy.
 var OpPutProxy = apicall.Operation{ID: "putProxy", Pattern: "PUT /nodes/api/nodes/{node}/proxy"}
 
@@ -7610,6 +7939,91 @@ func GetNodeCleanup404(body Problem) GetNodeCleanupAnswer {
 	return GetNodeCleanupAnswer{apicall.JSON(404, body)}
 }
 
+// OpListCleanupRuns is the operation listCleanupRuns.
+var OpListCleanupRuns = apicall.Operation{ID: "listCleanupRuns", Pattern: "GET /nodes/api/nodes/{node}/cleanup/runs"}
+
+// ListCleanupRunsCall is a call of listCleanupRuns.
+type ListCleanupRunsCall struct{ isListCleanupRunsCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c ListCleanupRunsCall) Node() string { return c.isListCleanupRunsCall.Text("path", "node") }
+
+// ListCleanupRunsAnswer is an answer of listCleanupRuns. Only the functions below make one.
+type ListCleanupRunsAnswer struct{ isListCleanupRunsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListCleanupRunsAnswer) With(name, value string) ListCleanupRunsAnswer {
+	return ListCleanupRunsAnswer{a.isListCleanupRunsAnswer.With(name, value)}
+}
+
+// ListCleanupRuns200 answers 200. The runs
+func ListCleanupRuns200(body CleanupRuns) ListCleanupRunsAnswer {
+	return ListCleanupRunsAnswer{apicall.JSON(200, body)}
+}
+
+// ListCleanupRuns401 answers 401. Not signed in
+func ListCleanupRuns401() ListCleanupRunsAnswer { return ListCleanupRunsAnswer{apicall.Empty(401)} }
+
+// ListCleanupRuns403 answers 403. The caller has none of the roles
+func ListCleanupRuns403() ListCleanupRunsAnswer { return ListCleanupRunsAnswer{apicall.Empty(403)} }
+
+// ListCleanupRuns404 answers 404. unknown-node: no such target
+func ListCleanupRuns404(body Problem) ListCleanupRunsAnswer {
+	return ListCleanupRunsAnswer{apicall.JSON(404, body)}
+}
+
+// OpRunCleanup is the operation runCleanup.
+var OpRunCleanup = apicall.Operation{ID: "runCleanup", Pattern: "POST /nodes/api/nodes/{node}/cleanup/runs"}
+
+// RunCleanupCall is a call of runCleanup.
+type RunCleanupCall struct{ isRunCleanupCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c RunCleanupCall) Node() string { return c.isRunCleanupCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c RunCleanupCall) Body(limit int64) (*CleanupRunRequest, error) {
+	return apicall.OptionalBody[CleanupRunRequest](c.isRunCleanupCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RunCleanupCall) ContentType() string { return c.isRunCleanupCall.ContentType() }
+
+// RunCleanupAnswer is an answer of runCleanup. Only the functions below make one.
+type RunCleanupAnswer struct{ isRunCleanupAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RunCleanupAnswer) With(name, value string) RunCleanupAnswer {
+	return RunCleanupAnswer{a.isRunCleanupAnswer.With(name, value)}
+}
+
+// RunCleanup200 answers 200. The run as it is now
+func RunCleanup200(body CleanupRunDetails) RunCleanupAnswer {
+	return RunCleanupAnswer{apicall.JSON(200, body)}
+}
+
+// RunCleanup400 answers 400. invalid-request: unusedFor is no duration from 10 minutes to 30
+// days
+func RunCleanup400(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(400, body)} }
+
+// RunCleanup401 answers 401. Not signed in
+func RunCleanup401() RunCleanupAnswer { return RunCleanupAnswer{apicall.Empty(401)} }
+
+// RunCleanup403 answers 403. The caller has none of the roles
+func RunCleanup403() RunCleanupAnswer { return RunCleanupAnswer{apicall.Empty(403)} }
+
+// RunCleanup404 answers 404. unknown-node: no such target
+func RunCleanup404(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(404, body)} }
+
+// RunCleanup409 answers 409. agent-too-old: the agent of the node cannot do it yet, and
+// updates itself; cleanup-running: another run is going on there; cleanup-off: the settings
+// of the service let the agents only report, so only a dry run works
+func RunCleanup409(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(409, body)} }
+
+// RunCleanup503 answers 503. node-away: the agent of the node was not heard for a minute, or
+// its Docker does not answer
+func RunCleanup503(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(503, body)} }
+
 // OpListMirrors is the operation listMirrors.
 var OpListMirrors = apicall.Operation{ID: "listMirrors", Pattern: "GET /nodes/api/mirrors"}
 
@@ -7971,8 +8385,9 @@ func CreateJoinToken404(body Problem) CreateJoinTokenAnswer {
 }
 
 // CreateJoinToken409 answers 409. outside-unavailable: a machine outside cannot join now,
-// because the public address of this service or the public files do not answer. The message
-// says which. No token was made, and an earlier one still works
+// because this service has no public address, or because that did not open within 15 seconds.
+// The message says which. No token was made, an earlier one still works, and the public
+// address closes again when no other invitation for a machine outside is open
 func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(409, body)}
 }
@@ -9371,6 +9786,75 @@ func ListServiceResults404(body Problem) ListServiceResultsAnswer {
 	return ListServiceResultsAnswer{apicall.JSON(404, body)}
 }
 
+// OpGetServiceLogs is the operation getServiceLogs.
+var OpGetServiceLogs = apicall.Operation{ID: "getServiceLogs", Pattern: "GET /nodes/api/services/{service}/logs"}
+
+// GetServiceLogsCall is a call of getServiceLogs.
+type GetServiceLogsCall struct{ isGetServiceLogsCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c GetServiceLogsCall) Service() string { return c.isGetServiceLogsCall.Text("path", "service") }
+
+// Task is the query parameter task. One Swarm task ID. When omitted, reads the end of the log
+// of each active task of the service.
+func (c GetServiceLogsCall) Task() string { return c.isGetServiceLogsCall.Text("query", "task") }
+
+// HasTask reports whether the call has the parameter task, be it empty.
+func (c GetServiceLogsCall) HasTask() bool { return c.isGetServiceLogsCall.Given("query", "task") }
+
+// Limit is the query parameter limit. How many lines at most from the end of each task's log,
+// 1 to 200. 200 when left out.
+func (c GetServiceLogsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isGetServiceLogsCall, "query", "limit", apicall.Int32)
+}
+
+// GetServiceLogsAnswer is an answer of getServiceLogs. Only the functions below make one.
+type GetServiceLogsAnswer struct{ isGetServiceLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetServiceLogsAnswer) With(name, value string) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{a.isGetServiceLogsAnswer.With(name, value)}
+}
+
+// GetServiceLogs200 answers 200. The end of the log, the oldest line first
+func GetServiceLogs200(body ServiceLogs) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(200, body)}
+}
+
+// GetServiceLogs400 answers 400. invalid-request: the message says what is wrong
+func GetServiceLogs400(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(400, body)}
+}
+
+// GetServiceLogs401 answers 401. Not signed in
+func GetServiceLogs401() GetServiceLogsAnswer { return GetServiceLogsAnswer{apicall.Empty(401)} }
+
+// GetServiceLogs403 answers 403. The caller has none of the roles
+func GetServiceLogs403() GetServiceLogsAnswer { return GetServiceLogsAnswer{apicall.Empty(403)} }
+
+// GetServiceLogs404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func GetServiceLogs404(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(404, body)}
+}
+
+// GetServiceLogs409 answers 409. ended: the service is being removed or handed back;
+// agent-too-old: the acting manager cannot read service logs yet
+func GetServiceLogs409(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(409, body)}
+}
+
+// GetServiceLogs503 answers 503. node-away: there is no acting manager, nothing new came from
+// it for 60 s, or its Swarm does not answer
+func GetServiceLogs503(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(503, body)}
+}
+
+// GetServiceLogs504 answers 504. no-answer: the acting manager has not answered in time
+func GetServiceLogs504(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(504, body)}
+}
+
 // OpRestartService is the operation restartService.
 var OpRestartService = apicall.Operation{ID: "restartService", Pattern: "POST /nodes/api/services/{service}/restart"}
 
@@ -10254,6 +10738,68 @@ func PutAgentServiceComparison429(body Problem) PutAgentServiceComparisonAnswer 
 	return PutAgentServiceComparisonAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentServiceLogs is the operation putAgentServiceLogs.
+var OpPutAgentServiceLogs = apicall.Operation{ID: "putAgentServiceLogs", Pattern: "PUT /nodes/api/agent/service-logs/{question}"}
+
+// PutAgentServiceLogsCall is a call of putAgentServiceLogs.
+type PutAgentServiceLogsCall struct{ isPutAgentServiceLogsCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentServiceLogsCall) NodesAgentToken() string {
+	return c.isPutAgentServiceLogsCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Question is the path parameter question. The id of the question in the wanted list.
+func (c PutAgentServiceLogsCall) Question() string {
+	return c.isPutAgentServiceLogsCall.Text("path", "question")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentServiceLogsCall) Body(limit int64) (ReportedServiceLogs, error) {
+	return apicall.Body[ReportedServiceLogs](c.isPutAgentServiceLogsCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentServiceLogsCall) ContentType() string {
+	return c.isPutAgentServiceLogsCall.ContentType()
+}
+
+// PutAgentServiceLogsAnswer is an answer of putAgentServiceLogs. Only the functions below make one.
+type PutAgentServiceLogsAnswer struct{ isPutAgentServiceLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentServiceLogsAnswer) With(name, value string) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{a.isPutAgentServiceLogsAnswer.With(name, value)}
+}
+
+// PutAgentServiceLogs204 answers 204. Whoever asked gets it
+func PutAgentServiceLogs204() PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.Empty(204)}
+}
+
+// PutAgentServiceLogs400 answers 400. invalid-request: the message says what is wrong
+func PutAgentServiceLogs400(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentServiceLogs401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentServiceLogs401(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentServiceLogs404 answers 404. unknown-question: nobody waits for it any more
+func PutAgentServiceLogs404(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentServiceLogs429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentServiceLogs429(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentContainerLogs is the operation putAgentContainerLogs.
 var OpPutAgentContainerLogs = apicall.Operation{ID: "putAgentContainerLogs", Pattern: "PUT /nodes/api/agent/container-logs/{question}"}
 
@@ -10432,6 +10978,12 @@ type NodesEndpoints interface {
 	// GetNodeCleanup answers GET /nodes/api/nodes/{node}/cleanup.
 	// What is unused on a node, and what its agent has removed
 	GetNodeCleanup(ctx context.Context, call GetNodeCleanupCall) (GetNodeCleanupAnswer, error)
+	// ListCleanupRuns answers GET /nodes/api/nodes/{node}/cleanup/runs.
+	// The clean-ups of a node that somebody asked for
+	ListCleanupRuns(ctx context.Context, call ListCleanupRunsCall) (ListCleanupRunsAnswer, error)
+	// RunCleanup answers POST /nodes/api/nodes/{node}/cleanup/runs.
+	// Have the agent of a node clean up once, with a shorter time
+	RunCleanup(ctx context.Context, call RunCleanupCall) (RunCleanupAnswer, error)
 	// ListMirrors answers GET /nodes/api/mirrors.
 	// The mirrors of all nodes
 	ListMirrors(ctx context.Context, call ListMirrorsCall) (ListMirrorsAnswer, error)
@@ -10580,6 +11132,14 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 		a, err := h.GetNodeCleanup(ctx, GetNodeCleanupCall{c})
 		return a.isGetNodeCleanupAnswer, err
 	}, options...)))
+	mux.Handle(OpListCleanupRuns.Pattern, gate(OpListCleanupRuns, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListCleanupRuns(ctx, ListCleanupRunsCall{c})
+		return a.isListCleanupRunsAnswer, err
+	}, options...)))
+	mux.Handle(OpRunCleanup.Pattern, gate(OpRunCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RunCleanup(ctx, RunCleanupCall{c})
+		return a.isRunCleanupAnswer, err
+	}, options...)))
 	mux.Handle(OpListMirrors.Pattern, gate(OpListMirrors, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListMirrors(ctx, ListMirrorsCall{c})
 		return a.isListMirrorsAnswer, err
@@ -10691,6 +11251,9 @@ type MaintenanceEndpoints interface {
 	// RemoveMaintenanceSchedule answers DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}.
 	// Remove a recurring maintenance window of a node
 	RemoveMaintenanceSchedule(ctx context.Context, call RemoveMaintenanceScheduleCall) (RemoveMaintenanceScheduleAnswer, error)
+	// EndMaintenanceOccurrence answers DELETE /nodes/api/nodes/{node}/maintenance/schedules/{schedule}/occurrence.
+	// End a recurring maintenance window that holds, for this time only
+	EndMaintenanceOccurrence(ctx context.Context, call EndMaintenanceOccurrenceCall) (EndMaintenanceOccurrenceAnswer, error)
 }
 
 // RegisterMaintenance registers them on mux, each behind gate. fail is the body of a 500.
@@ -10719,6 +11282,10 @@ func RegisterMaintenance(mux apicall.Mux, h MaintenanceEndpoints, gate apicall.G
 	mux.Handle(OpRemoveMaintenanceSchedule.Pattern, gate(OpRemoveMaintenanceSchedule, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RemoveMaintenanceSchedule(ctx, RemoveMaintenanceScheduleCall{c})
 		return a.isRemoveMaintenanceScheduleAnswer, err
+	}, options...)))
+	mux.Handle(OpEndMaintenanceOccurrence.Pattern, gate(OpEndMaintenanceOccurrence, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.EndMaintenanceOccurrence(ctx, EndMaintenanceOccurrenceCall{c})
+		return a.isEndMaintenanceOccurrenceAnswer, err
 	}, options...)))
 }
 
@@ -10980,6 +11547,9 @@ type ServicesEndpoints interface {
 	// ListServiceResults answers GET /nodes/api/services/{service}/results.
 	// What became of the last generations of a service
 	ListServiceResults(ctx context.Context, call ListServiceResultsCall) (ListServiceResultsAnswer, error)
+	// GetServiceLogs answers GET /nodes/api/services/{service}/logs.
+	// The end of the log of a running swarm service
+	GetServiceLogs(ctx context.Context, call GetServiceLogsCall) (GetServiceLogsAnswer, error)
 	// RestartService answers POST /nodes/api/services/{service}/restart.
 	// Restart a service
 	RestartService(ctx context.Context, call RestartServiceCall) (RestartServiceAnswer, error)
@@ -11029,6 +11599,10 @@ func RegisterServices(mux apicall.Mux, h ServicesEndpoints, gate apicall.Gate, f
 	mux.Handle(OpListServiceResults.Pattern, gate(OpListServiceResults, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListServiceResults(ctx, ListServiceResultsCall{c})
 		return a.isListServiceResultsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetServiceLogs.Pattern, gate(OpGetServiceLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetServiceLogs(ctx, GetServiceLogsCall{c})
+		return a.isGetServiceLogsAnswer, err
 	}, options...)))
 	mux.Handle(OpRestartService.Pattern, gate(OpRestartService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RestartService(ctx, RestartServiceCall{c})
@@ -11089,6 +11663,9 @@ type AgentsEndpoints interface {
 	// PutAgentServiceComparison answers PUT /nodes/api/agent/service-comparisons/{question}.
 	// The answer to a question about a definition
 	PutAgentServiceComparison(ctx context.Context, call PutAgentServiceComparisonCall) (PutAgentServiceComparisonAnswer, error)
+	// PutAgentServiceLogs answers PUT /nodes/api/agent/service-logs/{question}.
+	// The answer to a question about service logs
+	PutAgentServiceLogs(ctx context.Context, call PutAgentServiceLogsCall) (PutAgentServiceLogsAnswer, error)
 	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
 	// The answer to a question about logs
 	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
@@ -11136,6 +11713,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentServiceComparison.Pattern, gate(OpPutAgentServiceComparison, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentServiceComparison(ctx, PutAgentServiceComparisonCall{c})
 		return a.isPutAgentServiceComparisonAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentServiceLogs.Pattern, gate(OpPutAgentServiceLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentServiceLogs(ctx, PutAgentServiceLogsCall{c})
+		return a.isPutAgentServiceLogsAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentContainerLogs.Pattern, gate(OpPutAgentContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})

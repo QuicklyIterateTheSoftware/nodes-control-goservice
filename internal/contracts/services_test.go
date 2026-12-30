@@ -82,7 +82,7 @@ func newManager(t *testing.T, d *docker) *manager {
 		return map[string]any{"version": "29.1", "swarm": role, "kvm": false, "architecture": "amd64", "swarmNodeId": id}
 	}
 	m := &manager{docker: d, swarm: map[string]any{"id": swarmID, "managers": 1, "upstreamDns": []any{"192.0.2.53"}, "revision": 0, "unmanaged": []any{}, "services": []any{},
-		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live"},
+		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-logs"},
 		"nodes":     []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
 	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "containerNetworks": []any{}, "taskContainers": []any{}, "swarm": m.swarm}
 	d.report(t)
@@ -242,6 +242,41 @@ func (m *manager) compares(t *testing.T) {
 	}()
 }
 
+// answersServiceLogs has laptop answer questions about service logs while this state lasts.
+func (m *manager) answersServiceLogs(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	m.leave = cancel
+	agent, err := m.Nodes.Authenticate(ctx, testkit.Sign(t, "laptop", m.Claims(testkit.ID(2))), func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer apigen.ReportedServiceLogs
+	if err := json.Unmarshal([]byte(`{"tasks":[{"id":"`+firstTask+`","slot":1,"nodeId":"`+laptopInIt+`","state":"running","problem":null}],
+		"lines":[{"at":"2026-01-05T08:00:01Z","task":"`+firstTask+`","slot":1,"nodeId":"`+laptopInIt+`","stream":"stdout","text":"listening on :8080"},
+		{"at":"2026-01-05T08:00:02Z","task":"`+firstTask+`","slot":1,"nodeId":"`+laptopInIt+`","stream":"stderr","text":"ready"}],"problem":null}`), &answer); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		tag := ""
+		for {
+			list, err := m.Nodes.Wanted(ctx, agent, tag, nodes.MaxWait)
+			if err != nil {
+				return
+			}
+			if list == nil {
+				continue
+			}
+			tag = list.Tag
+			for _, q := range list.List.ServiceLogs {
+				if m.Nodes.AnswerServiceLogs(ctx, agent, q.ID, answer) != nil {
+					return
+				}
+			}
+		}
+	}()
+}
+
 // lost has Swarm run a service with a label of ours that nobody requested, as after a lost database.
 func (m *manager) lost(t *testing.T, id, name string) {
 	t.Helper()
@@ -364,6 +399,16 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 			healthy()
 			e.now.Store(e.hasty)
 		}),
+		"a healthy service whose manager answers about logs" + byAdmin: state(func() { healthy().answersServiceLogs(t) }),
+		"a healthy service whose manager does not answer about logs" + byAdmin: state(func() {
+			healthy()
+			e.now.Store(e.hasty)
+		}),
+		"a healthy service whose manager has an older agent" + byAdmin: state(func() {
+			m := healthy()
+			delete(m.swarm, "abilities")
+			m.report(t)
+		}),
 		"a swarm whose manager has an older agent" + byAdmin: state(func() {
 			m := swarm()
 			delete(m.swarm, "abilities")
@@ -468,6 +513,15 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 				'sealed', replace(encode(x.sealed, 'base64'), E'\\n', ''), 'sealedFor', x.sealed_for), $4
 				FROM service s JOIN service_secret x ON x.service_id = s.id WHERE x.node_id = $2`, questionID, testkit.ID(2), laptopInIt, e.Clock.Now())
 			e.Exec(t, "DELETE FROM service")
+			out := of(agent)
+			out["question"] = questionID
+			return out
+		},
+		"a question about service logs, asked by the agent of the manager": func() map[string]any {
+			m := healthy()
+			m.take(t)
+			e.Exec(t, `INSERT INTO service_log_question (id, service_id, node_id, task_id, lines, asked_at) VALUES ($1, $2, $3, $4, 200, $5)`,
+				questionID, serviceID, testkit.ID(2), firstTask, e.Clock.Now())
 			out := of(agent)
 			out["question"] = questionID
 			return out

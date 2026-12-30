@@ -80,6 +80,11 @@ type wanted struct {
 		Cursor        *string
 		Limit         int
 	}
+	ServiceLogs []struct {
+		ID, Service string
+		Task        *string
+		Limit       int
+	}
 	Mirror *struct {
 		Manager, Image    string
 		Environment       map[string]string

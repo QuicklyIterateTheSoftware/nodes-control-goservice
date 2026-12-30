@@ -42,8 +42,10 @@ type Deps struct {
 	// Programs are the agent, for new machines; nil has none.
 	Programs Programs
 	Outside  Outside
-	Probes   *health.Registry
-	Log      *slog.Logger
+	// Hold keeps the public address open while an invitation for a machine outside is made; nil when it always is.
+	Hold   func() (release func())
+	Probes *health.Registry
+	Log    *slog.Logger
 	// Environment is the first part of the ids of the platform's clients.
 	Environment string
 }
@@ -86,6 +88,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListSubnets:          readers,
 		apigen.OpListCleanups:         readers,
 		apigen.OpGetNodeCleanup:       readers,
+		apigen.OpListCleanupRuns:      readers,
+		apigen.OpRunCleanup:           writers,
 		apigen.OpListMirrors:          readers,
 		apigen.OpGetNodeMirror:        readers,
 		apigen.OpPutNodeMirror:        writers,
@@ -128,6 +132,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListMaintenanceSchedules:  readers,
 		apigen.OpAddMaintenanceSchedule:    writers,
 		apigen.OpRemoveMaintenanceSchedule: writers,
+		apigen.OpEndMaintenanceOccurrence:  writers,
 
 		apigen.OpStreamLive:            readers,
 		apigen.OpListContainers:        readers,
@@ -145,6 +150,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListServices:         readers,
 		apigen.OpGetService:           readers,
 		apigen.OpListServiceResults:   readers,
+		apigen.OpGetServiceLogs:       readers,
 		apigen.OpListSwarms:           readers,
 		apigen.OpListSwarmVolumeNodes: readers,
 		apigen.OpPutService:           writers,
@@ -185,7 +191,7 @@ var (
 
 // status is the status of each refusal.
 var status = map[string]int{
-	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404, "unknown-schedule": 404,
+	"invalid-request": 400, "agent-refused": 401, "clock-skew": 401, "token-replayed": 401, "token-refused": 403, "unknown-node": 404, "no-direct-connection": 404, "unknown-suggestion": 404, "unknown-schedule": 404, "not-holding": 409, "other-occurrence": 409,
 	"key-in-use": 409, "too-many-gateways": 409, "address-not-reported": 409, "admin-only": 409, "suggestion-not-open": 409, "not-stopped": 409, "outside-unavailable": 409,
 	"directory-refused": 403, "unknown-container": 404, "unknown-volume": 404, "unknown-orphan": 404, "unknown-question": 404,
 	"no-space": 409, "no-memory-limit": 409, "ended": 409, "node-unfit": 409, "secrets-lost": 409, "volume-in-use": 409, "node-away": 503, "no-answer": 504,
@@ -194,7 +200,7 @@ var status = map[string]int{
 	"no-share": 404, "no-manager": 409, "no-such-network": 409, "share-in-use": 409, "not-joined": 409, "already-on": 409, "no-passed-trial": 409,
 	"people-only": 403, "owner-refused": 403, "other-device": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
 	"no-version-before": 409, "agent-too-old": 409, "no-public-address": 409, "no-shared-dns": 409,
-	"no-mirror": 409, "not-managed": 409,
+	"no-mirror": 409, "not-managed": 409, "cleanup-running": 409, "cleanup-off": 409,
 	"unknown-terminal": 404, "container-not-running": 409, "terminal-limit-reached": 409, "terminal-unavailable": 503,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
@@ -393,12 +399,7 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 		if body.TTLMinutes != nil {
 			ttl = time.Duration(*body.TTLMinutes) * time.Minute
 		}
-		if outside {
-			err = d.Outside.ready(ctx) // before an earlier token stops working
-		}
-		if err == nil {
-			token, err = d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx))
-		}
+		token, err = d.invite(ctx, body, ttl, outside)
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
@@ -406,6 +407,26 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 	}
 	token.Line = d.joinLine(token.Token, outside)
 	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
+}
+
+// invite makes the token. For a machine outside the public address stays open from the question whether it is until the
+// token is stored, which then keeps it open.
+func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time.Duration, outside bool) (apigen.JoinToken, error) {
+	var open func(context.Context, string) error
+	if outside {
+		release := func() {}
+		defer func() { release() }()
+		open = func(ctx context.Context, key string) error {
+			if d.Outside.Join == "" {
+				return nodes.NotOutside("a machine outside cannot join yet: this service has no public address. " + outsideAdvice)
+			}
+			if d.Hold != nil {
+				release = d.Hold()
+			}
+			return d.Outside.open(ctx, key)
+		}
+	}
+	return d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx), open)
 }
 
 func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer, error) {

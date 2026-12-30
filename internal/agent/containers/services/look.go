@@ -345,7 +345,7 @@ func (l *Loop) heard(e engine.Event) {
 	defer l.mu.Unlock()
 	docker := e.ID
 	if e.Type == "container" {
-		if l.facts.role != "none" && (e.Action == "create" || e.Action == "destroy") {
+		if l.facts.role != "none" && (e.Action == "create" || e.Action == "start" || e.Action == "destroy") {
 			l.askNow(2, false)
 		}
 		if docker = e.Attributes[engine.LabelServiceID]; docker == "" {

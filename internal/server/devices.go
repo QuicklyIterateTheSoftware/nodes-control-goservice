@@ -26,10 +26,14 @@ func (d Deps) isIdp(claims *auth.Claims) bool {
 func (d Deps) owner(ctx context.Context) nodes.Caller {
 	claims := auth.ClaimsFrom(ctx)
 	person := claims.CredentialType == ofPerson && claims.ContextKind == ""
+	idp := d.isIdp(claims)
 	return nodes.Caller{
-		Subject: claims.Subject, Phone: claimOf(claims, "peer_id"), Person: person, Service: !person && claims.HasRole(auth.RoleSystem),
-		Admin:     slices.ContainsFunc(append([]string{auth.RoleSystem}, writers...), claims.HasRole),
-		ForOthers: d.isIdp(claims),
+		Subject:   claims.Subject,
+		Phone:     claimOf(claims, "peer_id"),
+		Person:    person,
+		Service:   !person && claims.HasRole(auth.RoleSystem),
+		Admin:     idp || slices.ContainsFunc(writers, claims.HasRole),
+		ForOthers: idp,
 	}
 }
 

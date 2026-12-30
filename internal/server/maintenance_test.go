@@ -32,6 +32,7 @@ type maintained struct {
 		ID, Start, End, Zone, Containers string
 		Days                             []string
 		Holds                            bool
+		StartedAt, EndedAt               *time.Time
 		NextStartsAt                     time.Time
 	}
 	Running, Stopped []struct {
@@ -432,6 +433,139 @@ func TestARecurringWindowStartsAndEndsByItself(t *testing.T) {
 	}
 }
 
+// endOnce ends a recurring window for this time.
+func endOnce(t *testing.T, e *testkit.Env, node, schedule string) (out maintained) {
+	t.Helper()
+	e.Must(t, testkit.Admin, "DELETE", maintenancePath(node)+"/schedules/"+schedule+"/occurrence", nil, &out)
+	return out
+}
+
+func recurs(t *testing.T, e *testkit.Env, node, start, end string) string {
+	t.Helper()
+	var added struct{ ID string }
+	e.Must(t, testkit.Admin, "POST", maintenancePath(node)+"/schedules", map[string]any{"start": start, "end": end, "zone": "UTC", "containers": "stop", "reason": "backups"}, &added)
+	return added.ID
+}
+
+func TestARecurringWindowIsEndedForThisTime(t *testing.T) {
+	e := testkit.Start(t) // Monday 08:00 UTC
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	node := map[*machine]int{alpha: 8000}
+	has(e, t, workspaces, cid(1), request(1000, nil))
+	alpha.runs(t)
+	id := recurs(t, e, "alpha", "10:00", "14:00")
+	once := maintenancePath("alpha") + "/schedules/" + id + "/occurrence"
+	e.Refused(t, 409, "not-holding", testkit.Admin, "DELETE", once, nil)
+
+	later(t, e, 3*time.Hour, node) // 11:00
+	tendWindows(t, e)
+	alpha.runs(t)
+	isMaintained(t, e, "alpha", "10:00 to 14:00 stop, running, stopped 1")
+	e.Clock.Add(1234567891 * time.Nanosecond) // the database keeps microseconds
+	ended := e.Clock.Now()
+	generation := view(t, e, cid(1)).Generation
+	now := endOnce(t, e, "alpha", id)
+	s := now.Schedules[0]
+	if now.String() != "-, running 1, stopped" || now.Holds || s.Holds || s.EndedAt == nil || ended.Sub(*s.EndedAt).Abs() > time.Microsecond || s.NextStartsAt.Format(time.RFC3339) != "2026-01-06T10:00:00Z" {
+		t.Errorf("%s %+v", now, s)
+	}
+	if c := view(t, e, cid(1)); c.Generation != generation+1 || c.Wanted != "running" {
+		t.Errorf("%+v", c)
+	}
+	alpha.runs(t)
+	has(e, t, workspaces, cid(2), request(500, nil)) // the node takes new ones again
+	alpha.runs(t)
+
+	// Again, and later in the hours of the window.
+	for range 2 {
+		later(t, e, time.Hour, node)
+		tendWindows(t, e)
+		revision := workload(t, e)
+		again := endOnce(t, e, "alpha", id)
+		if again.String() != "-, running 1 2, stopped" || !again.Schedules[0].EndedAt.Equal(*s.EndedAt) || workload(t, e) != revision {
+			t.Errorf("%s %+v", again, again.Schedules[0])
+		}
+	}
+	later(t, e, time.Hour, node) // 14:00
+	e.Refused(t, 409, "not-holding", testkit.Admin, "DELETE", once, nil)
+	if now := isMaintained(t, e, "alpha", "-, running 1 2, stopped"); now.Schedules[0].EndedAt != nil {
+		t.Errorf("%+v", now.Schedules[0])
+	}
+
+	later(t, e, 20*time.Hour, node) // Tuesday 10:00, as planned
+	tendWindows(t, e)
+	if now := isMaintained(t, e, "alpha", "10:00 to 14:00 stop, running, stopped 1 2"); !now.Schedules[0].Holds || now.Schedules[0].EndedAt != nil {
+		t.Errorf("%+v", now.Schedules[0])
+	}
+	alpha.runs(t)
+	later(t, e, 4*time.Hour, node)
+	tendWindows(t, e)
+	isMaintained(t, e, "alpha", "-, running 1 2, stopped")
+}
+
+// Somebody ends what they see just before midnight, and the call comes just after it.
+func TestTheNextOccurrenceIsNotEndedInTheStead(t *testing.T) {
+	e := testkit.Start(t) // Monday 08:00 UTC
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	node := map[*machine]int{alpha: 8000}
+	has(e, t, workspaces, cid(1), request(1000, nil))
+	alpha.runs(t)
+	id := recurs(t, e, "alpha", "00:00", "00:00")
+	once := maintenancePath("alpha") + "/schedules/" + id + "/occurrence"
+	started := func() string {
+		var now maintained
+		e.Must(t, "qits:agent", "GET", maintenancePath("alpha"), nil, &now)
+		if now.Schedules[0].StartedAt == nil {
+			return ""
+		}
+		return now.Schedules[0].StartedAt.Format(time.RFC3339)
+	}
+	later(t, e, 16*time.Hour-time.Second, node) // 23:59:59
+	seen := started()
+	if seen != "2026-01-05T00:00:00Z" {
+		t.Fatalf("it started at %q", seen)
+	}
+	later(t, e, 2*time.Second, node) // 00:00:01
+	e.Refused(t, 409, "other-occurrence", testkit.Admin, "DELETE", once+"?startedAt="+seen, nil)
+	var now maintained
+	e.Must(t, "qits:agent", "GET", maintenancePath("alpha"), nil, &now)
+	if s := now.Schedules[0]; !now.Holds || !s.Holds || s.EndedAt != nil || len(now.Stopped) != 1 {
+		t.Fatalf("%s %+v", now, s)
+	}
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "DELETE", once+"?startedAt=today", nil)
+
+	seen = started()
+	for range 2 { // the second one changes nothing
+		e.Must(t, testkit.Admin, "DELETE", once+"?startedAt="+seen, nil, &now)
+		if s := now.Schedules[0]; now.Holds || s.EndedAt == nil || s.StartedAt.Format(time.RFC3339) != seen || seen != "2026-01-06T00:00:00Z" {
+			t.Errorf("%s %+v", now, s)
+		}
+	}
+	e.Refused(t, 409, "other-occurrence", testkit.Admin, "DELETE", once+"?startedAt=2026-01-05T00:00:00Z", nil) // also when that one was ended
+	hour := recurs(t, e, "alpha", "03:00", "04:00")
+	e.Refused(t, 409, "not-holding", testkit.Admin, "DELETE", maintenancePath("alpha")+"/schedules/"+hour+"/occurrence?startedAt=2026-01-05T03:00:00Z", nil)
+}
+
+func TestAnotherWindowHoldsWhenOneIsEndedForThisTime(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 8000)
+	node := map[*machine]int{alpha: 8000}
+	has(e, t, workspaces, cid(1), request(1000, nil))
+	alpha.runs(t)
+	first, second := recurs(t, e, "alpha", "08:00", "12:00"), recurs(t, e, "alpha", "08:00", "10:00")
+	alpha.runs(t)
+	if now := endOnce(t, e, "alpha", first); now.String() != "08:00 to 10:00 stop, running, stopped 1" {
+		t.Errorf("%s", now)
+	}
+	later(t, e, 2*time.Hour, node)
+	tendWindows(t, e)
+	isMaintained(t, e, "alpha", "-, running 1, stopped")
+	e.Refused(t, 409, "not-holding", testkit.Admin, "DELETE", maintenancePath("alpha")+"/schedules/"+second+"/occurrence", nil)
+}
+
 // The service was down when a window started or ended, or all through it.
 func TestAWindowWhileTheServiceIsDown(t *testing.T) {
 	e := testkit.Start(t)
@@ -615,6 +749,9 @@ func TestTheWindowsOfANode(t *testing.T) {
 				t.Errorf("%s of %s: %d", method, role, status)
 			}
 		}
+		if status, _, _ := e.Call(t, role, "DELETE", path+"/schedules/"+cid(1)+"/occurrence", nil); status != 403 {
+			t.Errorf("the end for this time by %s: %d", role, status)
+		}
 		e.Must(t, role, "GET", path, nil, nil)
 		e.Must(t, role, "GET", path+"/schedules", nil, nil)
 	}
@@ -624,8 +761,11 @@ func TestTheWindowsOfANode(t *testing.T) {
 		e.Must(t, role, "PUT", path, window, nil)
 		var added struct{ ID string }
 		e.Must(t, role, "POST", path+"/schedules", schedule, &added)
+		e.Refused(t, 409, "not-holding", role, "DELETE", path+"/schedules/"+added.ID+"/occurrence", nil)
 		e.Must(t, role, "DELETE", path+"/schedules/"+added.ID, nil, nil)
 		e.Refused(t, 404, "unknown-schedule", role, "DELETE", path+"/schedules/"+added.ID, nil)
+		e.Refused(t, 404, "unknown-schedule", role, "DELETE", path+"/schedules/"+added.ID+"/occurrence", nil)
+		e.Refused(t, 404, "unknown-schedule", role, "DELETE", path+"/schedules/x/occurrence", nil)
 	}
 	e.Must(t, testkit.Admin, "POST", path+"/schedules", schedule, nil)
 	now := isMaintained(t, e, "alpha", "-, running, stopped")

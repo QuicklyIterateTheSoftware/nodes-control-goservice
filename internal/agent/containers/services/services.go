@@ -83,6 +83,8 @@ type Loop struct {
 	slots  chan struct{} // of the pulls
 	reads  chan struct{} // of the questions to Docker about one service
 	wg     sync.WaitGroup
+	first  chan struct{} // closed when the first look is over, whatever it found
+	over   sync.Once     // closes first
 
 	mu       sync.Mutex // the rest. Nobody holds it while Docker or the disk works.
 	ctx      context.Context
@@ -121,6 +123,9 @@ type item struct {
 	uses    []string // the secrets that it is about to be sent with: they are not removed
 	missing int      // how often something that the definition names was gone when the service was sent
 
+	left   []control.FailedTask // of the version that Swarm rolled back: it forgets a task after some more of the same slot
+	leftOf int64                // the generation of left
+
 	hide  *redact.Redactor
 	hides hides // what hide was made of
 
@@ -154,7 +159,7 @@ func newLoop(h Host, o Options) *Loop {
 	}
 	o.Tick, o.Poll = cmp.Or(o.Tick, time.Second), cmp.Or(o.Poll, pollEvery)
 	return &Loop{o: o, host: h, log: h.Log(), docker: o.Docker, wake: make(chan struct{}, 1), listen: make(chan struct{}, 1), slots: make(chan struct{}, pullsAtOnce),
-		reads: make(chan struct{}, readsAtOnce), items: map[string]*item{}, sweep: true, ended: map[string]endedContainer{}, networks: map[string]string{}, tooLarge: map[string]uint64{}}
+		first: make(chan struct{}), reads: make(chan struct{}, readsAtOnce), items: map[string]*item{}, sweep: true, ended: map[string]endedContainer{}, networks: map[string]string{}, tooLarge: map[string]uint64{}}
 }
 
 // Run is of containers.Services.
@@ -221,8 +226,17 @@ func (l *Loop) turn(ctx context.Context) {
 	}
 	l.mu.Unlock()
 	if asked > 0 {
+		defer l.over.Do(func() { close(l.first) }) // also after a fault, or nobody would get an answer
 		readable := l.ready()
 		l.look(ctx, asked == 2, readable)
+	}
+}
+
+// looked waits until the first look is over, or ctx: before that nothing is known of the swarm, and a question would hear that it does not answer. The lock is not held.
+func (l *Loop) looked(ctx context.Context) {
+	select {
+	case <-l.first:
+	case <-ctx.Done():
 	}
 }
 

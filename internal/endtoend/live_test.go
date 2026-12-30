@@ -189,7 +189,7 @@ func TestALimitIsKnownWithinASecond(t *testing.T) {
 	}
 }
 
-// A step has left something behind, so the lower limit has to wait. The next step gets its memory as fast as always.
+// A step has left something behind, so the lower limit has to wait. The next step gets its memory without waiting for the shrink pause or Docker stats.
 func TestALowerLimitWaits(t *testing.T) {
 	w := newWorld(t, "alpha")
 	alpha := w.join("alpha", 8000)
@@ -203,21 +203,50 @@ func TestALowerLimitWaits(t *testing.T) {
 		c := l.of[one]
 		return c.MemoryInForce != nil && c.MemoryInForce.MemoryMb == 6000 && c.MemoryWaits != nil && c.MemoryWaits.CountedMb == 6000 && strings.Contains(c.MemoryWaits.Reason, "1000 MiB are in use")
 	}
+	statsCall := "GET /containers/" + alpha.of(one).ID + "/stats"
+	looks := func() int {
+		n := 0
+		for _, call := range alpha.d.Calls() {
+			if call == statsCall {
+				n++
+			}
+		}
+		return n
+	}
 	var took []time.Duration
 	for range 10 {
 		w.changes(one, 128)
 		l.hears("why it waits", waits)
+		release := alpha.d.HoldStats("nodes-" + one)
+		t.Cleanup(release)
 		at := time.Now()
 		change := w.changes(one, 7000)
 		l.hears("more", l.inForce(one, change))
 		took = append(took, time.Since(at))
+		if got := alpha.of(one).Config.HostConfig.Memory; got != 7000*mebi {
+			t.Fatalf("after raising while waiting: Docker has %d, want %d", got, 7000*mebi)
+		}
+		release()
 		change = w.changes(one, 6000)
 		l.hears("less, which fits", l.inForce(one, change))
 	}
 	t.Logf("from the call to the news of more memory, while a lower limit waits: %s", worst(took))
-	if slices.Sort(took); took[len(took)*9/10] >= time.Second {
-		t.Errorf("it takes too long: %v", took)
+
+	// Even when a shrink look is in flight and blocked on Docker stats, raising cancels it and takes effect without waiting for stats.
+	before := looks()
+	release := alpha.d.HoldStats("nodes-" + one)
+	defer release()
+	w.changes(one, 128)
+	w.until("it looks", func() bool { return looks() > before })
+	change := w.changes(one, 7000)
+	l.hears("more during a held look", l.inForce(one, change))
+	if got := alpha.of(one).Config.HostConfig.Memory; got != 7000*mebi {
+		t.Fatalf("after raising during a held look: Docker has %d, want %d", got, 7000*mebi)
 	}
+	release()
+	change = w.changes(one, 6000)
+	l.hears("less, which fits", l.inForce(one, change))
+
 	last := w.changes(one, 128)
 	l.hears("why it waits", waits)
 	w.refused(409, "no-space", "PUT", containersPath+"/"+two, request("app:1", 3000))
@@ -226,6 +255,9 @@ func TestALowerLimitWaits(t *testing.T) {
 	w.asks("PUT", containersPath+"/"+two, request("app:1", 3000), nil)
 	if c := alpha.of(one); !c.State.Running || c.State.OOMKilled {
 		t.Errorf("something was killed: %+v", c.State)
+	}
+	if text := alpha.log.String(); strings.Contains(text, "did not arrive") || strings.Contains(text, "rate-limited") {
+		t.Errorf("the agent was refused: %s", text)
 	}
 }
 
@@ -248,11 +280,16 @@ func TestABurstOfChanges(t *testing.T) {
 	var took []time.Duration
 	var mu sync.Mutex
 	var all sync.WaitGroup
+	lastMb := make(map[string]int64, len(ids))
+	lastChange := make(map[string]int64, len(ids))
 	began := time.Now()
 	for i := range 100 {
 		at := time.Now()
 		id := ids[i%len(ids)]
-		change := w.changes(id, 200+i)
+		mb := int64(200 + i)
+		change := w.changes(id, int(mb))
+		lastMb[id] = mb
+		lastChange[id] = change
 		all.Go(func() {
 			l.hears("the limit", l.inForce(id, change))
 			mu.Lock()
@@ -263,10 +300,35 @@ func TestABurstOfChanges(t *testing.T) {
 	}
 	all.Wait()
 	t.Logf("a hundred changes in %v: %s", time.Since(began).Round(time.Millisecond), worst(took))
-	if longest := slices.Max(took); longest >= 5*time.Second {
-		t.Errorf("a change was late by %v", longest)
+
+	l.mu.Lock()
+	for _, id := range ids {
+		c := l.of[id]
+		if c.MemoryMb != lastMb[id] || c.MemoryInForce == nil || c.MemoryInForce.MemoryMb != lastMb[id] || c.MemoryInForce.Change != lastChange[id] || c.MemoryWaits != nil {
+			t.Errorf("container %s did not converge on live stream: got %+v, want %d MiB at change %d", id, c, lastMb[id], lastChange[id])
+		}
 	}
-	if text := alpha.log.String(); strings.Contains(text, "did not arrive") || strings.Contains(text, "rate-limited") {
+	prevChange := make(map[string]int64, len(ids))
+	for _, n := range l.seen {
+		in := n.MemoryInForce
+		if in == nil {
+			continue
+		}
+		if in.Change > n.MemoryChange {
+			t.Errorf("container %s reported in-force change %d ahead of wanted change %d", n.ID, in.Change, n.MemoryChange)
+		}
+		if prev, ok := prevChange[n.ID]; ok && in.Change < prev {
+			t.Errorf("container %s in-force change regressed from %d to %d", n.ID, prev, in.Change)
+		}
+		prevChange[n.ID] = in.Change
+	}
+	l.mu.Unlock()
+	for _, id := range ids {
+		if got := alpha.of(id).Config.HostConfig.Memory; got != lastMb[id]*mebi {
+			t.Errorf("container %s in Docker has %d, want %d", id, got, lastMb[id]*mebi)
+		}
+	}
+	if text := alpha.log.String(); strings.Contains(text, "did not arrive") || strings.Contains(text, "rate-limited") || strings.Contains(text, "no new list of containers") {
 		t.Errorf("the agent was refused: %s", text)
 	}
 }

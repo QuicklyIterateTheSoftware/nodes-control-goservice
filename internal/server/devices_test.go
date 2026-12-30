@@ -91,6 +91,13 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 			t.Errorf("%s sees %q", caller, got)
 		}
 	}
+	for _, caller := range []string{ann, testkit.Admin, "qits:admin-agent", "qits:desk-admin", testkit.QitsIdp} {
+		var got dev
+		e.Must(t, caller, "GET", one, nil, &got)
+		if got.ID != phone.ID {
+			t.Errorf("%s read %+v", caller, got)
+		}
+	}
 	if got := devicesOf(t, e, testkit.Admin, "?owner="+strings.ToUpper(annID)) + "|" + devicesOf(t, e, testkit.Admin, "?owner=me") + "|" + devicesOf(t, e, bob, "?owner="+annID) + "|" + devicesOf(t, e, ann, "?owner=me"); got != "phone|||phone" {
 		t.Errorf("by owner: %s", got)
 	}
@@ -100,10 +107,13 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 	e.Refused(t, 404, "unknown-device", bob, "GET", one+"/connection", nil)
 	e.Refused(t, 403, "owner-refused", bob, "POST", devicesPath, theDevice("mine", map[string]any{"owner": annID}))
 	e.Refused(t, 409, "key-in-use", bob, "POST", devicesPath, theDevice("phone", nil))
-	// Who is neither a person nor an admin has none and sees none.
-	for _, caller := range []string{"qits:agent", "qits:desk", "runner " + testkit.ID(1)} {
+	// Who is neither a person, an admin, nor the idp has none and sees none.
+	forAnn := theDevice("tablet", map[string]any{"owner": annID})
+	for _, caller := range []string{"qits:agent", "qits:desk", "runner " + testkit.ID(1), "qits:system", "dev-qits-ci", "dev-qits-idp", "prod-qits-idp-goservice", "acting " + testkit.QitsIdp} {
 		e.Refused(t, 403, "people-only", caller, "GET", devicesPath, nil)
 		e.Refused(t, 403, "people-only", caller, "POST", devicesPath, theDevice("agents", nil))
+		e.Refused(t, 403, "people-only", caller, "POST", devicesPath, forAnn)
+		e.Refused(t, 403, "people-only", caller, "POST", devicesPath, theDevice("own", map[string]any{"owner": caller}))
 		e.Refused(t, 403, "people-only", caller, "GET", one, nil)
 		e.Refused(t, 403, "people-only", caller, "DELETE", one, nil)
 		e.Refused(t, 403, "people-only", caller, "GET", one+"/connection", nil)
@@ -115,29 +125,33 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 	}
 
 	// Only the idp adds for others, and has to say for whom. An admin is the owner of what they add.
-	forAnn := theDevice("tablet", map[string]any{"owner": annID})
-	for _, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin", "qits:system", "dev-qits-ci", "dev-qits-idp", "prod-qits-idp-goservice", "acting " + testkit.QitsIdp} {
+	for _, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin"} {
 		e.Refused(t, 403, "owner-refused", caller, "POST", devicesPath, forAnn)
 	}
-	e.Refused(t, 403, "people-only", "qits:agent", "POST", devicesPath, forAnn)
-	if d := addDevice(t, e, testkit.QitsIdp, "tablet", map[string]any{"owner": strings.ToUpper(annID)}); d.Owner != annID || d.CreatedBy != testkit.QitsIdp {
-		t.Errorf("%+v", d)
+	tablet := addDevice(t, e, testkit.QitsIdp, "tablet", map[string]any{"owner": strings.ToUpper(annID)})
+	if tablet.Owner != annID || tablet.CreatedBy != testkit.QitsIdp {
+		t.Errorf("%+v", tablet)
 	}
 	if d := addDevice(t, e, "qits:admin-agent", "box", nil); d.Owner != "a-qits:admin-agent" {
 		t.Errorf("%+v", d)
 	}
 	e.Refused(t, 400, "invalid-request", testkit.QitsIdp, "POST", devicesPath, theDevice("new", nil))
-	for _, service := range []string{testkit.QitsIdp, "dev-qits-ci"} { // a service has none, also when it names itself
-		e.Refused(t, 400, "invalid-request", service, "POST", devicesPath, theDevice("own", map[string]any{"owner": service}))
-	}
+	e.Refused(t, 400, "invalid-request", testkit.QitsIdp, "POST", devicesPath, theDevice("own", map[string]any{"owner": testkit.QitsIdp}))
 	e.Must(t, ann, "DELETE", one, nil, nil)
 	if got := devicesOf(t, e, ann, "") + "|" + devicesOf(t, e, ann, "?removed=true"); got != "tablet|phone tablet" {
 		t.Error(got)
 	}
-	var left dev
-	e.Must(t, testkit.Admin, "DELETE", devicesPath+"/"+addDevice(t, e, bob, "laptop", nil).ID, nil, &left)
-	if left.RemovedAt == nil || *left.RemovedReason != "removed" || *left.RemovedBy == left.Owner {
-		t.Errorf("%+v", left)
+	var byIdp dev
+	e.Must(t, testkit.QitsIdp, "DELETE", devicesPath+"/"+tablet.ID, nil, &byIdp)
+	if byIdp.RemovedAt == nil || *byIdp.RemovedReason != "removed" || *byIdp.RemovedBy != testkit.QitsIdp {
+		t.Errorf("%+v", byIdp)
+	}
+	for i, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin"} {
+		var left dev
+		e.Must(t, caller, "DELETE", devicesPath+"/"+addDevice(t, e, bob, fmt.Sprintf("laptop-%d", i), nil).ID, nil, &left)
+		if left.RemovedAt == nil || *left.RemovedReason != "removed" || *left.RemovedBy == left.Owner {
+			t.Errorf("%s: %+v", caller, left)
+		}
 	}
 }
 
@@ -311,7 +325,15 @@ AllowedIPs = 10.231.0.0/16
 	if out.Config != want {
 		t.Errorf("%s\nwant\n%s", out.Config, want)
 	}
+	for _, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin", testkit.QitsIdp} {
+		var conn struct{ Device string }
+		e.Must(t, caller, "GET", devicesPath+"/"+d.ID+"/connection", nil, &conn)
+		if conn.Device != d.ID {
+			t.Errorf("%s: %+v", caller, conn)
+		}
+	}
 	e.Refused(t, 404, "unknown-device", bob, "GET", devicesPath+"/"+d.ID+"/connection", nil)
+	e.Refused(t, 403, "people-only", "dev-qits-ci", "GET", devicesPath+"/"+d.ID+"/connection", nil)
 }
 
 func TestOnlyTheEntranceHasTheDevices(t *testing.T) {
