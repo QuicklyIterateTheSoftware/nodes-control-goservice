@@ -167,7 +167,12 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetTerminal:   readers,
 		apigen.OpCloseTerminal: writers,
 	})
-	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterNodes(mux, d, func(op apicall.Operation, next http.Handler) http.Handler {
+		if op == apigen.OpRunCleanup {
+			next = plainRun(next)
+		}
+		return signedIn(op, next)
+	}, d.failed, wire)
 	apigen.RegisterTerminals(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)

@@ -158,7 +158,10 @@ func TestTheBodyOfACleanupRun(t *testing.T) {
 	}
 	before := len(runsOf(t, e, "alpha"))
 	for _, body := range []string{`{"unusedFor":"9m"}`, `{"unusedFor":"599s"}`, `{"unusedFor":"31d"}`, `{"unusedFor":"2592001s"}`, `{"unusedFor":"99999d"}`, `{"unusedFor":"soon"}`, `{"unusedFor":"-1h"}`, `{"unusedFor":"2027-01-01T00:00:00Z"}`,
-		`{"unusedFor":3600}`, `{"dryRun":"no"}`, `[]`} {
+		`{"unusedFor":3600}`, `{"dryRun":"no"}`, `[]`, `{"dryRun":false`,
+		// Without a refusal these would be a run with the default of an hour.
+		`{"dryRun":false,"unused_for":"7d"}`, `{"dryRun":false,"UnusedFor":"7d"}`, `{"dryRun":false,"unusedFor":""}`, `{"dryRun":false,"unusedFor":" "}`, `{"unusedFor":""}`, `{"dry_run":true}`,
+		`{"dryRun":false,"unusedFor":"7d","x":"` + strings.Repeat("x", 5000) + `"}`} {
 		e.Refused(t, 400, "invalid-request", testkit.Admin, "POST", runsPath("alpha"), body)
 	}
 	if after := len(runsOf(t, e, "alpha")); after != before || alpha.named(t) != nil {
