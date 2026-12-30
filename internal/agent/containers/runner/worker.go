@@ -307,7 +307,7 @@ func (r *Runner) publish(ctx context.Context, id string, it *item, s *situation,
 		break
 	}
 	if p.state != "" {
-		shown = &control.ReportedContainer{ID: id, Generation: p.generation, State: p.state, Health: "none"}
+		shown = &control.ReportedContainer{ID: id, Generation: p.generation, State: p.state, Health: "none", PullFailed: p.pullFailed}
 		if s.want != nil {
 			shown.Consumer, shown.Image = s.want.Consumer, s.want.Spec.Image
 		}
@@ -334,7 +334,7 @@ func (r *Runner) publish(ctx context.Context, id string, it *item, s *situation,
 	}
 	it.docker = docker
 	if d := p.shown; d != nil && d.State.Running {
-		shown.LimitMb, shown.LimitChange = it.inForce(s.want, d)
+		shown.LimitMb, shown.LimitChange = it.inForce(s.want, d, p.pullFailed)
 	}
 	if !reflect.DeepEqual(it.shown, shown) {
 		it.shown = shown
@@ -345,11 +345,11 @@ func (r *Runner) publish(ctx context.Context, id string, it *item, s *situation,
 
 // inForce is the memory limit of a container that runs, in MiB, and the number of the change that it belongs to, each nil when
 // it is not known: only the worker of the container changes it, so what Docker shows counts when that has the answer. The lock is held.
-func (it *item) inForce(w *control.WantedContainer, d *engine.Details) (mb, change *int64) {
+func (it *item) inForce(w *control.WantedContainer, d *engine.Details, kept bool) (mb, change *int64) {
 	if !it.held.is(d) || d.Memory < 1<<20 {
 		return nil, nil
 	}
-	if w != nil && w.MemoryChange > 0 && generation(d) == w.Generation && limited(d, w) {
+	if w != nil && w.MemoryChange > 0 && (generation(d) == w.Generation || kept) && limited(d, w) {
 		it.limit = limit{d.ID, d.Memory, w.MemoryChange}
 	}
 	if of := it.limit; of.container == d.ID && of.bytes == d.Memory {

@@ -1,38 +1,23 @@
 package server_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// told are the NodesChanged since the last call, each as "node change,change; node ...", with the numbers of
-// the nodes.
+// told are the tellings of changed nodes since the last call, each as "node change,change; node ...", with the numbers of
+// the nodes. The live stream has the same nodes at the same moments (livechanges_test.go), without what changed.
 func told(t *testing.T, e *testkit.Env) (out []string) {
 	t.Helper()
-	for _, event := range e.Events.Take(bus.NodesChanged) {
-		raw, err := json.Marshal(event.Payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var payload struct {
-			Nodes []struct {
-				NodeID  string
-				Changes []string
-			}
-		}
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			t.Fatal(err)
-		}
+	for _, telling := range e.Told.Take() {
 		var all []string
-		for _, n := range payload.Nodes {
-			all = append(all, strings.TrimLeft(n.NodeID[len(n.NodeID)-3:], "0")+" "+strings.Join(n.Changes, ","))
+		for _, n := range telling {
+			all = append(all, strings.TrimLeft(n.Node[len(n.Node)-3:], "0")+" "+strings.Join(n.What, ","))
 		}
 		out = append(out, strings.Join(all, "; "))
 	}
@@ -111,22 +96,20 @@ func TestWhatIsTold(t *testing.T) {
 	}
 }
 
-// The payload has ids and names of changes, and nothing else.
-func TestThePayloadOfNodesChanged(t *testing.T) {
+// A change of a node is told to the live stream only: nothing goes on the event bus (nodes-104).
+func TestAChangedNodeIsNoEvent(t *testing.T) {
 	h := atHome(t)
 	h.Quiet(t)
 	h.reports(2, "laptop", "lan 192.168.1.77")
-	events := h.Events.Take()
-	if len(events) != 1 {
-		t.Fatalf("events %+v", events)
+	if got := told(t, h.Env); fmt.Sprint(got) != "[2 report]" {
+		t.Errorf("told %q", got)
 	}
-	raw, err := json.Marshal(events[0].Payload)
-	if want := `{"nodes":[{"nodeId":"` + testkit.ID(2) + `","changes":["report"]}]}`; err != nil || string(raw) != want || events[0].Name != "NodesChanged" || events[0].Description != "changed nodes: 1" {
-		t.Errorf("%s %q %s", events[0].Name, events[0].Description, raw)
+	if events := h.Events.Take(); len(events) != 0 {
+		t.Errorf("published %+v", events)
 	}
 }
 
-// A path that flaps, on every node at once, makes one event a minute.
+// A path that flaps, on every node at once, is told once a minute.
 func TestAFlappingPathIsBounded(t *testing.T) {
 	h := atHome(t)
 	h.Quiet(t)
@@ -142,7 +125,7 @@ func TestAFlappingPathIsBounded(t *testing.T) {
 		events = append(events, rest(t, h.Env, 5*time.Second)...)
 	}
 	if len(events) != minutes+1 { // the first at once, and then one at the end of each minute
-		t.Errorf("%d events in %d minutes: %q", len(events), minutes, events)
+		t.Errorf("told %d times in %d minutes: %q", len(events), minutes, events)
 	}
 	if last := events[len(events)-1]; last != "2 paths; 3 paths; 4 paths" {
 		t.Errorf("the last one: %s", last)

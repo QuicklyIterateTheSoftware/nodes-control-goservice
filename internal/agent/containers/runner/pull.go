@@ -53,13 +53,13 @@ func (r *Runner) fetch(ctx context.Context, id string, it *item, s *situation, s
 		return result{}
 	case err == nil:
 		if _, err := r.docker.Image(ctx, w.Spec.Image); engine.IsNotFound(err) && !r.vanishes(it, w.Generation) {
-			return r.fails(ctx, id, w.Generation, "the image "+w.Spec.Image+" was pulled, and Docker does not have it")
+			return r.pullFails(ctx, id, w.Generation, "the image "+w.Spec.Image+" was pulled, and Docker does not have it")
 		}
 		return result{more: true}
 	case mine.Err() != nil: // it is not wanted any more
 		return result{more: true}
 	case errors.As(err, &failure):
-		return r.fails(ctx, id, w.Generation, "the image "+w.Spec.Image+" could not be pulled: "+veilOf(secrets).text(failure.reason))
+		return r.pullFails(ctx, id, w.Generation, "the image "+w.Spec.Image+" could not be pulled: "+veilOf(secrets).text(failure.reason))
 	}
 	return r.blame(ctx, "the image cannot be pulled", err)
 }

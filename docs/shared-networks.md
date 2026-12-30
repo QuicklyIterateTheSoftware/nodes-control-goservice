@@ -355,7 +355,7 @@ What a mistake cuts off:
 | Part, built once here | qits-5485 (proxy) | qits-5348 (devices) |
 |---|---|---|
 | shares in the list, and "which node has this address" | decides which hosts go through the network | decides what a device may reach |
-| relay with VIP list, ports and limits | used as it is | the *only* target of a device's packets |
+| relay with VIP list, ports and limits | used as it is | the *only* target of a device's packets; since nodes-137 also that of another node |
 | DNS at the first address of the share | fallback where the home router hides private addresses | `DNS =` of its config. It has to answer **all** names, as a phone sends every question there |
 | trial, checks and way back | moving `node-b` and `node-a` off the companion | no |
 
@@ -369,6 +369,7 @@ What a mistake cuts off:
    at `192.168.188.1` answered them today. A router that filters private addresses would not.
 2. **Only while all services are in one swarm.** A phone's `AllowedIPs` are fixed in its config. As soon as qits-5343 puts a service into a second shared subnet, plain WireGuard clients need a new config. And the
    gateway then has to pass a device's packets on to another node, which is not in this design. qits-5348 has to say how; qits-5344 has to know of it.
+   **Solved:** the configs lead all of `10.231.0.0/16` into the tunnel (nodes-45), and the entrance passes TCP 443 on to the node that shares, with its own address (nodes-137; contract, 21.4).
 3. **T3 is enough to build and try both,** as the platform host shares from then on. `needs: VERIFIED` waits for more than they need.
 4. **qits-5485 needs `on` as the default for a new computer:** it has no old VPN to fall back to, so a trial protects nothing. The control service sets that at the join, once T6 is through, and it counts after the first check of the way has passed.
 

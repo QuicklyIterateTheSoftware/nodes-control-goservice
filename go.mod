@@ -18,13 +18,13 @@ require (
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
-	qits.wohlben.eu/public-ingress-golib v0.20261230.83120
-	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.122355
+	qits.wohlben.eu/public-ingress-golib v0.20261230.93306
+	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261230.90157
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
-	qits.wohlben.eu/qits-integrations-golib v0.20261229.203008
+	qits.wohlben.eu/qits-integrations-golib v0.20261230.93454
 	qits.wohlben.eu/qits-system-golden-masters v0.20261229.233724
 )
 

@@ -5,14 +5,18 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -434,7 +438,7 @@ func (b *blockingPTY) SetWriteDeadline(t time.Time) error {
 }
 
 func (b *blockingPTY) Resize(context.Context, int, int) error { return nil }
-func (b *blockingPTY) ExitCode(context.Context) (int, error) { return 0, nil }
+func (b *blockingPTY) ExitCode(context.Context) (int, error)  { return 0, nil }
 
 func (b *blockingPTY) Close() error {
 	b.mu.Lock()
@@ -713,5 +717,416 @@ func TestServeReturnsPromptlyOnCtxCancel(t *testing.T) {
 	}
 	if !pty.isClosed() {
 		t.Fatal("expected pty.Close() to be called on ctx cancel")
+	}
+}
+
+func TestExecTerminalTag(t *testing.T) {
+	if got := execTerminalTag("00000000-0000-4000-8000-000000000010"); got != "00000000-0000-4000-8000-000000000010" {
+		t.Fatalf("valid UUID tag altered: %q", got)
+	}
+	if got := execTerminalTag("abc_DEF-123"); got != "abc_DEF-123" {
+		t.Fatalf("valid tag altered: %q", got)
+	}
+	for _, bad := range []string{"", "has space", "a;rm -rf /", "a$b", "a=b", "a/b"} {
+		t1 := execTerminalTag(bad)
+		t2 := execTerminalTag(bad)
+		if len(t1) != 32 || !isValidTerminalTag(t1) {
+			t.Fatalf("fallback for %q = %q, want 32-char hex", bad, t1)
+		}
+		if t1 == t2 {
+			t.Fatalf("fallback for %q produced identical tags %q", bad, t1)
+		}
+	}
+}
+
+func TestExecTagAndCleanupOnClose(t *testing.T) {
+	startManaged := func(t *testing.T, ctx context.Context) (*enginetest.Engine, *engine.Client, string) {
+		t.Helper()
+		d := enginetest.New(t)
+		d.Load("example:1", enginetest.Image{})
+		cli := engine.New(d.Socket)
+		cid, _, err := cli.Create(ctx, engine.Spec{
+			Name: "managed-app", Image: "example:1", Labels: map[string]string{"qits.nodes.id": "m1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cli.Start(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		return d, cli, cid
+	}
+
+	t.Run("normal FrameClose runs cleanup after PTY close with env nil", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		d, cli, cid := startManaged(t, ctx)
+
+		var ptyClosed atomic.Bool
+		var cleanupSawPTYClosed atomic.Bool
+		d.OnExec(func(_ string, _, _ []string, rw io.ReadWriter) int {
+			buf := make([]byte, 32)
+			for {
+				if _, err := rw.Read(buf); err != nil {
+					ptyClosed.Store(true)
+					return 0
+				}
+			}
+		})
+		d.OnExecRun(func(_ string, _, _ []string, _ io.ReadWriter) int {
+			cleanupSawPTYClosed.Store(ptyClosed.Load())
+			return 0
+		})
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			_ = rc.EnableFullDuplex()
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			for {
+				f, err := ReadFrame(r.Body)
+				if err != nil {
+					return
+				}
+				if f.Kind == FrameReady {
+					_ = WriteFrame(w, FrameClose, nil)
+					_ = rc.Flush()
+				}
+				if f.Kind == FrameExit {
+					return
+				}
+			}
+		}))
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(cli, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 20 * time.Millisecond
+
+		const termID = "00000000-0000-4000-8000-000000000101"
+		sh := "bash"
+		runner.Serve(ctx, c, nil, control.WantedTerminal{
+			ID: termID, Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+		})
+
+		if !cleanupSawPTYClosed.Load() {
+			t.Fatal("expected cleanup exec to run strictly after PTY closed")
+		}
+		execs := d.Execs()
+		if len(execs) != 2 {
+			t.Fatalf("expected 2 execs (session + cleanup), got %d: %+v", len(execs), execs)
+		}
+		sess, clean := execs[0], execs[1]
+		wantEnv := []string{"TERM=xterm-256color", "QITS_TERMINAL=" + termID}
+		if !slices.Equal(sess.Env, wantEnv) || !slices.Equal(sess.Cmd, []string{"bash"}) || !sess.Tty {
+			t.Fatalf("unexpected session exec: %+v", sess)
+		}
+		wantCleanCmd := []string{"bash", "-c", execCleanupScript, "_", termID}
+		if !slices.Equal(clean.Cmd, wantCleanCmd) || len(clean.Env) != 0 || clean.Tty || clean.AttachStdin || clean.AttachStdout || clean.AttachStderr {
+			t.Fatalf("unexpected cleanup exec: %+v", clean)
+		}
+	})
+
+	t.Run("agent ctx cancel still runs cleanup", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d, cli, cid := startManaged(t, ctx)
+
+		d.OnExec(func(_ string, _, _ []string, rw io.ReadWriter) int {
+			buf := make([]byte, 32)
+			for {
+				if _, err := rw.Read(buf); err != nil {
+					return 0
+				}
+			}
+		})
+
+		readyCh := make(chan struct{})
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			f, err := ReadFrame(r.Body)
+			if err != nil || f.Kind != FrameReady {
+				return
+			}
+			close(readyCh)
+			<-r.Context().Done()
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(cli, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 20 * time.Millisecond
+
+		const termID = "00000000-0000-4000-8000-000000000102"
+		sh := "sh"
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runner.Serve(ctx, c, nil, control.WantedTerminal{
+				ID: termID, Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+			})
+		}()
+		<-readyCh
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("Serve did not return after ctx cancel")
+		}
+
+		execs := d.Execs()
+		if len(execs) != 2 || !execs[1].Started || len(execs[1].Env) != 0 || execs[1].Cmd[4] != termID {
+			t.Fatalf("expected cleanup exec after ctx cancel, got %+v", execs)
+		}
+	})
+
+	t.Run("concurrent sessions get distinct tags", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		d, cli, cid := startManaged(t, ctx)
+
+		d.OnExec(func(_ string, _, _ []string, rw io.ReadWriter) int {
+			buf := make([]byte, 32)
+			for {
+				if _, err := rw.Read(buf); err != nil {
+					return 0
+				}
+			}
+		})
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			_ = rc.EnableFullDuplex()
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			for {
+				f, err := ReadFrame(r.Body)
+				if err != nil {
+					return
+				}
+				if f.Kind == FrameReady {
+					_ = WriteFrame(w, FrameClose, nil)
+					_ = rc.Flush()
+				}
+				if f.Kind == FrameExit {
+					return
+				}
+			}
+		}))
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(cli, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 15 * time.Millisecond
+
+		sh := "sh"
+		var wg sync.WaitGroup
+		for _, id := range []string{"00000000-0000-4000-8000-000000000201", "00000000-0000-4000-8000-000000000202"} {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				runner.Serve(ctx, c, nil, control.WantedTerminal{
+					ID: id, Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+				})
+			}(id)
+		}
+		wg.Wait()
+
+		var sessionTags, cleanupTags []string
+		for _, ex := range d.Execs() {
+			if ex.Tty {
+				for _, kv := range ex.Env {
+					if v, ok := strings.CutPrefix(kv, "QITS_TERMINAL="); ok {
+						sessionTags = append(sessionTags, v)
+					}
+				}
+			} else if len(ex.Cmd) == 5 {
+				cleanupTags = append(cleanupTags, ex.Cmd[4])
+			}
+		}
+		slices.Sort(sessionTags)
+		slices.Sort(cleanupTags)
+		want := []string{"00000000-0000-4000-8000-000000000201", "00000000-0000-4000-8000-000000000202"}
+		if !slices.Equal(sessionTags, want) || !slices.Equal(cleanupTags, want) {
+			t.Fatalf("sessionTags=%v cleanupTags=%v want=%v", sessionTags, cleanupTags, want)
+		}
+	})
+
+	t.Run("stopped container degrades gracefully without failing Serve", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		d, cli, cid := startManaged(t, ctx)
+
+		d.OnExec(func(_ string, _, _ []string, rw io.ReadWriter) int {
+			buf := make([]byte, 32)
+			for {
+				if _, err := rw.Read(buf); err != nil {
+					return 0
+				}
+			}
+		})
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			_ = rc.EnableFullDuplex()
+			w.WriteHeader(http.StatusOK)
+			_ = rc.Flush()
+			for {
+				f, err := ReadFrame(r.Body)
+				if err != nil {
+					return
+				}
+				if f.Kind == FrameReady {
+					// Stop container before closing so the follow-up cleanup exec hits 409 Conflict.
+					_, _ = cli.Stop(ctx, cid, 0)
+					_ = WriteFrame(w, FrameClose, nil)
+					_ = rc.Flush()
+				}
+				if f.Kind == FrameExit {
+					return
+				}
+			}
+		}))
+		defer srv.Close()
+
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		c := &control.Client{Base: srv.URL, Audience: "nodes-control.example.org", HTTP: srv.Client(), Now: time.Now, ID: "00000000-0000-4000-8000-000000000001", Key: priv}
+		runner := NewRunner(cli, slog.New(slog.DiscardHandler))
+		runner.execCloseWait = 15 * time.Millisecond
+
+		sh := "sh"
+		runner.Serve(ctx, c, nil, control.WantedTerminal{
+			ID: "00000000-0000-4000-8000-000000000103", Kind: control.TerminalKindExec, Container: &cid, Shell: &sh,
+		})
+	})
+}
+
+func TestExecCleanupScriptSubprocesses(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	if _, err := exec.LookPath("tr"); err != nil {
+		t.Skip("tr not available")
+	}
+	if _, err := exec.LookPath("grep"); err != nil {
+		t.Skip("grep not available")
+	}
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("/proc/self/environ not available")
+	}
+
+	pathEnv := "PATH=" + os.Getenv("PATH")
+	tagA := "test-cleanup-a-" + execTerminalTag("")
+	tagB := "test-cleanup-b-" + execTerminalTag("")
+
+	// 1. Clean close (no matching processes) exits immediately without sleeping and emits nothing.
+	startClean := time.Now()
+	cleanCmd := exec.Command("sh", "-c", execCleanupScript, "_", tagA)
+	cleanCmd.Env = []string{pathEnv}
+	var cleanOut, cleanErr bytes.Buffer
+	cleanCmd.Stdout = &cleanOut
+	cleanCmd.Stderr = &cleanErr
+	if err := cleanCmd.Run(); err != nil {
+		t.Fatalf("clean-close cleanup script failed: %v (stderr=%q)", err, cleanErr.String())
+	}
+	if elapsed := time.Since(startClean); elapsed > 700*time.Millisecond {
+		t.Fatalf("clean-close cleanup took %v; expected immediate return without sleep", elapsed)
+	}
+	if cleanOut.Len() != 0 || cleanErr.Len() != 0 {
+		t.Fatalf("expected empty output, got stdout=%q stderr=%q", cleanOut.String(), cleanErr.String())
+	}
+
+	// 2. Spawn a SIGTERM-ignoring process (tagA), a normal process (tagA), and a bystander (tagB).
+	startChild := func(script, tag string) *exec.Cmd {
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = []string{pathEnv, "QITS_TERMINAL=" + tag}
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start child %q: %v", script, err)
+		}
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+		})
+		return cmd
+	}
+
+	// Ready pipe ensures victimTerm has installed `trap "" TERM` before the cleanup script runs.
+	rReady, wReady, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	victimTerm := exec.Command("sh", "-c", `trap "" TERM; printf ok >&3; exec sleep 60`)
+	victimTerm.Env = []string{pathEnv, "QITS_TERMINAL=" + tagA}
+	victimTerm.ExtraFiles = []*os.File{wReady}
+	if err := victimTerm.Start(); err != nil {
+		t.Fatalf("start victimTerm: %v", err)
+	}
+	_ = wReady.Close()
+	t.Cleanup(func() {
+		if victimTerm.Process != nil {
+			_ = victimTerm.Process.Kill()
+		}
+		_ = victimTerm.Wait()
+	})
+	readyBuf := make([]byte, 2)
+	if _, err := io.ReadFull(rReady, readyBuf); err != nil {
+		t.Fatalf("waiting for victimTerm trap setup: %v", err)
+	}
+	_ = rReady.Close()
+
+	victimNormal := startChild("exec sleep 60", tagA)
+	bystander := startChild("exec sleep 60", tagB)
+
+	// Run cleanup script for tagA (without QITS_TERMINAL in its own environment).
+	runCmd := exec.Command("sh", "-c", execCleanupScript, "_", tagA)
+	runCmd.Env = []string{pathEnv}
+	var outBuf, errBuf bytes.Buffer
+	runCmd.Stdout = &outBuf
+	runCmd.Stderr = &errBuf
+	if err := runCmd.Run(); err != nil {
+		t.Fatalf("cleanup script failed: %v (stderr=%q)", err, errBuf.String())
+	}
+	if outBuf.Len() != 0 || errBuf.Len() != 0 {
+		t.Fatalf("cleanup script emitted output: stdout=%q stderr=%q", outBuf.String(), errBuf.String())
+	}
+
+	waitSignal := func(name string, cmd *exec.Cmd) syscall.Signal {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Fatalf("%s: expected ExitError, got %v", name, err)
+			}
+			ws, ok := exitErr.Sys().(syscall.WaitStatus)
+			if !ok || !ws.Signaled() {
+				t.Fatalf("%s: expected signaled exit, got %v", name, exitErr)
+			}
+			return ws.Signal()
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not exit after cleanup", name)
+			return 0
+		}
+	}
+
+	if sig := waitSignal("victimTerm", victimTerm); sig != syscall.SIGKILL {
+		t.Fatalf("victimTerm killed by %v, want SIGKILL", sig)
+	}
+	if sig := waitSignal("victimNormal", victimNormal); sig != syscall.SIGTERM {
+		t.Fatalf("victimNormal killed by %v, want SIGTERM", sig)
+	}
+	// Bystander carrying tagB must still be alive.
+	if err := syscall.Kill(bystander.Process.Pid, 0); err != nil {
+		t.Fatalf("bystander process with different tag was killed: %v", err)
 	}
 }

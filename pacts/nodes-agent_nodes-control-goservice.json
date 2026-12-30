@@ -12793,6 +12793,7 @@
               "tmpfs",
               "swap",
               "process-sandbox",
+              "keep-on-pull-failure",
               "terminal",
               "cleanup-run"
             ],

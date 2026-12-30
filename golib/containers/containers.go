@@ -78,6 +78,7 @@ type Container struct {
 	OutOfMemory bool       `json:"outOfMemory"`
 	Health      string     `json:"health"` // none, starting, healthy or unhealthy
 	Problem     *string    `json:"problem"`
+	PullFailed  bool       `json:"pullFailed"`
 	ImageDigest *string    `json:"imageDigest"`
 	// MemoryMb is the wanted limit, and MemoryChange the number of its last change.
 	MemoryMb     int   `json:"memoryMb"`
