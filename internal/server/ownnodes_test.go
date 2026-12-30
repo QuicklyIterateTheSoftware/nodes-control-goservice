@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"encoding/json"
 	"io/fs"
+	"reflect"
 	"testing"
 	"testing/fstest"
 
@@ -49,9 +51,13 @@ func TestTheUpdateKeepsTheNodes(t *testing.T) {
 		testkit.ID(1), testkit.ID(2), testkit.Key("a"), testkit.SigningKey("a")); err != nil {
 		t.Fatal(err)
 	}
-	rows := func() (out string) {
+	rows := func() (out []map[string]any) {
 		t.Helper()
-		if err := pool.QueryRow(t.Context(), "SELECT json_agg(n ORDER BY id)::text FROM node n").Scan(&out); err != nil {
+		var raw string
+		if err := pool.QueryRow(t.Context(), "SELECT json_agg(n ORDER BY id)::text FROM node n").Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out
@@ -60,8 +66,16 @@ func TestTheUpdateKeepsTheNodes(t *testing.T) {
 	if _, err := db.Migrate(t.Context(), pool, migrations.FS, db.MigrateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if is := rows(); is != was {
-		t.Errorf("before %s\nafter  %s", was, is)
+	is := rows()
+	if len(is) != len(was) {
+		t.Fatalf("before %d rows, after %d rows", len(was), len(is))
+	}
+	for i := range was {
+		for k, v := range was[i] {
+			if !reflect.DeepEqual(is[i][k], v) {
+				t.Errorf("row %d column %q: before %#v, after %#v", i, k, v, is[i][k])
+			}
+		}
 	}
 	var linked int
 	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM node n JOIN system_target s ON s.id = n.id AND s.node_id = n.id AND s.name = n.target_name").Scan(&linked); err != nil || linked != 2 {

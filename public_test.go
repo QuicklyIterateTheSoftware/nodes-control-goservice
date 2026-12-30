@@ -86,7 +86,7 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	stop()
 	ends(done)
-	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 || got.Issuer != issuer ||
+	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent /join/public-ingress" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 || got.Issuer != issuer ||
 		got.DrainTimeout != publicingress.DefaultMaxRequestDuration { // so no request is cut when the door closes
 		t.Errorf("%+v", got)
 	}
