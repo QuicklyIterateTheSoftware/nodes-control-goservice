@@ -27,8 +27,8 @@ import (
 
 // told is what the listeners of the events of qits-system and qits-idp did.
 type told struct {
-	users   []string
-	pokes   int
+	users []string
+	pokes int
 }
 
 func (n *told) Poke() { n.pokes++ }

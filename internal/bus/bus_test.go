@@ -16,9 +16,9 @@ import (
 )
 
 type fake struct {
-	users   []string
-	pokes   int
-	err     error
+	users []string
+	pokes int
+	err   error
 }
 
 func (f *fake) Poke() { f.pokes++ }
