@@ -273,16 +273,24 @@ func find(ctx context.Context, q *store.Queries, target string) (store.Node, err
 
 // details are what belongs to the nodes, by node id.
 type details struct {
-	addresses map[string][]store.PublicAddress
-	ports     map[string][]store.AllowedPort
-	tokens    map[string]store.ListJoinTokensRow
-	reported  map[string][]store.ReportedAddress
-	docker    map[string]store.DockerAgent
-	windows   map[string]windows
+	addresses       map[string][]store.PublicAddress
+	ports           map[string][]store.AllowedPort
+	tokens          map[string]store.ListJoinTokensRow
+	reported        map[string][]store.ReportedAddress
+	docker          map[string]store.DockerAgent
+	publicEndpoints map[string]store.PublicEndpoint
+	windows         map[string]windows
 }
 
 func readDetails(ctx context.Context, q *store.Queries) (details, error) {
-	d := details{map[string][]store.PublicAddress{}, map[string][]store.AllowedPort{}, map[string]store.ListJoinTokensRow{}, map[string][]store.ReportedAddress{}, map[string]store.DockerAgent{}, nil}
+	d := details{
+		addresses:       map[string][]store.PublicAddress{},
+		ports:           map[string][]store.AllowedPort{},
+		tokens:          map[string]store.ListJoinTokensRow{},
+		reported:        map[string][]store.ReportedAddress{},
+		docker:          map[string]store.DockerAgent{},
+		publicEndpoints: map[string]store.PublicEndpoint{},
+	}
 	addresses, err := publicAddresses(ctx, q)
 	if err != nil {
 		return d, err
@@ -317,6 +325,13 @@ func readDetails(ctx context.Context, q *store.Queries) (details, error) {
 	}
 	if err != nil {
 		return d, err
+	}
+	pes, err := q.ListPublicEndpoints(ctx)
+	if err != nil {
+		return d, err
+	}
+	for _, pe := range pes {
+		d.publicEndpoints[pe.NodeID] = pe
 	}
 	d.windows, err = readWindows(ctx, q)
 	return d, err
@@ -372,14 +387,34 @@ func (n *Nodes) viewOf(ctx context.Context, q *store.Queries, id string) (apigen
 }
 
 func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
+	kind, err := apigen.ParseNodeKind(node.Kind)
+	if err != nil {
+		return apigen.Node{}, err
+	}
 	out := apigen.Node{
-		ID: node.ID, Target: node.TargetName, Name: node.Name, NameProblem: nil,
+		ID: node.ID, Kind: kind, Target: node.TargetName, Name: node.Name, NameProblem: nil,
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
 		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, AllotmentsApply: node.AllotmentsApply, Maintenance: d.windows[node.ID].at(n.Now()).view(),
 		Health: healthOf(d.docker[node.ID].Health, d.docker[node.ID].HealthSince),
 		Proxy:  node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
+	}
+	if isPublicEndpoint(node) {
+		if pe, ok := d.publicEndpoints[node.ID]; ok {
+			status := &apigen.PublicEndpointStatus{
+				ManagementPort:  pe.ManagementPort,
+				CertFingerprint: pe.CertFingerprint,
+				PinnedAt:        pe.PinnedAt,
+				EnrollExpiresAt: nil,
+				PinnedVersion:   nil,
+			}
+			if pe.CertFingerprint == nil && pe.EnrollExpiresAt != nil && n.Now().Before(*pe.EnrollExpiresAt) {
+				status.EnrollExpiresAt = pe.EnrollExpiresAt
+				status.PinnedVersion = pe.PinnedVersion
+			}
+			out.PublicEndpoint = status
+		}
 	}
 	if node.NameProblem != nil {
 		problem, err := apigen.ParseNameProblem(*node.NameProblem)
@@ -414,7 +449,6 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 			out.Report.Addresses = append(out.Report.Addresses, apigen.ReportedAddress{Address: a.Address.String(), Interface: a.Interface, Kind: kind})
 		}
 	}
-	var err error
 	if out.Capabilities, err = capabilities(node, d); err != nil {
 		return out, err
 	}
@@ -454,6 +488,9 @@ func (n *Nodes) changeNode(ctx context.Context, target string, do func(*tx, stor
 // direct connections and the network that it shares, which work again when it is back.
 func (n *Nodes) Remove(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if err := t.lockWorkload(ctx); err != nil {
 			return err
 		}
@@ -526,6 +563,9 @@ func (n *Nodes) PutAllowedPorts(ctx context.Context, target string, ports []apig
 		seen[p] = true
 	}
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if _, err := t.change(ctx); err != nil {
 			return err
 		}
@@ -561,6 +601,9 @@ func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by 
 		return apigen.Node{}, err
 	}
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if _, err := t.change(ctx); err != nil {
 			return err
 		}
@@ -575,6 +618,9 @@ func (n *Nodes) PutMemoryLimit(ctx context.Context, target string, mb int32, by 
 // PutProxy switches the proxy for the programs of a machine.
 func (n *Nodes) PutProxy(ctx context.Context, target string, on bool, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if node.Proxy == on {
 			return nil
 		}
@@ -617,24 +663,47 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 	if len(addresses) > maxPublicAddresses {
 		return apigen.Node{}, Invalid("%d addresses, more than %d", len(addresses), maxPublicAddresses)
 	}
-	rows := make([]store.InsertPublicAddressParams, 0, len(addresses))
-	for _, a := range addresses {
-		address, err := publicAddress(a.Address)
-		if err != nil {
-			return apigen.Node{}, err
-		}
-		if err := validPort(a.Port); err != nil {
-			return apigen.Node{}, err
-		}
-		if a.Port != addresses[0].Port {
-			return apigen.Node{}, Invalid("a node listens on one port, not on %d and %d", addresses[0].Port, a.Port)
-		}
-		if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool { return r.Address == address }) {
-			return apigen.Node{}, Invalid("%s is listed twice", address)
-		}
-		rows = append(rows, store.InsertPublicAddressParams{Address: address, Port: a.Port})
-	}
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		rows := make([]store.InsertPublicAddressParams, 0, len(addresses))
+		if isPublicEndpoint(node) {
+			if len(addresses) == 0 {
+				return Invalid("a public-endpoint must have 1 to %d public IPv4 addresses", maxPublicAddresses)
+			}
+			for _, a := range addresses {
+				if a.Port != nil {
+					return Invalid("public-endpoint addresses do not take a port")
+				}
+				address, err := publicIPv4(a.Address)
+				if err != nil {
+					return err
+				}
+				if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool { return r.Address == address }) {
+					return Invalid("%s is listed twice", address)
+				}
+				rows = append(rows, store.InsertPublicAddressParams{NodeID: node.ID, Address: address, Port: nil})
+			}
+		} else {
+			for _, a := range addresses {
+				address, err := publicAddress(a.Address)
+				if err != nil {
+					return err
+				}
+				if a.Port == nil {
+					return Invalid("port is required for an ordinary node")
+				}
+				if err := validPort(*a.Port); err != nil {
+					return err
+				}
+				if addresses[0].Port != nil && *a.Port != *addresses[0].Port {
+					return Invalid("a node listens on one port, not on %d and %d", *addresses[0].Port, *a.Port)
+				}
+				if slices.ContainsFunc(rows, func(r store.InsertPublicAddressParams) bool { return r.Address == address }) {
+					return Invalid("%s is listed twice", address)
+				}
+				port := *a.Port
+				rows = append(rows, store.InsertPublicAddressParams{NodeID: node.ID, Address: address, Port: &port})
+			}
+		}
 		before, err := t.ListPublicAddresses(ctx)
 		if err != nil {
 			return err
@@ -654,7 +723,6 @@ func (n *Nodes) PutPublicAddresses(ctx context.Context, target string, addresses
 			return err
 		}
 		for _, row := range rows {
-			row.NodeID = node.ID
 			if err := t.InsertPublicAddress(ctx, row); err != nil {
 				return err
 			}

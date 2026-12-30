@@ -354,6 +354,7 @@ erDiagram
     text agent_version
     boolean allotments_apply "not null"
     timestamptz joined_at
+    text kind "not null"
     timestamptz last_contact_at
     integer listen_port
     integer memory_limit_mb "not null"
@@ -480,7 +481,22 @@ erDiagram
   public_address {
     uuid node_id PK, FK "not null"
     inet address PK "not null"
-    integer port "not null"
+    integer port
+  }
+  %% public_endpoint: qits.wohlben.eu/nodes-control-goservice/internal/store.PublicEndpoint (service)
+  public_endpoint {
+    uuid node_id PK, FK "not null"
+    text cert_fingerprint
+    text enroll_created_by
+    timestamptz enroll_expires_at
+    bytea enroll_token_hash UK
+    timestamptz key_expires_at
+    text key_id
+    integer management_port "not null"
+    boolean outside "not null"
+    timestamptz pinned_at
+    text pinned_version
+    text script_sha256 FK
   }
   %% removed_node_images: qits.wohlben.eu/nodes-control-goservice/internal/store.RemovedNodeImage (service)
   removed_node_images {
@@ -833,6 +849,8 @@ erDiagram
   path }o--|| node : "node_id"
   path }o--|| node : "peer_id"
   public_address }o--|| node : "node_id"
+  public_endpoint }o--o| join_script : "script_sha256"
+  public_endpoint }o--|| node : "node_id"
   reported_address }o--|| node : "node_id"
   reported_container }o--|| node : "node_id"
   reported_service }o--|| swarm : "swarm_id"

@@ -347,11 +347,16 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		return func() map[string]any { do(); return params(admin) }
 	}
 	// allotted is a service with this memory limit of a service of the project qits, which may use 1 % of the node since then.
-	allotted := func(memoryMb any) *manager {
+	allotted := func(memoryMb any, replicas int) *manager {
 		m, body := swarm(), serviceRequest(1)
 		body["memoryMb"] = memoryMb
+		body["replicas"] = replicas
 		m.Must(t, serviceOfQits, "PUT", servicesPath+"/"+serviceID, body, nil)
-		m.runs(t)
+		if replicas == 0 {
+			m.made(t, 1, 1, "stopped", map[string]any{"replicas": 0, "running": 0, "result": m.result("healthy", nil)})
+		} else {
+			m.runs(t)
+		}
 		m.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments/qits-workspaces", map[string]any{"percent": 1}, nil)
 		m.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments", map[string]any{"state": "on"}, nil)
 		return m
@@ -445,12 +450,12 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 			m.says(t, "gone", map[string]any{"replicas": 0, "running": 0, "problem": missing,
 				"result": m.result("failed", map[string]any{"reason": "image-missing", "problem": missing})})
 		}),
-		"a swarm service past the allotment, asked by a service of the project qits": func() map[string]any { allotted(256); return params(service) },
+		"a swarm service past the allotment, asked by a service of the project qits": func() map[string]any { allotted(256, 0); return params(service) },
 		"a swarm service past the allotment whose manager answers what a definition would change, asked by a service of the project qits": func() map[string]any {
-			allotted(256).compares(t)
+			allotted(256, 0).compares(t)
 			return params(service)
 		},
-		"a swarm service without a memory limit where the allotments apply, asked by a service of the project qits": func() map[string]any { allotted(nil); return params(service) },
+		"a swarm service without a memory limit where the allotments apply, asked by a service of the project qits": func() map[string]any { allotted(nil, 1); return params(service) },
 		"a stopped service" + byAdmin: state(func() {
 			m := healthy()
 			m.Must(t, testkit.Admin, "PUT", servicesPath+"/"+serviceID+"/replicas", map[string]any{"replicas": 0, "deployment": "stop-1"}, nil)

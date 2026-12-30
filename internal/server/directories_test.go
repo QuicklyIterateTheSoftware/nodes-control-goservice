@@ -103,7 +103,11 @@ func TestDirectoriesInTheWantedList(t *testing.T) {
 	putAs(t, e, ofQits, cid(2), request(100, mounting(directory(shared, "/workspace")))) // several can have one
 	put(t, e, cid(3), request(100, nil))
 	list := alpha.take(t)
-	for i, want := range [][]wantedDirectory{{{shared, "/workspace", true, true}, {shared, "/again", false, false}}, {{shared, "/workspace", false, false}}, {}} {
+	for i, want := range [][]wantedDirectory{
+		{{Source: shared, Path: "/workspace", ReadOnly: true, Create: true}, {Source: shared, Path: "/again"}},
+		{{Source: shared, Path: "/workspace"}},
+		{},
+	} {
 		if got := list.Containers[i].Spec.Directories; got == nil || !slices.Equal(got, want) {
 			t.Errorf("%d: %+v, want %+v", i, got, want)
 		}
@@ -192,4 +196,64 @@ func TestAnAgentFromBeforeDirectories(t *testing.T) {
 	beta.free(t, 1000)
 	beta.report(t)
 	e.Must(t, testkit.Admin, "POST", at+"/start", nil, nil)
+}
+
+func TestManagedContainerDirectories(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+
+	// Without managed-directories ability, a managed or cache directory is refused (409 no-space / node-unfit).
+	managedBody := request(100, map[string]any{
+		"component": "qits-release",
+		"directories": []any{
+			map[string]any{"name": "go-cache", "path": "/go-cache", "cache": true},
+			map[string]any{"name": "work", "path": "/work", "readOnly": true},
+		},
+	})
+	e.Refused(t, 409, "node-unfit", ofQits, "PUT", containersPath+"/"+cid(1), managedBody)
+
+	// Report managed-directories ability.
+	alpha.abilities = []string{"managed-directories"}
+	alpha.report(t)
+
+	// Ordinary service caller resolves project from its token and emits Managed + Cache on WantedDirectory.
+	putAs(t, e, ofQits, cid(1), managedBody)
+	list := alpha.take(t)
+	want := []wantedDirectory{
+		{Source: "/srv/qits/qits-release/go-cache", Path: "/go-cache", Create: true, Managed: true, Cache: true},
+		{Source: "/srv/qits/qits-release/work", Path: "/work", ReadOnly: true, Create: true, Managed: true},
+	}
+	if got := list.Containers[0].Spec.Directories; !slices.Equal(got, want) {
+		t.Fatalf("wanted directories = %+v, want %+v", got, want)
+	}
+
+	// Repeating the exact same request keeps generation 1.
+	if c := putAs(t, e, ofQits, cid(1), managedBody); c.Generation != 1 {
+		t.Errorf("repeated managed request bumped generation: %+v", c)
+	}
+
+	// Ordinary caller cannot name another project (403 directory-refused).
+	otherProj := request(100, map[string]any{
+		"project":     "other",
+		"component":   "qits-release",
+		"directories": []any{map[string]any{"name": "go-cache", "path": "/go-cache"}},
+	})
+	e.Refused(t, 403, "directory-refused", ofQits, "PUT", containersPath+"/"+cid(2), otherProj)
+
+	// Cross-project admin requires explicit project, and can request for any project.
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "PUT", containersPath+"/"+cid(2), managedBody)
+	putAs(t, e, testkit.Admin, cid(2), otherProj)
+	list = alpha.take(t)
+	if got := list.Containers[1].Spec.Directories; len(got) != 1 || got[0].Source != "/srv/other/qits-release/go-cache" || !got[0].Managed {
+		t.Fatalf("admin managed directory = %+v", got)
+	}
+
+	// Validation: name without component, both name and source, neither name nor source.
+	e.Refused(t, 400, "invalid-request", ofQits, "PUT", containersPath+"/"+cid(3), request(100, mounting(map[string]any{"name": "x", "path": "/x"})))
+	e.Refused(t, 400, "invalid-request", ofQits, "PUT", containersPath+"/"+cid(3), request(100, map[string]any{
+		"component":   "qits-release",
+		"directories": []any{map[string]any{"name": "x", "source": "/srv/qits/x", "path": "/x"}},
+	}))
+	e.Refused(t, 400, "invalid-request", ofQits, "PUT", containersPath+"/"+cid(3), request(100, mounting(map[string]any{"path": "/x"})))
 }

@@ -57,6 +57,7 @@ type Engine struct {
 	noSwapLimit bool
 	devices     map[string]bool
 	paths       map[string]fs.FileMode // see SetPath
+	srvRoot     string                 // see WithSrvRoot
 	replaced    map[string]int         // see ReplaceDirectory
 	containers  map[string]*container
 	volumes     map[string]*volume
@@ -99,6 +100,9 @@ func WithRestartDelay(d time.Duration) Option { return func(e *Engine) { e.resta
 func WithVersion(version, api string) Option {
 	return func(e *Engine) { e.setVersion(version, api) }
 }
+
+// WithSrvRoot maps /srv/... bind mounts to dir on the host filesystem when checking whether a bind source exists.
+func WithSrvRoot(dir string) Option { return func(e *Engine) { e.srvRoot = dir } }
 
 // New starts one, which ends with the test. It is Docker 29.1.0 with API 1.52, without a swarm, and with /dev/kvm, /dev/fuse and /dev/net/tun. Its machine has two addresses, as every
 // one in this network.

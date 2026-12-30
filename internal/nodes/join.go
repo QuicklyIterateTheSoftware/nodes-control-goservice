@@ -80,17 +80,21 @@ func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time
 		} else if !errors.Is(err, ErrUnknownNode) {
 			return apigen.JoinToken{}, err
 		}
-	} else if _, err := n.Get(ctx, target); errors.Is(err, ErrUnknownNode) {
+	} else if existing, err := n.Get(ctx, target); errors.Is(err, ErrUnknownNode) {
 		// It can be new, or have a new name.
 		if err := n.Sync(ctx); err != nil {
 			n.Log.WarnContext(ctx, "qits-system cannot be asked for a target that is to join", "error", err)
 			return apigen.JoinToken{}, ErrSystem
 		}
-		if _, err := n.Get(ctx, target); err != nil {
+		if existing, err := n.Get(ctx, target); err != nil {
 			return apigen.JoinToken{}, err
+		} else if existing.Kind == apigen.NodeKindPublicEndpoint {
+			return apigen.JoinToken{}, ErrPublicEndpointUnsupported
 		}
 	} else if err != nil {
 		return apigen.JoinToken{}, err
+	} else if existing.Kind == apigen.NodeKindPublicEndpoint {
+		return apigen.JoinToken{}, ErrPublicEndpointUnsupported
 	}
 	key, err := n.serviceKey(ctx)
 	if err != nil {
@@ -126,6 +130,9 @@ func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time
 		}
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
+			return err
+		}
+		if err := requireOrdinaryNode(node); err != nil {
 			return err
 		}
 		n.Log.InfoContext(ctx, "a join token is made", "node", node.ID, "target", node.TargetName, "expiresAt", expires, "keyId", keyID, "outside", outside, "by", by)
@@ -181,6 +188,9 @@ func (n *Nodes) HasJoinScriptAgentVersion(ctx context.Context, version string) (
 // Uninvite takes a node's join token back.
 func (n *Nodes) Uninvite(ctx context.Context, target, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		n.Log.InfoContext(ctx, "a join token is taken back", "node", node.ID, "target", node.TargetName, "by", by)
 		if err := n.endKey(ctx, t, node.ID, 0); err != nil {
 			return err

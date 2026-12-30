@@ -102,8 +102,8 @@ type wantedTmpfs struct {
 }
 
 type wantedDirectory struct {
-	Source, Path     string
-	ReadOnly, Create bool
+	Source, Path                     string
+	ReadOnly, Create, Managed, Cache bool
 }
 
 type orphan struct {

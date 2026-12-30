@@ -21,6 +21,48 @@ SELECT * FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1;
 INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
 VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply));
 
+-- name: InsertPublicEndpointNode :exec
+INSERT INTO node (id, target_name, name_problem, revision, allotments_apply, kind)
+VALUES ($1, $2, 'in-use', 0, false, 'public-endpoint');
+
+-- name: PutPublicEndpoint :exec
+INSERT INTO public_endpoint (
+  node_id, management_port, enroll_token_hash, enroll_expires_at, enroll_created_by,
+  key_id, key_expires_at, outside, pinned_version, script_sha256
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (node_id) DO UPDATE SET
+  management_port = excluded.management_port,
+  enroll_token_hash = excluded.enroll_token_hash,
+  enroll_expires_at = excluded.enroll_expires_at,
+  enroll_created_by = excluded.enroll_created_by,
+  key_id = excluded.key_id,
+  key_expires_at = excluded.key_expires_at,
+  outside = excluded.outside,
+  pinned_version = excluded.pinned_version,
+  script_sha256 = excluded.script_sha256;
+
+-- name: GetPublicEndpoint :one
+SELECT * FROM public_endpoint WHERE node_id = $1;
+
+-- name: ListPublicEndpoints :many
+SELECT * FROM public_endpoint;
+
+-- name: PinPublicEndpoint :exec
+UPDATE public_endpoint
+SET cert_fingerprint = $2, pinned_at = $3,
+  enroll_token_hash = NULL, enroll_expires_at = NULL, enroll_created_by = NULL,
+  key_id = NULL, key_expires_at = NULL, pinned_version = NULL, script_sha256 = NULL
+WHERE node_id = $1;
+
+-- name: HasActivePublicEndpointVersion :one
+SELECT EXISTS (
+  SELECT FROM public_endpoint
+  WHERE pinned_version = $1
+    AND cert_fingerprint IS NULL
+    AND enroll_expires_at IS NOT NULL
+    AND enroll_expires_at > sqlc.arg(now)::timestamptz
+);
+
 -- name: SetTargetName :exec
 UPDATE node SET target_name = $2 WHERE id = $1;
 
@@ -93,6 +135,13 @@ WHERE js.created_at < sqlc.arg(before)::timestamptz
     WHERE jt.script_sha256 = js.sha256
       AND jt.expires_at > sqlc.arg(now)::timestamptz
       AND (jt.used_at IS NULL OR jt.used_at + make_interval(secs => sqlc.arg(used_key_seconds)::float8) > sqlc.arg(now)::timestamptz)
+  )
+  AND NOT EXISTS (
+    SELECT FROM public_endpoint pe
+    WHERE pe.script_sha256 = js.sha256
+      AND pe.cert_fingerprint IS NULL
+      AND pe.enroll_expires_at IS NOT NULL
+      AND pe.enroll_expires_at > sqlc.arg(now)::timestamptz
   );
 
 -- name: GetJoinToken :one
@@ -108,10 +157,15 @@ DELETE FROM join_token WHERE node_id = $1;
 SELECT node_id, expires_at, used_at FROM join_token;
 
 -- name: GetOutsideUntil :one
--- The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used.
--- LEAST leaves out a NULL.
-SELECT LEAST(expires_at, used_at + make_interval(secs => sqlc.arg(used_key_seconds)::float8))::timestamptz AS until
-FROM join_token WHERE outside IS NOT FALSE
+-- The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used,
+-- or of an active outside public-endpoint invitation. LEAST leaves out a NULL.
+SELECT until FROM (
+  SELECT LEAST(expires_at, used_at + make_interval(secs => sqlc.arg(used_key_seconds)::float8))::timestamptz AS until
+  FROM join_token WHERE outside IS NOT FALSE
+  UNION ALL
+  SELECT enroll_expires_at::timestamptz AS until
+  FROM public_endpoint WHERE outside IS TRUE AND cert_fingerprint IS NULL AND enroll_expires_at IS NOT NULL
+) t
 ORDER BY until DESC LIMIT 1;
 
 -- name: ListPublicAddresses :many
@@ -300,8 +354,13 @@ INSERT INTO download_key (seed, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHI
 
 -- name: EndDownloadKey :many
 INSERT INTO ended_download_key (key_id, ends_at, until)
-SELECT key_id, sqlc.arg(ends_at)::timestamptz, key_expires_at FROM join_token
-WHERE node_id = $1 AND key_id IS NOT NULL AND key_expires_at > sqlc.arg(now)::timestamptz
+SELECT k.key_id, sqlc.arg(ends_at)::timestamptz, k.key_expires_at FROM (
+  SELECT jt.key_id, jt.key_expires_at FROM join_token jt
+  WHERE jt.node_id = sqlc.arg(node_id)::uuid AND jt.key_id IS NOT NULL AND jt.key_expires_at > sqlc.arg(now)::timestamptz
+  UNION ALL
+  SELECT pe.key_id, pe.key_expires_at FROM public_endpoint pe
+  WHERE pe.node_id = sqlc.arg(node_id)::uuid AND pe.key_id IS NOT NULL AND pe.key_expires_at > sqlc.arg(now)::timestamptz
+) k
 ON CONFLICT (key_id) DO UPDATE SET ends_at = excluded.ends_at WHERE excluded.ends_at < ended_download_key.ends_at
 RETURNING key_id, ends_at, until;
 

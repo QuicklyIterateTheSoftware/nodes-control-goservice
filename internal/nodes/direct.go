@@ -108,12 +108,21 @@ func directConnections(ctx context.Context, q *store.Queries) ([]apigen.DirectCo
 	return out, nil
 }
 
-// pair are two different nodes.
+// pair are two different ordinary nodes.
 func pair(ctx context.Context, t *tx, caller, callee string) (from, to store.Node, err error) {
 	if from, err = find(ctx, t.Queries, caller); err != nil {
 		return from, to, err
 	}
-	if to, err = find(ctx, t.Queries, callee); err == nil && from.ID == to.ID {
+	if err = requireOrdinaryNode(from); err != nil {
+		return from, to, err
+	}
+	if to, err = find(ctx, t.Queries, callee); err != nil {
+		return from, to, err
+	}
+	if err = requireOrdinaryNode(to); err != nil {
+		return from, to, err
+	}
+	if from.ID == to.ID {
 		err = Invalid("a node has no connection to itself")
 	}
 	return from, to, err

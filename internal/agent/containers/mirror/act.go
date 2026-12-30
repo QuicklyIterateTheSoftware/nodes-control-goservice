@@ -652,7 +652,11 @@ func (l *Loop) leadsBack(ctx context.Context, o objects, c *engine.Container, g 
 
 // resets empties the parts for which that was asked since the last time. The mirror fills them again from the platform.
 func (l *Loop) resets(ctx context.Context, w *control.WantedMirror, o objects, v view, g gateways) error {
-	all := []part{{"git", o.git, w.Resets.Git, l.notes.Resets.Git}, {"packages", o.packages, w.Resets.Packages, l.notes.Resets.Packages}, {"images", o.images, w.Resets.Images, l.notes.Resets.Images}}
+	all := []part{
+		{"git", directory, o.git, w.Resets.Git, l.notes.Resets.Git},
+		{"packages", packagesDirectory, o.packages, w.Resets.Packages, l.notes.Resets.Packages},
+		{"images", imagesDirectory, o.images, w.Resets.Images, l.notes.Resets.Images},
+	}
 	if f := l.notes.ResetFailed; f != nil && !slices.ContainsFunc(all, func(one part) bool { return one.asked > one.done && one.reset() == f.For }) { // it was taken back
 		if err := l.write(func(n *notes) { n.ResetFailed = nil }); err != nil {
 			return err
@@ -671,8 +675,8 @@ func (l *Loop) resets(ctx context.Context, w *control.WantedMirror, o objects, v
 
 // part is one of the mirror's, with how often it was to be emptied and how often it was.
 type part struct {
-	what, volume string
-	asked, done  int64
+	what, dir, volume string
+	asked, done       int64
 }
 
 // reset is what the notes call the reset of a part.
@@ -703,7 +707,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	var old mounters
 	blocked := func() (bool, error) {
-		m, err := l.mounting(ctx, one.volume, one.volume == o.git, v, nil)
+		m, err := l.mounting(ctx, one.dir, one.volume, v, nil)
 		if err != nil {
 			waits(err.Error())
 			return true, err
@@ -726,7 +730,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 			return false, errors.Join(err, l.waitEnds(), l.settles(ctx, o, c, is.serves))
 		}
 	}
-	l.log.Info("a part of the mirror is emptied", "part", one.what, "volume", one.volume)
+	l.log.Info("a part of the mirror is emptied", "part", one.what, "directory", one.dir)
 	waits("it is done now")
 	if err := l.leadsPast(ctx, o, c, is.alive); err != nil {
 		return false, errors.Join(err, l.settles(ctx, o, c, is.serves))
@@ -741,8 +745,8 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	if err := l.stops(ctx, c); err != nil {
 		return false, err
 	}
-	h := helper{script: emptyScript, volume: one.volume, within: emptyMax}
-	if one.volume == o.git {
+	h := helper{script: emptyScript, dir: one.dir, within: emptyMax}
+	if one.what == "git" {
 		h = helper{script: emptyGitScript, hostRoot: true, within: emptyMax}
 	}
 	failed := l.helper(ctx, c.ImageID, h, o)
@@ -751,7 +755,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	if failed == nil {
 		// Whoever mounts it from here on has the new one.
-		if m, err := l.mounting(ctx, one.volume, one.volume == o.git, v, old.again); err == nil {
+		if m, err := l.mounting(ctx, one.dir, one.volume, v, old.again); err == nil {
 			old = m
 		}
 		// From here on it is empty, and no later look empties it again.
@@ -761,7 +765,7 @@ func (l *Loop) reset(ctx context.Context, w *control.WantedMirror, o objects, v 
 	}
 	if failed == nil {
 		l.filling = filling{}
-		if one.volume == o.git {
+		if one.what == "git" {
 			if l.heldUntil.Sub(l.host.Now()) < emptyMax+trialMax {
 				if err := l.holdRefill(ctx, o, c.ImageID, false); err != nil {
 					l.log.Warn("steps may begin before the mirror serves again", "error", err)
@@ -933,8 +937,8 @@ type mounters struct {
 	again []old
 }
 
-// mounting finds who mounts a volume, or with the repositories their directory itself. Those of again before are known already, so that what Docker says of them now changes nothing.
-func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v view, before []old) (m mounters, err error) {
+// mounting finds who mounts a part's directory or legacy volume. Those of again before are known already, so that what Docker says of them now changes nothing.
+func (l *Loop) mounting(ctx context.Context, dir, volume string, v view, before []old) (m mounters, err error) {
 	all, err := l.docker.Containers(ctx)
 	if err != nil {
 		return m, err
@@ -952,7 +956,7 @@ func (l *Loop) mounting(ctx context.Context, volume string, repositories bool, v
 			return m, err
 		}
 		if !slices.ContainsFunc(d.Mounts, func(m engine.MountPoint) bool {
-			return m.Type == "volume" && m.Name == volume || repositories && (m.Source == directory || strings.HasPrefix(m.Source, directory+"/"))
+			return (m.Type == "volume" && m.Name == volume) || m.Source == dir || strings.HasPrefix(m.Source, dir+"/")
 		}) {
 			continue
 		}

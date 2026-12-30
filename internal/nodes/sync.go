@@ -99,7 +99,7 @@ func (n *Nodes) Sync(ctx context.Context) error {
 			if row := seen[target.ID]; row.NodeID != nil {
 				return row.NodeID
 			}
-			if _, ok := byID[target.ID]; ok {
+			if node, ok := byID[target.ID]; ok && !isPublicEndpoint(node) {
 				return &target.ID
 			}
 			return nil
@@ -125,7 +125,7 @@ func (n *Nodes) Sync(ctx context.Context) error {
 			row, known := seen[target.ID]
 			id := nodeOf(target)
 			if id == nil { // the machine can be here already: made here, or with a target that was deleted since
-				if i := slices.IndexFunc(nodes, func(m store.Node) bool { return m.TargetName == target.Name && !taken[m.ID] }); i >= 0 {
+				if i := slices.IndexFunc(nodes, func(m store.Node) bool { return !isPublicEndpoint(m) && m.TargetName == target.Name && !taken[m.ID] }); i >= 0 {
 					id, taken[nodes[i].ID] = &nodes[i].ID, true
 					n.Log.InfoContext(ctx, "a target has the name of a node, and is that node", "node", *id, "target", target.ID, "name", target.Name)
 				}

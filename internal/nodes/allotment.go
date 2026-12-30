@@ -305,6 +305,9 @@ func (n *Nodes) PutAllotment(ctx context.Context, target, service string, percen
 		return out, Invalid("percent is %d, not 0 to 100", percent)
 	}
 	_, err = n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if err := t.PutAllotment(ctx, store.PutAllotmentParams{NodeID: node.ID, Service: service, Percent: percent}); err != nil {
 			return err
 		}
@@ -322,6 +325,9 @@ func (n *Nodes) PutAllotment(ctx context.Context, target, service string, percen
 // DeleteAllotment takes the allotment of a service on a node back, if it has one.
 func (n *Nodes) DeleteAllotment(ctx context.Context, target, service, by string) error {
 	_, err := n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		gone, err := t.DeleteAllotment(ctx, store.DeleteAllotmentParams{NodeID: node.ID, Service: service})
 		if err != nil || gone == 0 {
 			return err
@@ -335,6 +341,9 @@ func (n *Nodes) DeleteAllotment(ctx context.Context, target, service, by string)
 // PutAllotmentsApply says whether the allotments of a node decide anything.
 func (n *Nodes) PutAllotmentsApply(ctx context.Context, target string, apply bool, by string) (apigen.Node, error) {
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if node.AllotmentsApply == apply {
 			return nil
 		}

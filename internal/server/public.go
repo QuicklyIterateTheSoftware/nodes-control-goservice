@@ -17,7 +17,7 @@ const PublicPrefix = "/join"
 // PublicPrefixes are what the service registers at the public ingress, as in .config/qits/endpoints.yml: the join, and
 // the join script and the agent below it, which the ingress lets through only with a download key (nodes-3). Each has a
 // route of its own, so the ingress shows it live.
-var PublicPrefixes = []string{PublicPrefix, "/join/sh", "/join/nodes-agent"}
+var PublicPrefixes = []string{PublicPrefix, "/join/sh", "/join/nodes-agent", "/join/public-ingress"}
 
 // MaxPublicBody is that of a join.
 const MaxPublicBody = maxBody
@@ -35,7 +35,7 @@ func Public(d Deps) http.Handler {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == PublicPrefix:
 			api.ServeHTTP(w, r)
-		case r.Method == http.MethodGet && (isScriptPath(r.URL.Path) || isProgramPath(r.URL.Path)):
+		case r.Method == http.MethodGet && (isScriptPath(r.URL.Path) || isProgramPath(r.URL.Path) || isPublicIngressPath(r.URL.Path)):
 			downloads.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)

@@ -182,6 +182,9 @@ func (n *Nodes) NodeMetricReadings(ctx context.Context, now time.Time) []NodeMet
 				return err
 			}
 			for _, nr := range nodeRows {
+				if isPublicEndpoint(nr) {
+					continue
+				}
 				names[nr.ID] = nr.TargetName
 			}
 			resRows, err := q.ListNodeResources(readCtx)

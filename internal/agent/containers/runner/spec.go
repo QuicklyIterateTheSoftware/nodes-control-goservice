@@ -62,7 +62,9 @@ func (r *Runner) specOf(w *control.WantedContainer, network string, secrets map[
 		out.Mounts = append(out.Mounts, one)
 	}
 	for _, d := range c.Directories {
-		out.Mounts = append(out.Mounts, engine.Mount{Directory: d.Source, Target: d.Path, ReadOnly: d.ReadOnly, Create: d.Create})
+		// Managed and cache-tagged directories are created/verified by the agent with O_NOFOLLOW and initial ownership.
+		createMountpoint := d.Create && !d.Managed && !d.Cache
+		out.Mounts = append(out.Mounts, engine.Mount{Directory: d.Source, Target: d.Path, ReadOnly: d.ReadOnly, Create: createMountpoint})
 	}
 	for _, m := range c.Tmpfs {
 		out.Tmpfs = append(out.Tmpfs, engine.Tmpfs{Target: m.Path, Size: m.SizeMb << 20})

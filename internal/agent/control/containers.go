@@ -78,7 +78,7 @@ const (
 
 // ContainerAbilities are those of this agent. Abilities are those for services.
 func ContainerAbilities() []string {
-	return []string{"tmpfs", "swap", "process-sandbox", "keep-on-pull-failure", "terminal", "cleanup-run"}
+	return []string{"tmpfs", "swap", "process-sandbox", "keep-on-pull-failure", "terminal", "cleanup-run", "managed-directories"}
 }
 
 // MachineMemory is what is in use on the machine and what the containers of the wanted list use of it, both at one moment and without the files that Linux

@@ -81,13 +81,14 @@ func TestDetectedGatewaysKeepTheLimit(t *testing.T) {
 	for i := range 60 {
 		add(fmt.Sprintf("n%02d", 60-i), fmt.Sprintf("100.97.0.%d", 60-i), fmt.Sprintf("198.51.100.%d", 60-i), "public", nil)
 	}
-	recorded := []store.PublicAddress{{NodeID: "recorded", Address: netip.MustParseAddr("203.0.113.1"), Port: 1}}
+	port1 := int32(1)
+	recorded := []store.PublicAddress{{NodeID: "recorded", Address: netip.MustParseAddr("203.0.113.1"), Port: &port1}}
 	got := nodes.WithDetected(recorded, all, reported)
 	if len(got) != 46 || got[0] != recorded[0] {
 		t.Fatalf("%d: %+v", len(got), got)
 	}
 	for i, a := range got[1:] {
-		if a.NodeID != fmt.Sprintf("n%02d", i+1) || a.Port != 27812 {
+		if a.NodeID != fmt.Sprintf("n%02d", i+1) || a.Port == nil || *a.Port != 27812 {
 			t.Errorf("%d: %+v", i, a)
 		}
 	}

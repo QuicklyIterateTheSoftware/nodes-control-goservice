@@ -14,13 +14,14 @@ func required(t *testing.T) {
 
 func TestDefaults(t *testing.T) {
 	required(t)
+	t.Setenv("QITS_TRUST_ANCHORS", "")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Config{
 		Domain: "example.test", Environment: "dev", Addr: ":8080", TLSAddr: ":443", TLS: true, Gate: true, CORS: true,
-		SystemURL: "https://system.qits.example.test/system", IdpURL: "https://idp.qits.example.test/idp", StoreURL: "https://registry.qits.example.test/artifacts",
+		SystemURL: "https://system.qits.example.test/system", IdpURL: "https://idp.qits.example.test/idp", StoreURL: "https://registry.qits.example.test/artifacts", ReleaseURL: "https://release.qits.example.test/release",
 		SyncEvery: 3 * time.Minute, OrphanVolumesFor: 7 * 24 * time.Hour, RemoveUnused: true, OwnUpdates: true, UnusedImagesFor: 24 * time.Hour,
 		CoreServices: "dev-qits-gateway,dev-qits-idp-goservice,dev-qits-dns,dev-qits-oci-postgresql-private,dev-qits-deployments-goservice,dev-nodes-control",
 		GlancesImage: GlancesImage("example.test"),

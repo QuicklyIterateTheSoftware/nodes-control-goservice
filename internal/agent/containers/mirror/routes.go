@@ -25,6 +25,7 @@ const (
 	routeScript = `set -e
 umask 022
 chmod 0755 ` + toldTarget + `
+` + writeTag + `write_tag ` + toldTarget + `
 put() {
   printf '%s' "$2" > ` + toldTarget + `/$1.agent.tmp
   chmod 0644 ` + toldTarget + `/$1.agent.tmp
@@ -122,10 +123,7 @@ func (l *Loop) route(ctx context.Context, o objects, image string, r routes) err
 			}()
 		}
 	}
-	if _, err := l.docker.CreateVolume(ctx, o.told, map[string]string{labelData: o.base}); err != nil {
-		return err
-	}
-	if err := l.helper(ctx, image, helper{script: routeScript, volume: o.told, env: []string{"GITCONFIG=" + r.git, "ARTIFACTS=" + r.artifacts}, within: tellMax}, o); err != nil {
+	if err := l.helper(ctx, image, helper{script: routeScript, dir: toldDirectory, env: []string{"GITCONFIG=" + r.git, "ARTIFACTS=" + r.artifacts}, within: tellMax}, o); err != nil {
 		return fmt.Errorf("the workspaces could not be told where to read: %w", err)
 	}
 	l.routed = &r

@@ -74,6 +74,10 @@ type Options struct {
 	Tick time.Duration
 	// Write is statefile.Write, which waits for the disk.
 	Write func(path string, parts ...[]byte) error
+	// SrvRoot overrides /srv for managed/cache container directories in tests.
+	SrvRoot string
+	// Fchown overrides unix.Fchown for managed/cache container directories in tests.
+	Fchown func(fd, uid, gid int) error
 }
 
 // New makes the loop for containers.Options.

@@ -23,9 +23,10 @@ import (
 //go:embed join.sh
 var joinScript string
 
-// Programs has the agent for each platform, and streams older pinned releases from the store.
+// Programs has the agent for each platform, and lists/streams releases from the store.
 type Programs interface {
 	Get(platform string) (programs.Program, bool)
+	List(ctx context.Context, name string) ([]programs.Release, error)
 	Open(ctx context.Context, name, version string) (body io.ReadCloser, length int64, err error)
 }
 
@@ -36,6 +37,7 @@ func registerPrograms(mux Mux, d Deps) {
 	files.HandleFunc("GET /join/sh/{sha256}", d.getJoinScriptByHash)
 	files.HandleFunc("GET /join/nodes-agent/{platform}", d.getAgentProgram)
 	files.HandleFunc("GET /join/nodes-agent/{version}/{platform}", d.getAgentProgramByVersion)
+	files.HandleFunc("GET /join/public-ingress/{version}/{file}", d.getPublicIngressProgram)
 	mux.Handle("/join/", files)
 }
 

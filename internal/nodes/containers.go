@@ -102,7 +102,7 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 	if err := validRequest(r); err != nil {
 		return out, false, err
 	}
-	if err := mayMount(project, n.RefuseProjectRootMount, r); err != nil {
+	if err := n.containerDirectoryAccess(&r, project, service); err != nil {
 		return out, false, err
 	}
 	err = n.work(ctx, func(w *work) error {
@@ -110,6 +110,9 @@ func (n *Nodes) PutContainer(ctx context.Context, rawID string, r apigen.Contain
 		if r.Node != "" {
 			node, err := find(ctx, w.Queries, r.Node)
 			if err != nil {
+				return err
+			}
+			if err := requireOrdinaryNode(node); err != nil {
 				return err
 			}
 			named = node.ID

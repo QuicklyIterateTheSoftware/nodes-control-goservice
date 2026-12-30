@@ -373,6 +373,7 @@ type Node struct {
 	ProxyProblem     *string
 	UsableMemoryMb   *int32
 	AllotmentsApply  bool
+	Kind             string
 }
 
 type NodeCleanup struct {
@@ -483,7 +484,22 @@ type Path struct {
 type PublicAddress struct {
 	NodeID  string
 	Address netip.Addr
-	Port    int32
+	Port    *int32
+}
+
+type PublicEndpoint struct {
+	NodeID          string
+	ManagementPort  int32
+	CertFingerprint *string
+	PinnedAt        *time.Time
+	EnrollTokenHash []byte
+	EnrollExpiresAt *time.Time
+	EnrollCreatedBy *string
+	KeyID           *string
+	KeyExpiresAt    *time.Time
+	Outside         bool
+	PinnedVersion   *string
+	ScriptSha256    *string
 }
 
 type RemovedNodeImage struct {

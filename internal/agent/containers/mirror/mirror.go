@@ -93,6 +93,10 @@ type Options struct {
 	Readers func(at netip.Addr) int
 	// Stale takes the place of staleAfter.
 	Stale time.Duration
+	// SrvRoot overrides /srv for mirror directories in tests.
+	SrvRoot string
+	// Fchown overrides unix.Fchown for mirror directories in tests.
+	Fchown func(fd, uid, gid int) error
 }
 
 // New makes the loop for containers.Join.

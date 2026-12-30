@@ -9,9 +9,12 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -101,6 +104,10 @@ type Env struct {
 	Store *Store
 	// Programs is what Serve takes in the place of Store, when it is set.
 	Programs server.Programs
+	// SigningKeys holds the daemon release-signing public keys for public-endpoint tests.
+	SigningKeys *SigningKeysStore
+	// MgmtCAPEM is the management client CA PEM for public-endpoint tests.
+	MgmtCAPEM string
 	// Outside is what a machine outside reaches.
 	Outside *Outside
 	// Ended are the download keys that the service said have ended.
@@ -127,7 +134,7 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Told: &Told{}, Store: &Store{}, Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
+	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Told: &Told{}, Store: &Store{}, SigningKeys: NewSigningKeysStore(), MgmtCAPEM: testMgmtCAPEM(), Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
@@ -160,7 +167,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	if e.Programs != nil {
 		agents = e.Programs
 	}
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Hold: e.Outside.hold, Probes: &probes, Log: log, Environment: Environment})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, SigningKeys: e.SigningKeys, MgmtCAPEM: e.MgmtCAPEM, Outside: outside, Hold: e.Outside.hold, Probes: &probes, Log: log, Environment: Environment})
 	srv := httptest.NewUnstartedServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
@@ -467,6 +474,9 @@ type Store struct {
 	version string
 	build   string
 	history map[string]map[string][]byte
+	// daemons maps daemon name (e.g. "public-ingress-linux-amd64") -> ordered versions (newest first) -> bytes.
+	daemonOrder map[string][]string
+	daemons     map[string]map[string][]byte
 	// OpenErr, when non-nil, is returned by Open.
 	OpenErr error
 	// Extra makes the programs larger.
@@ -479,7 +489,95 @@ type Store struct {
 func (s *Store) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.history, s.OpenErr = nil, nil
+	s.history, s.daemonOrder, s.daemons, s.OpenErr = nil, nil, nil, nil
+}
+
+// ReleasePublicIngress adds a public-ingress release (amd64 + arm64 binaries, and .sig files when signed is true).
+func (s *Store) ReleasePublicIngress(version string, signed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.daemonOrder == nil {
+		s.daemonOrder = map[string][]string{}
+		s.daemons = map[string]map[string][]byte{}
+	}
+	put := func(name string, content []byte) {
+		if s.daemons[name] == nil {
+			s.daemons[name] = map[string][]byte{}
+		}
+		if _, exists := s.daemons[name][version]; !exists {
+			s.daemonOrder[name] = append([]string{version}, s.daemonOrder[name]...)
+		}
+		s.daemons[name][version] = content
+	}
+	for _, platform := range programs.Platforms {
+		put("public-ingress-"+platform, []byte("public-ingress "+version+" for "+platform+"\n"))
+		if signed {
+			sig := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, ed25519.SignatureSize)) + "\n"
+			put("public-ingress-"+platform+".sig", []byte(sig))
+		}
+	}
+}
+
+// List is that of programs.Programs.
+func (s *Store) List(_ context.Context, name string) ([]programs.Release, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.OpenErr != nil {
+		return nil, s.OpenErr
+	}
+	versions := s.daemonOrder[name]
+	if len(versions) == 0 {
+		return nil, errors.New("nothing is released")
+	}
+	out := make([]programs.Release, 0, len(versions))
+	for _, v := range versions {
+		sum := sha256.Sum256(s.daemons[name][v])
+		out = append(out, programs.Release{Version: v, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return out, nil
+}
+
+// SigningKeysStore is an in-memory server.SigningKeys for tests.
+type SigningKeysStore struct {
+	mu   sync.Mutex
+	Keys []string
+	Err  error
+}
+
+// NewSigningKeysStore returns a store pre-populated with one valid Ed25519 public key.
+func NewSigningKeysStore() *SigningKeysStore {
+	pub := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, ed25519.PublicKeySize))
+	return &SigningKeysStore{Keys: []string{pub}}
+}
+
+func (s *SigningKeysStore) DaemonSigningKeys(_ context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	return slices.Clone(s.Keys), nil
+}
+
+func testMgmtCAPEM() string {
+	pub, priv, err := ed25519.GenerateKey(bytes.NewReader(bytes.Repeat([]byte{0x77}, ed25519.SeedSize)))
+	if err != nil {
+		panic(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-mgmt-ca"},
+		NotBefore:             time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	if err != nil {
+		panic(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 // Release makes version the newest; "" is a store that has not been read.
@@ -514,6 +612,9 @@ func (s *Store) Open(_ context.Context, name, version string) (io.ReadCloser, in
 	defer s.mu.Unlock()
 	if s.OpenErr != nil {
 		return nil, 0, s.OpenErr
+	}
+	if content, ok := s.daemons[name][version]; ok {
+		return io.NopCloser(bytes.NewReader(content)), int64(len(content)), nil
 	}
 	platform, ok := strings.CutPrefix(name, "nodes-agent-")
 	if !ok {

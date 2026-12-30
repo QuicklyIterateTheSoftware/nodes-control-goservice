@@ -228,6 +228,9 @@ func (r *Runner) start(ctx context.Context, id string, it *item, s *situation, d
 	if err := checkDirectories(r.o.Lstat, s.want.Spec.Directories); err != nil {
 		return r.fails(ctx, id, generation(d), err.Error())
 	}
+	if err := r.ensureDirectories(ctx, s.want, engine.Image{}, false); err != nil {
+		return r.fails(ctx, id, generation(d), err.Error())
+	}
 	again := !d.State.StartedAt.IsZero()
 	if again {
 		r.log.Info("a container is started again: its machine or its Docker went down", "container", id, "ended", d.State.FinishedAt)
@@ -272,7 +275,8 @@ func (r *Runner) make(ctx context.Context, id string, it *item, s *situation, ol
 		}
 		return r.blame(ctx, what, err, hide)
 	}
-	if _, err := r.docker.Image(ctx, w.Spec.Image); engine.IsNotFound(err) {
+	im, err := r.docker.Image(ctx, w.Spec.Image)
+	if engine.IsNotFound(err) {
 		return r.fetch(ctx, id, it, s, secrets)
 	} else if err != nil {
 		if r.itsFault(ctx, err, s.daemon) {
@@ -308,6 +312,9 @@ func (r *Runner) make(ctx context.Context, id string, it *item, s *situation, ol
 		}
 	}
 	if err := checkDirectories(r.o.Lstat, w.Spec.Directories); err != nil {
+		return r.fails(ctx, id, w.Generation, err.Error())
+	}
+	if err := r.ensureDirectories(ctx, w, im, true); err != nil {
 		return r.fails(ctx, id, w.Generation, err.Error())
 	}
 	_, warnings, err := r.docker.Create(ctx, spec)

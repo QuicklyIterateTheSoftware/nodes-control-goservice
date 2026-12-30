@@ -172,6 +172,7 @@ func (n *Nodes) Mirrors(ctx context.Context) ([]apigen.NodeMirror, error) {
 		if err != nil {
 			return err
 		}
+		nodes = slices.DeleteFunc(nodes, isPublicEndpoint)
 		rows, err := q.ListNodeMirrors(ctx, nil)
 		if err != nil {
 			return err
@@ -231,6 +232,9 @@ func (n *Nodes) changeMirror(ctx context.Context, target string, do func(w *work
 	err = n.work(ctx, func(w *work) error {
 		node, err := find(ctx, w.Queries, target)
 		if err != nil {
+			return err
+		}
+		if err := requireOrdinaryNode(node); err != nil {
 			return err
 		}
 		m, err := nodeMirror(ctx, w.Queries, node.ID)

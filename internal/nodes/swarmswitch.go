@@ -40,6 +40,7 @@ func (n *Nodes) readSubnets(ctx context.Context, q *store.Queries) (*subnetFacts
 	if f.nodes, err = q.ListNodes(ctx); err != nil {
 		return nil, err
 	}
+	f.nodes = slices.DeleteFunc(f.nodes, isPublicEndpoint)
 	agents, err := q.ListDockerAgents(ctx)
 	if err != nil {
 		return nil, err
@@ -259,6 +260,9 @@ func (n *Nodes) changeSubnets(ctx context.Context, target string, do func(*tx, s
 		}
 		node, err := find(ctx, t.Queries, target)
 		if err != nil {
+			return err
+		}
+		if err := requireOrdinaryNode(node); err != nil {
 			return err
 		}
 		f, err := n.readSubnets(ctx, t.Queries)

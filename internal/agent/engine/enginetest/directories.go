@@ -100,6 +100,11 @@ func (e *Engine) checkBind(m Mount) error {
 	if _, err := os.Stat(m.Source); err == nil && strings.HasPrefix(m.Source, os.TempDir()+"/") {
 		return nil
 	}
+	if m.Type == "bind" && e.srvRoot != "" && strings.HasPrefix(m.Source, "/srv/") {
+		if _, err := os.Stat(filepath.Join(e.srvRoot, strings.TrimPrefix(m.Source, "/srv/"))); err == nil {
+			return nil
+		}
+	}
 	if m.Type != "bind" || e.paths[m.Source] != 0 || m.BindOptions != nil && m.BindOptions.CreateMountpoint {
 		return nil
 	}

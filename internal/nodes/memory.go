@@ -84,6 +84,9 @@ func (n *Nodes) PutUsableMemory(ctx context.Context, target string, mb *int32, b
 		return apigen.Node{}, Invalid("usableMemoryMb is %d, not 1 to %d", *mb, maxUsableMemory)
 	}
 	return n.changeNode(ctx, target, func(t *tx, node store.Node) error {
+		if err := requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		if same(node.UsableMemoryMb, mb) {
 			return nil
 		}

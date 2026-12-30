@@ -452,13 +452,18 @@ func define(r apigen.ServiceRequest, project, swarm string, node *string) apigen
 		d.Binds = append(d.Binds, apigen.DefinedBind{Source: b.Source, Path: b.Path, ReadOnly: is(b.ReadOnly)})
 	}
 	for _, dir := range r.Directories {
-		d.Directories = append(d.Directories, apigen.DefinedDirectory{
+		dd := apigen.DefinedDirectory{
 			Name:     dir.Name,
 			Source:   "/srv/" + project + "/" + r.Component + "/" + dir.Name,
 			Path:     dir.Path,
 			ReadOnly: is(dir.ReadOnly),
 			Shared:   is(dir.Shared),
-		})
+		}
+		if is(dir.Cache) {
+			t := true
+			dd.Cache = &t
+		}
+		d.Directories = append(d.Directories, dd)
 	}
 	for _, f := range r.SecretFiles {
 		v := apigen.DefinedSecretFile{Secret: f.Secret, Path: f.Path, Mode: or(f.Mode, defaultSecretMode), Uid: f.Uid, Gid: f.Gid, Labels: all(f.Labels), Existing: nil}

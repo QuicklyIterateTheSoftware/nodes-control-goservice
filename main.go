@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/ingress"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
+	"qits.wohlben.eu/nodes-control-goservice/internal/release"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
@@ -219,7 +220,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	validator := auth.NewValidator()
 	entrance := newDoor(network, log)
 	outside := server.NewOutside(os.Getenv(publicingress.EnvEndpointHost), os.Getenv(publicingress.EnvEndpointPort))
-	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, Outside: outside, Hold: entrance.Hold, Probes: &probes, Log: log, Environment: cfg.Environment}
+	releaseClient := &release.Client{Base: cfg.ReleaseURL, HTTP: systemHTTP(tokens)}
+	deps := server.Deps{Auth: validator, Nodes: network, Limits: server.NewLimits(), Programs: agents, SigningKeys: releaseClient, MgmtCAPEM: cfg.MgmtCAPEM, Outside: outside, Hold: entrance.Hold, Probes: &probes, Log: log, Environment: cfg.Environment}
 	handler := ingress.Wrap(server.New(deps), ingressOptions(cfg, holder, validator, tokens, log))
 
 	plain, err := net.Listen("tcp", cfg.Addr)

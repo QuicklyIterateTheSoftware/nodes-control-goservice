@@ -1,0 +1,179 @@
+package containers
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	// DefaultSrvRoot is the host root for managed component directories.
+	DefaultSrvRoot = "/srv"
+	// CacheDirTagName is the standard cache directory tag filename honored by restic --exclude-caches.
+	CacheDirTagName = "CACHEDIR.TAG"
+	// CacheDirTagContent is the standard CACHEDIR.TAG payload (https://bford.info/cachedir/spec.html).
+	CacheDirTagContent = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by nodes-agent.\n# For information about cache directory tags, see https://bford.info/cachedir/\n"
+)
+
+// ResolveUser resolves the numeric (uid, gid) to apply to newly created directories.
+// specUser takes precedence over imageUser. "uid" resolves to uid:0; root/empty skips chown;
+// non-numeric names return nonNumeric so the caller can log a warning and skip chown.
+func ResolveUser(specUser, imageUser string) (uid, gid int, ok bool, nonNumeric string) {
+	raw := strings.TrimSpace(specUser)
+	if raw == "" {
+		raw = strings.TrimSpace(imageUser)
+	}
+	if raw == "" {
+		return 0, 0, false, ""
+	}
+	u, g, hasGroup := strings.Cut(raw, ":")
+	if u == "root" && (!hasGroup || g == "" || g == "root" || g == "0") {
+		return 0, 0, false, ""
+	}
+	uidVal, err := strconv.ParseUint(u, 10, 31)
+	if err != nil {
+		return 0, 0, false, raw
+	}
+	var gidVal uint64
+	if hasGroup && g != "" {
+		gidVal, err = strconv.ParseUint(g, 10, 31)
+		if err != nil {
+			return 0, 0, false, raw
+		}
+	}
+	if uidVal == 0 && gidVal == 0 {
+		return 0, 0, false, ""
+	}
+	return int(uidVal), int(gidVal), true, ""
+}
+
+// EnsureDirectory walks <srvRoot>/<parts...> segment-by-segment using
+// openat(..., O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC) and (when create is true) mkdirat.
+// Parent segments are created with 0755 and the leaf with 0750; fchmod and fchown are called only
+// when mkdirat created the directory (never modifying an existing directory). When cache is true,
+// CACHEDIR.TAG is written atomically inside the leaf with O_NOFOLLOW|O_CREAT|O_EXCL and mode 0644
+// (existing CACHEDIR.TAG is left untouched).
+func EnsureDirectory(srvRoot, source string, minSegments, maxSegments int, create bool, uid, gid int, chown, cache bool, fchown func(fd, uid, gid int) error) (created bool, err error) {
+	if srvRoot == "" {
+		srvRoot = DefaultSrvRoot
+	}
+	if fchown == nil {
+		fchown = unix.Fchown
+	}
+	if !strings.HasPrefix(source, "/srv/") {
+		return false, fmt.Errorf("the directory %s is not under /srv/", source)
+	}
+	parts := strings.Split(strings.TrimPrefix(source, "/srv/"), "/")
+	if len(parts) < minSegments || (maxSegments > 0 && len(parts) > maxSegments) {
+		if minSegments == maxSegments {
+			return false, fmt.Errorf("the directory %s must have %d segments below /srv/", source, minSegments)
+		}
+		return false, fmt.Errorf("the directory %s must have at least %d segments below /srv/", source, minSegments)
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return false, fmt.Errorf("the directory %s has an invalid segment %q", source, seg)
+		}
+	}
+
+	parentFD, err := unix.Open(srvRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		var st unix.Stat_t
+		switch {
+		case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR) && unix.Lstat(srvRoot, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK:
+			return false, fmt.Errorf("the directory %s cannot be used: %s is a symlink", source, srvRoot)
+		case errors.Is(err, unix.ENOTDIR):
+			return false, fmt.Errorf("the directory %s cannot be used: %s is no directory", source, srvRoot)
+		default:
+			return false, fmt.Errorf("the directory %s cannot be opened at %s: %w", source, srvRoot, err)
+		}
+	}
+	defer func() {
+		if parentFD >= 0 {
+			_ = unix.Close(parentFD)
+		}
+	}()
+
+	for i, seg := range parts {
+		isLeaf := i == len(parts)-1
+		mode := uint32(0o755)
+		if isLeaf {
+			mode = 0o750
+		}
+		segCreated := false
+		if create {
+			mkdirErr := unix.Mkdirat(parentFD, seg, mode)
+			segCreated = mkdirErr == nil
+			if mkdirErr != nil && !errors.Is(mkdirErr, unix.EEXIST) {
+				return false, fmt.Errorf("the directory %s cannot be created at %s: %w", source, seg, mkdirErr)
+			}
+		}
+		childFD, openErr := unix.Openat(parentFD, seg, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if openErr != nil {
+			var st unix.Stat_t
+			switch {
+			case errors.Is(openErr, unix.ENOENT):
+				return false, fmt.Errorf("the directory %s is missing on this node", source)
+			case errors.Is(openErr, unix.ELOOP), errors.Is(openErr, unix.ENOTDIR) && unix.Fstatat(parentFD, seg, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK:
+				return false, fmt.Errorf("the directory %s leads through the symlink %s", source, seg)
+			case errors.Is(openErr, unix.ENOTDIR):
+				return false, fmt.Errorf("the directory %s leads through %s, which is no directory", source, seg)
+			default:
+				return false, fmt.Errorf("the directory %s cannot be opened at %s: %w", source, seg, openErr)
+			}
+		}
+		if segCreated {
+			// Apply the exact mode regardless of the process UMask=0077.
+			if chmodErr := unix.Fchmod(childFD, mode); chmodErr != nil {
+				_ = unix.Close(childFD)
+				return false, fmt.Errorf("the directory %s mode cannot be set at %s: %w", source, seg, chmodErr)
+			}
+		}
+		_ = unix.Close(parentFD)
+		parentFD = childFD
+		if isLeaf {
+			created = segCreated
+			if segCreated && chown {
+				if chownErr := fchown(parentFD, uid, gid); chownErr != nil {
+					return false, fmt.Errorf("the directory %s ownership cannot be set to %d:%d: %w", source, uid, gid, chownErr)
+				}
+			}
+			if cache {
+				if err := writeCacheDirTag(parentFD, source); err != nil {
+					return created, err
+				}
+			}
+		}
+	}
+	return created, nil
+}
+
+func writeCacheDirTag(dirFD int, source string) error {
+	tagFD, err := unix.Openat(dirFD, CacheDirTagName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+	if errors.Is(err, unix.EEXIST) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the cache tag in %s cannot be created: %w", source, err)
+	}
+	defer func() { _ = unix.Close(tagFD) }()
+	// Apply 0644 explicitly so process UMask=0077 does not restrict reading by backup tools or non-root containers.
+	if err := unix.Fchmod(tagFD, 0o644); err != nil {
+		return fmt.Errorf("the cache tag mode in %s cannot be set: %w", source, err)
+	}
+	buf := []byte(CacheDirTagContent)
+	for len(buf) > 0 {
+		n, err := unix.Write(tagFD, buf)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("the cache tag in %s cannot be written: %w", source, err)
+		}
+		buf = buf[n:]
+	}
+	return nil
+}

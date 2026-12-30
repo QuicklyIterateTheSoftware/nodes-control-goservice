@@ -57,6 +57,9 @@ func (n *Nodes) RunCleanup(ctx context.Context, target string, r apigen.CleanupR
 		if node, err = find(ctx, w.Queries, target); err != nil {
 			return err
 		}
+		if err = requireOrdinaryNode(node); err != nil {
+			return err
+		}
 		agent, err := w.GetDockerAgent(ctx, node.ID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):

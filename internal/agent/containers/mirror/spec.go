@@ -1,7 +1,6 @@
 package mirror
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/containers"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
@@ -46,9 +46,15 @@ const (
 	port, imagesPort = 47380, 47381
 	memory           = 512 << 20
 
-	// hostRoot and directory are paths of the machine: workspaces mount them and link the repositories.
-	hostRoot  = "/srv/qits"
-	directory = hostRoot + "/mirror/githost"
+	// hostRoot and directory are paths of the machine: workspaces mount hostRoot and hard-link repositories from directory.
+	// mirrorRoot holds the mirror's package/image caches and status/routing files, all marked with CACHEDIR.TAG.
+	hostRoot          = "/srv/qits/qits-workspaces/node-work"
+	directory         = hostRoot + "/mirror/githost"
+	mirrorRoot        = "/srv/qits/qits-mirror"
+	packagesDirectory = mirrorRoot + "/artifacts"
+	imagesDirectory   = mirrorRoot + "/images"
+	toldDirectory     = mirrorRoot + "/node-git"
+	mirrorUser        = "1000:1000"
 
 	gitTarget, packagesTarget, imagesTarget = "/var/lib/qits-mirror-node", "/var/lib/qits-mirror-node-artifacts", "/var/lib/qits-mirror-node-images"
 	toldTarget                              = "/node-git"
@@ -125,12 +131,12 @@ func (l *Loop) made(w *control.WantedMirror, o objects, secrets map[string]strin
 	} {
 		env[control.MirrorEnvironment+name] = value
 	}
-	s := engine.Spec{Name: o.next, NetworkMode: "host", Memory: memory,
+	s := engine.Spec{Name: o.next, User: mirrorUser, NetworkMode: "host", Memory: memory,
 		Restart: engine.RestartPolicy{Name: "unless-stopped"}, // so it is there after a restart of the machine before anybody asks for it
 		Mounts: []engine.Mount{
-			{Volume: o.git, Target: gitTarget, NoCopy: true}, // the directory is made ready for its readers (prepareScript)
-			{Volume: o.packages, Target: packagesTarget},
-			{Volume: o.images, Target: imagesTarget},
+			{Directory: directory, Target: gitTarget},
+			{Directory: packagesDirectory, Target: packagesTarget},
+			{Directory: imagesDirectory, Target: imagesTarget},
 		}}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		s.Env = append(s.Env, name+"="+env[name])
@@ -184,22 +190,30 @@ func (l *Loop) view(ctx context.Context, node string, o objects) (v view, err er
 	return v, nil
 }
 
+var mirrorDirectories = []string{directory, packagesDirectory, imagesDirectory, toldDirectory}
+
+// ensureDirectories creates/verifies the mirror's /srv bind-mount directories using O_NOFOLLOW at every segment,
+// sets initial ownership to mirrorUser (1000:1000) on newly created leaves, and writes CACHEDIR.TAG.
+func (l *Loop) ensureDirectories() error {
+	uid, gid, needChown, _ := containers.ResolveUser(mirrorUser, "")
+	for _, dir := range mirrorDirectories {
+		if _, err := containers.EnsureDirectory(l.o.SrvRoot, dir, 3, 0, true, uid, gid, needChown, true, l.o.Fchown); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // create makes the container that is to come, with everything that it needs. It does not run yet.
 func (l *Loop) create(ctx context.Context, o objects, m made) error {
+	if err := l.ensureDirectories(); err != nil {
+		return err
+	}
 	if err := l.helper(ctx, m.image, helper{script: prepareScript, hostRoot: true, within: helperMax}, o); err != nil {
 		return fmt.Errorf("the directory %s could not be made: %w", directory, err)
 	}
-	git, err := l.docker.CreateDirectoryVolume(ctx, o.git, directory, map[string]string{labelData: o.base})
-	if err != nil {
-		return err
-	}
-	if git.Directory != directory {
-		return fmt.Errorf("the volume %s is not the directory %s, but %s", o.git, directory, cmp.Or(git.Directory, "one of Docker's own"))
-	}
-	for _, name := range []string{o.packages, o.images} {
-		if _, err := l.docker.CreateVolume(ctx, name, map[string]string{labelData: o.base}); err != nil {
-			return err
-		}
+	if err := l.helper(ctx, m.image, helper{script: prepareMirrorScript, mirrorRoot: true, within: helperMax}, o); err != nil {
+		return fmt.Errorf("the mirror cache directories under %s could not be made: %w", mirrorRoot, err)
 	}
 	id, _, err := l.docker.Create(ctx, m.spec)
 	if err != nil {

@@ -182,6 +182,9 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 		}
 		now := n.now()
 		for _, node := range nodes {
+			if isPublicEndpoint(node) {
+				continue
+			}
 			v, err := resourcesView(node, byNode, now)
 			if err != nil {
 				return err
