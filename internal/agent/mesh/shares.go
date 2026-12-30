@@ -23,13 +23,14 @@ const (
 
 // shared is a network that this node uses, or shares itself.
 type shared struct {
-	subnet netip.Prefix
-	n      byte // the last number of the node that shares it
-	own    bool
-	used   bool
-	users  *[256]string // of its own: by the last number, the id of who may get in; nil is every node
-	until  [256]int64   // of its own: who was a user before gets in until then
-	parted [256]string  // the ids of these
+	subnet    netip.Prefix
+	n         byte // the last number of the node that shares it
+	own       bool
+	used      bool
+	users     *[256]string         // of its own: by the last number, the id of who may get in; nil is every node
+	until     [256]int64           // of its own: who was a user before gets in until then
+	parted    [256]string          // the ids of these
+	portUsers map[uint16][256]bool // of its own: restricted TCP ports -> allowed node last-octet; nil when none
 }
 
 // parting is how long a node still gets in after its use has ended. It hears of that end over this very way.
@@ -37,6 +38,23 @@ const parting = 2 * time.Minute
 
 func (s *shared) lets(n byte, now time.Time) bool {
 	return s.users == nil || s.users[n] != "" || now.UnixNano() < s.until[n]
+}
+
+// letsPort reports whether node n may exchange packet b with a share that has restricted ports.
+// shareAddr is the address in the shared subnet (dst outbound, src inbound) and portOffset is the port offset in the TCP header (2 dst, 0 src).
+func (s *shared) letsPort(n byte, b []byte, shareAddr [4]byte, portOffset int) bool {
+	if len(s.portUsers) == 0 || b[9] != protocolTCP {
+		return true
+	}
+	if binary.BigEndian.Uint16(b[6:])&0x1fff != 0 || len(b) < ipHeader+tcpHeader {
+		return false
+	}
+	port := binary.BigEndian.Uint16(b[ipHeader+portOffset:])
+	if port == portDNS && netip.AddrFrom4(shareAddr) == s.subnet.Addr().Next() {
+		return true
+	}
+	allowed, restricted := s.portUsers[port]
+	return !restricted || allowed[n]
 }
 
 // part gives the users of before their time, when they are still the same nodes.
@@ -107,6 +125,26 @@ func (m *Mesh) setShares(l *control.List) {
 			}
 			own.part(before, &ids, time.Now())
 		}
+		if len(s.RestrictedPorts) > 0 {
+			own.portUsers = make(map[uint16][256]bool, len(s.RestrictedPorts))
+			malformed := false
+			for _, rp := range s.RestrictedPorts {
+				if rp.Port == 0 {
+					malformed = true
+					break
+				}
+				var allowed [256]bool
+				for _, a := range rp.Nodes {
+					if a.Is4() && l.Network.Contains(a) {
+						allowed[a.As4()[3]] = true
+					}
+				}
+				own.portUsers[rp.Port] = allowed
+			}
+			if malformed {
+				continue
+			}
+		}
 		now = append(now, own)
 	}
 	for _, p := range l.Peers {
@@ -139,7 +177,7 @@ func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
 	}
 	// A tunnel that is dialled at an address in there would run in itself.
 	loop := b[9] == protocolUDP && len(b) >= ipHeader+udpHeader && m.o.Port != 0 && binary.BigEndian.Uint16(b[ipHeader:]) == uint16(m.o.Port)
-	if !s.used || loop || b[9] == protocolProbe || !m.firewall.OutToShare(b, now) {
+	if !s.used || loop || b[9] == protocolProbe || (s.own && !s.letsPort(m.n, b, [4]byte(b[16:20]), 2)) || !m.firewall.OutToShare(b, now) {
 		m.refused.Add(1)
 		return
 	}
@@ -165,7 +203,7 @@ func (m *Mesh) departToShare(s *shared, b []byte, now time.Time) {
 // toRelay takes a packet of another node for the network that this one shares.
 func (m *Mesh) toRelay(b []byte, now time.Time) bool {
 	s, p := m.shared([4]byte(b[16:20])), m.peers[b[15]].Load()
-	if s == nil || !s.own || p == nil || !s.lets(b[15], now) || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
+	if s == nil || !s.own || p == nil || !s.lets(b[15], now) || !s.letsPort(b[15], b, [4]byte(b[16:20]), 2) || p.addr != [4]byte(b[12:16]) || len(b) > MaxMTU || b[9] == protocolProbe {
 		return false
 	}
 	p.traffic.Store(now.UnixNano())
@@ -206,6 +244,10 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 		return
 	}
 	if to == m.addr {
+		if !s.letsPort(m.n, b, [4]byte(b[12:16]), 0) {
+			m.refused.Add(1)
+			return
+		}
 		if m.firewall.InFromRelay(b, now) {
 			m.received.Add(1)
 			_, _ = m.o.TUN.Write([][]byte{buf}, offset)
@@ -213,7 +255,7 @@ func (m *Mesh) fromRelay(buf []byte, offset int, now time.Time) {
 		return
 	}
 	// The other node lets in only what answers it.
-	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3], now) {
+	if p := m.peers[to[3]].Load(); p != nil && p.addr == to && s.lets(to[3], now) && s.letsPort(to[3], b, [4]byte(b[12:16]), 0) {
 		m.send(p, b, now, &m.mine)
 		return
 	}

@@ -180,3 +180,63 @@ func TestWriteOnceConcurrent(t *testing.T) {
 		t.Errorf("leftover temp files: %v", entries)
 	}
 }
+
+func TestWriteRuntime(t *testing.T) {
+	top := t.TempDir()
+	victim, dir := filepath.Join(top, "victim"), filepath.Join(top, "run")
+	path := filepath.Join(dir, "status.json")
+	_ = os.WriteFile(victim, []byte("secret"), 0o600)
+
+	if err := statefile.WriteRuntime(path, []byte("one"), []byte("two")); err != nil {
+		t.Fatalf("first WriteRuntime: %v", err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode: %v %v", info, err)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Errorf("file mode: %v %v", info, err)
+	}
+	if raw, err := statefile.Read(path, 100); err != nil || string(raw) != "onetwo" {
+		t.Errorf("%q %v", raw, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("leftover temp files: %v", entries)
+	}
+
+	// Symlinks at the temp path must not be followed.
+	for _, target := range []string{victim, filepath.Join(top, "new")} {
+		_ = os.Remove(path)
+		_ = os.Symlink(target, path+statefile.TempSuffix)
+		if err := statefile.WriteRuntime(path, []byte("three"), []byte("four")); err != nil {
+			t.Errorf("a link in the way: %v", err)
+		}
+		if raw, _ := os.ReadFile(victim); string(raw) != "secret" {
+			t.Fatalf("written through the link: %q", raw)
+		}
+		if _, err := os.Stat(filepath.Join(top, "new")); err == nil {
+			t.Error("made through the link")
+		}
+		if raw, err := statefile.Read(path, 100); err != nil || string(raw) != "threefour" {
+			t.Errorf("%q %v", raw, err)
+		}
+	}
+
+	// Symlink at the target path is replaced with a regular 0o600 file without touching the victim.
+	_ = os.Remove(path)
+	_ = os.Symlink(victim, path)
+	if err := statefile.WriteRuntime(path, []byte("five")); err != nil {
+		t.Errorf("replace symlink: %v", err)
+	}
+	if raw, _ := os.ReadFile(victim); string(raw) != "secret" {
+		t.Fatalf("victim overwritten: %q", raw)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Errorf("replaced file mode: %v %v", info, err)
+	}
+	if raw, err := statefile.Read(path, 100); err != nil || string(raw) != "five" {
+		t.Errorf("%q %v", raw, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("leftover temp files: %v", entries)
+	}
+}

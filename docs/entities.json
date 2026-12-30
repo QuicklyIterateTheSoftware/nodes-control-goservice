@@ -1072,6 +1072,41 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeSharePort",
+      "table": "node_share_port",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentContainers",
+          "method": "GET",
+          "path": "/nodes/api/agent/containers",
+          "dto": "WantedList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentPeers",
+          "method": "GET",
+          "path": "/nodes/api/agent/peers",
+          "dto": "PeerList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "dto": "ShareList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeSubnet",
       "table": "node_subnets",
       "marking": "domain",

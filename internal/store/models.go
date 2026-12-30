@@ -423,6 +423,12 @@ type NodeShare struct {
 	UploadUntil *time.Time
 }
 
+type NodeSharePort struct {
+	NodeID        string
+	Port          int32
+	AllowedNodeID string
+}
+
 type NodeSubnet struct {
 	NodeID        string
 	SwarmState    *string

@@ -43,17 +43,53 @@ func uploads(raw json.RawMessage) UploadLimit {
 	return l
 }
 
+// parseRestrictedPorts reads restrictedPorts of an own share. Anything malformed returns false so the caller skips the share fail-closed.
+func parseRestrictedPorts(raw json.RawMessage) ([]RestrictedPort, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var entries []struct {
+		Port  int      `json:"port"`
+		Nodes []string `json:"nodes"`
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil, false
+	}
+	if len(entries) == 0 {
+		return nil, true
+	}
+	out := make([]RestrictedPort, 0, len(entries))
+	seen := map[uint16]bool{}
+	for _, e := range entries {
+		if e.Port < 1 || e.Port > 65535 || seen[uint16(e.Port)] {
+			return nil, false
+		}
+		seen[uint16(e.Port)] = true
+		nodes := make([]netip.Addr, 0, len(e.Nodes))
+		for _, text := range e.Nodes {
+			a, err := netip.ParseAddr(text)
+			if err != nil || !a.Is4() {
+				return nil, false
+			}
+			nodes = append(nodes, a)
+		}
+		out = append(out, RestrictedPort{Port: uint16(e.Port), Nodes: nodes})
+	}
+	return out, true
+}
+
 // share reads the shares and the uses. One that cannot be is left out, and nothing else changes.
 func (l *List) share(self wireNode, peers []wireNode) {
 	var all []netip.Prefix
 	read := func(entries []json.RawMessage) (out []Share) {
 		for _, raw := range entries {
 			var w struct {
-				Network string          `json:"network"`
-				Subnet  string          `json:"subnet"`
-				Check   *string         `json:"check"`
-				Users   []netip.Addr    `json:"users"`
-				Uploads json.RawMessage `json:"uploadLimit"`
+				Network         string          `json:"network"`
+				Subnet          string          `json:"subnet"`
+				Check           *string         `json:"check"`
+				Users           []netip.Addr    `json:"users"`
+				RestrictedPorts json.RawMessage `json:"restrictedPorts"`
+				Uploads         json.RawMessage `json:"uploadLimit"`
 			}
 			if json.Unmarshal(raw, &w) != nil {
 				continue
@@ -62,7 +98,11 @@ func (l *List) share(self wireNode, peers []wireNode) {
 			if err != nil || !Shareable(p) || slices.ContainsFunc(all, p.Overlaps) {
 				continue
 			}
-			s := Share{Network: w.Network, Subnet: p, Users: w.Users, Uploads: uploads(w.Uploads)}
+			rp, ok := parseRestrictedPorts(w.RestrictedPorts)
+			if !ok {
+				continue
+			}
+			s := Share{Network: w.Network, Subnet: p, Users: w.Users, RestrictedPorts: rp, Uploads: uploads(w.Uploads)}
 			if w.Check != nil {
 				if at, err := netip.ParseAddrPort(*w.Check); err == nil && p.Contains(at.Addr()) && at.Port() != 0 {
 					s.Check = at
@@ -101,24 +141,42 @@ func (l *List) share(self wireNode, peers []wireNode) {
 
 // SharedNetwork is a network of the swarm that this node shares, for the process that makes its relay.
 type SharedNetwork struct {
-	Network string
-	Subnet  netip.Prefix
-	Ports   []uint16 // at least one
-	DNS     string   // a service with its port, or ""
+	Network    string
+	Subnet     netip.Prefix
+	Ports      []uint16 // at least one (open and restricted merged)
+	CheckPorts []uint16 // open-to-all ports when restricted ports also exist; nil probes Ports
+	DNS        string   // a service with its port, or ""
 }
 
 func sharedNetworks(entries []json.RawMessage) (out []SharedNetwork) {
 	for _, raw := range entries {
 		var w struct {
-			Network string   `json:"network"`
-			Subnet  string   `json:"subnet"`
-			Ports   []uint16 `json:"ports"`
-			DNS     *string  `json:"dns"`
+			Network         string   `json:"network"`
+			Subnet          string   `json:"subnet"`
+			Ports           []uint16 `json:"ports"`
+			RestrictedPorts []uint16 `json:"restrictedPorts"`
+			DNS             *string  `json:"dns"`
 		}
-		if json.Unmarshal(raw, &w) != nil || !dockerNameForm.MatchString(w.Network) || hostNetwork(w.Network) || len(w.Ports) == 0 || slices.Contains(w.Ports, 0) {
+		if json.Unmarshal(raw, &w) != nil || !dockerNameForm.MatchString(w.Network) || hostNetwork(w.Network) ||
+			len(w.Ports)+len(w.RestrictedPorts) == 0 || slices.Contains(w.Ports, 0) || slices.Contains(w.RestrictedPorts, 0) {
 			continue
 		}
-		s := SharedNetwork{Network: w.Network, Ports: w.Ports}
+		var ports, checkPorts []uint16
+		if len(w.RestrictedPorts) == 0 {
+			ports = w.Ports
+		} else {
+			ports = make([]uint16, 0, len(w.Ports)+len(w.RestrictedPorts))
+			ports = append(ports, w.Ports...)
+			ports = append(ports, w.RestrictedPorts...)
+			slices.Sort(ports)
+			ports = slices.Compact(ports)
+			if len(w.Ports) > 0 {
+				checkPorts = slices.Clone(w.Ports)
+				slices.Sort(checkPorts)
+				checkPorts = slices.Compact(checkPorts)
+			}
+		}
+		s := SharedNetwork{Network: w.Network, Ports: ports, CheckPorts: checkPorts}
 		if s.Subnet, _ = netip.ParsePrefix(w.Subnet); !Shareable(s.Subnet) {
 			continue
 		}

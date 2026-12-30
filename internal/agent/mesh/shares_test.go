@@ -456,3 +456,112 @@ func TestTheTimeAfterAUse(t *testing.T) {
 		t.Error("another node with the number gets in")
 	}
 }
+
+// Restricted ports of a share are enforced on toRelay, departToShare (own share), and fromRelay with no parting grace.
+func TestRestrictedPortsOfASharedNetwork(t *testing.T) {
+	t.Parallel()
+	w, a, b, _, _ := home(t, 0)
+	c := w.add(5, "c", "", "nat", false)
+	b.share(t)
+	b.shares[0].RestrictedPorts = []control.RestrictedPort{{Port: 5432, Nodes: []netip.Addr{a.Addr}}}
+	a.uses, b.uses, c.uses = []netip.Prefix{apps}, []netip.Prefix{apps}, []netip.Prefix{apps}
+	w.start()
+	vip, _ := agenttest.NewRelay(t, b.relay, service)
+	vip.Listen(t, 443)
+	vip.Listen(t, 5432)
+	both(t, a, b, "direct", 25*time.Second)
+	both(t, c, b, "gateway g1", 20*time.Second)
+
+	// Open port 443 works for all users (a, b, c).
+	for _, from := range []*node{a, b, c} {
+		if err := from.host.Dial(vip, 443, 5*time.Second); err != nil {
+			t.Errorf("open 443 from %s: %v", from.Name, err)
+		}
+	}
+	// Restricted port 5432 works ONLY for named node a; blocked for c (toRelay) and b itself (departToShare).
+	if err := a.host.Dial(vip, 5432, 5*time.Second); err != nil {
+		t.Errorf("restricted 5432 from named node a: %v", err)
+	}
+	closed(t, "restricted 5432 from non-named node c", c.host, vip, 5432)
+	closed(t, "restricted 5432 from sharing node b when not named", b.host, vip, 5432)
+
+	// Live modification: swap allowed node from a to b. Immediate effect, no parting grace for a!
+	b.shares[0].RestrictedPorts = []control.RestrictedPort{{Port: 5432, Nodes: []netip.Addr{b.Addr}}}
+	w.apply()
+	if err := b.host.Dial(vip, 5432, 5*time.Second); err != nil {
+		t.Errorf("restricted 5432 from sharing node b after adding b: %v", err)
+	}
+	closed(t, "restricted 5432 from a immediately after removal", a.host, vip, 5432)
+
+	// fromRelay blocks replies from restricted port 5432 to non-named remote node c and to a.
+	refused := b.mesh.Counts().Refused
+	tcpReply := func(srcPort uint16, dst netip.Addr) []byte {
+		tcp := make([]byte, tcpHeader)
+		tcp[0], tcp[1] = byte(srcPort>>8), byte(srcPort)
+		tcp[2], tcp[3] = 0xc0, 0x01
+		tcp[12], tcp[13] = 0x50, tcpAck
+		return raw(protocolTCP, service, dst, tcp)
+	}
+	vip.TUN.Inject(tcpReply(5432, c.Addr))
+	vip.TUN.Inject(tcpReply(5432, a.Addr))
+	eventually(t, "fromRelay refuses restricted replies to non-named nodes", 2*time.Second, func() bool {
+		return b.mesh.Counts().Refused >= refused+2
+	})
+
+	// Empty allowed nodes list closes the port to everyone, including b.
+	b.shares[0].RestrictedPorts = []control.RestrictedPort{{Port: 5432, Nodes: nil}}
+	w.apply()
+	closed(t, "restricted 5432 with empty nodes from b", b.host, vip, 5432)
+	// Open port 443 still works.
+	if err := b.host.Dial(vip, 443, 5*time.Second); err != nil {
+		t.Errorf("open 443 after closing 5432: %v", err)
+	}
+
+	// Unit checks on letsPort: DNS to subnet.Addr().Next():53 is never blocked,
+	// non-first TCP fragments and truncated TCP headers are dropped.
+	var allowA [256]bool
+	allowA[a.N()] = true
+	s := shared{
+		subnet:    apps,
+		own:       true,
+		portUsers: map[uint16][256]bool{5432: allowA, 53: {}},
+	}
+	dnsAddr := apps.Addr().Next()
+	dnsTCP := func() []byte {
+		tcp := make([]byte, tcpHeader)
+		tcp[2], tcp[3] = 0, 53
+		tcp[12] = 0x50
+		return raw(protocolTCP, c.Addr, dnsAddr, tcp)
+	}()
+	if !s.letsPort(c.N(), dnsTCP, dnsAddr.As4(), 2) {
+		t.Error("DNS TCP to subnet.Addr().Next():53 was blocked")
+	}
+	dnsUDP := raw(protocolUDP, c.Addr, dnsAddr, []byte{0x10, 0, 0, 53, 0, 8, 0, 0})
+	if !s.letsPort(c.N(), dnsUDP, dnsAddr.As4(), 2) {
+		t.Error("DNS UDP to subnet.Addr().Next():53 was blocked")
+	}
+	// Non-first TCP fragment (fragOff = 1) must be dropped.
+	frag := raw(protocolTCP, a.Addr, service, make([]byte, tcpHeader))
+	frag[7] = 1
+	if s.letsPort(a.N(), frag, service.As4(), 2) {
+		t.Error("non-first TCP fragment was allowed")
+	}
+	// Truncated TCP header (< 20 bytes) must be dropped.
+	trunc := raw(protocolTCP, a.Addr, service, make([]byte, 8))
+	if s.letsPort(a.N(), trunc, service.As4(), 2) {
+		t.Error("truncated TCP header was allowed")
+	}
+	// Devices can never reach restricted port 5432 (forDevices only allows 443 and DNS 53).
+	devTCP := func(port uint16) []byte {
+		tcp := make([]byte, tcpHeader)
+		tcp[2], tcp[3] = byte(port>>8), byte(port)
+		tcp[12] = 0x50
+		return raw(protocolTCP, netip.MustParseAddr("100.99.0.1"), service, tcp)
+	}
+	if forDevices(devTCP(5432), 2, service.As4(), &s) {
+		t.Error("device packet to restricted port 5432 was allowed")
+	}
+	if !forDevices(devTCP(443), 2, service.As4(), &s) {
+		t.Error("device packet to open port 443 was blocked")
+	}
+}

@@ -50,6 +50,15 @@ func (q *Queries) DeleteShare(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteSharePorts = `-- name: DeleteSharePorts :exec
+DELETE FROM node_share_port WHERE node_id = $1
+`
+
+func (q *Queries) DeleteSharePorts(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, deleteSharePorts, nodeID)
+	return err
+}
+
 const deleteShareUse = `-- name: DeleteShareUse :execrows
 DELETE FROM share_use WHERE node_id = $1 AND sharer_id = $2
 `
@@ -125,6 +134,54 @@ UPDATE share_use SET said_state = NULL, said_problem = NULL, said_at = NULL WHER
 func (q *Queries) ForgetShareUseReports(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, forgetShareUseReports, nodeID)
 	return err
+}
+
+const listSharePorts = `-- name: ListSharePorts :many
+SELECT node_id, port, allowed_node_id FROM node_share_port
+`
+
+func (q *Queries) ListSharePorts(ctx context.Context) ([]NodeSharePort, error) {
+	rows, err := q.db.Query(ctx, listSharePorts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NodeSharePort
+	for rows.Next() {
+		var i NodeSharePort
+		if err := rows.Scan(&i.NodeID, &i.Port, &i.AllowedNodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSharePortsOf = `-- name: ListSharePortsOf :many
+SELECT node_id, port, allowed_node_id FROM node_share_port WHERE node_id = $1
+`
+
+func (q *Queries) ListSharePortsOf(ctx context.Context, nodeID string) ([]NodeSharePort, error) {
+	rows, err := q.db.Query(ctx, listSharePortsOf, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NodeSharePort
+	for rows.Next() {
+		var i NodeSharePort
+		if err := rows.Scan(&i.NodeID, &i.Port, &i.AllowedNodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listShareUseAutos = `-- name: ListShareUseAutos :many
@@ -268,6 +325,21 @@ func (q *Queries) PutShare(ctx context.Context, arg PutShareParams) error {
 	return err
 }
 
+const putSharePort = `-- name: PutSharePort :exec
+INSERT INTO node_share_port (node_id, port, allowed_node_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+`
+
+type PutSharePortParams struct {
+	NodeID        string
+	Port          int32
+	AllowedNodeID string
+}
+
+func (q *Queries) PutSharePort(ctx context.Context, arg PutSharePortParams) error {
+	_, err := q.db.Exec(ctx, putSharePort, arg.NodeID, arg.Port, arg.AllowedNodeID)
+	return err
+}
+
 const putShareUseAuto = `-- name: PutShareUseAuto :exec
 INSERT INTO share_use_auto (node_id, sharer_id, kind, trial_id, seconds, requested_at, requested_by, said_state, said_problem, said_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -400,4 +472,28 @@ type SetUploadLimitParams struct {
 func (q *Queries) SetUploadLimit(ctx context.Context, arg SetUploadLimitParams) error {
 	_, err := q.db.Exec(ctx, setUploadLimit, arg.NodeID, arg.UploadMbit, arg.UploadUntil)
 	return err
+}
+
+const sharersAllowingNode = `-- name: SharersAllowingNode :many
+SELECT DISTINCT node_id FROM node_share_port WHERE allowed_node_id = $1
+`
+
+func (q *Queries) SharersAllowingNode(ctx context.Context, allowedNodeID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, sharersAllowingNode, allowedNodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var node_id string
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

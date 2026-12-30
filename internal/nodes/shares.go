@@ -59,43 +59,66 @@ var (
 var shareable = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
 
 // wantedShare is what somebody asks for, checked.
-func wantedShare(r apigen.ShareRequest) (out store.PutShareParams, _ error) {
+func wantedShare(r apigen.ShareRequest) (out store.PutShareParams, restricted []apigen.RestrictedPortRequest, _ error) {
 	p, err := netip.ParsePrefix(r.Subnet)
 	switch {
 	case !networkName.MatchString(r.Network):
-		return out, Invalid("%.80q is no name of a Docker network", r.Network)
+		return out, nil, Invalid("%.80q is no name of a Docker network", r.Network)
 	case err != nil || !p.Addr().Is4() || p.String() != r.Subnet:
-		return out, Invalid("%.80q is no IPv4 subnet such as 172.20.0.0/20", r.Subnet)
+		return out, nil, Invalid("%.80q is no IPv4 subnet such as 172.20.0.0/20", r.Subnet)
 	case p != p.Masked():
-		return out, Invalid("%s has bits of a host: the subnet is %s", p, p.Masked())
+		return out, nil, Invalid("%s has bits of a host: the subnet is %s", p, p.Masked())
 	case !inside(p, shareable):
-		return out, Invalid("%s is not in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16", p)
+		return out, nil, Invalid("%s is not in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16", p)
 	case p.Bits() < minShareBits || p.Bits() > maxShareBits:
-		return out, Invalid("%s is not between /%d and /%d", p, minShareBits, maxShareBits)
-	case len(r.Ports) > maxSharePorts:
-		return out, Invalid("%d ports, more than %d", len(r.Ports), maxSharePorts)
+		return out, nil, Invalid("%s is not between /%d and /%d", p, minShareBits, maxShareBits)
+	case len(r.Ports) > maxSharePorts || len(r.RestrictedPorts) > maxSharePorts:
+		return out, nil, Invalid("more than %d ports", maxSharePorts)
 	}
 	ports := slices.Clone(r.Ports)
 	if ports == nil {
 		ports = []int32{defaultSharePort}
 	}
-	if len(ports) == 0 {
-		return out, Invalid("ports is empty: leave it out for %d", defaultSharePort)
-	}
 	for _, port := range ports {
 		if err := validPort(port); err != nil {
-			return out, err
+			return out, nil, err
 		}
 	}
 	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	if ports == nil {
+		ports = []int32{}
+	}
+	seen := map[int32]bool{}
+	for _, rp := range r.RestrictedPorts {
+		if err := validPort(rp.Port); err != nil {
+			return out, nil, err
+		}
+		switch {
+		case rp.Port == defaultSharePort:
+			return out, nil, Invalid("port %d cannot be restricted: devices reach it through the entrance", defaultSharePort)
+		case seen[rp.Port]:
+			return out, nil, Invalid("port %d appears more than once in restrictedPorts", rp.Port)
+		case slices.Contains(ports, rp.Port):
+			return out, nil, Invalid("port %d cannot be in both ports and restrictedPorts", rp.Port)
+		case len(rp.Nodes) == 0:
+			return out, nil, Invalid("restricted port %d names no nodes", rp.Port)
+		}
+		seen[rp.Port] = true
+	}
+	if total := len(ports) + len(r.RestrictedPorts); total == 0 {
+		return out, nil, Invalid("ports is empty: leave it out for %d", defaultSharePort)
+	} else if total > maxSharePorts {
+		return out, nil, Invalid("%d ports, more than %d", total, maxSharePorts)
+	}
 	if r.Dns != nil {
 		at, err := splitService(*r.Dns)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		r.Dns = &at
 	}
-	return store.PutShareParams{Network: r.Network, Subnet: p, Ports: slices.Compact(ports), Dns: r.Dns}, nil
+	return store.PutShareParams{Network: r.Network, Subnet: p, Ports: ports, Dns: r.Dns}, r.RestrictedPorts, nil
 }
 
 func splitService(raw string) (string, error) {
@@ -107,22 +130,52 @@ func splitService(raw string) (string, error) {
 	return name + ":" + strconv.FormatUint(port, 10), nil
 }
 
-// readShares are all shares and their uses.
-func readShares(ctx context.Context, q *store.Queries) (shares []store.NodeShare, uses []store.ShareUse, err error) {
+// readShares are all shares, their restricted port rules, and their uses.
+func readShares(ctx context.Context, q *store.Queries) (shares []store.NodeShare, sharePorts []store.NodeSharePort, uses []store.ShareUse, err error) {
 	if shares, err = q.ListShares(ctx); err != nil {
-		return nil, nil, err
-	}
-	uses, err = q.ListShareUses(ctx)
-	return shares, uses, err
-}
-
-// readSharesAll are all shares, active uses, and automatic enrollment / opt-out rows.
-func readSharesAll(ctx context.Context, q *store.Queries) (shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto, err error) {
-	if shares, uses, err = readShares(ctx, q); err != nil {
 		return nil, nil, nil, err
 	}
+	if sharePorts, err = q.ListSharePorts(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	uses, err = q.ListShareUses(ctx)
+	return shares, sharePorts, uses, err
+}
+
+// readSharesAll are all shares, restricted port rules, active uses, and automatic enrollment / opt-out rows.
+func readSharesAll(ctx context.Context, q *store.Queries) (shares []store.NodeShare, sharePorts []store.NodeSharePort, uses []store.ShareUse, autos []store.ShareUseAuto, err error) {
+	if shares, sharePorts, uses, err = readShares(ctx, q); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	autos, err = q.ListShareUseAutos(ctx)
-	return shares, uses, autos, err
+	return shares, sharePorts, uses, autos, err
+}
+
+func nonNilInt32(in []int32) []int32 {
+	if in == nil {
+		return []int32{}
+	}
+	return in
+}
+
+func restrictedPortNumsOf(sharePorts []store.NodeSharePort, sharer string) []int32 {
+	var out []int32
+	for _, p := range sharePorts {
+		if p.NodeID == sharer {
+			out = append(out, p.Port)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// checkPortsOf are the ports that may be used for the share's health check: open-to-all ports when any exist,
+// else restricted ports, so a restricted port cannot hijack check and break trials for non-named nodes.
+func checkPortsOf(open, restricted []int32) []int32 {
+	if len(open) > 0 {
+		return open
+	}
+	return restricted
 }
 
 func shareOf(shares []store.NodeShare, node string) *store.NodeShare {
@@ -204,9 +257,26 @@ func (m subnetMap) overlapping(s store.NodeShare, shares []store.NodeShare) []ap
 	return out
 }
 
-func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store.NodeShare, uses []store.ShareUse, autos []store.ShareUseAuto) (out apigen.Share, err error) {
-	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy, UploadLimit: uploadLimit(s, now),
+func (f *subnetFacts) viewShare(s store.NodeShare, now time.Time, shares []store.NodeShare, sharePorts []store.NodeSharePort, uses []store.ShareUse, autos []store.ShareUseAuto) (out apigen.Share, err error) {
+	out = apigen.Share{Node: f.all.ref(s.NodeID)[0], Network: s.Network, Subnet: s.Subnet.String(), Ports: nonNilInt32(s.Ports), Dns: s.Dns, SetAt: s.SetAt, SetBy: s.SetBy, UploadLimit: uploadLimit(s, now),
 		State: nil, Services: s.Services, Check: s.CheckAt, Problem: s.Problem, ReportedAt: s.ReportedAt, Uses: []apigen.ShareUse{}, Conflicts: f.all.overlapping(s, shares)}
+	byPort := map[int32][]apigen.NodeRef{}
+	for _, p := range sharePorts {
+		if p.NodeID != s.NodeID {
+			continue
+		}
+		if refs := f.all.ref(p.AllowedNodeID); len(refs) > 0 {
+			byPort[p.Port] = append(byPort[p.Port], refs[0])
+		}
+	}
+	if len(byPort) > 0 {
+		out.RestrictedPorts = make([]apigen.RestrictedPort, 0, len(byPort))
+		for port, refs := range byPort {
+			slices.SortFunc(refs, byTarget)
+			out.RestrictedPorts = append(out.RestrictedPorts, apigen.RestrictedPort{Port: port, Nodes: refs})
+		}
+		slices.SortFunc(out.RestrictedPorts, func(a, b apigen.RestrictedPort) int { return cmp.Compare(a.Port, b.Port) })
+	}
 	if s.State != nil {
 		state, err := apigen.ParseShareState(*s.State)
 		if err != nil {
@@ -261,12 +331,12 @@ func (n *Nodes) Shares(ctx context.Context) (apigen.ShareList, error) {
 		if err != nil {
 			return err
 		}
-		shares, uses, autos, err := readSharesAll(ctx, q)
+		shares, sharePorts, uses, autos, err := readSharesAll(ctx, q)
 		if err != nil {
 			return err
 		}
 		for _, s := range shares {
-			v, err := f.viewShare(s, n.now(), shares, uses, autos)
+			v, err := f.viewShare(s, n.now(), shares, sharePorts, uses, autos)
 			if err != nil {
 				return err
 			}
@@ -292,18 +362,19 @@ func (n *Nodes) changeShare(ctx context.Context, sharer string, do func(*tx, sto
 		if err != nil {
 			return err
 		}
-		shares, uses, autos, err := readSharesAll(ctx, t.Queries)
+		shares, _, uses, autos, err := readSharesAll(ctx, t.Queries)
 		if err != nil {
 			return err
 		}
 		if err := do(t, node, f, shares, uses, autos); err != nil {
 			return err
 		}
-		if shares, uses, autos, err = readSharesAll(ctx, t.Queries); err != nil {
+		var sharePorts []store.NodeSharePort
+		if shares, sharePorts, uses, autos, err = readSharesAll(ctx, t.Queries); err != nil {
 			return err
 		}
 		if s := shareOf(shares, node.ID); s != nil {
-			out, err = f.viewShare(*s, n.now(), shares, uses, autos)
+			out, err = f.viewShare(*s, n.now(), shares, sharePorts, uses, autos)
 		}
 		return err
 	})
@@ -334,12 +405,28 @@ func takesAway(before store.NodeShare, after store.PutShareParams) bool {
 
 // PutShare shares one network of a node. No other node uses it before UseShare.
 func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareRequest, by string) (none apigen.Share, _ error) {
-	row, err := wantedShare(r)
+	row, restricted, err := wantedShare(r)
 	if err != nil {
 		return none, err
 	}
 	return n.changeShare(ctx, target, func(t *tx, node store.Node, f *subnetFacts, shares []store.NodeShare, uses []store.ShareUse, _ []store.ShareUseAuto) error {
 		row.NodeID, row.SetAt, row.SetBy = node.ID, n.now(), by
+		var portRows []store.PutSharePortParams
+		var restrictedNums []int32
+		for _, rp := range restricted {
+			restrictedNums = append(restrictedNums, rp.Port)
+			seenNodes := map[string]bool{}
+			for _, ref := range rp.Nodes {
+				allowed, err := find(ctx, t.Queries, ref)
+				if err != nil {
+					return err
+				}
+				if !seenNodes[allowed.ID] {
+					seenNodes[allowed.ID] = true
+					portRows = append(portRows, store.PutSharePortParams{NodeID: node.ID, Port: rp.Port, AllowedNodeID: allowed.ID})
+				}
+			}
+		}
 		before := shareOf(shares, node.ID)
 		used, err := isUsed(ctx, t.Queries, uses, node.ID)
 		if err != nil {
@@ -360,7 +447,7 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 				return conflictRefusal(conflicts)
 			}
 		}
-		if before != nil && before.CheckAt != nil && isCheck(*before.CheckAt, row.Subnet, row.Ports) {
+		if before != nil && before.CheckAt != nil && isCheck(*before.CheckAt, row.Subnet, checkPortsOf(row.Ports, restrictedNums)) {
 			row.CheckAt = before.CheckAt
 		}
 		if before == nil {
@@ -369,9 +456,17 @@ func (n *Nodes) PutShare(ctx context.Context, target string, r apigen.ShareReque
 			}
 		}
 		n.Log.InfoContext(ctx, "a node shares a network", "node", node.ID, "target", node.TargetName, "network", row.Network, "subnet", row.Subnet, "ports", row.Ports,
-			"dns", orNone(row.Dns), "by", by)
+			"restrictedPorts", restrictedNums, "dns", orNone(row.Dns), "by", by)
 		if err := t.PutShare(ctx, row); err != nil {
 			return err
+		}
+		if err := t.DeleteSharePorts(ctx, node.ID); err != nil {
+			return err
+		}
+		for _, pr := range portRows {
+			if err := t.PutSharePort(ctx, pr); err != nil {
+				return err
+			}
 		}
 		return n.shareChanged(ctx, t, node.ID)
 	})
@@ -576,12 +671,33 @@ func confirmable(u store.ShareUse, now time.Time) bool {
 
 // addShares puts the shared networks into the peer list of a node. Without any the list is what it was before there were shares.
 func addShares(ctx context.Context, q *store.Queries, out *apigen.PeerList, now time.Time) error {
-	shares, uses, err := readShares(ctx, q)
+	shares, sharePorts, uses, err := readShares(ctx, q)
 	if err != nil {
 		return err
 	}
 	if s := shareOf(shares, out.Self.ID); s != nil {
-		out.Self.Shares = []apigen.OwnShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns, Users: []string{}, UploadLimit: uploadLimit(*s, now)}}
+		own := apigen.OwnShare{Network: s.Network, Subnet: s.Subnet.String(), Ports: nonNilInt32(s.Ports), Dns: s.Dns, Users: []string{}, UploadLimit: uploadLimit(*s, now)}
+		byPort := map[int32][]string{}
+		for _, p := range sharePorts {
+			if p.NodeID != s.NodeID {
+				continue
+			}
+			if _, ok := byPort[p.Port]; !ok {
+				byPort[p.Port] = []string{}
+			}
+			if addr := addressOf(out, p.AllowedNodeID); addr != "" {
+				byPort[p.Port] = append(byPort[p.Port], addr)
+			}
+		}
+		if len(byPort) > 0 {
+			own.RestrictedPorts = make([]apigen.OwnRestrictedPort, 0, len(byPort))
+			for port, addrs := range byPort {
+				slices.Sort(addrs)
+				own.RestrictedPorts = append(own.RestrictedPorts, apigen.OwnRestrictedPort{Port: port, Nodes: addrs})
+			}
+			slices.SortFunc(own.RestrictedPorts, func(a, b apigen.OwnRestrictedPort) int { return cmp.Compare(a.Port, b.Port) })
+		}
+		out.Self.Shares = []apigen.OwnShare{own}
 	}
 	for i := range out.Peers {
 		if s := shareOf(shares, out.Peers[i].ID); s != nil {
@@ -628,8 +744,12 @@ func addressOf(l *apigen.PeerList, node string) string {
 	return ""
 }
 
-func wantedShares(s store.NodeShare) []apigen.WantedShare {
-	return []apigen.WantedShare{{Network: s.Network, Subnet: s.Subnet.String(), Ports: s.Ports, Dns: s.Dns}}
+func wantedShares(s store.NodeShare, restrictedPorts []int32) []apigen.WantedShare {
+	w := apigen.WantedShare{Network: s.Network, Subnet: s.Subnet.String(), Ports: nonNilInt32(s.Ports), Dns: s.Dns}
+	if len(restrictedPorts) > 0 {
+		w.RestrictedPorts = restrictedPorts
+	}
+	return []apigen.WantedShare{w}
 }
 
 // isCheck reports whether an address of an agent is one of its share, on a port that the others may call. Else a node could have
@@ -669,7 +789,7 @@ func cleanShares(r *apigen.AgentReport) error {
 // queueAutoShares queues an automatic trial for each existing share when a node joins,
 // unless an admin switched it off or the same machine rejoined while already on.
 func (n *Nodes) queueAutoShares(ctx context.Context, t *tx, node store.Node, keys Keys) error {
-	shares, uses, autos, err := readSharesAll(ctx, t.Queries)
+	shares, _, uses, autos, err := readSharesAll(ctx, t.Queries)
 	if err != nil {
 		return err
 	}
@@ -698,7 +818,7 @@ func (n *Nodes) queueAutoShares(ctx context.Context, t *tx, node store.Node, key
 
 // takeShares takes over what the agent of a node says of its share and of its uses, and advances automatic share enrollment.
 func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.AgentReport) error {
-	shares, uses, autos, err := readSharesAll(ctx, t.Queries)
+	shares, sharePorts, uses, autos, err := readSharesAll(ctx, t.Queries)
 	if err != nil {
 		return err
 	}
@@ -709,7 +829,7 @@ func (n *Nodes) takeShares(ctx context.Context, t *tx, node string, r apigen.Age
 				continue
 			}
 			check := s.CheckAt
-			if said.Check != nil && isCheck(*said.Check, s.Subnet, s.Ports) {
+			if said.Check != nil && isCheck(*said.Check, s.Subnet, checkPortsOf(s.Ports, restrictedPortNumsOf(sharePorts, s.NodeID))) {
 				check = said.Check
 			}
 			state := said.State.String()

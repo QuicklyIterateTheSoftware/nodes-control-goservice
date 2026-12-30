@@ -83,8 +83,16 @@ type Share struct {
 	// Users are the addresses of the nodes that may get in; only of an own one. Nil is every node: a service of before does not say it,
 	// and going back to one must not cut everybody off.
 	Users []netip.Addr
+	// RestrictedPorts are TCP ports of an own share that only named nodes may reach.
+	RestrictedPorts []RestrictedPort
 	// Uploads limits what the nodes behind one internet address send into it together; only of an own one.
 	Uploads UploadLimit
+}
+
+// RestrictedPort is a TCP port of an own share that only named nodes may reach.
+type RestrictedPort struct {
+	Port  uint16
+	Nodes []netip.Addr
 }
 
 // UploadLimit is a rate; its zero value is none.

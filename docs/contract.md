@@ -2413,13 +2413,13 @@ The roles are those of section 18. Read again when the stream of section 11 name
 
 - `subnet` confirms the network: an IPv4 prefix without host bits, from `/16` to `/28`, inside `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. Never of `100.64.0.0/10`, where the VPNs are.
   **An agent checks this again**, and refuses another one whatever the list says.
-- `ports` are 1 to 16 TCP ports of the services, `[443]` when left out. Everything else in that network stays closed, and so do the ports of the machine, of single containers and of Docker.
+- `ports` are open-to-all TCP ports of the services, `[443]` when left out. `restrictedPorts` are TCP ports open only to named nodes (`[{"port": 5432, "nodes": ["<target-or-id>"]}]`); port 443 is refused there because devices reach it through the entrance (`nodes-137`), no port may appear twice or in both lists, each entry names at least one node, and `len(ports) + len(restrictedPorts)` is 1 to 16. Everything else in that network stays closed, and so do the ports of the machine, of single containers and of Docker.
 - `dns` is a service in that network with its port. Port 53 of the first address of the subnet leads to it. Without it nothing answers there.
 
 | Status and `code` | When |
 |---|---|
-| `404` `unknown-node` | |
-| `409` `share-in-use` | the node is the entrance for devices (section 21), or a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, ports can be added and `dns` set or replaced. Nothing can be taken away: no port, no `dns`, not the network, its subnet or the share |
+| `404` `unknown-node` | the sharing node or a node named in `restrictedPorts` does not exist |
+| `409` `share-in-use` | the node is the entrance for devices (section 21), or a node uses the present one: it has a setting other than `off`, also one whose trial has expired. Until all are `off`, open `ports` can be added, `dns` set or replaced, and `restrictedPorts` added, changed, removed or moved to open `ports`. Nothing open can be taken away: no open port (nor moving one to `restrictedPorts`), no `dns`, not the network, its subnet or the share |
 | `409` `no-manager` | the node manages no swarm, by the last that is known |
 | `409` `no-such-network` | it has not reported a network of the scope `swarm` with this name and subnet |
 | `409` `subnet-conflict` | the subnet overlaps with a Docker network or a local network of any node, or with another share. `conflicts` has all, `first` with the kind `share` |
@@ -2457,11 +2457,11 @@ In the peer list, each field left out where there is nothing:
 
 | Field | Meaning |
 |---|---|
-| `self.shares` | what this node shares: `network`, `subnet`, `ports`, `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node; one that is no user any more has two more minutes, because it hears of that over this very way. Without the field, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off. With an upload limit also `uploadLimit`: `mbit`, and `until` or null. The agent hands it to the relay; one from before it does nothing with it |
+| `self.shares` | what this node shares: `network`, `subnet`, `ports` (open-to-all), optional `restrictedPorts` (`[{"port": 5432, "nodes": ["100.97.0.x"]}]`, left out when empty; only joined named nodes, empty `nodes` closes the port), `dns` or null, and `users`: the addresses of all nodes with a `self.uses` for it, this one too. The agent lets in no other node; one that is no user any more has two more minutes, because it hears of that over this very way. For `restrictedPorts`, the sharing node's agent enforces named-node access immediately on `toRelay`, `departToShare` (own share) and `fromRelay` with no grace period; DNS to `subnet.Addr().Next():53` is never blocked, and non-first TCP fragments or truncated TCP headers are dropped. Without `users`, which only a service of before leaves out, it lets every node in: going back to one must not cut the nodes off. With an upload limit also `uploadLimit`: `mbit`, and `until` or null. The agent hands it to the relay; one from before it does nothing with it |
 | `self.uses` | the shared networks that it is to use: `subnet`, `state` (`trial` or `on`), `id`, `seconds` |
 | `peers[].shares` | what the peer shares: `subnet`, and `check`, an address with a port in it that the peer has reached, or null. The users test their way with it. A node that uses its own share finds none in its list, and tests with the one that it found itself |
 
-- **The wanted list** (section 15.1) has the same `shares` without `users` for the second process, which makes the container.
+- **The wanted list** (section 15.1) has `shares` without `users` for the second process, which makes the container: `ports` contains only open-to-all ports and optional `restrictedPorts` lists the restricted port numbers (omitted when empty). An older agent ignores `restrictedPorts` (and skips a share with empty `ports`), so every restricted port stays closed. A new agent merges both into the relay's open ports and keeps the health `check` on open-to-all ports when any exist.
 - A trial leaves the list 5 minutes after its time. The agent has ended it long before. One that has lost what it knew of it must not begin it again.
 - `on` counts only for an `id` whose trial has passed at this machine, and only from an answer of the service: **never from the saved list alone.** For any other `id` the agent adds no route and reports `expired`.
 - **`check` null:** a trial cannot pass without one and fails. A use that is `on` keeps its routes: that nobody has a check says nothing about the way. Only after a new key of the sharing node (19.2) they wait for one.
