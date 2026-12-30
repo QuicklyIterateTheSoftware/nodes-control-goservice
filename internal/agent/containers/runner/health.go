@@ -25,7 +25,8 @@ const (
 	// Docker makes no containers here once faultsAtLeast of them failed by the machine, of at least two images, with none in between that started: one image,
 	// or one request, can have the fault itself.
 	faultsAtLeast = 3
-	// restFor is how long it gets no new ones then. After that the next one shows how it is: if that fails too, it is the same again at once.
+	// restFor is how long it gets no new ones then. After that the next one shows how it is: if that fails too, it is the same again at once. When none comes for
+	// as long again, that is forgotten: a failure days later is one like any other.
 	restFor = 10 * time.Minute
 	// patience is how long Docker may take too long for its answers before it counts as away. One that refuses the connection is away at once.
 	patience = 3 * time.Minute
@@ -36,7 +37,7 @@ type health struct {
 	disk   string // why the disk is no good, "" when it is or nobody knows
 	faults []fault
 	until  time.Time // no new containers before
-	trial  bool      // it was so, and nothing has started since
+	trial  bool      // it was so, and nothing has started since. It holds for restFor after until
 	told   []control.HealthProblem
 }
 
@@ -46,7 +47,8 @@ type fault struct {
 }
 
 // notTheMachine are failures of a call to Docker that say nothing of the machine: they are of the request, or of a machine that is only slow.
-var notTheMachine = regexp.MustCompile(`(?i)deadline exceeded|time(d )? ?out|context canceled|already in use|already allocated|no such device|no such file|not found|permission denied|executable file`)
+var notTheMachine = regexp.MustCompile(`(?i)deadline exceeded|time(d )? ?out|context canceled|already in use|already allocated|no such device|no such file|not found|permission denied|executable file|` +
+	`OOM-killed|memory limit too low|exec format error|unable to find (user|group)|no matching entries|not a directory`)
 
 // ofTheMachine reports whether a refusal of Docker's is most likely a fault of the machine.
 func ofTheMachine(err error) bool {
@@ -62,6 +64,7 @@ func (r *Runner) noStart(image string, err error, text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h, now := &r.health, r.host.Now()
+	h.trial = h.trial && now.Sub(h.until) <= restFor
 	h.faults = append(slices.DeleteFunc(h.faults, func(f fault) bool { return now.Sub(f.at) > restFor }), fault{at: now, image: image, text: text})
 	h.faults = h.faults[max(0, len(h.faults)-10):]
 	another := slices.ContainsFunc(h.faults, func(f fault) bool { return f.image != image })

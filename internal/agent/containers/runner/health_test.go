@@ -112,9 +112,12 @@ func TestDockerStartsNothing(t *testing.T) {
 		w.isWell("")
 	})
 	for name, failures := range map[string][2]string{
-		"one image":        {"app:1", full},
-		"slow":             {"app:3", "context deadline exceeded"},
-		"a port is in use": {"app:3", "driver failed programming external connectivity: Bind for 0.0.0.0:80 failed: port is already allocated"},
+		"one image":         {"app:1", full},
+		"slow":              {"app:3", "context deadline exceeded"},
+		"too little memory": {"app:3", "OCI runtime create failed: runc create failed: unable to start container process: container init was OOM-killed (memory limit too low?): unknown"},
+		"another processor": {"app:3", "exec /app: exec format error"},
+		"no such user":      {"app:3", "unable to find user app: no matching entries in passwd file"},
+		"a port is in use":  {"app:3", "driver failed programming external connectivity: Bind for 0.0.0.0:80 failed: port is already allocated"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := begin(t)
@@ -128,6 +131,19 @@ func TestDockerStartsNothing(t *testing.T) {
 			w.isWell("")
 		})
 	}
+	t.Run("and days later one image fails", func(t *testing.T) {
+		w := begin(t)
+		w.cannotStart(11, "app:1", full)
+		w.cannotStart(12, "app:3", full)
+		w.cannotStart(13, "app:1", full)
+		w.isWell("start")
+		w.later(2*restFor + time.Second)
+		w.cannotStart(14, "app:1", full)
+		w.isWell("")
+		w.cannotStart(15, "app:3", full)
+		w.cannotStart(16, "app:1", full)
+		w.isWell("start")
+	})
 	t.Run("long ago", func(t *testing.T) {
 		w := begin(t)
 		w.cannotStart(11, "app:1", full)
@@ -161,4 +177,41 @@ func TestDockerIsSlow(t *testing.T) {
 	w.d.Resume()
 	w.later(lookEvery)
 	w.until("it is back", w.hasDocker)
+}
+
+// The same holds when the agent starts under load: it says nothing of Docker until its patience is over, and the service goes by what it had before.
+func TestTheAgentStartsWhileDockerIsSlow(t *testing.T) {
+	begin := func(t *testing.T) *world {
+		w := silence(t)
+		w.timeout = 50 * time.Millisecond
+		w.d.Hang()
+		w.start()
+		w.asks(true, 2)
+		return w
+	}
+	says := func(w *world) bool { _, ok := w.r.Report(); return ok }
+	t.Run("and answers", func(t *testing.T) {
+		w := begin(t)
+		if says(w) {
+			t.Fatal("two answers were late, and it reports that there is no Docker")
+		}
+		w.d.Resume()
+		w.later(lookEvery)
+		w.until("it reports", func() bool { return says(w) })
+		if !w.hasDocker() {
+			t.Error("without Docker")
+		}
+	})
+	t.Run("and never answers", func(t *testing.T) {
+		w := begin(t)
+		w.later(patience + time.Second)
+		w.asks(true, 1)
+		w.until("it reports that Docker is away", func() bool { r, ok := w.r.Report(); return ok && r.Docker == nil })
+	})
+	t.Run("and is not there", func(t *testing.T) {
+		w := silence(t)
+		w.d.Shutdown()
+		w.start()
+		w.until("it reports that Docker is away", func() bool { return says(w) })
+	})
 }

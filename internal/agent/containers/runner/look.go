@@ -208,7 +208,9 @@ func (r *Runner) down(ctx context.Context, err error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.engine != nil && engine.IsTimeout(err) && r.host.Now().Sub(r.answered) < patience {
+	if engine.IsTimeout(err) && r.host.Now().Sub(r.answered) < patience {
+		// After a start of the agent nothing is known yet: until patience is over, nothing is said.
+		r.untold = !r.seen && (!r.silent || r.untold)
 		if !r.silent {
 			r.log.Warn("Docker takes too long for an answer", "error", err)
 		}
@@ -216,11 +218,11 @@ func (r *Runner) down(ctx context.Context, err error) {
 		r.looks.Failed(r.host.Now(), true)
 		return
 	}
-	if r.engine != nil || !r.silent {
+	if r.engine != nil || !r.silent || r.untold {
 		r.log.Warn("Docker does not answer; the containers are as they were last known", "error", err)
 		r.host.Changed()
 	}
-	r.engine, r.silent = nil, true
+	r.engine, r.silent, r.untold = nil, true, false
 	r.looks.Failed(r.host.Now(), r.everUp) // one that was there is soon back, most of the time
 }
 
