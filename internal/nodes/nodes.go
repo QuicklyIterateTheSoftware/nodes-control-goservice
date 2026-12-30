@@ -108,6 +108,8 @@ type Nodes struct {
 	Changed func(context.Context, []Changes)
 	// DeviceRemoved tells the platform of a removed device. After an error it is told again.
 	DeviceRemoved func(context.Context, apigen.Device) error
+	// Happened tells the platform what happened to a node. After an error it is told again, with the same id.
+	Happened func(context.Context, Happening) error
 	// Usage passes on what the containers of a node use (nodes-146). nil keeps it to nobody.
 	Usage func(context.Context, UsageOf) error
 	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
@@ -145,6 +147,8 @@ type Nodes struct {
 	pokes    chan struct{}
 	stalls   sync.Map // the updates whose standstill was logged
 
+	heard listening // of WatchContacts alone
+
 	ending     sync.Mutex
 	endedUntil time.Time // until when TellEnded has told the ended keys
 
@@ -172,6 +176,7 @@ type tx struct {
 	workload bool       // it changed the workload too
 	ended    []EndedKey // the download keys that end at once, told after the commit
 	removals bool       // it removed devices, told after the commit
+	happened bool       // it wrote events, told after the commit
 }
 
 // change is the revision of this write.
@@ -228,6 +233,9 @@ func (n *Nodes) write(ctx context.Context, do func(*tx) error) error {
 		if err := n.TellRemovals(ctx); err != nil {
 			n.Log.WarnContext(ctx, "the removal of a device cannot be told now; KeepTelling tries again", "error", err)
 		}
+	}
+	if t.happened {
+		n.tellHappened(ctx)
 	}
 	return nil
 }

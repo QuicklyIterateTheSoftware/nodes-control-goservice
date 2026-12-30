@@ -198,6 +198,11 @@ func (n *Nodes) takeSwarm(ctx context.Context, w *work, was store.DockerAgent, r
 			}
 		}
 	}
+	for _, row := range w.killed { // now that the services of the same report are stored: a task can have come and gone since the last one
+		if err := n.taskKilled(ctx, w, row); err != nil {
+			return err
+		}
+	}
 	if actsNow, err := actsFor(ctx, w.Queries, node); err != nil {
 		return err
 	} else if actsNow != actedFor {
@@ -254,7 +259,7 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 		was.DockerVersion == nil || !same(was.SwarmNodeID, id) {
 		w.tell = true
 	}
-	if err := takeTaskContainers(ctx, w, node, r.TaskContainers); err != nil || facts == nil {
+	if err := n.takeTaskContainers(ctx, w, was, r.TaskContainers); err != nil || facts == nil {
 		return nil, err
 	}
 	if err := w.PutSwarm(ctx, store.PutSwarmParams{ID: facts.ID, Managers: facts.Managers}); err != nil {
@@ -271,7 +276,8 @@ func (n *Nodes) takeMember(ctx context.Context, w *work, was store.DockerAgent, 
 	return facts, w.DeleteSwarmNodes(ctx, store.DeleteSwarmNodesParams{SwarmID: facts.ID, Keep: keep})
 }
 
-func takeTaskContainers(ctx context.Context, w *work, node string, reported []apigen.TaskContainer) error {
+func (n *Nodes) takeTaskContainers(ctx context.Context, w *work, was store.DockerAgent, reported []apigen.TaskContainer) error {
+	node := was.NodeID
 	rows := []store.TaskContainer{}
 	for _, c := range reported {
 		rows = append(rows, store.TaskContainer{NodeID: node, ID: c.ID, Task: c.Task, State: c.State, Health: c.Health.String(), ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory})
@@ -286,6 +292,12 @@ func takeTaskContainers(ctx context.Context, w *work, node string, reported []ap
 		return a.ID == b.ID && a.Task == b.Task && a.State == b.State && a.Health == b.Health && same(a.ExitCode, b.ExitCode) && a.OutOfMemory == b.OutOfMemory
 	}) {
 		return nil
+	}
+	for _, row := range rows {
+		known := slices.ContainsFunc(before, func(b store.TaskContainer) bool { return b.ID == row.ID && b.OutOfMemory })
+		if row.OutOfMemory && !known && was.ReportedAt != nil { // nobody knows how old it is in the first report of a node
+			w.killed = append(w.killed, row)
+		}
 	}
 	if err := w.DeleteTaskContainers(ctx, node); err != nil {
 		return err

@@ -163,6 +163,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		return err
 	}
 	network.Announce, network.DeviceRemoved = bus.Announce(stream, log), bus.Removed(stream)
+	network.Happened = bus.Happened(stream)
 	issuer, err := newIssuer(ctx, network)
 	if err != nil {
 		return fmt.Errorf("the key of the download keys: %w", err)
@@ -175,6 +176,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	network.StartLive(ctx)
 	go network.Watch(ctx, 250*time.Millisecond) // a limit is known within a second also while two tasks run (nodes-68)
 	go network.KeepTelling(ctx, time.Second)
+	go network.KeepWatchingContacts(ctx, 10*time.Second)
 	if own == "" {
 		log.Info("this service does not know which agent was built with it, so it offers the newest release", "file", agentBuild)
 	} else {
