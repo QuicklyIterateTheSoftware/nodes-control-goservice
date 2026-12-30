@@ -212,8 +212,10 @@ func (r *rollout) sort() {
 	bucket := func(m store.Node) int {
 		switch {
 		case r.personal(m):
-			return 4
+			return 5
 		case r.skipped(m):
+			return 4
+		case r.current(m):
 			return 3
 		}
 		rank := r.rank(m)
@@ -237,9 +239,11 @@ func (r *rollout) sort() {
 			return c
 		}
 		switch ba {
-		case 3: // the one that failed last comes last, or it would hold up the other skipped ones for ever
+		case 3:
+			return cmp.Or(cmp.Compare(r.rank(a), r.rank(b)), a.Address.Compare(*b.Address))
+		case 4: // the one that failed last comes last, or it would hold up the other skipped ones for ever
 			return cmp.Or(r.rows[a.ID].SkippedAt.Compare(*r.rows[b.ID].SkippedAt), a.Address.Compare(*b.Address))
-		case 4:
+		case 5:
 			return a.Address.Compare(*b.Address)
 		default:
 			return cmp.Or(

@@ -138,7 +138,7 @@ func TestARollbackOfTheServiceChangesNoAgent(t *testing.T) {
 	m.installed["platform"] = testkit.Build("2026.1201.1")
 	m.reports("platform", "2026.1201.1")
 	m.wants("platform", "install", "")
-	m.shows("running: laptop current, nas current, platform installing")
+	m.shows("running: platform installing, laptop current, nas current")
 	m.installed["platform"] = testkit.Build(before)
 	m.reports("platform", before)
 	m.wants("platform", "current", "")
