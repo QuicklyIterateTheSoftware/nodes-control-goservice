@@ -32,6 +32,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateBehind",
+      "table": "agent_update_behind",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentRollout",
+          "method": "GET",
+          "path": "/nodes/api/agent-rollout",
+          "dto": "AgentRollout",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateWait",
       "table": "agent_update_wait",
       "marking": "domain",
@@ -1591,6 +1610,16 @@
           "cardinality": "single"
         }
       ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.SystemTarget",
+      "table": "system_target",
+      "marking": "technical",
+      "reason": "the targets of qits-system that were seen, and which node each is; a node that was deleted does not come back with its target",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
     },
     {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.TaskContainer",

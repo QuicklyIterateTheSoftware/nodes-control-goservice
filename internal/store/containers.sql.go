@@ -598,6 +598,32 @@ func (q *Queries) ListContainersInSwarm(ctx context.Context, swarmID string) ([]
 	return items, nil
 }
 
+const listContainersLeftOn = `-- name: ListContainersLeftOn :many
+SELECT id::text FROM container c WHERE c.node_id = $1 AND c.wanted = 'ended'
+UNION SELECT id::text FROM reported_container r WHERE r.node_id = $1 AND r.state <> 'gone' ORDER BY 1
+`
+
+// Those that were given up and whose end the node has not confirmed, and those that it reported and nobody requested.
+func (q *Queries) ListContainersLeftOn(ctx context.Context, nodeID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listContainersLeftOn, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listContainersOf = `-- name: ListContainersOf :many
 SELECT id, node_id, consumer, reference, memory_mb, requested_memory_mb, generation, wanted, spec, secret_names, sealed, sealed_for, salt, request_mac, requested_at, requested_by, changed_at, created_revision, changed_revision, memory_change, owner FROM container WHERE node_id = $1 ORDER BY id
 `
@@ -1149,6 +1175,31 @@ func (q *Queries) ListSharedVolumes(ctx context.Context, nodeID string) ([]Share
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVolumeNamesOf = `-- name: ListVolumeNamesOf :many
+SELECT docker_name FROM container_volume v WHERE v.node_id = $1 UNION SELECT docker_name FROM reported_volume r WHERE r.node_id = $1
+`
+
+// What is on a node by its Docker name, as far as is known: its own volumes of containers, and those that others use too.
+func (q *Queries) ListVolumeNamesOf(ctx context.Context, nodeID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listVolumeNamesOf, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var docker_name string
+		if err := rows.Scan(&docker_name); err != nil {
+			return nil, err
+		}
+		items = append(items, docker_name)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -85,12 +85,12 @@ func TestTheAgentsUpdateThemselves(t *testing.T) {
 	m.says(m.check("laptop"), "wait", "not proven itself")
 	m.wants("laptop", "current", "")
 	m.says(m.own("nas"), "wait", "laptop was told")
-	m.shows("running: laptop installing, nas waiting, platform waiting")
+	m.shows("running: nas waiting, laptop installing, platform waiting")
 	if r := m.rollout(); r.StoppedBy != nil {
 		t.Errorf("%+v", r.StoppedBy)
 	}
 	m.says(m.own("laptop"), "current", "")
-	m.shows("running: laptop current, nas waiting, platform waiting")
+	m.shows("running: nas waiting, platform waiting, laptop current")
 
 	// The next one goes back after such a question, and stops all.
 	u = m.says(m.own("nas"), "install", "")
@@ -143,7 +143,7 @@ func TestTheRunnersGoOnWhileTheyUpdate(t *testing.T) {
 	m.Join(t, "box", "box")
 	m.installed["box"] = testkit.Build(before)
 	m.says(m.own("box"), "wait", "the runner of qits-system")
-	if r := m.rollout(); r.Nodes[2].Node.Target != "box" || r.Nodes[2].AskedAt != nil || r.State != "current" {
+	if r := m.rollout(); r.Nodes[0].Node.Target != "box" || r.Nodes[0].AskedAt != nil || r.State != "current" {
 		t.Errorf("%s", r.states())
 	}
 }
@@ -320,16 +320,20 @@ func TestAnUpdateCanTakeLongerThanAQuarterOfAnHour(t *testing.T) {
 func TestTheRolloutShowsWhenAnUpdaterWaitsForReleaseSteps(t *testing.T) {
 	m := ownFleet(t)
 	m.Store.Release(next)
-	m.says(m.own("laptop"), "install", "")
+	// Update nas and platform first so laptop is the only behind node (no other eligible node to yield to).
+	m.ownUpdate("laptop")
+	m.ownUpdate("nas")
+	// Now test waiting on platform (last remaining behind node): it keeps its offer and exposes waiting.
+	m.says(m.own("platform"), "install", "")
 	if r := m.rollout(); r.Nodes[0].Waiting != nil {
 		t.Fatalf("expected nil waiting before updater reports it: %+v", r.Nodes[0].Waiting)
 	}
 
 	since := m.Clock.Now().UTC().Truncate(time.Second)
-	m.waiting["laptop"] = map[string]any{"reason": "a step runs in rel-1", "since": since}
+	m.waiting["platform"] = map[string]any{"reason": "a step runs in rel-1", "since": since}
 	for range 14 { // 70 minutes > 1h, well within atMost (3h)
 		m.Clock.Add(5 * time.Minute)
-		m.says(m.own("laptop"), "install", "")
+		m.says(m.own("platform"), "install", "")
 		r := m.rollout()
 		if r.State != "running" || r.StoppedBy != nil {
 			t.Fatalf("expected running rollout while waiting, got %s %+v", r.State, r.StoppedBy)
@@ -338,31 +342,31 @@ func TestTheRolloutShowsWhenAnUpdaterWaitsForReleaseSteps(t *testing.T) {
 		if w == nil || w.Reason != "a step runs in rel-1" || !w.Since.Equal(since) {
 			t.Fatalf("unexpected waiting on installing node: %+v", w)
 		}
-		if !strings.Contains(r.Summary, "laptop waits since "+since.Format(time.RFC3339)+": a step runs in rel-1") {
+		if !strings.Contains(r.Summary, "platform waits since "+since.Format(time.RFC3339)+": a step runs in rel-1") {
 			t.Errorf("summary missing wait info: %q", r.Summary)
 		}
 	}
 
 	// Clearing waiting (idle) removes it immediately on the next ask.
-	delete(m.waiting, "laptop")
+	delete(m.waiting, "platform")
 	m.Clock.Add(5 * time.Minute)
-	m.says(m.own("laptop"), "install", "")
+	m.says(m.own("platform"), "install", "")
 	if r := m.rollout(); r.Nodes[0].Waiting != nil {
 		t.Fatalf("expected waiting cleared when updater reports idle: %+v", r.Nodes[0].Waiting)
 	}
 
 	// Reporting waiting again, then finishing installation clears it too.
-	m.waiting["laptop"] = map[string]any{"reason": "the image build of lease l9 runs", "since": since}
-	m.says(m.own("laptop"), "install", "")
+	m.waiting["platform"] = map[string]any{"reason": "the image build of lease l9 runs", "since": since}
+	m.says(m.own("platform"), "install", "")
 	if r := m.rollout(); r.Nodes[0].Waiting == nil || r.Nodes[0].Waiting.Reason != "the image build of lease l9 runs" {
 		t.Fatalf("expected waiting restored: %+v", r.Nodes[0].Waiting)
 	}
-	delete(m.waiting, "laptop")
-	m.installed["laptop"] = testkit.Build(next)
-	m.reports("laptop", next)
-	m.says(m.own("laptop"), "current", "")
-	if r := m.rollout(); r.Nodes[0].State != "current" || r.Nodes[0].Waiting != nil {
-		t.Fatalf("expected current with nil waiting: %+v", r.Nodes[0])
+	delete(m.waiting, "platform")
+	m.installed["platform"] = testkit.Build(next)
+	m.reports("platform", next)
+	m.says(m.own("platform"), "current", "")
+	if r := m.rollout(); r.State != "current" || r.Nodes[2].State != "current" || r.Nodes[2].Waiting != nil {
+		t.Fatalf("expected current with nil waiting: %+v", r.Nodes)
 	}
 
 	// Invalid waiting payloads are rejected with 400.
@@ -400,8 +404,8 @@ func TestANewBuildInTheMiddleOfAnUpdate(t *testing.T) {
 	m.Store.Release("2026.1226.1")
 	m.says(m.own("laptop"), "wait", "nas may still be at the update to "+next)
 	m.Clock.Add(5 * time.Minute)
-	m.own("nas") // it was cut off, and asks again
-	m.says(m.own("laptop"), "install", "")
+	m.says(m.own("nas"), "install", "") // it was cut off, asks again, and is on an older version than laptop (nodes-155)
+	m.says(m.own("laptop"), "wait", "nas was told")
 }
 
 // A machine is switched off in the middle of an update by its runner. When it is back, its updater asks first, and the runner may go on where it was.
@@ -456,7 +460,8 @@ func TestTheUpdaterWaitsForTheEndOfTheRunnersWatch(t *testing.T) {
 	m.Store.Release("2026.1226.1")
 	m.says(m.own("laptop"), "wait", "the runner of qits-system")
 	m.wants("laptop", "wait", "updates itself")
-	m.says(m.own("laptop"), "install", "")
+	// nas is on an older version than laptop, so nas goes before laptop (nodes-155).
+	m.says(m.own("laptop"), "wait", "turn of nas")
 }
 
 // withComputer is ownFleet with nas as the computer of a person.
@@ -698,7 +703,7 @@ func TestTheRolloutTellsWhoUpdatesANodeAndWhenItsUpdaterAsked(t *testing.T) {
 	m.Join(t, "box", "box")
 	m.installed["box"] = testkit.Build(before)
 	m.own("box")
-	want("laptop runner 3, nas runner 1, box - 0, platform runner 1")
+	want("box - 0, laptop runner 3, nas runner 1, platform runner 1")
 
 	// The switch. nas has no updater any more, and stays with its runner.
 	m.Nodes.OwnUpdates = true

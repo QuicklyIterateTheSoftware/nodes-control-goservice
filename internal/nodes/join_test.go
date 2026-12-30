@@ -26,7 +26,7 @@ func TestOutsideUntil(t *testing.T) {
 	opened := func(context.Context, string) error { return nil }
 	invite := func(target string, ttl time.Duration, open func(context.Context, string) error) string {
 		t.Helper()
-		token, err := e.Nodes.Invite(ctx, target, ttl, nil, "a test", open)
+		token, err := e.Nodes.Invite(ctx, target, false, ttl, nil, "a test", open)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestTheKeyEndsNoLaterThanTheNeedForThePublicAddress(t *testing.T) {
 	var ended []string
 	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain,
 		Now: ticking{e.Clock}.Now, Random: e.Random, Log: e.Nodes.Log, EndKey: func(id string, _ time.Time) { ended = append(ended, id) }})
-	token, err := other.Invite(ctx, "laptop", time.Hour, nil, "a test", func(context.Context, string) error { return nil })
+	token, err := other.Invite(ctx, "laptop", false, time.Hour, nil, "a test", func(context.Context, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +135,11 @@ func TestTheQuestionOfAnInvitation(t *testing.T) {
 		ttl    time.Duration
 		memory *int32
 	}{"no such target": {"nowhere", time.Hour, nil}, "a wrong lifetime": {"laptop", time.Second, nil}, "a wrong limit": {"laptop", time.Hour, &low}, "no target": {"", time.Hour, nil}} {
-		if _, err := e.Nodes.Invite(ctx, call.target, call.ttl, call.memory, "a test", open); err == nil || errors.Is(err, closed) || asked != 0 {
+		if _, err := e.Nodes.Invite(ctx, call.target, false, call.ttl, call.memory, "a test", open); err == nil || errors.Is(err, closed) || asked != 0 {
 			t.Errorf("%s: %v, asked %d times", what, err, asked)
 		}
 	}
-	if _, err := e.Nodes.Invite(ctx, "laptop", time.Hour, nil, "a test", open); !errors.Is(err, closed) || asked != 1 {
+	if _, err := e.Nodes.Invite(ctx, "laptop", false, time.Hour, nil, "a test", open); !errors.Is(err, closed) || asked != 1 {
 		t.Errorf("%v, asked %d times", err, asked)
 	}
 	if ended := e.Ended.Take(); len(ended) != 0 {
