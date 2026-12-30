@@ -859,6 +859,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/agent/engine.Client.hijack": "hijacks Docker's unix socket on the same machine for exec and attach TTY streams: Docker's own API, " +
 			"held by internal/agent/engine/enginetest",
 		"internal/agent/containers/mirror.ready": "asks the mirror of the same machine whether a part is ready, and reads only the status: a probe, and no operation",
+		"internal/programs.Programs.Open":        "streams GET /artifacts/daemons/{daemon}/{version} from qits-artifacts-goservice, the same getDaemon operation already covered by internal/programs.Programs.get",
 	}})
 }
 
