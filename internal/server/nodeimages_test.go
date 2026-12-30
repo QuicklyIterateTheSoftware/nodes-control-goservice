@@ -269,6 +269,21 @@ func TestTheImagesOfARemovedNodeAreKeptForADay(t *testing.T) {
 	})
 }
 
+// The list of volumes stays too after a start of the agent, and then it is not known whether there are more (nodes-143).
+func TestAListOfBeforeDoesNotSayThatNoVolumeIsLeft(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.managed = listing(e.Clock.Now())
+	alpha.report(t)
+	alpha.managed = nil
+	alpha.report(t)
+	e.Refused(t, 409, "has-leftovers", admin, "DELETE", entry("alpha"), nil)
+	alpha.managed = listing(e.Clock.Now())
+	alpha.report(t)
+	e.Must(t, admin, "DELETE", entry("alpha"), nil, nil)
+}
+
 func TestThePinsHaveWhatAServiceGoesBackTo(t *testing.T) {
 	e, alpha := oneManager(t)
 	id := cid(1)

@@ -213,7 +213,7 @@ func leftOn(ctx context.Context, q *store.Queries, node store.Node) (out apigen.
 	} else if err != nil {
 		return out, false, err
 	} else {
-		known = true
+		known = managed.SilentSince == nil // else it is a list of before: the agent has started again, or its Docker is silent
 		var list []apigen.ManagedVolume
 		if err := json.Unmarshal(managed.Volumes, &list); err != nil {
 			return out, false, err
