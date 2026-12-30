@@ -44,13 +44,17 @@ func (l *Loop) keep(ctx context.Context, s *situation) {
 	}
 }
 
-// remains is the evidence of these tasks, and after it what was kept of those that Swarm has forgotten since: it forgets the oldest first.
+// remains is the evidence of these tasks, with the log that was kept where there is none any more, and after it what was kept of those that Swarm has forgotten since: it forgets the oldest first.
 func (l *Loop) remains(ctx context.Context, s *situation, tasks []engine.Task) []control.FailedTask {
 	out := l.evidence(ctx, s, tasks)
 	if s.it.leftOf == s.note.Generation {
 		for _, one := range s.it.left {
-			if !has(out, one.ID) {
+			i := slices.IndexFunc(out, func(t control.FailedTask) bool { return t.ID == one.ID })
+			switch {
+			case i < 0:
 				out = append(out, one)
+			case out[i].Log == nil:
+				out[i].Log = one.Log
 			}
 		}
 	}

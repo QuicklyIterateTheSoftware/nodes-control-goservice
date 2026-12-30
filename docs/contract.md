@@ -1871,8 +1871,10 @@ no manager had heard of the service yet: it is unknown at once then.
 - **What Swarm says of its rollback is not the result.** It pauses it at the first task of the old version that fails, and still starts tasks again. And it can say `rollback_completed` while a task of the old
   version is only starting, or never starts. So the agent goes on watching for the same time. The result is `rolled-back` once all tasks of the old version have run for `update.monitorSeconds`: at once when they ran
   all along. When the time is over without that, it is `failed` with the reason `unhealthy`, and `problem` says that the old version did not come back either, with the state and the error of
-  its task. An old version that runs at the end of that time, but not for long enough yet, gets up to `update.monitorSeconds` more, once. Until then it is `pending`.
-  `failedTasks` are those of the new version, also when Swarm has forgotten them by the time of the result; only an agent that was restarted in between has no more than what Swarm still has.
+  its task. When Swarm itself is not done with its rollback by then, the reason is `timeout`. An old version that runs at the end of that time, but not for long enough yet, gets up to
+  `update.monitorSeconds` more, once, and 10 seconds on top while Swarm still watches it (`rollback_started`). Until then it is `pending`. One that does not run gets no more time.
+  `failedTasks` are those of the new version with their logs, also when Swarm has forgotten them, or a log cannot be read any more, by the time of the result; only an agent that was restarted in
+  between has no more than what Swarm still has.
 
 ### 16.3 What a service shows
 

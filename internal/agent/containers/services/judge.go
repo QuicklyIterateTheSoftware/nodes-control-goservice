@@ -35,17 +35,19 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 				next.Message = clip(l.redactor(s).Text(message))
 				return l.note(ctx, s, next)
 			}
+			if res, more := l.runsOn(s, moreForWatching); more { // Swarm watches the old version too before it is done
+				return res
+			}
 			return l.waits(ctx, s, true)
 		}
 		// Whatever Swarm says of its rollback, the tasks tell whether the old version runs. It gives up at the first one that fails, and the restart policy goes on. And it is done at once
 		// when the restart policy has made the tasks already, whether they ever run or not.
 		if !l.cameBack(s, l.host.Now()) {
-			now := l.host.Now()
-			if !n.Longer || now.Before(n.Until) {
+			if !n.Longer || l.host.Now().Before(n.Until) {
 				return l.waits(ctx, s, true)
 			}
-			if end := n.Until.Add(n.Monitor); l.runsAgain(s) && now.Before(end) { // it only has to run on
-				return result{pause: min(l.o.Poll, end.Sub(now))}
+			if res, more := l.runsOn(s, 0); more {
+				return res
 			}
 			return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, staysDown(s), false)
 		}
@@ -100,6 +102,18 @@ func (l *Loop) runsAgain(s *situation) bool {
 // cameBack reports whether they have also run for as long as Swarm would watch them.
 func (l *Loop) cameBack(s *situation, now time.Time) bool {
 	return l.runsAgain(s) && !slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && now.Sub(t.At) < s.note.Monitor })
+}
+
+// runsOn gives an old version that runs when all the time is over the time to run on for as long as Swarm would watch it, and more. That is once, as it counts from the end of all the time.
+func (l *Loop) runsOn(s *situation, more time.Duration) (result, bool) {
+	n, now := s.note, l.host.Now()
+	if !n.Longer || now.Before(n.Until) {
+		return result{}, false
+	}
+	if end := n.Until.Add(n.Monitor + more); l.runsAgain(s) && now.Before(end) {
+		return result{pause: min(l.o.Poll, end.Sub(now))}, true
+	}
+	return result{}, false
 }
 
 // staysDown says why Swarm rolled back, and what is wrong with the version that it put back.

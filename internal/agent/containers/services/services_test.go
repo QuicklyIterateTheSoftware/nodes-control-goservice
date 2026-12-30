@@ -369,6 +369,97 @@ func TestARollbackThatIsWatchedForLong(t *testing.T) {
 	}
 }
 
+// With stop-first Swarm watches the old version's new task for all of monitorSeconds before it says that the rollback is completed.
+func TestARollbackThatSwarmWatchesForLong(t *testing.T) {
+	for name, completes := range map[string]bool{"Swarm completes it": true, "Swarm never does": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			first := of(one, 1, "app:1")
+			first.Definition.Update.Order = "stop-first"
+			w.runs(first)
+			w.halt()
+			w.d.Break("app:2")
+			release := w.d.HoldMonitor("dev-one")
+			defer release()
+			w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image, d.Update.MonitorSeconds = "app:2", 600 })
+			w.until("the old version runs again", func() bool {
+				return w.service("dev-one").Update == "rollback_started" && slices.Equal(w.oldTasks(), []string{"running"})
+			})
+			w.pending("it runs since now")
+			w.later(181 * time.Second)
+			w.until("it gets the time once more", func() bool { return w.l.notes.get(one).Longer })
+			w.later(181 * time.Second)
+			w.pending("Swarm watches it")
+			w.later(607 * time.Second) // 2 s before the end
+			w.pending("Swarm may take a moment to say so")
+			if completes {
+				release()
+				w.gets(one, control.OutcomeRolledBack, 2)
+				return
+			}
+			w.later(3 * time.Second)
+			if r := w.gets(one, control.OutcomeFailed, 2); text(r.Reason) != control.ReasonTimeout {
+				t.Errorf("%s", w.show())
+			}
+		})
+	}
+}
+
+// An old version that does not run gets no more time, however long monitorSeconds is.
+func TestARollbackThatIsWatchedForLongAndStaysDown(t *testing.T) {
+	for state, reason := range map[string]string{"rollback_completed": control.ReasonUnhealthy, "rollback_started": control.ReasonTimeout} {
+		t.Run(state, func(t *testing.T) {
+			w := newWorld(t)
+			first := of(one, 1, "app:1")
+			first.Definition.Update.Order = "stop-first"
+			w.runs(first)
+			w.halt()
+			w.d.Break("app:2")
+			back := w.d.HoldRollback("dev-one")
+			w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image, d.Update.MonitorSeconds = "app:2", 600 })
+			w.until("it is rolling back", func() bool { return w.l.notes.get(one).Message != "" })
+			if state == "rollback_completed" {
+				defer w.d.HastyRollback("dev-one")()
+			} else {
+				defer w.d.HoldTasks("dev-one")()
+			}
+			back()
+			w.until("the old version is starting", func() bool {
+				return w.service("dev-one").Update == state && slices.Equal(w.oldTasks(), []string{"starting"})
+			})
+			w.later(181 * time.Second)
+			w.until("it gets the time once more", func() bool { return w.l.notes.get(one).Longer })
+			w.later(179 * time.Second)
+			w.pending("in that time")
+			w.later(2 * time.Second)
+			if r := w.gets(one, control.OutcomeFailed, 2); text(r.Reason) != reason {
+				t.Errorf("%s", w.show())
+			}
+		})
+	}
+}
+
+// The task is still there at the result, and its log cannot be read any more.
+func TestTheLogOfAFailedTaskIsKept(t *testing.T) {
+	w := newWorld(t)
+	release := w.rollsBackHastily(1)
+	w.halt()
+	w.pending("while it starts") // and the log was read
+	tasks := w.d.Tasks("dev-one")
+	bad := tasks[slices.IndexFunc(tasks, func(task enginetest.Task) bool { return task.Image == "app:2" })]
+	w.d.Fail("GET", "/tasks/"+bad.ID+"/logs", http.StatusInternalServerError, "its node is away")
+	release()
+	w.until("the old version runs", func() bool { return slices.Equal(w.oldTasks(), []string{"running"}) })
+	w.later(6 * time.Second)
+	r := w.gets(one, control.OutcomeRolledBack, 2)
+	if len(r.FailedTasks) != 1 || r.FailedTasks[0].ID != bad.ID || !strings.Contains(text(r.FailedTasks[0].Log), "cannot open the store") {
+		t.Errorf("%s", w.show())
+	}
+	if !strings.Contains(w.log.String(), "the log of a task that failed cannot be read") {
+		t.Error("it was not read again")
+	}
+}
+
 // Swarm keeps five tasks of a slot. An old version that fails again and again pushes out the one that the result is about.
 func TestTheFailedTaskIsKeptWhenSwarmForgetsIt(t *testing.T) {
 	w := newWorld(t)
