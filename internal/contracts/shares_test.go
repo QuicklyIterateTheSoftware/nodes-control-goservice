@@ -65,7 +65,9 @@ func shareStates(t *testing.T, e *platform, network func()) map[string]func() ma
 		"a shared network that nobody uses" + byAdmin:                asked("laptop", "platform", shared),
 		"a shared network that a node uses" + about:                  asked("platform", "laptop", on),
 		"a shared network that a node uses" + byAdmin:                asked("laptop", "platform", on),
-		"a shared network whose trial has passed" + byAdmin:          asked("laptop", "platform", func() { passed() }),
+		"a shared network whose trial has passed" + byAdmin: func() map[string]any {
+			return map[string]any{"authorization": admin, "node": "laptop", "other": "platform", "trial": passed()}
+		},
 		"a shared network whose trial has expired" + byAdmin:         asked("laptop", "platform", func() { shared(); said(set("trial"), "expired") }),
 		"a shared network, and a node that has not joined" + byAdmin: asked("spare", "platform", shared),
 		"a shared network that overlaps with one of the node" + byAdmin: asked("laptop", "platform", func() {

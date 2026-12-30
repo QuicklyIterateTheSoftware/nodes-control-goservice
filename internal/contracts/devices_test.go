@@ -89,6 +89,10 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 		"an entrance for devices" + byPerson:                    as(person, open),
 		"an entrance for devices" + byAdmin:                     as(admin, open),
 		"an entrance for devices" + byService:                   as(theIdp, open),
+		"an entrance for devices whose node joined with new keys" + byAdmin: as(admin, func() {
+			open()
+			e.Join(t, "laptop", "new-laptop")
+		}),
 		"a node that can be the entrance for devices" + byAdmin: as(admin, fits),
 		"devices, asked by an admin with wrong values":          as(admin, network),
 		"devices, asked by an agent of the platform":            as(robot, func() { network(); add(personID) }),

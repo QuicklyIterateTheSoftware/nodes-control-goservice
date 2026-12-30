@@ -23441,7 +23441,8 @@
       "params": {
         "authorization": "Bearer contract-qits-admin",
         "node": "laptop",
-        "other": "platform"
+        "other": "platform",
+        "trial": "00000000-0000-4000-8000-000000000001"
       },
       "dependsOn": [],
       "operations": [
@@ -23480,7 +23481,8 @@
             "Authorization": "{authorization}"
           },
           "body": {
-            "state": "on"
+            "state": "on",
+            "id": "{trial}"
           },
           "status": 200,
           "file": "a-shared-network-whose-trial-has-passed-asked-by-an-admin/putShareUse.json",
@@ -25600,6 +25602,38 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an entrance for devices whose node joined with new keys, asked by an admin",
+      "slug": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "device": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "other": "platform",
+        "owner": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getDeviceEntrance",
+          "method": "GET",
+          "path": "/nodes/api/device-entrance",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "an-entrance-for-devices-whose-node-joined-with-new-keys-asked-by-an-admin/getDeviceEntrance.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.lost.at"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
