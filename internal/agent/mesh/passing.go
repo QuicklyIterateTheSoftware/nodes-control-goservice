@@ -271,9 +271,9 @@ func (m *Mesh) passOn(c *client, b []byte, now time.Time) {
 	m.send(to, b, now, &c.share)
 }
 
-// passBack takes a packet of a service of another node that answers a device. It returns false when that is no connection of a device; then
+// passBack takes a packet of a service in s, the network of another node, that answers a device. It returns false when that is no connection of a device; then
 // it can be one of the machine.
-func (m *Mesh) passBack(b []byte, now time.Time) bool {
+func (m *Mesh) passBack(s *shared, b []byte, now time.Time) bool {
 	if b[9] != protocolTCP || binary.BigEndian.Uint16(b[6:])&0x1fff != 0 || len(b) < ipHeader+tcpHeader || binary.BigEndian.Uint16(b[ipHeader:]) != portHTTPS {
 		return false
 	}
@@ -288,7 +288,7 @@ func (m *Mesh) passBack(b []byte, now time.Time) bool {
 	flags, _, ack, ok := tcpOf(b)
 	// Nobody there begins a connection. The first answer has to be one to this very SYN: the relay may still have an older connection with the
 	// port, of another device or of before a start of this agent.
-	if !ok || !forDevices(b, 0, service, m.shared(service)) || flags&(tcpSyn|tcpAck) == tcpSyn ||
+	if !ok || !forDevices(b, 0, service, s) || flags&(tcpSyn|tcpAck) == tcpSyn ||
 		!e.answered && (flags&tcpAck == 0 || flags&(tcpSyn|tcpRst) == 0 || ack != e.first+1) {
 		p.mu.Unlock()
 		m.refused.Add(1)

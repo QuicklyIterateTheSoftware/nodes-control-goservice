@@ -292,7 +292,7 @@ func (m *Mesh) arrived(t *tunnel, bufs [][]byte, offset int) {
 			// WireGuard ties a shared network to the key of its node.
 			if s := m.shared([4]byte(b[12:16])); s == nil || s.own {
 				m.refused.Add(1) // removed a moment ago
-			} else if m.passBack(b, now) { // it is a device's, and never the machine's
+			} else if m.passBack(s, b, now) { // it is a device's, and never the machine's
 				continue
 			} else if m.firewall.InFromShare(b, now) {
 				if p := m.peers[s.n].Load(); p != nil {

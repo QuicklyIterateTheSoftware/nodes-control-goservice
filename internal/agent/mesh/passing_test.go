@@ -568,9 +568,10 @@ func TestARemovedDeviceAtAnotherNode(t *testing.T) {
 		t.Errorf("the next one gets %d old answers", n)
 	}
 	// A packet of the removed one that is just inside begins nothing.
-	c := *g.mesh.clients[4].Load()
+	now := g.mesh.clients[4].Load()
+	c := &client{id: now.id, key: now.key, addr: now.addr, peer: now.peer}
 	before := len(g.mesh.passages())
-	g.mesh.passOn(&c, numbered(stays.Addr, there, 7000, 443, tcpSyn, 1, 0), time.Now())
+	g.mesh.passOn(c, numbered(stays.Addr, there, 7000, 443, tcpSyn, 1, 0), time.Now())
 	if len(g.mesh.passages()) != before {
 		t.Error("a removed device begins a connection")
 	}
@@ -718,6 +719,38 @@ func TestHowLongAConnectionOfADeviceIsKnown(t *testing.T) {
 	}
 }
 
+// A new list can take the network away while a packet of it is looked at.
+func TestAListWhileAnAnswerComes(t *testing.T) {
+	m, c := &Mesh{addr: [4]byte{100, 97, 0, 1}, passing: passing{open: map[netip.Prefix]string{moved: "b"}}}, &client{addr: [4]byte{100, 99, 0, 3}}
+	p, with, without := &peer{key: "b"}, &[]shared{{subnet: moved, n: 4, used: true}}, &[]shared{}
+	m.peers[4].Store(p)
+	m.clients[3].Store(c)
+	m.shares.Store(with)
+	e := m.begin(outward{c.addr, 5000, there.As4()}, c, p, 1, time.Now())
+	stop, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				m.shares.Store(without)
+				m.shares.Store(with)
+			}
+		}
+	}()
+	for range 200000 {
+		packets := [][]byte{numbered(there, netip.AddrFrom4(m.addr), 443, e.at, tcpSyn, 1, 0)}
+		m.arrived(&tunnel{}, packets, 0)
+	}
+	close(stop)
+	<-ended
+	if n := m.refused.Load() + m.firewall.Dropped(); n != 200000 { // by the table, or by the firewall when the network was away
+		t.Errorf("%d refused", n)
+	}
+}
+
 // The checksums after a change are those of a full calculation, and a wrong one stays wrong.
 func TestReaddress(t *testing.T) {
 	for i := range 50000 {
@@ -782,7 +815,7 @@ func FuzzPassing(f *testing.F) {
 		p[6], p[7] = high, low
 		before, was, mine := total(), slices.Clone(p), true
 		if back {
-			mine = m.passBack(p, now)
+			mine = m.passBack(m.shared(there.As4()), p, now)
 		} else {
 			m.fromDevice(p, now)
 		}
