@@ -73,8 +73,11 @@ type platform struct {
 	*testkit.Env
 	// closed is a deployment without a public host. hasty waits for no answer about logs. In itself the agents update themselves.
 	usual, busy, broken, closed, hasty, itself *url.URL
-	now                                        atomic.Pointer[url.URL]
-	usedToken                                  atomic.Value
+	// removes is a deployment whose agents remove what is unused, and remover its nodes.
+	removes   *url.URL
+	remover   *nodes.Nodes
+	now       atomic.Pointer[url.URL]
+	usedToken atomic.Value
 	// leave ends what a state has left running.
 	leave func()
 }
@@ -108,6 +111,11 @@ func start(t *testing.T) (*platform, string) {
 		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		OwnUpdates: true,
 	}), nil))
+	p.remover = nodes.New(&nodes.Nodes{
+		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		RemoveUnused: true,
+	})
+	p.removes = at(p.Serve(t, p.remover, nil))
 	p.Outside.None = true
 	p.closed = at(p.Serve(t, p.Nodes, nil))
 	p.now.Store(p.usual)
@@ -561,9 +569,6 @@ func golden(env *platform, url string) contracts.GoldenOptions {
 // ofPeople is why a token without any role is not enough for the devices.
 const ofPeople = "a person is known by the kind of their credential, not by a role, and this caller is none"
 
-// noEnd is why the callers of the live stream are not tried with a recorded request.
-const noEnd = "a stream has no end, so only its 503 is recorded; internal/server/live_test.go opens it as each kind of caller"
-
 func TestRoles(t *testing.T) {
 	env, url := start(t)
 	contracts.CheckRoles(t, contracts.RolesOptions{
@@ -577,11 +582,6 @@ func TestRoles(t *testing.T) {
 			"getDevice any token":           ofPeople,
 			"removeDevice any token":        ofPeople,
 			"getDeviceConnection any token": ofPeople,
-			"streamLive qits:admin":         noEnd,
-			"streamLive qits:admin-agent":   noEnd,
-			"streamLive qits:agent":         noEnd,
-			"streamLive qits:desk":          noEnd,
-			"streamLive qits:desk-admin":    noEnd,
 		},
 	})
 }
@@ -804,7 +804,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":                entitydocs.Domain("getAgentPeers", "join"),
-			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
+			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
 			"reported_address":       view,
 			"path":                   entitydocs.Domain("listNodePaths"),
 			"direct_connection":      entitydocs.Domain("listDirectConnections", "putDirectConnection"),
@@ -859,6 +859,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"task_container":          entitydocs.Domain("getService"),
 			"node_subnets":            entitydocs.Domain("listSubnets"),
 			"node_cleanup":            entitydocs.Domain("listCleanups", "getNodeCleanup"),
+			"cleanup_run":             entitydocs.Domain("listCleanupRuns", "runCleanup"),
 			"cleanup_removal":         entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"cleanup_network_removal": entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"node_mirror":             entitydocs.Domain("listMirrors", "getNodeMirror", "listImagePins", "getAgentContainers"),

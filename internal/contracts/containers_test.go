@@ -264,6 +264,13 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 		return m
 	}
 	const byAgent = "containers, asked by the agent of their node"
+	recurring := func() map[string]any {
+		running()
+		var added struct{ ID string }
+		e.Must(t, testkit.Admin, "POST", "/nodes/api/nodes/laptop/maintenance/schedules",
+			map[string]any{"start": "00:00", "end": "00:00", "zone": "UTC", "reason": "backups", "containers": "stop"}, &added)
+		return params(admin, "node", "laptop", "schedule", added.ID)
+	}
 	return map[string]func() map[string]any{
 		"a node with Docker" + byAdmin:                               func() map[string]any { laptop(); return params(admin, "node", "laptop") },
 		"a node with Docker, asked by a service of the project qits": func() map[string]any { laptop(); return params(service) },
@@ -294,13 +301,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			d.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/maintenance", map[string]any{"until": "4h", "reason": "kernel upgrade", "containers": "stop"}, nil)
 			return params(admin, "node", "laptop", "other", otherID, "schedule", added.ID)
 		},
-		"a node whose recurring maintenance holds" + byAdmin: func() map[string]any {
-			running()
-			var added struct{ ID string }
-			e.Must(t, testkit.Admin, "POST", "/nodes/api/nodes/laptop/maintenance/schedules",
-				map[string]any{"start": "00:00", "end": "00:00", "zone": "UTC", "reason": "backups", "containers": "stop"}, &added)
-			return params(admin, "node", "laptop", "schedule", added.ID)
-		},
+		"a node whose recurring maintenance holds" + byAdmin:                                recurring,
+		"a node whose recurring maintenance holds" + byAdmin + " for this occurrence":       recurring,
+		"a node whose recurring maintenance holds" + byAdmin + " for the occurrence before": recurring,
+		"a node whose recurring maintenance holds" + byAdmin + " for one that is no time":   recurring,
 		"a running container" + byAdmin: func() map[string]any {
 			running()
 			return params(admin, "node", "laptop", "volume", "work")

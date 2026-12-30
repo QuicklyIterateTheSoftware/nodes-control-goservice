@@ -3543,6 +3543,211 @@
           }
         }
       },
+      "description": "nodes-agent docker: getAgentContainers (with a clean-up that was asked for)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a clean-up that was asked for, asked by the agent of its node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "node": "00000000-0000-4000-8000-000000000001",
+            "run": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "cleanup": {
+              "imagePrefixes": [
+                "registry.qits.example.org/qits/"
+              ],
+              "remove": true,
+              "run": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "remove": true,
+                "unusedForSeconds": 3600
+              },
+              "unusedForSeconds": 86400
+            },
+            "containers": [],
+            "logs": [],
+            "network": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "nodes-containers"
+            },
+            "removals": [],
+            "revision": 0,
+            "services": [],
+            "version": 1
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "ETag": [
+            "\"523cbf3c6cb15f6699696afe75e27ad1\""
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.cleanup.imagePrefixes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.cleanup.imagePrefixes[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.remove": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.run.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.cleanup.run.remove": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.cleanup.run.unusedForSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.cleanup.unusedForSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.network.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.network.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.revision": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
       "description": "nodes-agent docker: getAgentContainers (with a comparison)",
       "pending": false,
       "providerStates": [
@@ -10372,7 +10577,8 @@
               "tmpfs",
               "swap",
               "process-sandbox",
-              "terminal"
+              "terminal",
+              "cleanup-run"
             ],
             "agentVersion": "2026.1224.93000",
             "containerNetworks": [],
@@ -11060,6 +11266,262 @@
           }
         }
       },
+      "description": "nodes-agent docker: putAgentContainers (with a clean-up that was asked for)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a clean-up that was asked for, asked by the agent of its node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "node": "00000000-0000-4000-8000-000000000001",
+            "run": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "abilities": [
+              "cleanup-run"
+            ],
+            "agentVersion": "2026.1224.93000",
+            "cleanup": {
+              "found": [
+                {
+                  "id": "sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/example:1",
+                  "ownBytes": 209715200,
+                  "sizeBytes": 734003200,
+                  "state": "due",
+                  "unusedForSeconds": 90600
+                },
+                {
+                  "id": "sha256:1f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/example:3",
+                  "ownBytes": 209715200,
+                  "sizeBytes": 734003200,
+                  "state": "in-use",
+                  "unusedForSeconds": 0
+                },
+                {
+                  "id": "sha256:2f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/other:7",
+                  "ownBytes": null,
+                  "sizeBytes": 104857600,
+                  "state": "newest",
+                  "unusedForSeconds": 90600
+                },
+                {
+                  "id": "sha256:3f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/example:2",
+                  "ownBytes": 209715200,
+                  "sizeBytes": 734003200,
+                  "state": "previous",
+                  "unusedForSeconds": 605400
+                },
+                {
+                  "id": "4f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                  "kind": "container",
+                  "name": "nodes-0c000000-0000-4000-8000-000000000002",
+                  "ownBytes": 4096,
+                  "sizeBytes": 4096,
+                  "state": "waiting",
+                  "unusedForSeconds": 1800
+                }
+              ],
+              "lookedAt": "2026-01-05T08:00:00Z",
+              "others": {
+                "foreign": {
+                  "count": 2,
+                  "sizeBytes": 536870912
+                },
+                "mirrored": {
+                  "count": 4,
+                  "sizeBytes": 1073741824
+                }
+              },
+              "removals": [
+                {
+                  "at": "2026-01-05T07:59:00Z",
+                  "freedBytes": 4096,
+                  "id": "0f000000-0000-4000-8000-000000000004",
+                  "kind": "container",
+                  "name": "nodes-0c000000-0000-4000-8000-000000000001",
+                  "problem": null
+                },
+                {
+                  "at": "2026-01-05T07:50:00Z",
+                  "freedBytes": null,
+                  "id": "0f000000-0000-4000-8000-000000000001",
+                  "kind": "image",
+                  "name": "registry.qits.example.org/qits/another:1",
+                  "problem": "conflict: unable to delete the image, as another one is made from it"
+                }
+              ],
+              "run": {
+                "failed": 0,
+                "freedBytes": 0,
+                "id": "00000000-0000-4000-8000-000000000002",
+                "lookedAt": "2026-01-05T08:00:00Z",
+                "problem": null,
+                "removed": 0,
+                "state": "running",
+                "things": [
+                  {
+                    "id": "sha256:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+                    "kind": "image",
+                    "name": "registry.qits.example.org/qits/example:1",
+                    "ownBytes": 209715200,
+                    "unusedForSeconds": 90600
+                  }
+                ]
+              }
+            },
+            "containerNetworks": [],
+            "containers": [],
+            "directories": true,
+            "docker": {
+              "architecture": "amd64",
+              "kvm": false,
+              "swarm": "none",
+              "swarmNodeId": null,
+              "version": "29.1"
+            },
+            "memory": null,
+            "revision": 0,
+            "sealingKey": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA=",
+            "subnets": {
+              "localNetworks": [
+                {
+                  "interface": "eth0",
+                  "subnet": "192.168.1.0/24"
+                }
+              ],
+              "networks": [
+                {
+                  "driver": "bridge",
+                  "name": "bridge",
+                  "scope": "local",
+                  "subnets": [
+                    "172.17.0.0/16"
+                  ]
+                },
+                {
+                  "driver": "host",
+                  "name": "host",
+                  "scope": "local",
+                  "subnets": []
+                }
+              ],
+              "newSwarm": null,
+              "swarmRange": null,
+              "swarmState": "inactive"
+            },
+            "swarm": null,
+            "taskContainers": [],
+            "volumeNames": [],
+            "volumes": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.cleanup.run.id": {
+              "expression": "${run}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.cleanup.run.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/containers"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "inspect": [],
+            "inspectServices": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainers"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
       "description": "nodes-agent docker: putAgentContainers (with abilities)",
       "pending": false,
       "providerStates": [
@@ -11079,7 +11541,8 @@
               "tmpfs",
               "swap",
               "process-sandbox",
-              "terminal"
+              "terminal",
+              "cleanup-run"
             ],
             "agentVersion": "2026.1224.93000",
             "containerNetworks": [],

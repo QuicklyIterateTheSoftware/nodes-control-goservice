@@ -40,6 +40,9 @@ type notes struct {
 	Removals []removal `json:"removals"`
 	// Networks are what Found and Removals have of networks, in the file only: an agent from before them, that was put back with its control service, would report them.
 	Networks *networkNotes `json:"networks,omitempty"`
+	// Run is the last run that somebody asked for, and Runs are the ids of the last ones, with that: none of them happens again.
+	Run  *control.ReportedCleanupRun `json:"run,omitempty"`
+	Runs []string                    `json:"runs,omitempty"`
 }
 
 type networkNotes struct {
@@ -102,7 +105,7 @@ func loadNotes(dir string) (notes, error) {
 	n := notes{}
 	err = json.Unmarshal(raw, &n)
 	n = n.joined()
-	if err != nil || n.Version != notesVersion || n.Ours == nil || n.Unused == nil || len(n.Removals) > control.MaxCleanupRemovals || len(n.Found) > control.MaxCleanupFound {
+	if err != nil || n.Version != notesVersion || n.Ours == nil || n.Unused == nil || len(n.Removals) > control.MaxCleanupRemovals || len(n.Found) > control.MaxCleanupFound || n.Run != nil && len(n.Run.Things) > control.MaxCleanupFound {
 		return emptyNotes(), errDamaged
 	}
 	for _, seconds := range n.Unused {
@@ -162,7 +165,7 @@ func young(all []removal, now time.Time) []removal {
 
 // report is what the control service is told.
 func (n notes) report() control.ReportedCleanup {
-	r := control.ReportedCleanup{Found: append([]control.FoundThing{}, n.Found...), Others: n.Others, Removals: []control.CleanupRemoval{}}
+	r := control.ReportedCleanup{Found: append([]control.FoundThing{}, n.Found...), Others: n.Others, Removals: []control.CleanupRemoval{}, Run: n.Run}
 	if !n.LookedAt.IsZero() {
 		at := n.LookedAt.UTC().Truncate(time.Second)
 		r.LookedAt = &at
