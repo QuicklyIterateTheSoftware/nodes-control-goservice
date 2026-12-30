@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -637,21 +638,42 @@ func TestDevicesDoNotStarveTheMachine(t *testing.T) {
 	t.Parallel()
 	w, g, b, phone := elsewhere(t)
 	phones := []*agenttest.Phone{phone, g.phone(t, w, 4), g.phone(t, w, 5)}
+	a, elsewhere := w.nodes[2], netip.MustParseAddr("10.231.64.5")
+	a.shares, g.uses = []control.Share{{Subnet: closest}}, append(g.uses, closest)
+	var mu sync.Mutex
+	var full []string
+	w.heard = func(line string) {
+		if _, rest, ok := strings.Cut(line, " limit="); ok && strings.Contains(line, "no room for a device's connection") {
+			mu.Lock()
+			full = append(full, strings.Fields(rest)[0])
+			mu.Unlock()
+		}
+	}
 	w.start()
 	m := g.mesh
 	m.Open(moved, b.Key)
+	m.Open(closest, a.Key)
 	vip, _ := agenttest.NewRelay(t, b.relay, there)
 	vip.Listen(t, 443)
 	joined(t, g, b)
 	now := time.Now()
-	for i, want := range []int{maxPassingEach, maxPassing, maxPassing} {
+	for i, k := range []struct {
+		phone   int
+		service netip.Addr
+		want    int
+	}{{0, there, maxPassingEach}, {1, there, maxPassingNode}, {1, elsewhere, maxPassing}, {2, elsewhere, maxPassing}} {
 		for port := range uint16(300) {
-			m.fromDevice(numbered(phones[i].Addr, there, 1000+port, 443, tcpSyn, 1, 0), now)
+			m.fromDevice(numbered(phones[k.phone].Addr, k.service, 1000+port, 443, tcpSyn, 1, 0), now)
 		}
-		if n := len(m.passages()); n != want {
-			t.Errorf("after device %d there are %d connections, not %d", i, n, want)
+		if n := len(m.passages()); n != k.want {
+			t.Errorf("after step %d there are %d connections, not %d", i, n, k.want)
 		}
 	}
+	mu.Lock()
+	if !slices.Equal(full, []string{"device", "node", "table"}) { // each once, however many were refused
+		t.Errorf("the log names the limits %v", full)
+	}
+	mu.Unlock()
 	if len(m.passing.back) != maxPassing {
 		t.Errorf("%d ports for %d connections", len(m.passing.back), maxPassing)
 	}
@@ -702,20 +724,97 @@ func TestHowLongAConnectionOfADeviceIsKnown(t *testing.T) {
 	m.passing.open = map[netip.Prefix]string{moved: "b"}
 	now := time.Now()
 	for what, k := range map[string]struct {
-		e    passage
-		most time.Duration
+		e     passage
+		flags byte // of a packet now
+		most  time.Duration
 	}{
-		"without an answer": {passage{complete: true}, 30 * time.Second}, "not completed": {passage{answered: true}, 90 * time.Second}, "open": {passage{answered: true, complete: true}, 10 * time.Minute},
-		"half closed there": {passage{answered: true, complete: true, otherEnds: true}, 10 * time.Minute}, "half closed here": {passage{answered: true, complete: true, deviceEnds: true}, 10 * time.Minute},
-		"closed": {passage{answered: true, complete: true, deviceEnds: true, otherEnds: true}, 90 * time.Second}, "reset": {passage{answered: true, complete: true, reset: true}, 90 * time.Second},
+		"without an answer": {passage{complete: true}, 0, 30 * time.Second},
+		"not completed":     {passage{answered: true}, 0, 90 * time.Second},
+		"open":              {passage{answered: true, complete: true}, tcpAck, 10 * time.Minute},
+		"half closed there": {passage{answered: true, complete: true, otherEnds: true}, tcpFin, 10 * time.Minute},
+		"half closed here":  {passage{answered: true, complete: true, deviceEnds: true}, tcpFin, 10 * time.Minute},
+		"closed":            {passage{answered: true, complete: true, deviceEnds: true, otherEnds: true}, tcpFin, 90 * time.Second},
+		"reset":             {passage{answered: true, complete: true}, tcpRst, 90 * time.Second},
 	} {
 		k.e.outward, k.e.client, k.e.peer, k.e.last = outward{device: c.addr, service: there.As4()}, c, p, now
+		k.e.ends(k.flags, now)
 		if !m.counts(&k.e, now.Add(k.most)) || m.counts(&k.e, now.Add(k.most+1)) {
 			t.Errorf("%s: not %s", what, k.most)
 		}
 	}
-	if ended <= time.Minute {
-		t.Error("the relay asks every 60 s, and it still counts a connection that is forgotten here")
+}
+
+// A node that shares goes on sending for connections that are over, or whose device is gone. They end all the same, and make room.
+func TestASharingNodeHoldsNoConnection(t *testing.T) {
+	t.Parallel()
+	w, g, b, phone := elsewhere(t)
+	w.start(g)
+	m := g.mesh
+	m.Open(moved, b.Key)
+	s, start := m.shared(there.As4()), time.Now()
+	device := func(port uint16, flags byte, now time.Time) {
+		m.fromDevice(numbered(phone.Addr, there, port, 443, flags, 1, 1), now)
+	}
+	other := func(at uint16, flags byte, now time.Time) {
+		m.passBack(s, numbered(there, g.Addr, 443, at, flags, 1, 2), now)
+	}
+	const reset, closed, gone, alive = 0, 1, 2, 3
+	for port := range uint16(maxPassingEach) {
+		device(port, tcpSyn, start)
+	}
+	all := m.passages()
+	for _, e := range all {
+		other(e.at, tcpSyn|tcpAck, start)
+		device(e.port, tcpAck, start)
+		switch e.port % 4 {
+		case reset:
+			device(e.port, tcpRst, start)
+		case closed:
+			device(e.port, tcpFin|tcpAck, start)
+			other(e.at, tcpFin|tcpAck, start)
+		}
+	}
+	count := func(now time.Time) (n [4]int) {
+		m.sweepPassing(now)
+		for _, e := range m.passages() {
+			n[e.port%4]++
+		}
+		return n
+	}
+	if n := count(start); n != [4]int{32, 32, 32, 32} {
+		t.Fatalf("%v at the start", n)
+	}
+	for at := 5 * time.Second; at <= 15*time.Minute; at += 5 * time.Second {
+		now := start.Add(at)
+		for _, e := range all {
+			other(e.at, tcpAck, now)
+			switch e.port % 4 { // what the kernel of a device answers
+			case reset:
+				device(e.port, tcpRst, now)
+			case closed, alive:
+				device(e.port, tcpAck, now)
+			}
+		}
+		want := [4]int{0, 0, 32, 32}
+		if at <= ended {
+			want = [4]int{32, 32, 32, 32}
+		} else if at > silent {
+			want = [4]int{0, 0, 0, 32}
+		}
+		if n := count(now); n != want {
+			t.Fatalf("after %s: %v reset, closed, without their device and alive, not %v", at, n, want)
+		}
+	}
+	// Soon after the end nothing of the device passes any more, so the relay does not keep what is forgotten here. A new SYN does.
+	now := start.Add(16 * time.Minute)
+	device(alive, tcpRst, now)
+	sent := func(flags byte, now time.Time) bool {
+		before := m.Counts().Refused
+		device(alive, flags, now)
+		return m.Counts().Refused == before
+	}
+	if !sent(tcpAck, now.Add(farewell)) || sent(tcpAck, now.Add(farewell+1)) || !sent(tcpSyn, now.Add(farewell+2)) || !sent(tcpAck, now.Add(ended+time.Second)) {
+		t.Error("what passes after the end")
 	}
 }
 

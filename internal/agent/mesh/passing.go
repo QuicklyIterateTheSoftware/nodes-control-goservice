@@ -24,17 +24,25 @@ const (
 	// The relay of the other node counts them all as this node's, which may have 512: half of them stay for the machine.
 	maxPassing     = 256
 	maxPassingEach = maxPassing / 2
+	// One node that shares cannot take the room of the others.
+	maxPassingNode = maxPassing / 4 * 3
 
 	// unanswered is how long an entry stays after a SYN without an answer. The relay dials for at most 5 s.
 	unanswered = 30 * time.Second
-	// ended is how long it stays after the end of the connection, or before the device has completed it. It is more than the 60 s after
-	// which the relay asks, so a connection that only looks ended still counts: else a device could have more of them there than here.
+	// ended is how long it stays after the end of the connection, or before the device has completed it. No packet moves that end, only a new
+	// SYN of the device: else the node that shares could keep the entry for ever, also with the answers that it gets out of the device.
 	ended = 90 * time.Second
-	// silent is how long it stays without a packet.
+	// farewell is how long after the end packets of the device still pass. The relay forgets a connection 2 minutes after the last one, so
+	// a device cannot have many more of them there than here by an end that only looks like one.
+	farewell = 10 * time.Second
+	// silent is how long it stays without a packet of the device. The relay asks every 60 s, and the device answers while the connection lives.
+	// Packets of the other side do not count: a device that is gone would have its connections as long as the other node likes.
 	silent = 10 * time.Minute
 
 	// passingLines is how many connections are logged at once at most.
 	passingLines = 20
+	// fullEvery is the shortest time between two lines about the same limit.
+	fullEvery = time.Minute
 )
 
 // passing is the table of these connections.
@@ -43,8 +51,9 @@ type passing struct {
 	open  map[netip.Prefix]string // the key of the node that shares it, with which this node uses it
 	out   map[outward]*passage
 	back  map[backward]*passage
-	swept time.Time     // when somebody last looked for old ones because there was no room
-	port  func() uint16 // where the search for a free one begins; nil is anywhere
+	swept time.Time            // when somebody last looked for old ones because there was no room
+	said  map[string]time.Time // when each limit was last logged
+	port  func() uint16        // where the search for a free one begins; nil is anywhere
 }
 
 // outward is a connection as the device has it, and backward as the service has it: always at 443.
@@ -68,8 +77,9 @@ type passage struct {
 
 	answered, complete    bool // by the service, and by the device after that
 	deviceEnds, otherEnds bool // a FIN of that side
-	reset                 bool
-	began, last           time.Time
+	began                 time.Time
+	last                  time.Time // the last packet of the device
+	over                  time.Time // when the connection ended, by a reset or by both sides; zero while it is open
 	bytes                 uint64
 }
 
@@ -106,10 +116,17 @@ func (m *Mesh) counts(e *passage, now time.Time) bool {
 	most := silent
 	if !e.answered {
 		most = unanswered
-	} else if !e.complete || e.reset || e.deviceEnds && e.otherEnds {
+	} else if !e.complete {
 		most = ended
 	}
-	return now.Sub(e.last) <= most && m.clients[e.device[3]].Load() == e.client && m.passable(e.service) == e.peer
+	return now.Sub(e.last) <= most && (e.over.IsZero() || now.Sub(e.over) <= ended) && m.clients[e.device[3]].Load() == e.client && m.passable(e.service) == e.peer
+}
+
+// ends notes the end of the connection once: with a reset, or when both sides have sent a FIN.
+func (e *passage) ends(flags byte, now time.Time) {
+	if e.over.IsZero() && (flags&tcpRst != 0 || e.deviceEnds && e.otherEnds) {
+		e.over = now
+	}
 }
 
 // sweep takes out what does not count any more, and returns it for sayPassed. It has passing.mu.
@@ -155,15 +172,50 @@ func (m *Mesh) sayPassed(gone []*passage) {
 	}
 }
 
-// begin makes the entry of a connection, or returns nil when there is no room. It has passing.mu.
-func (m *Mesh) begin(at outward, c *client, to *peer, first uint32, now time.Time) *passage {
-	p, own := &m.passing, 0
-	for o := range p.out {
-		if o.device == at.device {
+// sayFull logs that a device got no connection, and which limit it was: each at most once in fullEvery.
+func (m *Mesh) sayFull(limit string, c *client, to *peer, now time.Time) {
+	p := &m.passing
+	p.mu.Lock()
+	last, said := p.said[limit]
+	if said = said && now.Sub(last) < fullEvery; !said {
+		if p.said == nil {
+			p.said = map[string]time.Time{}
+		}
+		p.said[limit] = now
+	}
+	all := len(p.out)
+	p.mu.Unlock()
+	if !said {
+		m.o.Log.Warn("no room for a device's connection to another node", "limit", limit, "device", c.id, "node", netip.AddrFrom4(to.addr).String(), "connections", all)
+	}
+}
+
+// full is the limit that leaves no room for a connection of this device to this node, "" for none. It has passing.mu.
+func (p *passing) full(device [4]byte, to *peer) string {
+	own, there := 0, 0
+	for _, e := range p.out {
+		if e.device == device {
 			own++
 		}
+		if e.peer == to {
+			there++
+		}
 	}
-	if len(p.out) >= maxPassing || own >= maxPassingEach {
+	switch {
+	case len(p.out) >= maxPassing:
+		return "table"
+	case own >= maxPassingEach:
+		return "device"
+	case there >= maxPassingNode:
+		return "node"
+	}
+	return ""
+}
+
+// begin makes the entry of a connection, or returns nil when there is no room. It has passing.mu.
+func (m *Mesh) begin(at outward, c *client, to *peer, first uint32, now time.Time) *passage {
+	p := &m.passing
+	if p.full(at.device, to) != "" {
 		return nil
 	}
 	if p.out == nil {
@@ -229,6 +281,7 @@ func (m *Mesh) passOn(c *client, b []byte, now time.Time) {
 		return
 	}
 	var gone []*passage
+	var limit string
 	e := p.out[at]
 	if e != nil && !m.counts(e, now) {
 		p.drop(e)
@@ -240,12 +293,20 @@ func (m *Mesh) passOn(c *client, b []byte, now time.Time) {
 			gone = append(gone, m.sweep(now)...)
 			e = m.begin(at, c, to, seq, now)
 		}
+		if e == nil {
+			limit = p.full(at.device, to)
+		}
 	} else if e != nil && !e.answered && flags&tcpRst == 0 && (flags != tcpSyn || seq != e.first) {
 		e = nil // nothing of it can be right before the service has answered the one that is on its way
+	} else if e != nil && flags&tcpSyn == 0 && !e.over.IsZero() && now.Sub(e.over) > farewell {
+		e = nil
 	}
 	if e == nil {
 		p.mu.Unlock()
 		m.sayPassed(gone)
+		if limit != "" {
+			m.sayFull(limit, c, to, now)
+		}
 		m.refused.Add(1)
 		// Its program hears of it at once, and tries again.
 		if _, r := resetOf(b); r != nil {
@@ -257,13 +318,12 @@ func (m *Mesh) passOn(c *client, b []byte, now time.Time) {
 	e.bytes += uint64(len(b))
 	switch {
 	case flags&tcpSyn != 0: // the same port again, after a connection that has ended or not
-		e.deviceEnds, e.otherEnds, e.reset = false, false, false
-	case flags&tcpRst != 0:
-		e.reset = true
-	default:
+		e.deviceEnds, e.otherEnds, e.over = false, false, time.Time{}
+	case flags&tcpRst == 0:
 		e.complete = true
 		e.deviceEnds = e.deviceEnds || flags&tcpFin != 0
 	}
+	e.ends(flags, now)
 	port := e.at
 	p.mu.Unlock()
 	m.sayPassed(gone)
@@ -294,14 +354,13 @@ func (m *Mesh) passBack(s *shared, b []byte, now time.Time) bool {
 		m.refused.Add(1)
 		return true
 	}
-	e.last = now
 	e.bytes += uint64(len(b))
 	if !e.answered && flags&tcpRst != 0 {
 		p.drop(e) // refused: the relay has nothing of it, and a program that tries again and again needs no more entries
 	}
 	e.answered = true
-	e.reset = e.reset || flags&tcpRst != 0
 	e.otherEnds = e.otherEnds || flags&tcpFin != 0
+	e.ends(flags, now)
 	p.mu.Unlock()
 	e.peer.traffic.Store(now.UnixNano())
 	readdress(b, 16, e.device, 2, e.port)

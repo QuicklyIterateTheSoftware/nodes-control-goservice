@@ -2665,8 +2665,11 @@ One node at most. `PUT` is refused unless the node fits:
   - The entrance puts its own address and a port from 16384 to 32767 in place of the device's. **The node that shares sees the entrance, not the device**, and its relay decides as for every
     node. Which device it was is in the log of the entrance's agent: one line for each connection that ended, with the id of the device, the service, seconds and bytes.
   - Only answers come back. A connection that the sharing node begins never reaches a device.
-  - At most 256 connections for all devices together and 128 for one; the relay counts them as the entrance's, which may have 512. A connection counts for 90 s after its end, for
-    30 s without an answer to its first packet, and for 10 minutes without a packet. When there is no room the device gets a reset.
+  - At most 256 connections for all devices together, 128 for one device and 192 to one node that shares; the relay counts them as the entrance's, which may have 512. A connection counts for
+    90 s after its end, for 30 s without an answer to its first packet, and for 10 minutes without a packet of the device. Packets of the node that shares prolong none of that. When there
+    is no room the device gets a reset, and the log of the entrance's agent names the limit (`device`, `node` or `table`), each at most once a minute.
+  - After `off` and `on`, or a start of the agent, the relay still counts the connections from before for about 2 minutes, together with the new ones.
+  - When a device is removed and another one gets its address at once, packets that were on their way to the first can still reach the second. They belong to no connection of it, so it drops them.
   - When one of the conditions ends, the device is removed, or the 24 hours below are over, nothing passes any more, and open connections hang until the program gives up.
     After a start of the agent they are reset as soon as the network is open again.
 - One that the agent cannot use is left out: a wrong address or key, or the id or key of a node. The others stay.

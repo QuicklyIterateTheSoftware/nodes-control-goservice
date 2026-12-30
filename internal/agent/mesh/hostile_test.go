@@ -88,7 +88,7 @@ func (w *world) startWith(a *node) (*forger, *feed) {
 		w.t.Fatal(err)
 	}
 	a.mesh, err = Start(Options{PrivateKey: a.private, Port: a.port, Memory: memory, TUN: l, Bind: f, Now: time.Now,
-		Log: slog.New(slog.NewTextHandler(logTo{w.t}, nil))}, w.list(a))
+		Log: slog.New(slog.NewTextHandler(logTo{w.t, nil}, nil))}, w.list(a))
 	if err != nil {
 		w.t.Fatal(err)
 	}

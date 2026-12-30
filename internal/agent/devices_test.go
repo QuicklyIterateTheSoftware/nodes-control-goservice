@@ -193,7 +193,23 @@ func TestDevicesReachAnotherNode(t *testing.T) {
 		return false
 	})
 	use("trial")
-	eventually(t, "a trial that passes", 60*time.Second, is("passed"))
+	eventually(t, "a trial that passes", 60*time.Second, func() bool { // as the control service knows it: "on" needs the agent's report
+		var out struct {
+			Shares []struct {
+				Subnet string
+				Uses   []useView
+			}
+		}
+		p.Must(t, testkit.Admin, "GET", "/nodes/api/shares", nil, &out)
+		for _, s := range out.Shares {
+			for _, u := range s.Uses {
+				if s.Subnet == otherNet && u.State != nil && *u.State == "passed" {
+					return true
+				}
+			}
+		}
+		return false
+	})
 	shut("during the trial")
 	use("on")
 	eventually(t, "a use that is on", 60*time.Second, is("on"))
