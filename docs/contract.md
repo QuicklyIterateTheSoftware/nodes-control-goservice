@@ -1528,6 +1528,7 @@ A machine that is only switched off needs none: it is away, and gets nothing (se
 | `DELETE` of the same path | ends it, also before it has started |
 | `GET`, `POST` `.../maintenance/schedules` `{"days": ["SAT", "SUN"], "start": "22:00", "end": "06:00", "zone": "Europe/Berlin", "reason": "backups", "containers": "keep"}` | the recurring ones, and another one |
 | `DELETE .../maintenance/schedules/<id>` | removes one. It ends when it holds |
+| `DELETE .../maintenance/schedules/<id>/occurrence` | ends one that holds for this time only. It starts again when it would anyway |
 
 The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits:system`. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
 
@@ -1537,6 +1538,8 @@ The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits
   holds already, its start stays, so the same call makes it longer or shorter. The new window replaces all of the old one: give `reason` and `containers` again.
 - A recurring window starts on its `days` (none: every day) at `start` and ends at `end`, in the local time of `zone`, so it keeps its hours over daylight saving time. An `end` at or before `start` is on the next day; an equal one makes a whole day. The day is
   the one on which it starts. A time that the clocks leave out in spring is the moment at which they are put forward, and one that they show twice in autumn is one of the two, always the same in a zone.
+- **A recurring window that is ended for this time** ends at that moment as it does by the clock: the containers that it has stopped start again, unless another window still holds. `endedAt` of the schedule is that moment, until the end that was planned, and
+  `nextStartsAt` is as ever. The same call again changes nothing until then, and answers `200`. A window that does not hold is refused with `409` and `not-holding`. What takes place is always one occurrence, so of a window of whole days on every day only the rest of this day is ended.
 - A window by hand starts and ends at most ten years from now. One without `until` lasts until somebody ends it.
 - **Windows that overlap or follow one another without a gap are one maintenance**, with one start and one end: `until` is when the last one ends. These are the rules of the windows of targets in qits-system.
 - It holds by the clock, from the first moment to the last. Nobody has to call, and this service may be down when it starts or ends.

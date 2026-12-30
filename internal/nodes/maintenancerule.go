@@ -92,14 +92,35 @@ func localTime(wall time.Time, zone *time.Location) time.Time {
 	return at.UTC()
 }
 
-// at is the occurrence that holds at a time. One lasts a day at most.
-func (r recurring) at(at time.Time) (windowSpan, bool) {
+// planned is the occurrence that would hold at a time if nobody ended it. One lasts a day at most.
+func (r recurring) planned(at time.Time) (windowSpan, bool) {
 	for _, offset := range []int{-1, 0} {
 		if s, ok := r.on(at, offset); ok && s.holds(at) {
 			return s, true
 		}
 	}
 	return windowSpan{}, false
+}
+
+// at is the occurrence that holds at a time.
+func (r recurring) at(at time.Time) (windowSpan, bool) {
+	s, ok := r.planned(at)
+	if ok && r.EndedAt != nil && !r.EndedAt.Before(s.from) && r.EndedAt.Before(*s.until) { // somebody ended this one
+		s.until = r.EndedAt
+		ok = s.holds(at)
+	}
+	return s, ok
+}
+
+// ended is when somebody ended the occurrence that would hold at a time, nil when nobody did or when there is none.
+func (r recurring) ended(at time.Time) *time.Time {
+	if _, planned := r.planned(at); !planned {
+		return nil
+	}
+	if _, holds := r.at(at); holds {
+		return nil
+	}
+	return r.EndedAt
 }
 
 // next is when it starts next after a time.

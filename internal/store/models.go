@@ -245,6 +245,7 @@ type MaintenanceSchedule struct {
 	Containers string
 	CreatedBy  string
 	CreatedAt  time.Time
+	EndedAt    *time.Time
 }
 
 type MaintenanceStop struct {
