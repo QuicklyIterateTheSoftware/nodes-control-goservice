@@ -36,6 +36,12 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdateBehind struct {
+	NodeID     string
+	Since      time.Time
+	DeferredAt *time.Time
+}
+
 type AgentUpdateWait struct {
 	NodeID string
 	Reason string
@@ -218,6 +224,8 @@ type DockerAgent struct {
 	ServiceAbilities  []string
 	Abilities         []string
 	ContainerNetworks []string
+	Health            []byte
+	HealthSince       *time.Time
 }
 
 type DownloadKey struct {

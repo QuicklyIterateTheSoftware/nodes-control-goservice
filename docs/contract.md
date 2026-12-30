@@ -552,6 +552,8 @@ Every node of `GET /nodes/api/nodes` has them. They come from its reports only; 
 | `kvm` | boolean | The machine has `/dev/kvm`, as the second process last reported it. `false` before the first report; while Docker does not answer it is what was last known |
 | `architecture` | string | The architecture of its Docker, such as `amd64`, as the second process last reported it. Empty before the first report |
 
+`health` beside it says why a node gets no new containers now, or is `null`: section 14.14.
+
 `docker: true` is not enough to get a container: section 14.3 has the rest.
 
 ## 7. The name source
@@ -923,10 +925,13 @@ seconds of its start (`NRestarts`). Otherwise it puts the old program back toget
 agent, which ends one that hangs after 30 seconds, counts as well, but only while the node has routes to a shared network. While the runner swaps the files,
 `/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
 
-**The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
-to install holds up all others until its agent has reported the new version, also one before it that was away until then. Nobody waits for a node whose runner has
-not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may
-have the agent of a later release, which stays.
+**The order.** One node after the other, with a canary guard and older-version-first catch-up (nodes-155):
+
+- **Canary guard:** a gateway is not offered the newest build until at least one ordinary (non-personal) node is `current` on it, or no ordinary node is eligible/asking. The platform host is not offered the newest build until at least one non-platform-host (non-personal) node is `current` on it, or no non-platform-host node is eligible/asking.
+- **Catch-up order:** active non-skipped, non-personal nodes whose canary guard is satisfied come first, sorted by `(deferred, agentVersion ascending, rank ascending, address ascending)`, where rank is ordinary (0), gateway (1), platform host (2). Gateways waiting on canary come next, then the platform host waiting on canary, then skipped nodes (by `skippedAt`, then address), then personal computers (by address). When all nodes share the same version, the order is ordinary nodes, then gateways, then the platform host, by address. When releases arrive quickly, once a lower-rank node proves the newest build, a node on a strictly older `agentVersion` (including the platform host) updates ahead of nodes already on a newer version.
+- **`behindSince`:** the service records when a node first asks while behind the offered build (`agent_update_behind`) and keeps that timestamp across subsequent releases until the node becomes `current` (or rejoins / is removed). `GET /nodes/api/agent-rollout` and `qits nodes update show` expose it as `behindSince`.
+
+A node that was told to install holds up all others until its agent has reported the new version, also one before it that was away until then (unless it yields while waiting for release steps, see 12.1). Nobody waits for a node whose runner has not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may have the agent of a later release, which stays.
 
 **The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
 goes on as below, and not by a report of the agent: when the old program could not be put back, the new one may start again
@@ -979,7 +984,7 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
 - A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
   service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
 - An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. An offer also waits up to 2 hours while a release step or image build runs on the node, asking every 5 minutes meanwhile with `waiting` (`reason` and `since`). So the service calls an update failed after 15 minutes without a question, or after 3 hours with them (`atMost`).
-- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
+- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. If another non-personal, non-skipped, non-deferred node is behind, asking, and eligible right now (respecting the canary guard), the control service withdraws the waiting node's offer, defers it for 15 minutes (or until offered again), clears its wait state, and answers `wait` so the other node can proceed without waiting for the release steps to finish. If no other eligible node can proceed (for example all others are `current`, or the waiting node is the only eligible canary), the waiting node keeps its offer and its 2-hour cap unchanged. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
 both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
@@ -1188,7 +1193,7 @@ the request, not a check. Only the stream of section 14.10 gives a service no co
 **The only limit is memory.** `memoryMb` is the most that the container may use, with what is in its `tmpfs`. Swap comes on top, only with `swapMb`, and does not count here (section 14.9). There is no limit of processors.
 
 - **Fit** is a node that has joined, whose second process called in the last 60 s, whose resources are at most 60 s old, whose
-  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12. A node in maintenance is never fit: section 14.13.
+  Docker answers, and that has `/dev/kvm` when the request asks for it. Its agent also has to know what the request has: section 14.12. A node in maintenance is never fit: section 14.13. Neither is one whose health check fails: section 14.14.
 - **Free** is the usable memory of the node, less the limits of all containers there, less what everything else on the machine uses.
   - **Usable** is what an admin set for the node, else its `memory.totalBytes` (section 4.6) less 2 GiB, which the machine keeps for itself. A setting above
     the total has no effect.
@@ -1616,6 +1621,25 @@ node is away. **`GET /nodes/api/resources` does not tell:** its `freeBytes` and 
 - A node that is away does its part when it is back. When it was away until after the end, it never heard of the stop: its containers run on, with the same generation.
 - When the node is removed, its windows stay, as they are about the machine. They go when it is deleted.
 
+### 14.14 A node whose health check fails
+
+A node gets no new container while its agent finds that one could not come up there. **What runs goes on**, nothing is stopped, and a swarm service is never touched. It ends by itself with the first report in
+which the check passes. There is nothing to set and nothing to end by hand.
+
+| `check` | It fails | It passes again |
+|---|---|---|
+| `docker` | Docker does not answer: at once when it refuses the connection, after 3 minutes when it only takes too long | with its first answer |
+| `disk` | less than 5 GiB are free for Docker's files, about one large image | from 8 GiB on |
+| `start` | Docker could not make or start 3 containers of at least two images within 10 minutes, with none in between that started | when one starts, else 10 minutes after the last failure. If the next one fails too, within 10 more minutes, it is the same again at once |
+
+- **Load is no fault.** What takes too long does not count, nor does a pull that fails, a port in use, or a request that Docker finds wrong or that cannot run as it is, as with too little memory for its start. The agent starts no container to try it out. What nobody can measure passes.
+- `GET /nodes/api/nodes` has `health` of each node: `null`, or `{"since": "<time>", "reason": "<the problems in one line>", "problems": [{"check": "disk", "problem": "<for people>"}]}`. The row of the node in the live stream has it too, and is without it when all is well;
+  `freeMemoryMb` is `null` meanwhile. **A service that chooses the node itself leaves such a node out**, as one in maintenance. More checks can come, so show `reason` and do not decide by `check`.
+- **The refusal** is `node-unfit` with the reason when the request names the node, or for a start or a changed request of a container that has its place there: the one that runs stays as it is. (While Docker is silent, a changed request that needs no more memory is taken and waits, as for a node that is away.) Without a name another
+  node gets it. When no node is left, it is `no-space`, whose message names the nodes that are left out for this. An unchanged request, `PUT .../memory`, a stop and giving up work as ever.
+- An agent that has just started has the same 3 minutes: until Docker has answered or they are over, it sends no report, and what it said last holds. Of another machine that has joined under the name, nothing holds: the node takes nothing new before the first report.
+- An agent from before nodes-145 reports only a Docker that does not answer, and does so with the first answer that is late.
+
 ## 15. Containers: what the agent calls
 
 These are the calls of the second process, with the signed token, the refusals and the pauses of section 4. It has the key of
@@ -1737,6 +1761,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
 | `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox`, `keep-on-pull-failure` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
+| `health` | `[{"check": "disk", "problem": "..."}]`: why this machine takes no new containers now (section 14.14), at most 8. Left out when it does, and by an agent from before nodes-145 |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |
@@ -3022,9 +3047,9 @@ A name is a DNS label, so 1 to 63 characters of `a-z`, `0-9` and `-`, with none 
 | `has-services` | it is the last manager here of a swarm with services that are wanted, or tasks of a swarm run on it |
 | `has-allotments` | services still have an allotment there (section 14.11). The lists of other services, such as the placement of qits-workspaces, are not known here |
 | `share-in-use` | other nodes use its shared network, or it is the entrance of the devices |
-| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine. With `?leaveBehind=true` it is deleted all the same |
+| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine; or it is not known whether, because the machine has left the network or its agent has not reported its volumes. With `?leaveBehind=true` it is deleted all the same |
 
-**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known. The agent, the
+**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known: nothing for a machine that had left the network, so delete a node without removing it first. The agent, the
 images and the directories below `/srv` stay too. The agent is not heard any more; `sudo nodes-agent uninstall` takes it away.
 
 **While qits-system has targets**, both lists agree in one direction:
@@ -3032,4 +3057,5 @@ images and the directories below `/srv` stay too. The agent is not heard any mor
 - A new target gives a node, with the target's id. When a node of its name is there and has no target, that node is the target's, and no second one is made.
 - A deleted target changes nothing here. A deleted node does not come back with its target.
 - A node follows the new name of its target until it is renamed here. From then on its name here counts, and that of the target stays as it was.
+- When another node has the new name of the target, the node keeps its name of before, and a warning is logged. It follows once the name is free.
 - The calls take the id of the target for the node too, also where the two differ.

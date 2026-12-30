@@ -79,7 +79,7 @@ type Info struct {
 	// Architecture is as uname names it, "x86_64"; that of Version is "amd64".
 	Architecture  string
 	CgroupVersion string
-	// DockerRootDir is where Docker has its images and containers.
+	// DockerRootDir is where Docker keeps its files, "/var/lib/docker".
 	DockerRootDir string
 	// LiveRestoreEnabled: containers go on while the daemon restarts.
 	LiveRestoreEnabled bool

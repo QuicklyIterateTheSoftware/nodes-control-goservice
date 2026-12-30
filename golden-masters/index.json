@@ -6970,6 +6970,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt",
               "$.stoppedBy.since"
             ],
@@ -6994,6 +6995,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
@@ -7028,6 +7030,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
@@ -7480,6 +7483,42 @@
             ],
             "instants": [
               "$.maintenance[*].until"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node whose health check fails, asked by an admin",
+      "slug": "a-node-whose-health-check-fails-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getNode",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-health-check-fails-asked-by-an-admin/getNode.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.capabilities.dockerReportedAt",
+              "$.health.since",
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
             ],
             "strings": [],
             "listFilteredTo": null

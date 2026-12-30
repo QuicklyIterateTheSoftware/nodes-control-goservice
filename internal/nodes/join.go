@@ -301,5 +301,10 @@ func (n *Nodes) admit(ctx context.Context, t *tx, node store.Node, keys Keys) er
 	if err := t.DeleteNodeResources(ctx, node.ID); err != nil {
 		return err
 	}
+	if deref(node.PublicKey) != keys.Tunnel {
+		if err := t.ForgetDocker(ctx, node.ID); err != nil {
+			return err
+		}
+	}
 	return n.dockerAway(ctx, t, node.ID)
 }

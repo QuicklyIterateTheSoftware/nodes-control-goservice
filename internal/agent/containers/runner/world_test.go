@@ -49,6 +49,7 @@ type world struct {
 	daemon  func() time.Time
 	timeout time.Duration
 	memory  func() int64 // what is in use on the machine
+	room    int64        // on the disk of Docker, negative when nobody can measure it
 
 	revision int64
 	want     map[string]control.WantedContainer
@@ -100,7 +101,7 @@ func (w *world) lstat(path string) (fs.FileInfo, error) {
 func silence(t *testing.T, options ...enginetest.Option) *world {
 	t.Helper()
 	w := &world{t: t, dir: filepath.Join(t.TempDir(), "state"), secrets: map[string]containers.Secrets{}, want: map[string]control.WantedContainer{},
-		device: func(string) (int, bool) { return 104, true }, end: func() {}}
+		device: func(string) (int, bool) { return 104, true }, room: 100 << 30, end: func() {}}
 	w.d = enginetest.New(t, append([]enginetest.Option{enginetest.WithClock(w.Now)}, options...)...)
 	w.d.Load("app:1", enginetest.Image{})
 	w.d.Publish("app:2", enginetest.Image{})
@@ -124,6 +125,7 @@ func (w *world) start() {
 	r, err := newRunner(w, Options{Docker: docker, Tick: 2 * time.Millisecond, Memory: w.machine,
 		DaemonStart: func() time.Time { w.mu.Lock(); f := w.daemon; w.mu.Unlock(); return f() },
 		Lstat:       w.lstat,
+		Free:        w.free,
 		Device:      func(p string) (int, bool) { w.mu.Lock(); f := w.device; w.mu.Unlock(); return f(p) },
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			w.mu.Lock()
@@ -190,6 +192,16 @@ func (w *world) change(id string, do func(*control.WantedContainer)) {
 	c := w.want[id]
 	do(&c)
 	w.ask(c)
+}
+
+// free is Options.Free.
+func (w *world) free(string) (int64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.room < 0 {
+		return 0, fs.ErrNotExist
+	}
+	return w.room, nil
 }
 
 // machine is Options.Memory.

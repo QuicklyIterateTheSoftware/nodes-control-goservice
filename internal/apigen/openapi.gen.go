@@ -147,6 +147,9 @@ type AgentContainerReport struct {
 	// Taken over also while docker is null. Null or left out until the agent has looked, and by
 	// one from before nodes-18, which runs no mirror.
 	Mirror *ReportedMirror `json:"mirror"`
+	// Why this machine takes no new containers now (docs/contract.md, section 14.14). Left out
+	// when it does, and by an agent from before nodes-145. Taken over also while docker is null.
+	Health []HealthProblem `json:"health,omitempty"`
 	// What this node's agent manages of the platform in Docker: images, volumes, configs and
 	// secrets. Null or left out until the agent has looked, and by one from before nodes-20.
 	Managed *ReportedManaged `json:"managed"`
@@ -357,6 +360,9 @@ type AgentRolloutNode struct {
 	// What the updater of this node waits for before installing the offered build, and since
 	// when; null when it does not wait.
 	Waiting *AgentUpdateWait `json:"waiting"`
+	// Since when this node has been behind the offered build, persisting across releases until it
+	// becomes current; null when current or not yet asked.
+	BehindSince *time.Time `json:"behindSince"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a
@@ -2153,7 +2159,8 @@ type FileSystemUsage struct {
 }
 
 // DeletedNode: A node that is no more, and what its machine still has of the platform, as far
-// as was known here. What is on a machine that never reported it is not known.
+// as was known here. What is on a machine that has left the network, or never reported it, is
+// not known and not named.
 type DeletedNode struct {
 	ID string `json:"id"`
 	// The name that it had.
@@ -2257,6 +2264,15 @@ type LiveService struct {
 	Result *ServiceResult `json:"result"`
 }
 
+// HealthProblem: A check of a node that fails.
+type HealthProblem struct {
+	// docker: Docker does not answer. disk: too little room for Docker's files. start: Docker
+	// could not make or start the last containers. Others can come.
+	Check string `json:"check"`
+	// For people.
+	Problem string `json:"problem"`
+}
+
 // LiveNode: The row of a frame of the kind node.
 type LiveNode struct {
 	ID string `json:"id"`
@@ -2266,11 +2282,14 @@ type LiveNode struct {
 	// no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the
 	// refusal. A refusal without that number is because of allotments: then the row of the
 	// service in services says it. Nothing is kept for anybody. Null: the node takes no container
-	// now, as while maintenance is there.
+	// now, as while maintenance or health is there.
 	FreeMemoryMb *int64 `json:"freeMemoryMb"`
 	// What holds now. Left out when no maintenance window of the node holds: the row that comes
 	// without it says that the node takes work again.
 	Maintenance *Maintenance `json:"maintenance,omitempty"`
+	// Why the node gets no new containers. Left out when nothing is wrong: the row that comes
+	// without it says that the node takes work again.
+	Health *NodeHealth `json:"health,omitempty"`
 	// The allotments of the node decide what a service gets there. A service without a row in
 	// services then gets nothing.
 	AllotmentsApply bool `json:"allotmentsApply"`
@@ -2725,6 +2744,9 @@ type Node struct {
 	AllotmentsApply bool `json:"allotmentsApply"`
 	// The maintenance that holds now. Null: none does. getNodeMaintenance has the windows.
 	Maintenance *Maintenance `json:"maintenance"`
+	// Why the node gets no new containers, as its agent found out. What runs there goes on, and
+	// it ends by itself. Null: nothing is wrong.
+	Health *NodeHealth `json:"health"`
 	// The proxy for the programs of this machine is switched on (docs/contract.md, section 22).
 	Proxy bool `json:"proxy"`
 	// Null until its agent has reported.
@@ -2771,6 +2793,16 @@ func (e NameProblem) MarshalText() ([]byte, error) {
 func (e *NameProblem) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseNameProblem(string(text))
 	return err
+}
+
+// NodeHealth is the document's schema.
+type NodeHealth struct {
+	// Since when these checks fail.
+	Since time.Time `json:"since"`
+	// The problems in one line, for people.
+	Reason string `json:"reason"`
+	// At least one.
+	Problems []HealthProblem `json:"problems"`
 }
 
 // NodeNaming is the document's schema.
@@ -6661,7 +6693,7 @@ type DeleteNodeCall struct{ isDeleteNodeCall apicall.Call }
 func (c DeleteNodeCall) Node() string { return c.isDeleteNodeCall.Text("path", "node") }
 
 // LeaveBehind is the query parameter leaveBehind. Delete it although volumes or ended
-// containers of the platform are still on the machine, as far as is known.
+// containers of the platform are still on the machine, or nobody knows whether.
 func (c DeleteNodeCall) LeaveBehind() (*bool, error) {
 	return apicall.Optional(c.isDeleteNodeCall, "query", "leaveBehind", apicall.Bool)
 }
@@ -6694,8 +6726,8 @@ func DeleteNode404(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apic
 // DeleteNode409 answers 409. has-containers: containers have their place there; has-services:
 // it is the last manager of the swarm of services, or tasks run there; has-allotments:
 // services still have an allotment there; share-in-use: other nodes or the devices use its
-// network; has-leftovers: volumes, or containers that were given up, are still there, and
-// leaveBehind is not set
+// network; has-leftovers: volumes, or containers that were given up, are still there, or it
+// is not known whether, as after removeNode; and leaveBehind is not set
 func DeleteNode409(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(409, body)} }
 
 // OpRevokeJoinToken is the operation revokeJoinToken.

@@ -268,7 +268,7 @@ func (n *Nodes) containerFrames(ctx context.Context, rev int64) (out []live.Fram
 		for _, room := range rooms {
 			out = append(out, live.Frame{Kind: liveNode, ID: room.ID, Rev: rev,
 				Row: apigen.LiveNode{ID: room.ID, Target: room.TargetName, FreeMemoryMb: freeMemory(room, all, now),
-					AllotmentsApply: room.AllotmentsApply, Services: shared.services(room, all, now), Maintenance: maintenanceOf(room)}})
+					AllotmentsApply: room.AllotmentsApply, Services: shared.services(room, all, now), Maintenance: maintenanceOf(room), Health: healthOf(room.Health, room.HealthSince)}})
 		}
 		return nil
 	})
@@ -278,7 +278,7 @@ func (n *Nodes) containerFrames(ctx context.Context, rev int64) (out []live.Fram
 // freeMemory is what place would find free on a node for a new container, in MiB, or nil when the node takes none. The room is one that
 // maintain has seen.
 func freeMemory(room store.ListRoomsRow, all loads, now time.Time) *int64 {
-	if inMaintenance(room) || unfit(room, needs{}, now) != "" {
+	if inMaintenance(room) || unwell(room) != "" || unfit(room, needs{}, now) != "" {
 		return nil
 	}
 	free := max(all.free(room, ""), 0) / mib

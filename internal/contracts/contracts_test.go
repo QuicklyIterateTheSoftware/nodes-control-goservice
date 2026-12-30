@@ -814,6 +814,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"agent_update":           entitydocs.Domain("getAgentRollout"),
 			"agent_updater_question": entitydocs.Domain("getAgentRollout"),
 			"agent_update_wait":      entitydocs.Domain("getAgentRollout"),
+			"agent_update_behind":    entitydocs.Domain("getAgentRollout"),
 			"agent_token":            entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"service_key":            entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
 			"join_token":             entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),

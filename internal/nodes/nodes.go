@@ -363,7 +363,8 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		Address: nil, PublicKey: node.PublicKey, JoinedAt: node.JoinedAt, LastContactAt: node.LastContactAt,
 		JoinTokenExpiresAt: nil, PublicAddresses: []apigen.PublicAddress{}, AllowedPorts: []apigen.AllowedPort{},
 		MemoryLimitMb: node.MemoryLimitMb, UsableMemoryMb: node.UsableMemoryMb, AllotmentsApply: node.AllotmentsApply, Maintenance: d.windows[node.ID].at(n.Now()).view(),
-		Proxy: node.Proxy, Report: nil,
+		Health: healthOf(d.docker[node.ID].Health, d.docker[node.ID].HealthSince),
+		Proxy:  node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
 	}
 	if node.NameProblem != nil {
