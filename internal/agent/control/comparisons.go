@@ -21,11 +21,13 @@ const (
 	AbilityExistingSecret = "existing-secret"
 	// AbilityLive: it reports ServiceLive, and when a machine of the swarm changed.
 	AbilityLive = "live"
+	// AbilityServiceLogs: it answers a ServiceLogQuestion.
+	AbilityServiceLogs = "service-logs"
 )
 
 // Abilities are all that this agent has.
 func Abilities() []string {
-	return []string{AbilityCompare, AbilityExistingSecret, AbilityHealthySince, AbilityImageHere, AbilityLive}
+	return []string{AbilityCompare, AbilityExistingSecret, AbilityHealthySince, AbilityImageHere, AbilityLive, AbilityServiceLogs}
 }
 
 // MaxComparison is the largest answer to a ServiceQuestion that the control service takes, in bytes of JSON.

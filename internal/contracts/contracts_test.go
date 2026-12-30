@@ -873,6 +873,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"share_use":               entitydocs.Domain("listShares", "getAgentPeers"),
 			"share_use_auto":          entitydocs.Domain("listShares"),
 			"service_question":        entitydocs.Technical("a definition that somebody waits to have compared, for seconds, with its secrets sealed for the agent that compares it"),
+			"service_log_question":    entitydocs.Technical("the end of a swarm service's log that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 			"log_question":            entitydocs.Technical("a page of logs that somebody waits for, for seconds: the lines pass through to who asked and are deleted"),
 		},
 	}

@@ -47,6 +47,8 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []Removal       `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// ServiceLogs are the questions about the logs of swarm services. One that cannot be answered is left out.
+	ServiceLogs []ServiceLogQuestion `json:"-"`
 	// Comparisons are the questions about definitions. One that cannot be answered is left out.
 	Comparisons []ServiceQuestion `json:"-"`
 	// NewSwarm is nil unless this node is to become the only manager of a new swarm, and from a control service that knows none.
@@ -183,19 +185,20 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		return nil, fmt.Errorf("it has more than %d bytes", maxWanted)
 	}
 	var doc struct {
-		Version    int                `json:"version"`
-		Revision   *int64             `json:"revision"`
-		Network    *ContainerNetwork  `json:"network"`
-		Containers *[]WantedContainer `json:"containers"`
-		Services   []WantedService    `json:"services"`
-		Removals   *[]Removal         `json:"removals"`
-		Logs       *[]LogQuestion     `json:"logs"`
-		NewSwarm   *WantedSwarm       `json:"newSwarm"`
-		Shares     []json.RawMessage  `json:"shares"`
-		Compare    json.RawMessage    `json:"comparisons"`
-		Cleanup    json.RawMessage    `json:"cleanup"`
-		Mirror     json.RawMessage    `json:"mirror"`
-		Terminals  json.RawMessage    `json:"terminals"`
+		Version     int                `json:"version"`
+		Revision    *int64             `json:"revision"`
+		Network     *ContainerNetwork  `json:"network"`
+		Containers  *[]WantedContainer `json:"containers"`
+		Services    []WantedService    `json:"services"`
+		Removals    *[]Removal         `json:"removals"`
+		Logs        *[]LogQuestion     `json:"logs"`
+		ServiceLogs json.RawMessage    `json:"serviceLogs"`
+		NewSwarm    *WantedSwarm       `json:"newSwarm"`
+		Shares      []json.RawMessage  `json:"shares"`
+		Compare     json.RawMessage    `json:"comparisons"`
+		Cleanup     json.RawMessage    `json:"cleanup"`
+		Mirror      json.RawMessage    `json:"mirror"`
+		Terminals   json.RawMessage    `json:"terminals"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -206,7 +209,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror),
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, ServiceLogs: serviceLogQuestions(doc.ServiceLogs), NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror),
 		Comparisons: serviceQuestions(doc.Compare), Terminals: parseTerminals(doc.Terminals)}
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)

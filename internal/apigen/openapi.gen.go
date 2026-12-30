@@ -3565,6 +3565,35 @@ type ReportedFailedTask struct {
 	Log *string `json:"log"`
 }
 
+// ReportedServiceLogLine is the document's schema.
+type ReportedServiceLogLine struct {
+	At     time.Time          `json:"at"`
+	Task   string             `json:"task"`
+	Slot   int32              `json:"slot"`
+	NodeID *string            `json:"nodeId"`
+	Stream ContainerLogStream `json:"stream"`
+	// One line. A longer one is cut after 16 KiB.
+	Text string `json:"text"`
+}
+
+// ReportedServiceLogs is the document's schema.
+type ReportedServiceLogs struct {
+	Tasks []ReportedServiceLogTask `json:"tasks"`
+	Lines []ReportedServiceLogLine `json:"lines"`
+	// Why no logs could be read at all, for people.
+	Problem *string `json:"problem"`
+}
+
+// ReportedServiceLogTask is the document's schema.
+type ReportedServiceLogTask struct {
+	ID     string  `json:"id"`
+	Slot   int32   `json:"slot"`
+	NodeID *string `json:"nodeId"`
+	State  string  `json:"state"`
+	// Why the log of this task could not be read, for people.
+	Problem *string `json:"problem"`
+}
+
 // ReportedMemory: Both at one moment, and without the files that Linux only keeps in memory.
 type ReportedMemory struct {
 	// What is in use on the machine: MemTotal less MemAvailable.
@@ -4482,6 +4511,50 @@ type ServiceQuestion struct {
 	Service WantedService `json:"service"`
 }
 
+// ServiceLogLine is the document's schema.
+type ServiceLogLine struct {
+	At time.Time `json:"at"`
+	// The Swarm task ID.
+	Task string `json:"task"`
+	Slot int32  `json:"slot"`
+	// Display label of the node: target name if known, else hostname, else swarm node ID.
+	Node   *string            `json:"node"`
+	Stream ContainerLogStream `json:"stream"`
+	// One line. A longer one is cut after 16 KiB.
+	Text string `json:"text"`
+}
+
+// ServiceLogQuestion: Somebody waits for the end of the log of a swarm service. The agent
+// answers with putAgentServiceLogs.
+type ServiceLogQuestion struct {
+	ID      string `json:"id"`
+	Service string `json:"service"`
+	// One Swarm task ID, or null for the active tasks of the service.
+	Task  *string `json:"task"`
+	Limit int32   `json:"limit"`
+}
+
+// ServiceLogs is the document's schema.
+type ServiceLogs struct {
+	// Each queried task, in slot and newest-first order.
+	Tasks []ServiceLogTask `json:"tasks"`
+	// The oldest first, across all queried tasks.
+	Lines []ServiceLogLine `json:"lines"`
+	// Why no logs could be read at all, for people.
+	Problem *string `json:"problem"`
+}
+
+// ServiceLogTask is the document's schema.
+type ServiceLogTask struct {
+	ID   string `json:"id"`
+	Slot int32  `json:"slot"`
+	// The machine of the swarm that the task runs on. Null when Swarm does not name one.
+	Node  *ServiceTaskNode `json:"node"`
+	State string           `json:"state"`
+	// Why the log of this task could not be read, for people.
+	Problem *string `json:"problem"`
+}
+
 // ServiceResult is the document's schema.
 type ServiceResult struct {
 	Generation int64            `json:"generation"`
@@ -5199,8 +5272,9 @@ type Swarm struct {
 	// name: compare (compareService), existing-secret (a secret file without content),
 	// healthy-since and image-here (the fields of the result; and a version is made from an image
 	// that the node has when the registry does not give it), live (live of a service, and
-	// changedAt of a node). Agents are updated one after the other, so an entry can be missing
-	// for a while. Then healthySince and imageLocal say nothing.
+	// changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the
+	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
+	// nothing.
 	Abilities []string `json:"abilities"`
 	// What can be taken over, by name.
 	Unmanaged []UnmanagedService `json:"unmanaged"`
@@ -5619,6 +5693,9 @@ type WantedList struct {
 	Services []WantedService `json:"services"`
 	Removals []WantedRemoval `json:"removals"`
 	Logs     []LogQuestion   `json:"logs"`
+	// Questions about the logs of swarm services that somebody waits for. Only for an agent that
+	// has the ability service-logs. Left out: none.
+	ServiceLogs []ServiceLogQuestion `json:"serviceLogs,omitempty"`
 	// Definitions that somebody waits to have compared. Only for an agent that has the ability
 	// compare. Left out: none.
 	Comparisons []ServiceQuestion `json:"comparisons,omitempty"`
@@ -9371,6 +9448,75 @@ func ListServiceResults404(body Problem) ListServiceResultsAnswer {
 	return ListServiceResultsAnswer{apicall.JSON(404, body)}
 }
 
+// OpGetServiceLogs is the operation getServiceLogs.
+var OpGetServiceLogs = apicall.Operation{ID: "getServiceLogs", Pattern: "GET /nodes/api/services/{service}/logs"}
+
+// GetServiceLogsCall is a call of getServiceLogs.
+type GetServiceLogsCall struct{ isGetServiceLogsCall apicall.Call }
+
+// Service is the path parameter service. Its id, a UUID.
+func (c GetServiceLogsCall) Service() string { return c.isGetServiceLogsCall.Text("path", "service") }
+
+// Task is the query parameter task. One Swarm task ID. When omitted, reads the end of the log
+// of each active task of the service.
+func (c GetServiceLogsCall) Task() string { return c.isGetServiceLogsCall.Text("query", "task") }
+
+// HasTask reports whether the call has the parameter task, be it empty.
+func (c GetServiceLogsCall) HasTask() bool { return c.isGetServiceLogsCall.Given("query", "task") }
+
+// Limit is the query parameter limit. How many lines at most from the end of each task's log,
+// 1 to 200. 200 when left out.
+func (c GetServiceLogsCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isGetServiceLogsCall, "query", "limit", apicall.Int32)
+}
+
+// GetServiceLogsAnswer is an answer of getServiceLogs. Only the functions below make one.
+type GetServiceLogsAnswer struct{ isGetServiceLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetServiceLogsAnswer) With(name, value string) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{a.isGetServiceLogsAnswer.With(name, value)}
+}
+
+// GetServiceLogs200 answers 200. The end of the log, the oldest line first
+func GetServiceLogs200(body ServiceLogs) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(200, body)}
+}
+
+// GetServiceLogs400 answers 400. invalid-request: the message says what is wrong
+func GetServiceLogs400(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(400, body)}
+}
+
+// GetServiceLogs401 answers 401. Not signed in
+func GetServiceLogs401() GetServiceLogsAnswer { return GetServiceLogsAnswer{apicall.Empty(401)} }
+
+// GetServiceLogs403 answers 403. The caller has none of the roles
+func GetServiceLogs403() GetServiceLogsAnswer { return GetServiceLogsAnswer{apicall.Empty(403)} }
+
+// GetServiceLogs404 answers 404. unknown-service: none has this id, or it was removed or
+// handed back and is gone
+func GetServiceLogs404(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(404, body)}
+}
+
+// GetServiceLogs409 answers 409. ended: the service is being removed or handed back;
+// agent-too-old: the acting manager cannot read service logs yet
+func GetServiceLogs409(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(409, body)}
+}
+
+// GetServiceLogs503 answers 503. node-away: there is no acting manager, nothing new came from
+// it for 60 s, or its Swarm does not answer
+func GetServiceLogs503(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(503, body)}
+}
+
+// GetServiceLogs504 answers 504. no-answer: the acting manager has not answered in time
+func GetServiceLogs504(body Problem) GetServiceLogsAnswer {
+	return GetServiceLogsAnswer{apicall.JSON(504, body)}
+}
+
 // OpRestartService is the operation restartService.
 var OpRestartService = apicall.Operation{ID: "restartService", Pattern: "POST /nodes/api/services/{service}/restart"}
 
@@ -10254,6 +10400,68 @@ func PutAgentServiceComparison429(body Problem) PutAgentServiceComparisonAnswer 
 	return PutAgentServiceComparisonAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentServiceLogs is the operation putAgentServiceLogs.
+var OpPutAgentServiceLogs = apicall.Operation{ID: "putAgentServiceLogs", Pattern: "PUT /nodes/api/agent/service-logs/{question}"}
+
+// PutAgentServiceLogsCall is a call of putAgentServiceLogs.
+type PutAgentServiceLogsCall struct{ isPutAgentServiceLogsCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentServiceLogsCall) NodesAgentToken() string {
+	return c.isPutAgentServiceLogsCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Question is the path parameter question. The id of the question in the wanted list.
+func (c PutAgentServiceLogsCall) Question() string {
+	return c.isPutAgentServiceLogsCall.Text("path", "question")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentServiceLogsCall) Body(limit int64) (ReportedServiceLogs, error) {
+	return apicall.Body[ReportedServiceLogs](c.isPutAgentServiceLogsCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentServiceLogsCall) ContentType() string {
+	return c.isPutAgentServiceLogsCall.ContentType()
+}
+
+// PutAgentServiceLogsAnswer is an answer of putAgentServiceLogs. Only the functions below make one.
+type PutAgentServiceLogsAnswer struct{ isPutAgentServiceLogsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentServiceLogsAnswer) With(name, value string) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{a.isPutAgentServiceLogsAnswer.With(name, value)}
+}
+
+// PutAgentServiceLogs204 answers 204. Whoever asked gets it
+func PutAgentServiceLogs204() PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.Empty(204)}
+}
+
+// PutAgentServiceLogs400 answers 400. invalid-request: the message says what is wrong
+func PutAgentServiceLogs400(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentServiceLogs401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentServiceLogs401(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentServiceLogs404 answers 404. unknown-question: nobody waits for it any more
+func PutAgentServiceLogs404(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(404, body)}
+}
+
+// PutAgentServiceLogs429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentServiceLogs429(body Problem) PutAgentServiceLogsAnswer {
+	return PutAgentServiceLogsAnswer{apicall.JSON(429, body)}
+}
+
 // OpPutAgentContainerLogs is the operation putAgentContainerLogs.
 var OpPutAgentContainerLogs = apicall.Operation{ID: "putAgentContainerLogs", Pattern: "PUT /nodes/api/agent/container-logs/{question}"}
 
@@ -10980,6 +11188,9 @@ type ServicesEndpoints interface {
 	// ListServiceResults answers GET /nodes/api/services/{service}/results.
 	// What became of the last generations of a service
 	ListServiceResults(ctx context.Context, call ListServiceResultsCall) (ListServiceResultsAnswer, error)
+	// GetServiceLogs answers GET /nodes/api/services/{service}/logs.
+	// The end of the log of a running swarm service
+	GetServiceLogs(ctx context.Context, call GetServiceLogsCall) (GetServiceLogsAnswer, error)
 	// RestartService answers POST /nodes/api/services/{service}/restart.
 	// Restart a service
 	RestartService(ctx context.Context, call RestartServiceCall) (RestartServiceAnswer, error)
@@ -11029,6 +11240,10 @@ func RegisterServices(mux apicall.Mux, h ServicesEndpoints, gate apicall.Gate, f
 	mux.Handle(OpListServiceResults.Pattern, gate(OpListServiceResults, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListServiceResults(ctx, ListServiceResultsCall{c})
 		return a.isListServiceResultsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetServiceLogs.Pattern, gate(OpGetServiceLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetServiceLogs(ctx, GetServiceLogsCall{c})
+		return a.isGetServiceLogsAnswer, err
 	}, options...)))
 	mux.Handle(OpRestartService.Pattern, gate(OpRestartService, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RestartService(ctx, RestartServiceCall{c})
@@ -11089,6 +11304,9 @@ type AgentsEndpoints interface {
 	// PutAgentServiceComparison answers PUT /nodes/api/agent/service-comparisons/{question}.
 	// The answer to a question about a definition
 	PutAgentServiceComparison(ctx context.Context, call PutAgentServiceComparisonCall) (PutAgentServiceComparisonAnswer, error)
+	// PutAgentServiceLogs answers PUT /nodes/api/agent/service-logs/{question}.
+	// The answer to a question about service logs
+	PutAgentServiceLogs(ctx context.Context, call PutAgentServiceLogsCall) (PutAgentServiceLogsAnswer, error)
 	// PutAgentContainerLogs answers PUT /nodes/api/agent/container-logs/{question}.
 	// The answer to a question about logs
 	PutAgentContainerLogs(ctx context.Context, call PutAgentContainerLogsCall) (PutAgentContainerLogsAnswer, error)
@@ -11136,6 +11354,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentServiceComparison.Pattern, gate(OpPutAgentServiceComparison, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentServiceComparison(ctx, PutAgentServiceComparisonCall{c})
 		return a.isPutAgentServiceComparisonAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentServiceLogs.Pattern, gate(OpPutAgentServiceLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentServiceLogs(ctx, PutAgentServiceLogsCall{c})
+		return a.isPutAgentServiceLogsAnswer, err
 	}, options...)))
 	mux.Handle(OpPutAgentContainerLogs.Pattern, gate(OpPutAgentContainerLogs, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentContainerLogs(ctx, PutAgentContainerLogsCall{c})

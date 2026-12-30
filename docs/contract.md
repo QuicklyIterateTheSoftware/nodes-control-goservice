@@ -2064,6 +2064,16 @@ this service: without them nobody could repair anything. A service is one when b
 
 **Before the allotments of a node with swarm services are switched on,** give the service that they are of a percentage there, and read `usedMb` of its row: with less than that, no service there can grow and no new one comes.
 
+- `abilities` of a swarm lists what its acting manager can do beyond the first version: `compare` (`compareService`), `existing-secret`, `healthy-since`, `image-here`, `live`, `service-logs` (`getServiceLogs`).
+
+### 16.10 Logs of a running service: `GET /nodes/api/services/<id>/logs`
+
+Asks the acting manager of the service's swarm for the end of the log of its tasks (on whichever node of the swarm each task runs), up to 20 s. `Cache-Control: no-store`. Roles: `readers`.
+
+- Query parameters: `task` (optional Swarm task ID; omitted reads each active running task with a container, up to 10, falling back to up to 3 most recent ended tasks with a container), `limit` (1 to 200, default 200 lines per task).
+- Response `200`: `{"tasks": [{"id", "slot", "node", "state", "problem"}], "lines": [{"at", "task", "slot", "node", "stream", "text"}], "problem": null}`. Lines are sorted stably by `at` ascending; secret values are redacted by the agent before leaving the manager.
+- Refusals: `400 invalid-request`, `404 unknown-service`, `409 ended`, `409 agent-too-old`, `503 node-away`, `504 no-answer`.
+
 ## 17. Swarm services: what the agent calls
 
 The wanted list and the report of section 15 have these fields more. An agent from before does not send `volumeNames`, and gets no `services`.
@@ -2094,6 +2104,8 @@ The wanted list and the report of section 15 have these fields more. An agent fr
 `comparisons` has the definitions that somebody waits to have compared, each `{"id": "...", "service": {...}}`, where `service` is like an entry of `services`, for the generation that is there. It is left out when there are none, and
 only comes to an agent with the ability `compare`, one at a time. The answer is `PUT /nodes/api/agent/service-comparisons/<id>`, up to 1 MiB, with `found`, `changes`, `replacesTasks`, `problems` and `problem` as in section 16.7.
 `404` with `unknown-question`: nobody waits any more.
+
+`serviceLogs` has questions about the end of a service's log, each `{"id": "...", "service": "<uuid>", "task": "<task id or null>", "limit": 200}`. It is left out when there are none, and only comes to an agent with the ability `service-logs`. The answer is `PUT /nodes/api/agent/service-logs/<id>`, up to 1 MiB, with `tasks` (`id`, `slot`, `nodeId`, `state`, `problem`), `lines` (`at`, `task`, `slot`, `nodeId`, `stream`, `text`) and `problem`. `404` with `unknown-question`: nobody waits any more.
 
 **What the agent does** is one thing after the other for each service, and it finishes what it has begun:
 
