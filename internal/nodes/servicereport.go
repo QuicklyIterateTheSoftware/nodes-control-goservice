@@ -198,6 +198,11 @@ func (n *Nodes) takeSwarm(ctx context.Context, w *work, was store.DockerAgent, r
 			}
 		}
 	}
+	for _, row := range w.killed { // now that the services of the same report are stored: a task can have come and gone since the last one
+		if err := n.taskKilled(ctx, w, row); err != nil {
+			return err
+		}
+	}
 	if actsNow, err := actsFor(ctx, w.Queries, node); err != nil {
 		return err
 	} else if actsNow != actedFor {
@@ -291,9 +296,7 @@ func (n *Nodes) takeTaskContainers(ctx context.Context, w *work, was store.Docke
 	for _, row := range rows {
 		known := slices.ContainsFunc(before, func(b store.TaskContainer) bool { return b.ID == row.ID && b.OutOfMemory })
 		if row.OutOfMemory && !known && was.ReportedAt != nil { // nobody knows how old it is in the first report of a node
-			if err := n.taskKilled(ctx, w, row); err != nil {
-				return err
-			}
+			w.killed = append(w.killed, row)
 		}
 	}
 	if err := w.DeleteTaskContainers(ctx, node); err != nil {

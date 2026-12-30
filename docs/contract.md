@@ -892,7 +892,7 @@ Five events (nodes-144), for whoever has to know at once: the desk in qits-proje
 **Maintenance.** Windows that overlap or follow one another are one maintenance, with one start and one end. A change of its end is not told: read `until` again. `until` is `null` when somebody has to end it. `startedBy` is `null` for a recurring window, and `endedBy` when the time ran out.
 
 **Killed for memory.** A container has `containerId`, and its `reference` and `memoryMb` when it is one of section 14. A swarm service has `serviceId` and `serviceName`, or neither when its manager has not told of it yet. `runs` says that
-the container runs on, as only a process in it was killed. For one container or service at most one event comes in 10 minutes. **A kill can be missed:** Docker forgets it when it starts the container again, and says of a container only whether, not how often. What is neither a container nor a service of this service is not seen.
+the container runs on, as only a process in it was killed. For one container or service at most one event comes in 10 minutes, and for all swarm tasks of a node without a known service together also one. **A kill can be missed:** Docker forgets it when it starts the container again, and says of a container only whether, not how often. What is neither a container nor a service of this service is not seen.
 
 **Once as a rule.** Each event is written together with what it tells, and published from there until it is taken. A second try has the same event id, so qits-events has it once. During a deployment a task of a release from before these events can take the start or the end of a maintenance, and tells nobody.
 

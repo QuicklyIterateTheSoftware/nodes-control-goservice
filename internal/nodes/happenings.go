@@ -201,11 +201,11 @@ func (n *Nodes) containerKilled(ctx context.Context, w *work, before *store.Repo
 
 // taskKilled does the same for the container of a swarm task, which never starts again: Swarm makes another task.
 func (n *Nodes) taskKilled(ctx context.Context, w *work, row store.TaskContainer) error {
-	kill, about := outOfMemory{nodeNamed: nodeNamed{NodeID: row.NodeID}, Runs: row.State == "running", KilledAt: n.now()}, row.Task
+	kill, about := outOfMemory{nodeNamed: nodeNamed{NodeID: row.NodeID}, Runs: row.State == "running", KilledAt: n.now()}, row.NodeID
 	switch s, err := w.GetServiceOfTask(ctx, row.Task); {
 	case err == nil:
 		kill.ServiceID, kill.ServiceName, kill.Consumer, about = &s.ID, &s.Name, s.Consumer, s.ID
-	case !errors.Is(err, pgx.ErrNoRows): // its manager has not told of it yet
+	case !errors.Is(err, pgx.ErrNoRows): // its manager has not told of it yet: all such tasks of a node count as one
 		return err
 	}
 	return n.killedForMemory(ctx, w, about, kill)

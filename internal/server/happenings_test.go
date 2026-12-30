@@ -268,6 +268,39 @@ func TestAKilledSwarmServiceIsAnnounced(t *testing.T) {
 	want(t, "the next task within ten minutes", happened(t, e), "")
 }
 
+// A service that dies right after each start comes and goes between two reports. It is told once in ten minutes, by its name; without a manager that
+// tells of its tasks, once for the node.
+func TestAServiceThatIsKilledAgainAndAgainIsToldOnce(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		e, alpha := oneManager(t)
+		alpha.says(t, reportedService(cid(1), "example", 1, "running", nil))
+		e.Events.Take()
+		round := func(i int) {
+			id := fmt.Sprint(i)
+			alpha.swarm.tasks = []any{map[string]any{"id": "c" + id, "task": "t" + id, "state": "exited", "health": "none", "exitCode": 137, "outOfMemory": true}}
+			service := reportedService(cid(1), "example", 1, "running", nil)
+			if known {
+				service["tasks"] = []any{map[string]any{"id": "t" + id, "slot": 1, "nodeId": "m1", "wanted": "shutdown", "state": "failed", "since": nil, "error": nil, "exitCode": 137, "image": "example:1", "container": "c" + id}}
+			}
+			alpha.says(t, service)
+		}
+		told := "NodeContainerOomKilled alpha example"
+		if !known {
+			told = "NodeContainerOomKilled alpha <nil>"
+		}
+		round(1)
+		want(t, "the first kill", happened(t, e, "serviceName"), told)
+		for i := range 5 {
+			e.Clock.Add(time.Minute)
+			round(2 + i)
+		}
+		want(t, "the kills after it", happened(t, e), "")
+		e.Clock.Add(6 * time.Minute)
+		round(9)
+		want(t, "a kill ten minutes later", happened(t, e, "serviceName"), told)
+	}
+}
+
 // What cannot be published stays due, in its order, and a second try is the same event.
 func TestWhatHappenedIsToldLater(t *testing.T) {
 	e := threeNodes(t)
