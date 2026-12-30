@@ -119,6 +119,14 @@ func (c counters) after(v view, l *control.WantedList, passed int64, confirmed b
 	return next
 }
 
+// between is what the counters are at a removal, between two looks: what is used by now is not in them any more, and what is new begins only with the next look, which adds the whole time since
+// the last one to all that it finds here.
+func (c counters) between(v view, l *control.WantedList, confirmed bool) counters {
+	next := c.after(v, l, 0, confirmed)
+	maps.DeleteFunc(next.Unused, func(k string, _ int64) bool { _, known := c.Unused[k]; return !known })
+	return next
+}
+
 // numbered gives each image that is new here the next number. No clock is needed for that, and the date of the build says nothing: it is 1970-01-01 for all that are built reproducibly.
 func numbered(images []engine.ListedImage, before map[string]int64) map[string]int64 {
 	highest := int64(0)
@@ -168,7 +176,7 @@ func unknown(c engine.Container, l *control.WantedList) bool {
 		!slices.ContainsFunc(l.Removals, func(r control.Removal) bool { return r.Kind == control.RemoveContainer && r.ID == id })
 }
 
-// inUse are the images that something has: a container of anybody, also one that does not run, a container that is wanted, or a service. before are those that a service had until its last
+// inUse are the images that something has: a container of anybody, also one that does not run, a container or a service that is wanted, or a service of the swarm. before are those that a service had until its last
 // update: a rollback needs them.
 func inUse(v view, l *control.WantedList) (used, before map[string]bool) {
 	used, before = map[string]bool{}, map[string]bool{}
@@ -203,6 +211,11 @@ func users(v view, l *control.WantedList) (names []reference) {
 	for _, w := range l.Containers {
 		if w.Wanted != control.WantedEnded {
 			names = append(names, refer(w.Spec.Image))
+		}
+	}
+	for _, s := range l.Services { // Swarm has it only once it is made, and has its new image only once it is updated
+		if s.Wanted == control.WantedRunning && s.Definition != nil {
+			names = append(names, refer(s.Definition.Image))
 		}
 	}
 	for _, name := range v.services {

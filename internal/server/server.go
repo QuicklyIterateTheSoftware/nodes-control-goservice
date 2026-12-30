@@ -88,6 +88,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListSubnets:          readers,
 		apigen.OpListCleanups:         readers,
 		apigen.OpGetNodeCleanup:       readers,
+		apigen.OpListCleanupRuns:      readers,
+		apigen.OpRunCleanup:           writers,
 		apigen.OpListMirrors:          readers,
 		apigen.OpGetNodeMirror:        readers,
 		apigen.OpPutNodeMirror:        writers,
@@ -165,7 +167,12 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetTerminal:   readers,
 		apigen.OpCloseTerminal: writers,
 	})
-	apigen.RegisterNodes(mux, d, signedIn, d.failed, wire)
+	apigen.RegisterNodes(mux, d, func(op apicall.Operation, next http.Handler) http.Handler {
+		if op == apigen.OpRunCleanup {
+			next = plainRun(next)
+		}
+		return signedIn(op, next)
+	}, d.failed, wire)
 	apigen.RegisterTerminals(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterDirectConnections(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterContainers(mux, d, signedIn, d.failed, wire)
@@ -198,7 +205,7 @@ var status = map[string]int{
 	"no-share": 404, "no-manager": 409, "no-such-network": 409, "share-in-use": 409, "not-joined": 409, "already-on": 409, "no-passed-trial": 409,
 	"people-only": 403, "owner-refused": 403, "other-device": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
 	"no-version-before": 409, "agent-too-old": 409, "no-public-address": 409, "no-shared-dns": 409,
-	"no-mirror": 409, "not-managed": 409,
+	"no-mirror": 409, "not-managed": 409, "cleanup-running": 409, "cleanup-off": 409,
 	"unknown-terminal": 404, "container-not-running": 409, "terminal-limit-reached": 409, "terminal-unavailable": 503,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }

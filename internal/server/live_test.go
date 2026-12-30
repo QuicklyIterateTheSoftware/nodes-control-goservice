@@ -63,9 +63,14 @@ type stream struct {
 
 func listen(t *testing.T, e *testkit.Env, url, caller string) *stream {
 	t.Helper()
+	return listenTo(t, e, url+livePath, caller)
+}
+
+func listenTo(t *testing.T, e *testkit.Env, url, caller string) *stream {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	req, _ := http.NewRequestWithContext(ctx, "GET", url+livePath, nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+e.Bearer(t, caller))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
