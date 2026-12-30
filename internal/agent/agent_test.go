@@ -372,6 +372,7 @@ func TestAServiceThatRefusesEverybodyInterruptsNothing(t *testing.T) {
 	time.Sleep(6 * time.Second)
 	s := agenttest.NewStream(t, laptop.host, nas.host, 80, 8<<10)
 	s.Mark()
+	p.Exec(t, "DELETE FROM system_target")
 	p.Exec(t, "SELECT set_config('nodes.delete', 'on', true); DELETE FROM node")
 	for _, b := range []*box{gate, laptop, nas} {
 		b.off() // the waiting calls would hear of it after 50 s only
