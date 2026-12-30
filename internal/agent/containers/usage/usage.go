@@ -57,8 +57,8 @@ type Options struct {
 	Docker *engine.Client
 	// Cgroup, Proc and Sys are where Linux has its files.
 	Cgroup, Proc, Sys string
-	Read                    time.Duration
-	Sleep                   func(ctx context.Context, d time.Duration) bool
+	Read              time.Duration
+	Sleep             func(ctx context.Context, d time.Duration) bool
 }
 
 // New makes the loop for containers.Join.
