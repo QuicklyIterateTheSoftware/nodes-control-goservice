@@ -77,6 +77,9 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListAgentPins:        readers,
 		apigen.OpListNodeResources:    readers,
 		apigen.OpGetNodeDiskHistory:   readers,
+		apigen.OpCreateNode:           writers,
+		apigen.OpPutNodeName:          writers,
+		apigen.OpDeleteNode:           writers,
 		apigen.OpRemoveNode:           writers,
 		apigen.OpRevokeJoinToken:      writers,
 		apigen.OpPutPublicAddresses:   writers,
@@ -207,6 +210,7 @@ var status = map[string]int{
 	"people-only": 403, "owner-refused": 403, "other-device": 403, "unknown-device": 404, "key-removed": 409, "id-in-use": 409, "too-many-devices": 409, "too-many-additions": 429, "owner-deleted": 409, "device-removed": 409, "no-entrance": 409, "entrance-elsewhere": 409,
 	"no-version-before": 409, "agent-too-old": 409, "no-public-address": 409, "no-shared-dns": 409,
 	"no-mirror": 409, "not-managed": 409, "cleanup-running": 409, "cleanup-off": 409,
+	"has-containers": 409, "has-services": 409, "has-allotments": 409, "has-leftovers": 409,
 	"unknown-terminal": 404, "container-not-running": 409, "terminal-limit-reached": 409, "terminal-unavailable": 503,
 	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
 }
@@ -317,6 +321,48 @@ func (d Deps) RemoveNode(ctx context.Context, call apigen.RemoveNodeCall) (apige
 		return refused(err, problems[apigen.RemoveNodeAnswer]{404: apigen.RemoveNode404})
 	}
 	return apigen.RemoveNode200(node), nil
+}
+
+func (d Deps) CreateNode(ctx context.Context, call apigen.CreateNodeCall) (apigen.CreateNodeAnswer, error) {
+	body, err := call.Body(maxBody)
+	var node apigen.Node
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		node, err = d.Nodes.Create(ctx, body.Name, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.CreateNodeAnswer]{400: apigen.CreateNode400, 409: apigen.CreateNode409})
+	}
+	return apigen.CreateNode201(node), nil
+}
+
+func (d Deps) PutNodeName(ctx context.Context, call apigen.PutNodeNameCall) (apigen.PutNodeNameAnswer, error) {
+	body, err := call.Body(maxBody)
+	var node apigen.Node
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		node, err = d.Nodes.Rename(ctx, call.Node(), body.Name, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutNodeNameAnswer]{400: apigen.PutNodeName400, 404: apigen.PutNodeName404, 409: apigen.PutNodeName409})
+	}
+	return apigen.PutNodeName200(node), nil
+}
+
+func (d Deps) DeleteNode(ctx context.Context, call apigen.DeleteNodeCall) (apigen.DeleteNodeAnswer, error) {
+	leave, err := call.LeaveBehind()
+	var deleted apigen.DeletedNode
+	if err != nil {
+		err = nodes.Invalid("leaveBehind is true or false")
+	} else {
+		deleted, err = d.Nodes.Delete(ctx, call.Node(), leave != nil && *leave, by(ctx))
+	}
+	if err != nil {
+		return refused(err, problems[apigen.DeleteNodeAnswer]{400: apigen.DeleteNode400, 404: apigen.DeleteNode404, 409: apigen.DeleteNode409})
+	}
+	return apigen.DeleteNode200(deleted), nil
 }
 
 func (d Deps) RevokeJoinToken(ctx context.Context, call apigen.RevokeJoinTokenCall) (apigen.RevokeJoinTokenAnswer, error) {
@@ -453,7 +499,7 @@ func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time
 			return d.Outside.open(ctx, key)
 		}
 	}
-	return d.Nodes.Invite(ctx, body.Target, ttl, body.MemoryLimitMb, by(ctx), open)
+	return d.Nodes.Invite(ctx, body.Target, body.Create != nil && *body.Create, ttl, body.MemoryLimitMb, by(ctx), open)
 }
 
 func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer, error) {

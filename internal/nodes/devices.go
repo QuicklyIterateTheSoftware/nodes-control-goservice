@@ -505,7 +505,7 @@ func (n *Nodes) Entrance(ctx context.Context) (out apigen.DeviceEntrance, _ erro
 const (
 	lostRemoved = "removed"
 	lostNewKeys = "new-keys"
-	lostDeleted = "deleted"
+	lostDeleted = "deleted" // written by versions before nodes-143 only: the entrance cannot be deleted any more
 )
 
 // loseEntrance switches the entrance off when its node goes or gets new keys: the configs of all devices have the key of the machine
@@ -533,7 +533,7 @@ func whyLost(ctx context.Context, q *store.Queries) (*string, error) {
 		return nil, err
 	}
 	what := map[string]string{
-		lostRemoved: "was removed from the network", lostNewKeys: "joined again with new keys", lostDeleted: "was deleted with its target",
+		lostRemoved: "was removed from the network", lostNewKeys: "joined again with new keys", lostDeleted: "was deleted",
 	}[row.Reason]
 	return orNil(fmt.Sprintf("the entrance is off since %s, because %s %s. The configs of before do not work any more: set the entrance again, then every device needs a new one",
 		row.At.UTC().Format(time.RFC3339), row.Target, what)), nil

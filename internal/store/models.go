@@ -36,6 +36,12 @@ type AgentUpdate struct {
 	FailedAt       *time.Time
 }
 
+type AgentUpdateBehind struct {
+	NodeID     string
+	Since      time.Time
+	DeferredAt *time.Time
+}
+
 type AgentUpdateWait struct {
 	NodeID string
 	Reason string
@@ -683,6 +689,12 @@ type SwarmSwitch struct {
 	RunningAt   *time.Time
 	Problem     *string
 	EndedAt     *time.Time
+}
+
+type SystemTarget struct {
+	ID     string
+	Name   string
+	NodeID *string
 }
 
 type TaskContainer struct {

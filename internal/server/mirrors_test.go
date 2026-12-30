@@ -262,7 +262,7 @@ func TestAClientEndsWithItsNode(t *testing.T) {
 	alpha.mirrors(t, "runner", "serves", nil)
 	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
 	tend(t, e, "dyn-node-mirror-1")
-	e.Exec(t, "DELETE FROM node WHERE target_name = 'alpha'")
+	e.Delete(t, "alpha")
 	tend(t, e)
 }
 

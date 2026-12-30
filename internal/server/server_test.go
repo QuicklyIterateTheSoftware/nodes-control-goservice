@@ -432,9 +432,9 @@ func TestTheTargetNamesTheNode(t *testing.T) {
 		t.Errorf("list %+v", own)
 	}
 
-	// A name in use: who has it keeps it.
+	// A name in use: who has it keeps it, and so does who wanted it.
 	e.Sync(t, "host", "notebook", "notebook", "spare")
-	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || b.Name != nil || str(b.NameProblem) != "in-use" {
+	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || str(b.Name) != "box" || b.Target != "box" {
 		t.Errorf("in use: %+v %+v", a, b)
 	}
 	if n := get(t, e, "notebook"); n.ID != testkit.ID(2) {
@@ -463,47 +463,6 @@ func TestLabels(t *testing.T) {
 			t.Errorf("%q: %+v", name, n)
 		}
 	}
-}
-
-func TestADeletedTargetTakesItsNode(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop", "box")
-	e.Gateway(t, "platform")
-	e.Join(t, "laptop", "laptop")
-	e.Join(t, "box", "box")
-	token := e.Token(t, "laptop")
-
-	// The event.
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(2)); err != nil {
-		t.Fatal(err)
-	}
-	e.Refused(t, 404, "unknown-node", admin, "GET", "/nodes/api/nodes/laptop", nil)
-	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, "laptop"))
-	equal(t, names(t, e), []string{"box private 100.97.0.2", "public.platform public 203.0.113.7"})
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(2)); err != nil {
-		t.Error("a second time:", err)
-	}
-
-	// The event was lost.
-	e.Sync(t, "platform", "", "")
-	e.Refused(t, 404, "unknown-node", admin, "GET", "/nodes/api/nodes/box", nil)
-	equal(t, names(t, e), []string{"public.platform public 203.0.113.7"})
-}
-
-// A node is never lost because a list was short.
-func TestAShortListTakesNoNode(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop")
-	e.Gateway(t, "platform")
-	e.Join(t, "platform", "platform")
-	e.System.HideInList()
-	if err := e.Nodes.Sync(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	get(t, e, "platform")
-	e.Sync(t) // an empty list
-	get(t, e, "platform")
-	get(t, e, "laptop")
 }
 
 func TestSystemIsDown(t *testing.T) {

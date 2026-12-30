@@ -201,8 +201,8 @@ func TestADirectConnection(t *testing.T) {
 	e.Refused(t, 404, "no-direct-connection", admin, "DELETE", path, nil)
 
 	e.Must(t, admin, "PUT", path, `{"address":"10.1.1.1","port":1}`, nil)
-	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(2)); err != nil || len(connections(t, e)) != 0 {
-		t.Errorf("a deleted target keeps it, %v", err)
+	if e.Delete(t, "nas"); len(connections(t, e)) != 0 {
+		t.Error("a deleted node keeps it")
 	}
 }
 

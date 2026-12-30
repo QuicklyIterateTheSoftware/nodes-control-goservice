@@ -78,7 +78,7 @@ func logEntries(t *testing.T, raw string) []logEntry {
 func TestKeepSyncedGrace(t *testing.T) {
 	const (
 		infoMsg = "the targets cannot be read; the nodes keep their names"
-		warnMsg = "the targets have not been readable from qits-system; check qits-system health — the nodes keep their names until it answers"
+		warnMsg = "the targets have not been readable from qits-system; check qits-system health — until it answers, a new target gives no node, and everything else works"
 	)
 	e := testkit.Start(t)
 	ctx, stop := context.WithCancel(t.Context())

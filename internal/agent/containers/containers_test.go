@@ -49,6 +49,7 @@ type service struct {
 	services        []control.WantedService
 	newSwarm        *control.WantedSwarm
 	inspectServices []string
+	usageStatus     int // of the use of containers, 0 for a service that does not know the call
 
 	lists     []time.Time
 	reports   []control.ContainersReport
@@ -132,6 +133,12 @@ func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
 		s.documents = append(s.documents, r.Header.Get(control.InspectHash)+" "+string(raw))
 		s.inspect = nil
 		return answer(204, "")
+	case path == "container-usage" && s.usageStatus != 0:
+		body := ""
+		if s.usageStatus == http.StatusBadRequest {
+			body = `{"code":"invalid-request","message":"it is none"}`
+		}
+		return answer(s.usageStatus, body)
 	case strings.HasPrefix(path, "container-logs/"):
 		var a control.LogAnswer
 		_ = json.NewDecoder(r.Body).Decode(&a)

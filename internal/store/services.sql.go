@@ -46,6 +46,17 @@ func (q *Queries) AnswerServiceQuestion(ctx context.Context, arg AnswerServiceQu
 	return result.RowsAffected(), nil
 }
 
+const countRunningTasksOf = `-- name: CountRunningTasksOf :one
+SELECT count(*) FROM task_container WHERE node_id = $1 AND state = 'running'
+`
+
+func (q *Queries) CountRunningTasksOf(ctx context.Context, nodeID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunningTasksOf, nodeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const defineService = `-- name: DefineService :exec
 UPDATE service SET spec = $2, spec_generation = generation, spec_healthy = false, replicas = $10::integer, consumer = $3, volume_names = $4,
   secret_names = $5, asked_swarm = $6, asked_node = $7, asked_replicas = $10::integer, salt = $8, request_mac = $9 WHERE id = $1
@@ -1135,6 +1146,36 @@ func (q *Queries) ListServiceLogQuestionsOf(ctx context.Context, nodeID string) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceNamesOf = `-- name: ListServiceNamesOf :many
+SELECT coalesce(s.name, s.application, s.id::text)::text AS name FROM service s
+WHERE s.wanted = 'running'
+  AND (EXISTS (SELECT 1 FROM swarm w WHERE w.id = s.swarm_id AND w.acting_node = $1::uuid)
+    OR EXISTS (SELECT 1 FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id WHERE n.swarm_id = s.swarm_id AND n.role = 'manager' AND d.node_id = $1::uuid))
+  AND NOT EXISTS (SELECT 1 FROM swarm_node n JOIN docker_agent d ON d.swarm_node_id = n.id WHERE n.swarm_id = s.swarm_id AND n.role = 'manager' AND d.node_id <> $1::uuid)
+ORDER BY 1
+`
+
+// The services that are wanted in a swarm whose last manager a node is. A node that has left the network can still be the one that acted for it.
+func (q *Queries) ListServiceNamesOf(ctx context.Context, node string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listServiceNamesOf, node)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

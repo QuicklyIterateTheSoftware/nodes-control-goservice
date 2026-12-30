@@ -24,3 +24,6 @@ DELETE FROM memory_turn WHERE container_id = $1 OR asked_at <= sqlc.arg(until);
 
 -- name: DeleteMemoryTurnsOf :exec
 DELETE FROM memory_turn WHERE node_id = $1;
+
+-- name: ListAllotmentServicesOf :many
+SELECT service FROM allotment WHERE node_id = $1 ORDER BY service;
