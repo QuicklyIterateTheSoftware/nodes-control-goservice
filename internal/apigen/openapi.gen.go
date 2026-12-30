@@ -3008,6 +3008,28 @@ type NodeReport struct {
 	Proxy *ReportedProxy `json:"proxy"`
 }
 
+// NodeDiskHistory: The free disk of a node over the requested hours, on the file system
+// backing /var/lib/docker.
+type NodeDiskHistory struct {
+	// The id of the node.
+	NodeID string `json:"nodeId"`
+	// The node's target name.
+	Name string `json:"name"`
+	// One for every five minutes in which the node sent its figures, oldest first.
+	Points []NodeDiskPoint `json:"points"`
+}
+
+// NodeDiskPoint is the document's schema.
+type NodeDiskPoint struct {
+	// When the five minutes start.
+	At time.Time `json:"at"`
+	// The fewest bytes free in them on the disk backing /var/lib/docker. The newest point may
+	// still say up to 1 GiB too much.
+	LowestFreeBytes int64 `json:"lowestFreeBytes"`
+	// Bytes that disk has in all.
+	TotalBytes int64 `json:"totalBytes"`
+}
+
 // NodeResources: What the agent of a node last measured of its machine.
 type NodeResources struct {
 	// The id of its target.
@@ -7924,6 +7946,54 @@ func ListCleanups401() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Em
 // ListCleanups403 answers 403. The caller has none of the roles
 func ListCleanups403() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Empty(403)} }
 
+// OpGetNodeDiskHistory is the operation getNodeDiskHistory.
+var OpGetNodeDiskHistory = apicall.Operation{ID: "getNodeDiskHistory", Pattern: "GET /nodes/api/nodes/{node}/disk-history"}
+
+// GetNodeDiskHistoryCall is a call of getNodeDiskHistory.
+type GetNodeDiskHistoryCall struct{ isGetNodeDiskHistoryCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c GetNodeDiskHistoryCall) Node() string { return c.isGetNodeDiskHistoryCall.Text("path", "node") }
+
+// Hours is the query parameter hours. How many hours back, 1 to 240. Default 24.
+func (c GetNodeDiskHistoryCall) Hours() (*int32, error) {
+	return apicall.Optional(c.isGetNodeDiskHistoryCall, "query", "hours", apicall.Int32)
+}
+
+// GetNodeDiskHistoryAnswer is an answer of getNodeDiskHistory. Only the functions below make one.
+type GetNodeDiskHistoryAnswer struct{ isGetNodeDiskHistoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetNodeDiskHistoryAnswer) With(name, value string) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{a.isGetNodeDiskHistoryAnswer.With(name, value)}
+}
+
+// GetNodeDiskHistory200 answers 200. The node's points, oldest first; none when it sent
+// nothing in that time
+func GetNodeDiskHistory200(body NodeDiskHistory) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(200, body)}
+}
+
+// GetNodeDiskHistory400 answers 400. invalid-request: hours is no whole number from 1 to 240
+func GetNodeDiskHistory400(body Problem) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(400, body)}
+}
+
+// GetNodeDiskHistory401 answers 401. Not signed in
+func GetNodeDiskHistory401() GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.Empty(401)}
+}
+
+// GetNodeDiskHistory403 answers 403. The caller has none of the roles
+func GetNodeDiskHistory403() GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.Empty(403)}
+}
+
+// GetNodeDiskHistory404 answers 404. unknown-node: no such target
+func GetNodeDiskHistory404(body Problem) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(404, body)}
+}
+
 // OpGetNodeCleanup is the operation getNodeCleanup.
 var OpGetNodeCleanup = apicall.Operation{ID: "getNodeCleanup", Pattern: "GET /nodes/api/nodes/{node}/cleanup"}
 
@@ -10993,6 +11063,9 @@ type NodesEndpoints interface {
 	// ListCleanups answers GET /nodes/api/cleanups.
 	// What is unused on all nodes, and what the agents have removed
 	ListCleanups(ctx context.Context, call ListCleanupsCall) (ListCleanupsAnswer, error)
+	// GetNodeDiskHistory answers GET /nodes/api/nodes/{node}/disk-history.
+	// The free disk of a node over the last hours, up to 10 days
+	GetNodeDiskHistory(ctx context.Context, call GetNodeDiskHistoryCall) (GetNodeDiskHistoryAnswer, error)
 	// GetNodeCleanup answers GET /nodes/api/nodes/{node}/cleanup.
 	// What is unused on a node, and what its agent has removed
 	GetNodeCleanup(ctx context.Context, call GetNodeCleanupCall) (GetNodeCleanupAnswer, error)
@@ -11145,6 +11218,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListCleanups.Pattern, gate(OpListCleanups, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListCleanups(ctx, ListCleanupsCall{c})
 		return a.isListCleanupsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetNodeDiskHistory.Pattern, gate(OpGetNodeDiskHistory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetNodeDiskHistory(ctx, GetNodeDiskHistoryCall{c})
+		return a.isGetNodeDiskHistoryAnswer, err
 	}, options...)))
 	mux.Handle(OpGetNodeCleanup.Pattern, gate(OpGetNodeCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetNodeCleanup(ctx, GetNodeCleanupCall{c})

@@ -413,6 +413,10 @@ service, `out-of-date` when older, and `missing` when none came since the last j
 since `receivedAt`. `containerMemory` says how the memory is given to containers now (section 14.3). A removal and a join delete the values, and so does the deletion of the target. They are no change of
 section 11: its stream does not tell of them.
 
+The service also exports fresh readings (at most 60 s old) as OTel gauges under `_service/nodes-control` (`qits.node.storage.*`, `qits.nodes.storage.*.min`, `qits.node.cpu.*`, `qits.node.io.pressure.full.ratio`, `qits.node.memory.*`), selecting the file system backing `/var/lib/docker` (longest mount-point prefix with `sizeBytes > 0`) and merging Postgres with an in-memory last-seen cache so fresh readings survive database write failures. `.config/qits/observability.yml` warns on `qits.nodes.storage.free.ratio.min` (WARN < 20 %, CRIT < 10 %, 2 m) and `qits.nodes.storage.free.min` (WARN < 25 GiB, CRIT < 12 GiB, 2 m).
+
+`GET /nodes/api/nodes/<name or id>/disk-history` (`?hours=1..240`, default `24`), for the read roles, returns the 5-minute low-water-mark free bytes and total bytes of the file system backing `/var/lib/docker`, oldest first, retained for 10 days (`node_disk_history`, pruned hourly). Intervals with no report have no row; unwritten intervals are buffered in memory up to 24 h on database write errors. Invalid `hours` answers `400` `invalid-request`; an unknown node answers `404` `unknown-node`.
+
 ## 5. Joining: `POST /join`
 
 **What `POST /nodes/api/join-tokens` gives is `qits_node_<download key>~<43 characters>.<43 characters>`:** the download

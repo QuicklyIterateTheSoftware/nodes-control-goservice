@@ -146,6 +146,10 @@ type Nodes struct {
 
 	ending     sync.Mutex
 	endedUntil time.Time // until when TellEnded has told the ended keys
+
+	lastResourcesMu sync.Mutex
+	lastResources   map[string]cachedResources
+	disks           diskHistory
 }
 
 // New makes n ready for use.

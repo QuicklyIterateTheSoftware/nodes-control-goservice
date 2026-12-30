@@ -367,6 +367,23 @@
         }
       ]
     },
+    "nodes disk-history": {
+      "args": [
+        {
+          "names": [
+            "--hours"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--node"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "nodes images": {
       "args": [
         {

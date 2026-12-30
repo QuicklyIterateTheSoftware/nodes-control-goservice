@@ -76,6 +76,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetNode:              readers,
 		apigen.OpListAgentPins:        readers,
 		apigen.OpListNodeResources:    readers,
+		apigen.OpGetNodeDiskHistory:   readers,
 		apigen.OpRemoveNode:           writers,
 		apigen.OpRevokeJoinToken:      writers,
 		apigen.OpPutPublicAddresses:   writers,
@@ -287,6 +288,27 @@ func (d Deps) GetNode(ctx context.Context, call apigen.GetNodeCall) (apigen.GetN
 		return refused(err, problems[apigen.GetNodeAnswer]{404: apigen.GetNode404})
 	}
 	return apigen.GetNode200(node), nil
+}
+
+func (d Deps) GetNodeDiskHistory(ctx context.Context, call apigen.GetNodeDiskHistoryCall) (apigen.GetNodeDiskHistoryAnswer, error) {
+	hours := nodes.DiskHistoryDefaultHours
+	h, err := call.Hours()
+	if err != nil {
+		err = nodes.Invalid("hours must be a whole number from %d to %d", nodes.DiskHistoryMinHours, nodes.DiskHistoryMaxHours)
+	} else if h != nil {
+		hours = int(*h)
+	}
+	var out apigen.NodeDiskHistory
+	if err == nil {
+		out, err = d.Nodes.DiskHistory(ctx, call.Node(), hours)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetNodeDiskHistoryAnswer]{
+			400: apigen.GetNodeDiskHistory400,
+			404: apigen.GetNodeDiskHistory404,
+		})
+	}
+	return apigen.GetNodeDiskHistory200(out), nil
 }
 
 func (d Deps) RemoveNode(ctx context.Context, call apigen.RemoveNodeCall) (apigen.RemoveNodeAnswer, error) {
