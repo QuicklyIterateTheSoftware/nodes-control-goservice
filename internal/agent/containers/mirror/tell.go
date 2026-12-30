@@ -57,6 +57,12 @@ cd ` + hostRoot + `
 mkdir -p mirror workspaces
 chown 1000:1000 mirror workspaces
 chmod 0755 mirror workspaces
+for f in workspaces/.lock workspaces/.fill.gitconfig workspaces/CACHEDIR.TAG; do
+  if [ -f "$f" ] && [ ! -L "$f" ]; then
+    chown 1000:1000 "$f"
+    chmod 0644 "$f"
+  fi
+done
 exec 9> mirror/.lock
 flock 9
 rm -rf mirror/.githost.gone

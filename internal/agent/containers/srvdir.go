@@ -156,6 +156,135 @@ func EnsureDirectory(srvRoot, source string, minSegments, maxSegments int, creat
 	return created, nil
 }
 
+// ReconcileDirectory walks <srvRoot>/<parts...> segment-by-segment using
+// openat(..., O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC), ensures the leaf directory has
+// mode dirMode and ownership uid:gid, and for each named entry that exists inside it verifies
+// (with O_NOFOLLOW) that it is a regular file and ensures mode fileMode and ownership uid:gid.
+// Missing files are skipped; symlinks and non-regular files return an error.
+func ReconcileDirectory(srvRoot, source string, minSegments, maxSegments int, uid, gid int, dirMode, fileMode uint32, files []string, fchown func(fd, uid, gid int) error) error {
+	if srvRoot == "" {
+		srvRoot = DefaultSrvRoot
+	}
+	if fchown == nil {
+		fchown = unix.Fchown
+	}
+	if !strings.HasPrefix(source, "/srv/") {
+		return fmt.Errorf("the directory %s is not under /srv/", source)
+	}
+	parts := strings.Split(strings.TrimPrefix(source, "/srv/"), "/")
+	if len(parts) < minSegments || (maxSegments > 0 && len(parts) > maxSegments) {
+		if minSegments == maxSegments {
+			return fmt.Errorf("the directory %s must have %d segments below /srv/", source, minSegments)
+		}
+		return fmt.Errorf("the directory %s must have at least %d segments below /srv/", source, minSegments)
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("the directory %s has an invalid segment %q", source, seg)
+		}
+	}
+
+	parentFD, err := unix.Open(srvRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		var st unix.Stat_t
+		switch {
+		case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR) && unix.Lstat(srvRoot, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK:
+			return fmt.Errorf("the directory %s cannot be used: %s is a symlink", source, srvRoot)
+		case errors.Is(err, unix.ENOTDIR):
+			return fmt.Errorf("the directory %s cannot be used: %s is no directory", source, srvRoot)
+		default:
+			return fmt.Errorf("the directory %s cannot be opened at %s: %w", source, srvRoot, err)
+		}
+	}
+	defer func() {
+		if parentFD >= 0 {
+			_ = unix.Close(parentFD)
+		}
+	}()
+
+	for _, seg := range parts {
+		childFD, openErr := unix.Openat(parentFD, seg, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if openErr != nil {
+			var st unix.Stat_t
+			switch {
+			case errors.Is(openErr, unix.ENOENT):
+				return fmt.Errorf("the directory %s is missing on this node", source)
+			case errors.Is(openErr, unix.ELOOP), errors.Is(openErr, unix.ENOTDIR) && unix.Fstatat(parentFD, seg, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK:
+				return fmt.Errorf("the directory %s leads through the symlink %s", source, seg)
+			case errors.Is(openErr, unix.ENOTDIR):
+				return fmt.Errorf("the directory %s leads through %s, which is no directory", source, seg)
+			default:
+				return fmt.Errorf("the directory %s cannot be opened at %s: %w", source, seg, openErr)
+			}
+		}
+		_ = unix.Close(parentFD)
+		parentFD = childFD
+	}
+
+	if err := reconcileFD(parentFD, "the directory "+source, uid, gid, dirMode, fchown); err != nil {
+		return err
+	}
+
+	for _, name := range files {
+		if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
+			return fmt.Errorf("invalid file name %q in %s", name, source)
+		}
+		fileFD, openErr := openatFunc(parentFD, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+		if errors.Is(openErr, unix.ENOENT) {
+			continue
+		}
+		if openErr != nil {
+			if errors.Is(openErr, unix.ELOOP) {
+				return fmt.Errorf("the file %s in %s is a symlink", name, source)
+			}
+			return fmt.Errorf("the file %s in %s cannot be opened: %w", name, source, openErr)
+		}
+		var st unix.Stat_t
+		if statErr := unix.Fstat(fileFD, &st); statErr != nil {
+			_ = unix.Close(fileFD)
+			return fmt.Errorf("the file %s in %s cannot be stated: %w", name, source, statErr)
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			_ = unix.Close(fileFD)
+			return fmt.Errorf("the file %s in %s is not a regular file", name, source)
+		}
+		reconcileErr := reconcileFD(fileFD, fmt.Sprintf("the file %s in %s", name, source), uid, gid, fileMode, fchown)
+		_ = unix.Close(fileFD)
+		if reconcileErr != nil {
+			return reconcileErr
+		}
+	}
+	return nil
+}
+
+func reconcileFD(fd int, what string, uid, gid int, wantMode uint32, fchown func(fd, uid, gid int) error) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("%s cannot be stated: %w", what, err)
+	}
+	if st.Mode&0o7777 != wantMode {
+		origUID, origGID := int(st.Uid), int(st.Gid)
+		selfUID, selfGID := os.Getuid(), os.Getgid()
+		tookOwnership := false
+		if origUID != selfUID {
+			if err := fchown(fd, selfUID, selfGID); err != nil {
+				return fmt.Errorf("%s ownership cannot be taken to set mode %04o: %w", what, wantMode, err)
+			}
+			tookOwnership = true
+		}
+		if err := unix.Fchmod(fd, wantMode); err != nil {
+			if tookOwnership {
+				_ = fchown(fd, origUID, origGID)
+			}
+			return fmt.Errorf("%s mode cannot be set to %04o: %w", what, wantMode, err)
+		}
+	}
+	if err := fchown(fd, uid, gid); err != nil {
+		return fmt.Errorf("%s ownership cannot be set to %d:%d: %w", what, uid, gid, err)
+	}
+	return nil
+}
+
 func writeCacheDirTag(dirFD int, source string, uid, gid int, chownTag bool, fchown func(fd, uid, gid int) error) (retErr error) {
 	tagFD, err := openatFunc(dirFD, CacheDirTagName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
 	if errors.Is(err, unix.EEXIST) {

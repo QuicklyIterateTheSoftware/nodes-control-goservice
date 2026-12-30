@@ -134,6 +134,12 @@ func (l *Loop) manages(ctx context.Context, w *control.WantedMirror, node string
 	}
 
 	if mine(v.main) {
+		if !l.dirsEnsured {
+			if err := l.ensureDirectories(); err != nil {
+				return err
+			}
+			l.dirsEnsured = true
+		}
 		if err := l.starts(ctx, v.main); err != nil && v.before == nil {
 			return err
 		}

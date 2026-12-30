@@ -48,9 +48,10 @@ const (
 
 	// hostRoot and directory are paths of the machine: workspaces mount hostRoot and hard-link repositories from directory.
 	// mirrorRoot holds the mirror's package/image caches and status/routing files, all marked with CACHEDIR.TAG.
-	hostRoot          = "/srv/qits/qits-workspaces/node-work"
-	directory         = hostRoot + "/mirror/githost"
-	mirrorRoot        = "/srv/qits/qits-mirror"
+	hostRoot            = "/srv/qits/qits-workspaces/node-work"
+	directory           = hostRoot + "/mirror/githost"
+	workspacesDirectory = hostRoot + "/workspaces"
+	mirrorRoot          = "/srv/qits/qits-mirror"
 	packagesDirectory = mirrorRoot + "/artifacts"
 	imagesDirectory   = mirrorRoot + "/images"
 	toldDirectory     = mirrorRoot + "/node-git"
@@ -190,14 +191,22 @@ func (l *Loop) view(ctx context.Context, node string, o objects) (v view, err er
 	return v, nil
 }
 
-var mirrorDirectories = []string{directory, packagesDirectory, imagesDirectory, toldDirectory}
+var mirrorDirectories = []string{directory, workspacesDirectory, packagesDirectory, imagesDirectory, toldDirectory}
+
+var workspacesFiles = []string{".lock", ".fill.gitconfig", containers.CacheDirTagName}
 
 // ensureDirectories creates/verifies the mirror's /srv bind-mount directories using O_NOFOLLOW at every segment,
-// sets initial ownership to mirrorUser (1000:1000) on newly created leaves, and writes CACHEDIR.TAG.
+// sets initial ownership to mirrorUser (1000:1000) on newly created leaves, writes CACHEDIR.TAG,
+// and reconciles workspacesDirectory and its lock/config/tag files to 1000:1000.
 func (l *Loop) ensureDirectories() error {
 	uid, gid, needChown, _ := containers.ResolveUser(mirrorUser, "")
 	for _, dir := range mirrorDirectories {
 		if _, err := containers.EnsureDirectory(l.o.SrvRoot, dir, 3, 0, true, uid, gid, needChown, true, l.o.Fchown); err != nil {
+			return err
+		}
+	}
+	if needChown {
+		if err := containers.ReconcileDirectory(l.o.SrvRoot, workspacesDirectory, 3, 0, uid, gid, 0o755, 0o644, workspacesFiles, l.o.Fchown); err != nil {
 			return err
 		}
 	}

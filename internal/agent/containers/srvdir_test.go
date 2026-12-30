@@ -193,3 +193,123 @@ func TestEnsureDirectoryCacheTagRecoversOnEACCES(t *testing.T) {
 		t.Fatalf("unexpected CACHEDIR.TAG content: %v %q", err, raw)
 	}
 }
+
+func TestReconcileDirectory(t *testing.T) {
+	srv := filepath.Join(t.TempDir(), "srv")
+	wsDir := filepath.Join(srv, "qits/qits-workspaces/node-work/workspaces")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(wsDir, ".lock")
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitconfigPath := filepath.Join(wsDir, ".fill.gitconfig")
+	if err := os.WriteFile(gitconfigPath, []byte("[safe]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	type chownCall struct {
+		ino uint64
+		uid int
+		gid int
+	}
+	var calls []chownCall
+	fakeChown := func(fd, uid, gid int) error {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			t.Fatalf("fstat fd in fakeChown: %v", err)
+		}
+		calls = append(calls, chownCall{ino: st.Ino, uid: uid, gid: gid})
+		return nil
+	}
+
+	files := []string{".lock", ".fill.gitconfig", CacheDirTagName}
+	if err := ReconcileDirectory(srv, "/srv/qits/qits-workspaces/node-work/workspaces", 3, 0, 1000, 1000, 0o755, 0o644, files, fakeChown); err != nil {
+		t.Fatalf("ReconcileDirectory: %v", err)
+	}
+
+	info, err := os.Stat(wsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o755 {
+		t.Errorf("workspaces dir perm = %04o, want 0755", perm)
+	}
+	for _, p := range []string{lockPath, gitconfigPath} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o644 {
+			t.Errorf("%s perm = %04o, want 0644", p, perm)
+		}
+	}
+
+	// Missing CACHEDIR.TAG was skipped; dir + .lock + .fill.gitconfig were chowned to 1000:1000.
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 chown calls, got %+v", calls)
+	}
+	var wsSt, lockSt, gitSt unix.Stat_t
+	_ = unix.Stat(wsDir, &wsSt)
+	_ = unix.Stat(lockPath, &lockSt)
+	_ = unix.Stat(gitconfigPath, &gitSt)
+	want := []chownCall{
+		{ino: wsSt.Ino, uid: 1000, gid: 1000},
+		{ino: lockSt.Ino, uid: 1000, gid: 1000},
+		{ino: gitSt.Ino, uid: 1000, gid: 1000},
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Errorf("chown[%d] = %+v, want %+v", i, calls[i], want[i])
+		}
+	}
+
+	// Symlink file inside workspaces/ is refused via O_NOFOLLOW without modifying target.
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	err = ReconcileDirectory(srv, "/srv/qits/qits-workspaces/node-work/workspaces", 3, 0, 1000, 1000, 0o755, 0o644, files, fakeChown)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink error for .lock, got %v", err)
+	}
+	if fi, err := os.Stat(victim); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("victim was modified: err=%v perm=%v", err, fi.Mode().Perm())
+	}
+
+	// Non-regular file (directory named .lock) is refused.
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lockPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err = ReconcileDirectory(srv, "/srv/qits/qits-workspaces/node-work/workspaces", 3, 0, 1000, 1000, 0o755, 0o644, files, fakeChown)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("expected non-regular file error for .lock dir, got %v", err)
+	}
+
+	// Symlink directory in path is refused via O_NOFOLLOW.
+	symSrv := filepath.Join(t.TempDir(), "srv")
+	if err := os.MkdirAll(filepath.Join(symSrv, "qits/qits-workspaces/node-work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(symSrv, "qits/qits-workspaces/node-work/workspaces")); err != nil {
+		t.Fatal(err)
+	}
+	err = ReconcileDirectory(symSrv, "/srv/qits/qits-workspaces/node-work/workspaces", 3, 0, 1000, 1000, 0o755, 0o644, files, fakeChown)
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink error for workspaces dir, got %v", err)
+	}
+}

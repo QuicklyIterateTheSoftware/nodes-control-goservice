@@ -124,7 +124,8 @@ type Loop struct {
 	doubt *time.Timer
 
 	// The rest is only Run's.
-	nextLook time.Time
+	dirsEnsured bool
+	nextLook    time.Time
 	notes    *notes
 	told     told
 	// routed is what leads workspaces, nil when this process has not written it or somebody else may have.

@@ -1582,9 +1582,11 @@ func TestEnsureDirectories(t *testing.T) {
 	if err := l.ensureDirectories(); err != nil {
 		t.Fatal(err)
 	}
-	// Each newly created cache directory chowns CACHEDIR.TAG and the directory itself to 1000:1000.
-	if len(chowned) != 2*len(mirrorDirectories) {
-		t.Fatalf("got %d chown calls, want %d", len(chowned), 2*len(mirrorDirectories))
+	// Each newly created cache directory chowns CACHEDIR.TAG and the directory itself to 1000:1000,
+	// plus ReconcileDirectory reconciles workspacesDirectory and its CACHEDIR.TAG (2 additional calls).
+	wantFirst := 2*len(mirrorDirectories) + 2
+	if len(chowned) != wantFirst {
+		t.Fatalf("got %d chown calls, want %d", len(chowned), wantFirst)
 	}
 	for i, pair := range chowned {
 		if pair != [2]int{1000, 1000} {
@@ -1599,14 +1601,32 @@ func TestEnsureDirectories(t *testing.T) {
 			t.Errorf("missing or invalid CACHEDIR.TAG at %s: %v %q", tagPath, err, raw)
 		}
 	}
+	wsPath := filepath.Join(srvRoot, strings.TrimPrefix(workspacesDirectory, "/srv/"))
+	if fi, err := os.Stat(wsPath); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("workspaces dir perm = %v, err = %v, want 0755", fi.Mode().Perm(), err)
+	}
 
-	// Second call is idempotent and does not re-chown existing directories.
+	// Second call does not re-chown other mirror directories, but reconciles workspaces/ and its existing files.
+	if err := os.Chmod(wsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(wsPath, ".lock")
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	chowned = nil
 	if err := l.ensureDirectories(); err != nil {
 		t.Fatal(err)
 	}
-	if len(chowned) != 0 {
-		t.Errorf("expected no chown calls on existing directories, got %v", chowned)
+	// ReconcileDirectory chowns workspaces/, .lock, and CACHEDIR.TAG.
+	if len(chowned) != 3 {
+		t.Errorf("expected 3 reconcile chown calls on existing workspaces dir, got %v", chowned)
+	}
+	if fi, err := os.Stat(wsPath); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("reconciled workspaces dir perm = %v, err = %v, want 0755", fi.Mode().Perm(), err)
+	}
+	if fi, err := os.Stat(lockPath); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("reconciled .lock perm = %v, err = %v, want 0644", fi.Mode().Perm(), err)
 	}
 
 	// Symlink traversal is refused via O_NOFOLLOW.
@@ -1620,5 +1640,59 @@ func TestEnsureDirectories(t *testing.T) {
 	lSym := &Loop{o: Options{SrvRoot: symRoot, Fchown: func(int, int, int) error { return nil }}}
 	if err := lSym.ensureDirectories(); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Errorf("expected symlink refusal, got %v", err)
+	}
+}
+
+func TestStartupReconcilesWorkspacesWhenMirrorStampMatches(t *testing.T) {
+	w := taken(t)
+	before, ok := w.d.Container(base)
+	if !ok {
+		t.Fatal("mirror container missing")
+	}
+	wsPath := filepath.Join(w.srvRoot, strings.TrimPrefix(workspacesDirectory, "/srv/"))
+	if err := os.Chmod(wsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(wsPath, ".lock")
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var chowned int
+	w.fchown = func(_, uid, gid int) error {
+		if uid == 1000 && gid == 1000 {
+			mu.Lock()
+			chowned++
+			mu.Unlock()
+		}
+		return nil
+	}
+
+	// Restart the agent loop with the same wanted mirror (stamp already matches v.main).
+	w.restart()
+	w.want(wanted(control.MirrorAgent, two))
+	w.eventually("workspaces reconciled on startup", func() bool {
+		fiDir, err1 := os.Stat(wsPath)
+		fiLock, err2 := os.Stat(lockPath)
+		return err1 == nil && fiDir.Mode().Perm() == 0o755 && err2 == nil && fiLock.Mode().Perm() == 0o644
+	})
+	after, ok := w.d.Container(base)
+	if !ok || after.ID != before.ID {
+		t.Fatalf("mirror was replaced during startup reconciliation: before=%s after=%s", before.ID, after.ID)
+	}
+	mu.Lock()
+	firstCount := chowned
+	mu.Unlock()
+	if firstCount < 3 {
+		t.Fatalf("expected at least 3 chown(1000,1000) calls on startup reconciliation, got %d", firstCount)
+	}
+
+	// Subsequent looks do not re-run ensureDirectories().
+	w.goesOn(time.Minute)
+	mu.Lock()
+	afterCount := chowned
+	mu.Unlock()
+	if afterCount != firstCount {
+		t.Fatalf("expected ensureDirectories to run once per startup, chown calls grew from %d to %d", firstCount, afterCount)
 	}
 }
