@@ -1950,6 +1950,62 @@ type DeviceEntrance struct {
 	// off: why the service switched it off itself, as its node was removed or has new keys. Null:
 	// nothing.
 	Problem *string `json:"problem"`
+	// Why the service switched the entrance off itself. Null while it is on, never opened, or
+	// closed by an admin.
+	Lost *DeviceEntranceLost `json:"lost"`
+}
+
+// DeviceEntranceLost: Why the service switched the device entrance off itself.
+type DeviceEntranceLost struct {
+	// The target name of the node that was the entrance.
+	Node   string                   `json:"node"`
+	Reason DeviceEntranceLostReason `json:"reason"`
+	// When the service switched it off.
+	At time.Time `json:"at"`
+}
+
+// DeviceEntranceLostReason: removed: the node was removed from the network. new-keys: the
+// node joined again with new keys. deleted: the node was deleted.
+type DeviceEntranceLostReason struct{ isDeviceEntranceLostReason string }
+
+// The values of DeviceEntranceLostReason. There are no others: the zero DeviceEntranceLostReason is no value, and is not written.
+var (
+	DeviceEntranceLostReasonRemoved = DeviceEntranceLostReason{"removed"}
+	DeviceEntranceLostReasonNewKeys = DeviceEntranceLostReason{"new-keys"}
+	DeviceEntranceLostReasonDeleted = DeviceEntranceLostReason{"deleted"}
+)
+
+// ParseDeviceEntranceLostReason is the DeviceEntranceLostReason that s names, or an *apicall.EnumError.
+func ParseDeviceEntranceLostReason(s string) (DeviceEntranceLostReason, error) {
+	switch s {
+	case "removed":
+		return DeviceEntranceLostReasonRemoved, nil
+	case "new-keys":
+		return DeviceEntranceLostReasonNewKeys, nil
+	case "deleted":
+		return DeviceEntranceLostReasonDeleted, nil
+	}
+	return DeviceEntranceLostReason{}, &apicall.EnumError{Enum: "DeviceEntranceLostReason", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero DeviceEntranceLostReason.
+func (e DeviceEntranceLostReason) String() string { return e.isDeviceEntranceLostReason }
+
+// IsZero reports whether e is no value.
+func (e DeviceEntranceLostReason) IsZero() bool { return e == DeviceEntranceLostReason{} }
+
+// MarshalText refuses the zero DeviceEntranceLostReason.
+func (e DeviceEntranceLostReason) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "DeviceEntranceLostReason"}
+	}
+	return []byte(e.isDeviceEntranceLostReason), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *DeviceEntranceLostReason) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseDeviceEntranceLostReason(string(text))
+	return err
 }
 
 // DeviceEntranceRequest is the document's schema.

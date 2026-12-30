@@ -474,7 +474,7 @@ func (n *Nodes) asEntrance(ctx context.Context, q *store.Queries, node store.Nod
 }
 
 func (e *entrance) view() apigen.DeviceEntrance {
-	out := apigen.DeviceEntrance{Node: nil, Endpoint: nil, PublicKey: nil, SetAt: nil, SetBy: nil, Problem: nil}
+	out := apigen.DeviceEntrance{Node: nil, Endpoint: nil, PublicKey: nil, SetAt: nil, SetBy: nil, Problem: nil, Lost: nil}
 	if e == nil {
 		return out
 	}
@@ -494,7 +494,7 @@ func (n *Nodes) Entrance(ctx context.Context) (out apigen.DeviceEntrance, _ erro
 			return err
 		}
 		if out = e.view(); e == nil {
-			out.Problem, err = whyLost(ctx, q)
+			out.Problem, out.Lost, err = whyLost(ctx, q)
 		}
 		return err
 	})
@@ -525,18 +525,22 @@ func (n *Nodes) loseEntrance(ctx context.Context, t *tx, node store.Node, reason
 }
 
 // whyLost is nil when somebody switched the entrance off, or nobody ever on.
-func whyLost(ctx context.Context, q *store.Queries) (*string, error) {
+func whyLost(ctx context.Context, q *store.Queries) (*string, *apigen.DeviceEntranceLost, error) {
 	row, err := q.GetLostEntrance(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil, nil, nil
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	reason, err := apigen.ParseDeviceEntranceLostReason(row.Reason)
+	if err != nil {
+		return nil, nil, err
 	}
 	what := map[string]string{
 		lostRemoved: "was removed from the network", lostNewKeys: "joined again with new keys", lostDeleted: "was deleted",
 	}[row.Reason]
 	return orNil(fmt.Sprintf("the entrance is off since %s, because %s %s. The configs of before do not work any more: set the entrance again, then every device needs a new one",
-		row.At.UTC().Format(time.RFC3339), row.Target, what)), nil
+		row.At.UTC().Format(time.RFC3339), row.Target, what)), &apigen.DeviceEntranceLost{Node: row.Target, Reason: reason, At: row.At}, nil
 }
 
 // OpenEntrance lets the devices in at a node.
@@ -629,7 +633,7 @@ func (n *Nodes) Connection(ctx context.Context, c Caller, id string) (out apigen
 		case err != nil:
 			return err
 		case e == nil:
-			if why, err := whyLost(ctx, q); err != nil {
+			if why, _, err := whyLost(ctx, q); err != nil {
 				return err
 			} else if why != nil {
 				return refusal("no-entrance", "no device can connect now: %s", *why)

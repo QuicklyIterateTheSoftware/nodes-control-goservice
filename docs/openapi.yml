@@ -1117,7 +1117,7 @@ components:
         config: { type: string, description: "The same as the text of a WireGuard config. The device puts its own private key in the place of <PRIVATE_KEY>." }
     DeviceEntrance:
       type: object
-      required: [node, endpoint, publicKey, setAt, setBy, problem]
+      required: [node, endpoint, publicKey, setAt, setBy, problem, lost]
       description: "The one node that devices call."
       properties:
         node:
@@ -1128,6 +1128,21 @@ components:
         setAt: { type: [string, "null"], format: date-time }
         setBy: { type: [string, "null"] }
         problem: { type: [string, "null"], description: "Why no config can be made now, although it is on: what it needs is gone since. While it is off: why the service switched it off itself, as its node was removed or has new keys. Null: nothing." }
+        lost:
+          description: "Why the service switched the entrance off itself. Null while it is on, never opened, or closed by an admin."
+          anyOf: [{ $ref: "#/components/schemas/DeviceEntranceLost" }, { type: "null" }]
+    DeviceEntranceLost:
+      type: object
+      required: [node, reason, at]
+      description: "Why the service switched the device entrance off itself."
+      properties:
+        node: { type: string, description: "The target name of the node that was the entrance." }
+        reason: { $ref: "#/components/schemas/DeviceEntranceLostReason" }
+        at: { type: string, format: date-time, description: "When the service switched it off." }
+    DeviceEntranceLostReason:
+      type: string
+      enum: [removed, new-keys, deleted]
+      description: "removed: the node was removed from the network. new-keys: the node joined again with new keys. deleted: the node was deleted."
     DeviceEntranceRequest:
       type: object
       required: [node]
