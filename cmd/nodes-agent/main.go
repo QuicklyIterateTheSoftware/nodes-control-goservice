@@ -233,7 +233,6 @@ func join(url, audience, tokenFile string, in io.Reader, out io.Writer, s servic
 	if err != nil {
 		return err
 	}
-	defer compare.stop()
 	was := nodeName(s)
 	// From the stop on, whatever fails has to bring the old agent back.
 	stopped := false

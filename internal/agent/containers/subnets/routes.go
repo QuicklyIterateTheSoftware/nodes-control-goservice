@@ -14,8 +14,10 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
-	"qits.wohlben.eu/nodes-control-goservice/internal/agent/surroundings"
 )
+
+// oldInterface is the WireGuard interface of qits-node-tunnel, excluded from reported local networks until qits-4989 Phase 3 removes it from all hosts.
+const oldInterface = "qits0"
 
 // Flags of a route (include/uapi/linux/route.h).
 const (
@@ -54,7 +56,7 @@ func localNetworks(text string, docker map[netip.Prefix]bool) ([]control.Reporte
 			return nil, fmt.Errorf("a route of the machine cannot be understood: %.200q", row)
 		}
 		name := f[0]
-		if flags&routeUp == 0 || flags&routeReject != 0 || gateway != 0 || mask == 0 || name == "lo" || name == machine.Interface || name == surroundings.OldInterface || machine.DockerDevice(name) {
+		if flags&routeUp == 0 || flags&routeReject != 0 || gateway != 0 || mask == 0 || name == "lo" || name == machine.Interface || name == oldInterface || machine.DockerDevice(name) {
 			continue
 		}
 		subnet := netip.PrefixFrom(netip.AddrFrom4([4]byte(binary.BigEndian.AppendUint32(nil, to))), ones).Masked()

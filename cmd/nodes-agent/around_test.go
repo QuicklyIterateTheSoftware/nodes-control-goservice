@@ -143,7 +143,6 @@ func TestWithoutTheControlServiceNothingHappens(t *testing.T) {
 	defer srv.Close()
 	client = &http.Client{Transport: toService{srv.URL}}
 	t.Cleanup(func() { client = nil })
-	on(t, lines("x", map[string]string{"systemctl show qits-node-tunnel": "LoadState=loaded\nActiveState=inactive\n"}))
 	try := func() string {
 		p := newPlace(t)
 		t.Setenv(tokenVariable, "qits_node_x")
@@ -161,7 +160,7 @@ func TestWithoutTheControlServiceNothingHappens(t *testing.T) {
 		t.Error(out)
 	}
 	srv.Close()
-	if out := try(); !strings.Contains(out, "does not answer") || !strings.Contains(out, "Nothing was changed") || !strings.Contains(out, "systemctl start qits-node-tunnel") {
+	if out := try(); !strings.Contains(out, "does not answer") || !strings.Contains(out, "Nothing was changed") {
 		t.Error(out)
 	}
 }
@@ -174,7 +173,7 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 	_ = os.WriteFile(agent.StatusFile(p.RuntimeDir()), []byte(raw), 0o600)
 	well := map[string]string{
 		"ip -br addr show nodes0": "nodes0  UNKNOWN  100.97.0.1/24\n", "systemctl show nodes-agent.service": "UnitFileState=enabled\nMemoryPeak=31000000\nMemoryMax=134217728\n",
-		"systemctl show qits-node-tunnel": "LoadState=loaded\nActiveState=active\n", "nmcli": "nodes0:connected (externally)\n",
+		"nmcli": "nodes0:connected (externally)\n",
 	}
 	show := func(change ...string) (int, string) {
 		answers := map[string]string{}
@@ -189,7 +188,7 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 		return run([]string{"status"}, nil, &out, &out, p.Service), out.String()
 	}
 	code, out := show()
-	for _, w := range []string{"has 100.97.0.1", "starts by itself", "at most 30 MiB so far, of 128 MiB", "old tunnel", "through this one: yes"} {
+	for _, w := range []string{"has 100.97.0.1", "starts by itself", "at most 30 MiB so far, of 128 MiB", "through this one: yes"} {
 		if code != 0 || !strings.Contains(out, w) {
 			t.Errorf("%d, no %q in\n%s", code, w, out)
 		}
@@ -197,7 +196,6 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 	for _, c := range [][]string{
 		{"ip -br addr show nodes0", "nodes0 UNKNOWN\n", "HAS NOT ITS ADDRESS"},
 		{"systemctl show nodes-agent.service", "UnitFileState=disabled\n", "systemctl enable"},
-		{"systemctl show qits-node-tunnel", "LoadState=loaded\nActiveState=failed\n", "DOES NOT RUN (failed)"},
 		{"nmcli", "nodes0:connected\n", "NETWORKMANAGER"},
 	} {
 		if code, out := show(c[0], c[1]); code != 1 || !strings.Contains(out, c[2]) {
@@ -210,114 +208,4 @@ func TestTheStatusOfTheMachine(t *testing.T) {
 	if _, out := show(); strings.Contains(out, "ufw") {
 		t.Error("a hint about ufw where it does not run: " + out)
 	}
-	if _, out := show("systemctl show qits-node-tunnel", "LoadState=not-found\nActiveState=inactive\n"); strings.Contains(out, "old tunnel") {
-		t.Error("a tunnel that this machine never had: " + out)
-	}
-}
-
-// What the watch says at the end.
-func TestTheWatchOfTheOldTunnel(t *testing.T) {
-	p := newPlace(t)
-	at := time.Now()
-	for _, c := range []struct {
-		missed []time.Time
-		says   string
-	}{{nil, "The old tunnel worked all the time."}, {[]time.Time{at}, ""}, {[]time.Time{at, at}, "THE OLD TUNNEL WAS INTERRUPTED: 2 questions"}} {
-		var out bytes.Buffer
-		(&comparison{old: true, end: func() []time.Time { return c.missed }}).tell(&out, p.Service)
-		if !strings.Contains(out.String(), c.says) {
-			t.Errorf("%d: %s", len(c.missed), out.String())
-		}
-	}
-}
-
-// `nodes-agent status` prefers read-only control.json when probing the old tunnel, falls back to state.json only on
-// ErrNotExist without creating control.json, and fails closed when control.json is damaged.
-func TestStatusOldTunnelPrefersControlFile(t *testing.T) {
-	var seen []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-	client = &http.Client{Transport: recordHost{base: toService{srv.URL}, seen: &seen}}
-	t.Cleanup(func() { client = nil })
-
-	p := newPlace(t)
-	_ = os.WriteFile(p.Root+"/etc/systemd/system/nodes-agent.service", nil, 0o600)
-	_ = p.Systemctl("restart")
-	raw := `{"version":"dev","node":"laptop","address":"100.97.0.1","service":"ok","names":{"1":"laptop"},"writtenAt":"` + time.Now().Format(time.RFC3339) + `"}`
-	_ = os.WriteFile(agent.StatusFile(p.RuntimeDir()), []byte(raw), 0o600)
-	on(t, lines("laptop", map[string]string{
-		"ip -br addr show nodes0":            "nodes0  UNKNOWN  100.97.0.1/24\n",
-		"systemctl show nodes-agent.service": "UnitFileState=enabled\n",
-		"systemctl show qits-node-tunnel":    "LoadState=loaded\nActiveState=active\n",
-		"nmcli":                              "nodes0:connected (externally)\n",
-	}))
-
-	stateRaw, err := os.ReadFile("../../internal/agent/testdata/oldest-state.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(p.StateDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(agent.File(p.StateDir()), stateRaw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Pre-migration node (no control.json): falls back to state.json without creating control.json.
-	var out bytes.Buffer
-	if code := run([]string{"status"}, nil, &out, &out, p.Service); code != 0 {
-		t.Fatalf("status without control.json: %d\n%s", code, out.String())
-	}
-	if len(seen) != 1 || seen[0] != "nodes.example.org" {
-		t.Errorf("probed %q, want [nodes.example.org]", seen)
-	}
-	if _, err := os.Stat(p.ControlFile()); !os.IsNotExist(err) {
-		t.Errorf("status created control.json: %v", err)
-	}
-
-	// 2. control.json exists and state.json is tampered: probes control.json URL only.
-	if err := agent.SaveControl(p.ControlFile(), "https://nodes.trusted.example", ""); err != nil {
-		t.Fatal(err)
-	}
-	st, err := agent.Load(p.StateDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.URL = "https://nodes.attacker.example"
-	if err := st.Save(p.StateDir()); err != nil {
-		t.Fatal(err)
-	}
-	seen = nil
-	out.Reset()
-	if code := run([]string{"status"}, nil, &out, &out, p.Service); code != 0 {
-		t.Fatalf("status with control.json: %d\n%s", code, out.String())
-	}
-	if len(seen) != 1 || seen[0] != "nodes.trusted.example" {
-		t.Errorf("probed %q, want [nodes.trusted.example]", seen)
-	}
-
-	// 3. Damaged control.json fails closed and never probes state.json.
-	if err := os.WriteFile(p.ControlFile(), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	seen = nil
-	out.Reset()
-	if code := run([]string{"status"}, nil, &out, &out, p.Service); code != 1 || !strings.Contains(out.String(), "DOES NOT ANSWER") {
-		t.Fatalf("status with damaged control.json: %d\n%s", code, out.String())
-	}
-	if len(seen) != 0 {
-		t.Errorf("probed %q after damaged control.json", seen)
-	}
-}
-
-type recordHost struct {
-	base http.RoundTripper
-	seen *[]string
-}
-
-func (r recordHost) RoundTrip(req *http.Request) (*http.Response, error) {
-	*r.seen = append(*r.seen, req.URL.Host)
-	return r.base.RoundTrip(req)
 }

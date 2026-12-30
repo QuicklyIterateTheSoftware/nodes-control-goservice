@@ -1,31 +1,21 @@
 // Package surroundings looks at the machine around the agent, which the agent has to leave as it is: its routes, DNS and
-// firewall, and the tunnel of qits-node-tunnel. It only reads.
+// firewall. It only reads.
 package surroundings
 
 import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"net/http"
-	"net/http/httptrace"
-	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/machine"
-)
-
-// The old tunnel of qits-network-access.
-const (
-	OldTunnel    = "qits-node-tunnel"
-	OldInterface = "qits0"
 )
 
 // Machine is where to look. The zero value is this one.
@@ -81,7 +71,6 @@ var parts = []part{
 	{"routes", [][]string{{"ip", "rule"}, {"ip", "-6", "rule"}, {"ip", "route", "show", "table", "all"}, {"ip", "-6", "route", "show", "table", "all"}}},
 	{"DNS", [][]string{{"cat", "/etc/resolv.conf"}, {"resolvectl", "dns"}, {"resolvectl", "domain"}}},
 	{"firewall", [][]string{{"nft", "-s", "list", "ruleset"}, {"iptables-save"}, {"ip6tables-save"}}},
-	{"old tunnel", [][]string{{"systemctl", "show", OldTunnel, "-p", "ActiveState,MainPID,ActiveEnterTimestamp"}}},
 }
 
 var (
@@ -236,74 +225,19 @@ func (m Machine) Unit(name string, properties ...string) map[string]string {
 	return out
 }
 
-// Old is the state of the old tunnel's service, "" when this machine has none.
-func (m Machine) Old() string {
-	u := m.Unit(OldTunnel, "LoadState", "ActiveState")
-	if u["LoadState"] != "loaded" {
-		return ""
-	}
-	return u["ActiveState"]
-}
-
-// Ready asks the control service at url for its health. There is an answer when status is not 0; tunnel says whether
-// it came through the old tunnel.
-func Ready(ctx context.Context, client *http.Client, url string, limit time.Duration) (status int, tunnel bool, err error) {
+// Ready asks the control service at url for its health. There is an answer when status is not 0.
+func Ready(ctx context.Context, client *http.Client, url string, limit time.Duration) (status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
-		if a, err := netip.ParseAddrPort(c.Conn.LocalAddr().String()); err == nil {
-			tunnel = slices.Contains(addressesOf(OldInterface), a.Addr().Unmap())
-		}
-	}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/nodes/q/health/ready", nil)
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	req.Close = true // each question makes its own way
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, tunnel, err
+		return 0, err
 	}
 	res.Body.Close()
-	return res.StatusCode, tunnel, nil
-}
-
-func addressesOf(name string) (out []netip.Addr) {
-	i, err := net.InterfaceByName(name)
-	if err != nil {
-		return nil
-	}
-	addrs, _ := i.Addrs()
-	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil {
-			out = append(out, p.Addr().Unmap())
-		}
-	}
-	return out
-}
-
-// Watch asks every second whether the way to the control service works. The function that it returns ends that, and
-// gives the times at which there was no answer.
-func Watch(client *http.Client, url string) (end func() []time.Time) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var missed []time.Time
-	var running sync.WaitGroup
-	running.Go(func() {
-		for {
-			at := time.Now()
-			if status, _, _ := Ready(ctx, client, url, 3*time.Second); status != http.StatusOK && ctx.Err() == nil {
-				missed = append(missed, at)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
-	})
-	return func() []time.Time {
-		cancel()
-		running.Wait()
-		return missed
-	}
+	return res.StatusCode, nil
 }

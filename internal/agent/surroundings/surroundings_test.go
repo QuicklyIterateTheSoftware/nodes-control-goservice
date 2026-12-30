@@ -2,13 +2,9 @@ package surroundings
 
 import (
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"testing/synctest"
-	"time"
 )
 
 func has(answers map[string]string) Machine {
@@ -51,7 +47,7 @@ func TestOnlyWhatMattersIsAChange(t *testing.T) {
 	if changes, _ := Changes(before.Look(), gone.Look()); !slices.ContainsFunc(changes, func(c string) bool { return strings.Contains(c, "could not be read") }) || slices.ContainsFunc(changes, func(c string) bool { return strings.Contains(c, "resolvectl") }) {
 		t.Errorf("%q", changes)
 	}
-	if got := before.Look().Unseen(); !slices.Equal(got, []string{"addresses", "DNS", "old tunnel"}) {
+	if got := before.Look().Unseen(); !slices.Equal(got, []string{"addresses", "DNS"}) {
 		t.Errorf("%q", got)
 	}
 	policy := has(map[string]string{"iptables-save": ":INPUT DROP [0:0]\n"})
@@ -92,33 +88,7 @@ func TestWhatCanStandInTheWay(t *testing.T) {
 			t.Errorf("%q: %t", text, got)
 		}
 	}
-	if has(nil).BlocksForward() || has(nil).NetworkManager() != "" || has(nil).Blocks(27812) || has(nil).Old() != "" || has(nil).Has("100.97.0.1") {
+	if has(nil).BlocksForward() || has(nil).NetworkManager() != "" || has(nil).Blocks(27812) || has(nil).Has("100.97.0.1") {
 		t.Error("a machine without all this")
 	}
-}
-
-type transport func(*http.Request) (*http.Response, error)
-
-func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// Time is virtual, so that a stalled machine does not count as a miss.
-func TestTheWatch(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var down atomic.Bool
-		fake := transport(func(*http.Request) (*http.Response, error) {
-			status := http.StatusOK
-			if down.Load() {
-				status = http.StatusServiceUnavailable
-			}
-			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
-		})
-		end := Watch(&http.Client{Transport: fake}, "http://nodes.example.org")
-		time.Sleep(500 * time.Millisecond)
-		down.Store(true)
-		since := time.Now()
-		time.Sleep(time.Second)
-		if missed := end(); len(missed) != 1 || missed[0].Sub(since) != 500*time.Millisecond {
-			t.Errorf("%v", missed)
-		}
-	})
 }
