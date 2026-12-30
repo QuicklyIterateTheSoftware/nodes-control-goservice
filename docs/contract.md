@@ -1441,6 +1441,34 @@ A new container of 6000 MiB with `/dev/kvm`, which two of four nodes have:
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
   containers and swarm services that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`, with `Refusal.Counts` for the nodes.
 
+### 14.10.1 The stream of use: `GET /nodes/api/use/live`
+
+A WebSocket (nodes-153) with what containers and nodes use, about every 5 s, for pages. One connection has all that a page shows. Schema of the rows: `LiveUse` and `LiveNodeUse` in `openapi.yml`.
+Browsers send the token as the subprotocols `qits.bearer, <token>`, as for a terminal (section 24).
+
+```
+-> {"list":1,"subscribe":[{"kind":"deployment","id":"shop"},{"kind":"workspace","id":"ws-7"},{"kind":"node","id":"laptop"}]}
+
+<- {"kind":"deployment","id":"shop","row":{"kind":"deployment","id":"shop","use":{"running":2,"workingSetBytes":314572800,"cpuCores":0.5, ...},"versions":[...],"containers":[...]}}
+<- {"kind":"node","id":"laptop","row":{"name":"laptop","cores":16,"cpuCores":3.2, ...}}
+<- {"kind":"ready","list":1}
+```
+
+- **The client always sends the whole list**, at most 200 of them, and again when it shows something else: on the same connection come the rows of what is new, `gone` for what left the list, and `ready`
+  with the number `list` of the message, if it had one: so the client knows which of its lists is complete.
+- The kinds are those of section 15 (`deployment`, `workspace`, `release`, `other`, `unknown`) and `node`. After `ready`, what has no row uses nothing that is known. `gone` says the same later.
+- **A row is what runs now**, with the figures and the rules of `GET /observability/api/memory/containers`: `null` is not known. `workingSetPeakBytes` is only that of about the last minute. What ended, and the
+  highest of a day, is there and not here: read that once when the page opens.
+- A container is left out when its node has not been heard of for 5 minutes.
+- **Who sees what:** the roles of that read. Who is bound to a project gets deployments and nodes only. For anything else comes `{"kind":"refused","id":"workspace/ws-7", ...}`, and the connection stays. So does
+  a kind that this service does not know.
+- **Nobody pays while nobody watches.** While a connection asks for something, the wanted list has `watchUntil`, up to 2 minutes ahead, and is renewed while somebody watches. Until then the agents report every 5 s,
+  marked with `live`. These reports are for the stream only: nothing of them is stored or passed on. An agent that does not know this goes on with a report each minute, and the stream has that.
+- A client that is slow gets the newest row of each and not every one. It holds nobody up.
+- **It can end at any time.** Connect again after a pause that grows, and send the list. Until then the plain read is there. Close codes: 1008 for a list that cannot be read, or none within 10 s; 1012 when the service
+  ends; 1013 when too many are open (256); 1000 when the token has expired.
+- Nothing of it is in the database. While a deployment replaces this service, a connection to one task does not hear of what an agent tells the other one: for some seconds the figures can stand still.
+
 ### 14.11 How much memory a service may use
 
 An admin can give each service an **allotment** on each node: a percentage of its usable memory (section 14.3). It is a maximum and guarantees nothing, and the
@@ -1615,7 +1643,9 @@ amounts only. Schema: `AgentContainersUsage` in `openapi.yml`.
 - The times are by the service's clock: the agent adds the difference that a `clock-skew` told it.
 - One entry that cannot be (a label over 255 bytes, a figure below 0, a time more than 5 minutes ahead) is left out, and the service's log says so. The
   others are passed on, and the answer is `204`. Only a body that cannot be read, or one over the limits, is a `400`, and the agent drops that report.
-- The service keeps none of it. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
+- **`live`** (nodes-153): while the wanted list has a `watchUntil` that is ahead, by the service's clock, each reading is sent as well, with all containers and `"live": true`. The report of each minute is sent as
+  always and has the highest reading since the one before it, whatever was sent in between.
+- The service keeps none of it but the last reading, in memory, for section 14.10.1. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
 
 | Kind | Id | From |
 |---|---|---|
@@ -1689,6 +1719,8 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 **Labels** on everything that it makes: `qits.nodes.id` (the container's, the volume's or the network's id), and on containers also `qits.nodes.generation`,
 `qits.nodes.consumer` and `qits.nodes.secrets` (the names only), on volumes `qits.nodes.volume` and `qits.nodes.consumer`. A container is called `nodes-<id>`, its volumes
 `nodes-<id>-<name>`. **What has no `qits.nodes.id` is never touched,** also when it has a name that is needed: the container fails then. Only unused images of this platform are, which have no label (section 20).
+
+**`watchUntil`** is there while somebody looks at what containers use (section 14.10.1). It changes the revision of nothing, and a list that is new only by it is taken like any other.
 
 ### 15.2 The report
 

@@ -141,6 +141,7 @@ type Nodes struct {
 	changes  changes
 	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
 	live     atomic.Pointer[liveStream]
+	use      *useStream
 	syncing  sync.Mutex
 	pokes    chan struct{}
 	stalls   sync.Map // the updates whose standstill was logged
@@ -153,6 +154,7 @@ type Nodes struct {
 func New(n *Nodes) *Nodes {
 	n.changes.next, n.workload.next = make(chan struct{}), make(chan struct{})
 	n.pokes = make(chan struct{}, 1)
+	n.use = newUseStream(n)
 	if n.Terminals == nil {
 		n.Terminals = terminals.NewManager(terminals.Options{Now: n.Now, Log: n.Log})
 	}

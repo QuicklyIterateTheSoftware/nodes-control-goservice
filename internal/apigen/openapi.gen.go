@@ -667,6 +667,77 @@ type AgentReport struct {
 	Proxy *ReportedProxy `json:"proxy,omitempty"`
 }
 
+// LiveUseFigures: The figures of a container, or a sum, named as in getContainerUsage of
+// qits-observability. A null amount is not known, never 0.
+type LiveUseFigures struct {
+	Running int32 `json:"running"`
+	// memory.current, with the files that Linux only keeps.
+	UsageBytes *int64 `json:"usageBytes"`
+	// What a limit is judged by.
+	WorkingSetBytes *int64 `json:"workingSetBytes"`
+	InUseBytes      *int64 `json:"inUseBytes"`
+	// Null without a limit; of a sum also when one of the containers has none.
+	LimitBytes *int64 `json:"limitBytes"`
+	// memory.peak since the start; of a sum the highest of one container.
+	PeakBytes *int64 `json:"peakBytes"`
+	// The highest of the readings of about the last minute, so that nothing is missed between two
+	// rows. The highest of a day is qits-observability's.
+	WorkingSetPeakBytes *int64 `json:"workingSetPeakBytes"`
+	InUsePeakBytes      *int64 `json:"inUsePeakBytes"`
+	// Of the containers of this row, since each was made.
+	OomKills  int64 `json:"oomKills"`
+	LimitHits int64 `json:"limitHits"`
+	OomEvents int64 `json:"oomEvents"`
+	// Processors used, on average between the last two readings. Null after the first one.
+	CpuCores   *float64 `json:"cpuCores"`
+	CpuSeconds *float64 `json:"cpuSeconds"`
+	// Since the start. Null on ZFS.
+	DiskReadBytes  *int64 `json:"diskReadBytes"`
+	DiskWriteBytes *int64 `json:"diskWriteBytes"`
+}
+
+// LiveUseVersion is the document's schema.
+type LiveUseVersion struct {
+	Version *string        `json:"version"`
+	Use     LiveUseFigures `json:"use"`
+}
+
+// LiveUseContainer is the document's schema.
+type LiveUseContainer struct {
+	// Docker's.
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Node    string  `json:"node"`
+	Version *string `json:"version"`
+	// When it was read.
+	SeenAt time.Time      `json:"seenAt"`
+	Use    LiveUseFigures `json:"use"`
+}
+
+// LiveUse: The row of a deployment, a workspace, a release or something else: its containers
+// that run, with their sums.
+type LiveUse struct {
+	Kind string         `json:"kind"`
+	ID   string         `json:"id"`
+	Use  LiveUseFigures `json:"use"`
+	// The sums of each version of a deployment. Empty for other kinds.
+	Versions   []LiveUseVersion   `json:"versions"`
+	Containers []LiveUseContainer `json:"containers"`
+}
+
+// LiveNodeUse: The row of a node: the whole machine.
+type LiveNodeUse struct {
+	Name           string    `json:"name"`
+	SeenAt         time.Time `json:"seenAt"`
+	Cores          *int64    `json:"cores"`
+	CpuCores       *float64  `json:"cpuCores"`
+	CpuSeconds     *float64  `json:"cpuSeconds"`
+	MemoryBytes    *int64    `json:"memoryBytes"`
+	UsedBytes      *int64    `json:"usedBytes"`
+	DiskReadBytes  *int64    `json:"diskReadBytes"`
+	DiskWriteBytes *int64    `json:"diskWriteBytes"`
+}
+
 // AgentContainersUsage: What the containers of a node use, whoever made them (nodes-146).
 // Amounts only. A total only grows while a container runs, and null is not known, never 0.
 type AgentContainersUsage struct {
@@ -674,6 +745,9 @@ type AgentContainersUsage struct {
 	// containers.
 	Node       *AgentMachineUsage    `json:"node"`
 	Containers []AgentContainerUsage `json:"containers"`
+	// A report in between, since the wanted list says watchUntil. It is for the open streams
+	// only, and nothing of it is passed on. Left out: false.
+	Live *bool `json:"live,omitempty"`
 }
 
 // AgentMachineUsage is the document's schema.
@@ -6004,6 +6078,9 @@ type WantedList struct {
 	// Terminals that a person opened and whose agent stream is waiting to connect. Only for an
 	// agent that has the ability terminal. Left out: none.
 	Terminals []WantedTerminal `json:"terminals,omitempty"`
+	// Somebody looks at what containers use (nodes-153): until then the agent reports it every 5
+	// s too, with live. Left out: nobody does.
+	WatchUntil *time.Time `json:"watchUntil,omitempty"`
 }
 
 // WantedCleanup is the document's schema.
@@ -9215,6 +9292,9 @@ func DismissSuggestion409(body Problem) DismissSuggestionAnswer {
 // OpStreamLive is the operation streamLive.
 var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /nodes/api/live"}
 
+// OpStreamUse is the operation streamUse.
+var OpStreamUse = apicall.Operation{ID: "streamUse", Pattern: "GET /nodes/api/use/live"}
+
 // OpListContainers is the operation listContainers.
 var OpListContainers = apicall.Operation{ID: "listContainers", Pattern: "GET /nodes/api/containers"}
 
@@ -11779,6 +11859,10 @@ type ContainersEndpoints interface {
 	// happens (Server-Sent Events)
 	// It is raw: a stream of events
 	StreamLive(w http.ResponseWriter, r *http.Request)
+	// StreamUse answers GET /nodes/api/use/live.
+	// A WebSocket with what containers and nodes use, as it is measured
+	// It is raw: a web socket
+	StreamUse(w http.ResponseWriter, r *http.Request)
 	// ListContainers answers GET /nodes/api/containers.
 	// The containers of all nodes
 	ListContainers(ctx context.Context, call ListContainersCall) (ListContainersAnswer, error)
@@ -11818,6 +11902,7 @@ type ContainersEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
+	mux.Handle(OpStreamUse.Pattern, gate(OpStreamUse, http.HandlerFunc(h.StreamUse)))
 	mux.Handle(OpListContainers.Pattern, gate(OpListContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListContainers(ctx, ListContainersCall{c})
 		return a.isListContainersAnswer, err

@@ -76,6 +76,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetNode:              readers,
 		apigen.OpListAgentPins:        readers,
 		apigen.OpListNodeResources:    readers,
+		apigen.OpStreamUse:            useReaders,
 		apigen.OpCreateNode:           writers,
 		apigen.OpPutNodeName:          writers,
 		apigen.OpDeleteNode:           writers,

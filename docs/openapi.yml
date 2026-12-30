@@ -387,6 +387,71 @@ components:
           description: "When the entrance last heard of each device. One that is not known, and those of a node that is not the entrance, are ignored."
           items: { $ref: "#/components/schemas/ReportedDevice" }
         proxy: { $ref: "#/components/schemas/ReportedProxy", description: "How the proxy for the programs of its machine does. Left out while that is off." }
+    LiveUseFigures:
+      type: object
+      required: [running, usageBytes, workingSetBytes, inUseBytes, limitBytes, peakBytes, workingSetPeakBytes, inUsePeakBytes, oomKills, limitHits, oomEvents, cpuCores, cpuSeconds, diskReadBytes, diskWriteBytes]
+      description: "The figures of a container, or a sum, named as in getContainerUsage of qits-observability. A null amount is not known, never 0."
+      properties:
+        running: { type: integer, format: int32 }
+        usageBytes: { type: [integer, "null"], format: int64, description: "memory.current, with the files that Linux only keeps." }
+        workingSetBytes: { type: [integer, "null"], format: int64, description: "What a limit is judged by." }
+        inUseBytes: { type: [integer, "null"], format: int64 }
+        limitBytes: { type: [integer, "null"], format: int64, description: "Null without a limit; of a sum also when one of the containers has none." }
+        peakBytes: { type: [integer, "null"], format: int64, description: "memory.peak since the start; of a sum the highest of one container." }
+        workingSetPeakBytes: { type: [integer, "null"], format: int64, description: "The highest of the readings of about the last minute, so that nothing is missed between two rows. The highest of a day is qits-observability's." }
+        inUsePeakBytes: { type: [integer, "null"], format: int64 }
+        oomKills: { type: integer, format: int64, description: "Of the containers of this row, since each was made." }
+        limitHits: { type: integer, format: int64 }
+        oomEvents: { type: integer, format: int64 }
+        cpuCores: { type: [number, "null"], format: double, description: "Processors used, on average between the last two readings. Null after the first one." }
+        cpuSeconds: { type: [number, "null"], format: double }
+        diskReadBytes: { type: [integer, "null"], format: int64, description: "Since the start. Null on ZFS." }
+        diskWriteBytes: { type: [integer, "null"], format: int64 }
+    LiveUseVersion:
+      type: object
+      required: [version, use]
+      properties:
+        version: { type: [string, "null"] }
+        use: { $ref: "#/components/schemas/LiveUseFigures" }
+    LiveUseContainer:
+      type: object
+      required: [id, name, node, version, seenAt, use]
+      properties:
+        id: { type: string, description: "Docker's." }
+        name: { type: string }
+        node: { type: string }
+        version: { type: [string, "null"] }
+        seenAt: { type: string, format: date-time, description: "When it was read." }
+        use: { $ref: "#/components/schemas/LiveUseFigures" }
+    LiveUse:
+      type: object
+      required: [kind, id, use, versions, containers]
+      description: "The row of a deployment, a workspace, a release or something else: its containers that run, with their sums."
+      properties:
+        kind: { type: string }
+        id: { type: string }
+        use: { $ref: "#/components/schemas/LiveUseFigures" }
+        versions:
+          type: array
+          description: "The sums of each version of a deployment. Empty for other kinds."
+          items: { $ref: "#/components/schemas/LiveUseVersion" }
+        containers:
+          type: array
+          items: { $ref: "#/components/schemas/LiveUseContainer" }
+    LiveNodeUse:
+      type: object
+      required: [name, seenAt, cores, cpuCores, cpuSeconds, memoryBytes, usedBytes, diskReadBytes, diskWriteBytes]
+      description: "The row of a node: the whole machine."
+      properties:
+        name: { type: string }
+        seenAt: { type: string, format: date-time }
+        cores: { type: [integer, "null"], format: int64 }
+        cpuCores: { type: [number, "null"], format: double }
+        cpuSeconds: { type: [number, "null"], format: double }
+        memoryBytes: { type: [integer, "null"], format: int64 }
+        usedBytes: { type: [integer, "null"], format: int64 }
+        diskReadBytes: { type: [integer, "null"], format: int64 }
+        diskWriteBytes: { type: [integer, "null"], format: int64 }
     AgentContainersUsage:
       type: object
       required: [node, containers]
@@ -401,6 +466,7 @@ components:
           type: array
           maxItems: 10000
           items: { $ref: "#/components/schemas/AgentContainerUsage" }
+        live: { type: boolean, description: "A report in between, since the wanted list says watchUntil. It is for the open streams only, and nothing of it is passed on. Left out: false." }
     AgentMachineUsage:
       type: object
       required: [at, cores, cpuMs, memoryBytes, usedBytes, readBytes, writeBytes]
@@ -3484,6 +3550,7 @@ components:
           type: array
           description: "Terminals that a person opened and whose agent stream is waiting to connect. Only for an agent that has the ability terminal. Left out: none."
           items: { $ref: "#/components/schemas/WantedTerminal" }
+        watchUntil: { type: string, format: date-time, description: "Somebody looks at what containers use (nodes-153): until then the agent reports it every 5 s too, with live. Left out: nobody does." }
     WantedCleanup:
       type: object
       required: [remove, unusedForSeconds, imagePrefixes, registryPrefix, networks]
@@ -6955,6 +7022,44 @@ paths:
         "403": { description: The caller has none of the roles }
         "503":
           description: "unavailable: too many streams are open, the service ends, or it has no database now. Try again"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/use/live:
+    get:
+      summary: "A WebSocket with what containers and nodes use, as it is measured"
+      description: >-
+        One connection for all that a view shows (nodes-153). The client sends {"subscribe":[{"kind":"deployment","id":"shop"},{"kind":"workspace","id":"ws-7"},{"kind":"node","id":"laptop"}]},
+        always the whole list, at most 200, and may send another one at any time. The kinds are those of getContainerUsage of
+        qits-observability (deployment, workspace, release, other, unknown) and node, by its name.
+
+
+        Each message of the service is one JSON object: {"kind":"deployment","id":"shop","row":{...}}, a LiveUse, or a LiveNodeUse for a node;
+        {"kind":"deployment","id":"shop","gone":true}: none of its containers is heard of any more, or it left the list;
+        {"kind":"refused","id":"workspace/ws-7","row":{"kind":"workspace","id":"ws-7"}}: the caller may not see it, or this service does not know the kind;
+        {"kind":"ready","list":7} after the rows of each new list, with the number that the client gave beside "subscribe", if any: what has no row then uses nothing that is known; {"kind":"ping"} every 25 s.
+
+
+        While somebody watches, a row comes about every 5 s, otherwise nothing is measured more often. A slow client gets only the newest row of each.
+        There is no replay: connect again and send the list. The stream has what runs now; qits-observability has the last 24 hours. A caller whom
+        getContainerUsage tells of deployments only gets deployments and nodes. It is closed with 1008 when the list cannot be read or does not come within
+        10 s, 1012 when the service ends, 1013 when too many are open, and 1000 when the caller's token expires.
+      operationId: streamUse
+      tags: [Containers]
+      x-qits-raw: "a web socket"
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:agent"]
+      responses:
+        "101": { description: The WebSocket }
+        "401": { description: Not signed in }
+        "403": { description: "The caller has none of the roles, or the page is of another origin" }
+        "426":
+          description: "invalid-request: this is only a WebSocket"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: too many are open, or the service ends. Try again"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

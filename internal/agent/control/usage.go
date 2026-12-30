@@ -18,6 +18,8 @@ type ContainersUsage struct {
 	// Node is what the whole machine used at the moment of the readings.
 	Node       *MachineUsage    `json:"node"`
 	Containers []ContainerUsage `json:"containers"`
+	// Live is a report in between, for those who look at it now (nodes-153).
+	Live bool `json:"live,omitempty"`
 }
 
 // MachineUsage are the totals of the machine since it started, and its memory now.

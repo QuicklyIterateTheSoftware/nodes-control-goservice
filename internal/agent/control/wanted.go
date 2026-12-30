@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -61,6 +62,8 @@ type WantedList struct {
 	Mirror *WantedMirror `json:"mirror,omitempty"`
 	// Terminals are the interactive sessions waiting for the agent stream. Left out when none.
 	Terminals []WantedTerminal `json:"-"`
+	// WatchUntil is until when somebody looks at what containers use, by the service's clock. Zero: nobody does.
+	WatchUntil time.Time `json:"-"`
 }
 
 // ContainerNetwork is the node's own Docker network for containers. Its id is that of the node.
@@ -200,6 +203,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Cleanup     json.RawMessage    `json:"cleanup"`
 		Mirror      json.RawMessage    `json:"mirror"`
 		Terminals   json.RawMessage    `json:"terminals"`
+		WatchUntil  json.RawMessage    `json:"watchUntil"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -212,6 +216,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	}
 	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, ServiceLogs: serviceLogQuestions(doc.ServiceLogs), NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror),
 		Comparisons: serviceQuestions(doc.Compare), Terminals: parseTerminals(doc.Terminals)}
+	_ = json.Unmarshal(doc.WatchUntil, &l.WatchUntil) // one that cannot be read keeps nothing back
 	if l.Revision < 0 || l.Revision > maxRevision {
 		return nil, fmt.Errorf("its revision is %d", l.Revision)
 	}

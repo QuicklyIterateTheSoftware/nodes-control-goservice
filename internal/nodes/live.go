@@ -96,6 +96,7 @@ func (n *Nodes) StartLive(ctx context.Context) {
 	l.hub = live.NewHub(ctx, live.Options{Log: n.Log, Look: func(ctx context.Context, _ time.Time) error {
 		return errors.Join(l.services.read(ctx), l.containers.read(ctx))
 	}})
+	n.use.start(ctx)
 	n.live.Store(l)
 	go l.containers.run(ctx)
 	go l.services.run(ctx)

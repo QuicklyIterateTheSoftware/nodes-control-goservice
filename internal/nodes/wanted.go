@@ -129,6 +129,7 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 			list.Terminals = terms
 		}
 	}
+	list.WatchUntil = n.use.watched(n.now())
 	raw, err := json.Marshal(list)
 	sum := sha256.Sum256(raw)
 	out.List, out.Tag = list, `"`+hex.EncodeToString(sum[:16])+`"`

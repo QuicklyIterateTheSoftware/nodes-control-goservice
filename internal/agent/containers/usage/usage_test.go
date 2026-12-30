@@ -197,6 +197,72 @@ func TestTheHighestSinceTheLastReport(t *testing.T) {
 	is(t, "after one that did", w.report(true)["app"].Memory.HighestAnonBytes, 40*mib)
 }
 
+// While somebody looks each reading is sent, marked as live. The report of each minute is as it would have been without that.
+func TestEachReadingWhileSomebodyLooks(t *testing.T) {
+	w := newWorld(t)
+	id := w.run("app", nil)
+	at := func(anon int64) *control.ContainersUsage {
+		w.uses(id, anon*mib, 0, 1, 0)
+		w.now = w.now.Add(5 * time.Second)
+		w.l.read(t.Context())
+		select {
+		case <-w.l.Due():
+		default:
+			return nil
+		}
+		u, arrived := w.l.Report()
+		arrived(true)
+		return u
+	}
+	w.uses(id, 1, 0, 1, 0)
+	w.l.look(t.Context())
+	if u := at(10); u == nil || u.Live {
+		t.Fatalf("the first report: %+v", u)
+	}
+	if u := at(90); u != nil {
+		t.Fatalf("nobody looks: %+v", u)
+	}
+	w.l.Watch(w.now.Add(12 * time.Second))
+	select {
+	case <-w.l.Due(): // at once
+	default:
+		t.Error("whoever comes waits")
+	}
+	for _, anon := range []int64{20, 30} {
+		u := at(anon)
+		if u == nil || !u.Live || u.Node == nil || len(u.Containers) != 1 {
+			t.Fatalf("a reading: %+v", u)
+		}
+		is(t, "the newest, and the highest of the minute", []any{u.Containers[0].Memory.AnonBytes, u.Containers[0].Memory.HighestAnonBytes}, []any{anon * mib, 90 * mib})
+	}
+	if u := at(40); u != nil {
+		t.Errorf("nobody looks any more: %+v", u)
+	}
+	for range 7 {
+		at(5)
+	}
+	w.l.Watch(w.now.Add(time.Hour))
+	<-w.l.Due()
+	u := at(6)
+	if u == nil || u.Live {
+		t.Fatalf("the minute: %+v", u)
+	}
+	is(t, "its highest", u.Containers[0].Memory.HighestAnonBytes, 90*mib)
+
+	// What ended goes on to everybody, also while somebody looks.
+	w.ends(id)
+	if _, err := w.cli.Stop(t.Context(), id, 0); err != nil {
+		t.Fatal(err)
+	}
+	w.l.inspect(t.Context(), id)
+	if u, _ := w.l.Report(); u == nil || u.Live || len(u.Containers) != 1 || u.Containers[0].EndedAt == nil {
+		t.Errorf("the end: %+v", u)
+	}
+	if u, _ := w.l.Report(); u == nil || !u.Live {
+		t.Errorf("and then: %+v", u)
+	}
+}
+
 // The end of a container leaves at once, with its last reading, once, and a kill counts once also when it could not be read.
 func TestTheClosingRecord(t *testing.T) {
 	w := newWorld(t)

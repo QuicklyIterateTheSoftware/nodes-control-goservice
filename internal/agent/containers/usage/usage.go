@@ -2,7 +2,8 @@
 //
 // It reads the cgroup v2 files of each running container every 5 s, which asks Docker nothing. Docker is asked for the list once a minute, and for one
 // container when it says that this one started or ended. A report leaves once a minute, and at once when a container has ended: its cgroup goes with it,
-// so the last reading is all that is left, up to 5 s old. What cannot be read is nil and never 0.
+// so the last reading is all that is left, up to 5 s old. While
+// somebody looks at the figures, each reading is sent, marked as live (nodes-153): that changes nothing of the reports of each minute. What cannot be read is nil and never 0.
 //
 // The figures are those of qits-system's sampler (memory.current, memory.peak, memory.stat anon and file, memory.events), so that the two can be compared.
 package usage
@@ -82,6 +83,7 @@ type Loop struct {
 	closing  []control.ContainerUsage
 	past     map[string]past // of all containers here that have ended once, which a restart of this process must not lose
 	reported time.Time
+	watched  time.Time // until when each reading is sent
 }
 
 // past is what ended runs of a container leave: the kernel's counters begin anew when the same container starts again.
@@ -368,7 +370,7 @@ func (l *Loop) read(ctx context.Context) {
 		r.at = at
 		k.last, k.highestAnon, k.highestInUse = r, higher(k.highestAnon, r.anon), higher(k.highestInUse, r.inUse)
 	}
-	if at.Sub(l.reported) >= reportEvery || at.Before(l.reported) {
+	if at.Sub(l.reported) >= reportEvery || at.Before(l.reported) || at.Before(l.watched) {
 		l.wake()
 	}
 	l.mu.Unlock()
@@ -384,10 +386,21 @@ func higher(a, b *int64) *int64 {
 	return a
 }
 
+// Watch has each reading sent until then.
+func (l *Loop) Watch(until time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.host.Now()
+	fresh := !now.Before(l.watched) && now.Before(until)
+	if l.watched = until; fresh {
+		l.wake() // whoever just came does not wait for the next reading
+	}
+}
+
 // Due tells when there is something to send.
 func (l *Loop) Due() <-chan struct{} { return l.due }
 
-// Report is what to send now, nil when that is nothing: once a minute all containers, and in between only closing records. arrived has to be called with
+// Report is what to send now, nil when that is nothing: once a minute all containers, and in between closing records, or all while somebody looks. arrived has to be called with
 // whether it did: what did not is in the next one.
 func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 	now := l.host.Now().UTC()
@@ -409,7 +422,18 @@ func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 		}
 		l.reported = now // a failure waits for the next minute as well
 	}
-	if len(u.Containers) == 0 && !all {
+	watched := now.Before(l.watched)
+	switch {
+	case all:
+	case len(u.Containers) > 0: // what ended goes on to everybody, so it is no live report
+		if watched {
+			l.wake()
+		}
+	case watched:
+		// The highest readings are those since the last report of all, and stay for the next one.
+		live := &control.ContainersUsage{Node: l.machine(now), Containers: l.runs(), Live: true}
+		return live, func(bool) {}
+	default:
 		return nil, func(bool) {}
 	}
 	return u, func(ok bool) {
@@ -428,6 +452,16 @@ func (l *Loop) Report() (u *control.ContainersUsage, arrived func(bool)) {
 			}
 		}
 	}
+}
+
+// runs are the containers that were read.
+func (l *Loop) runs() (out []control.ContainerUsage) {
+	for _, id := range slices.Sorted(maps.Keys(l.known)) {
+		if k := l.known[id]; !k.last.at.IsZero() {
+			out = append(out, l.usageOf(k))
+		}
+	}
+	return out
 }
 
 // usageOf is a container with its last reading.
