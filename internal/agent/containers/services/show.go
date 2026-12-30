@@ -138,7 +138,7 @@ func tasksOf(s *situation, hide *redact.Redactor) []control.ReportedTask {
 	out := make([]control.ReportedTask, 0, len(shown))
 	for _, t := range shown {
 		one := control.ReportedTask{ID: t.ID, Slot: t.Slot, NodeID: some(t.NodeID), Wanted: t.DesiredState, State: t.State, Error: some(clip(hide.Text(t.Err))), ExitCode: t.ExitCode,
-			Image: t.Image, Container: some(t.ContainerID)}
+			Image: t.Image, Container: some(t.ContainerID), Deployment: some(t.Labels[labelDeployment])}
 		if at := t.At; !at.IsZero() {
 			one.Since = &at
 		}
