@@ -249,8 +249,8 @@ func validMounts(r apigen.ContainerRequest) error {
 }
 
 // mayMount refuses directories that are not of the caller's project. project is what its token says, "" for none: only a
-// service has one.
-func mayMount(project string, r apigen.ContainerRequest) error {
+// service has one. When refuseProjectRoot is true, mounting bare /srv/<project> itself is also refused (nodes-158).
+func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest) error {
 	if len(r.Directories) == 0 {
 		return nil
 	}
@@ -262,6 +262,9 @@ func mayMount(project string, r apigen.ContainerRequest) error {
 	}
 	root := "/srv/" + project
 	for _, d := range r.Directories {
+		if refuseProjectRoot && d.Source == root {
+			return refusal("directory-refused", "the directory %q is not allowed: mount a subdirectory below %s/", d.Source, root)
+		}
 		if d.Source != root && !strings.HasPrefix(d.Source, root+"/") {
 			return refusal("directory-refused", "the directory %q is not allowed: a service of the project %s may mount %s and what is below it", d.Source, project, root)
 		}

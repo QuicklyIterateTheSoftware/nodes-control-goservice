@@ -114,6 +114,9 @@ func (l *Loop) compare(ctx context.Context, w *control.WantedService) control.Se
 	if why != "" {
 		problem(why)
 	}
+	if len(d.Directories) > 0 && node != "" && node != s.facts.node {
+		problem("service directories can only be created on the acting manager node, not on remote node " + node)
+	}
 	if s.note.Node = node; node != "" { // of this answer only: nothing is noted
 		spec.Constraints = []string{"node.id==" + node}
 	}
@@ -208,6 +211,10 @@ func (l *Loop) worded(ctx context.Context, s *situation, one engine.Difference, 
 		old, _ := secretNames(s.live.Labels)
 		if slices.Contains(s.want.SecretNames, one.Name) || one.Change == engine.DifferenceRemoved && old[one.Name] {
 			c.Field = "secrets"
+		}
+	case "binds":
+		if slices.ContainsFunc(s.want.Definition.Directories, func(dir control.ServiceDirectory) bool { return dir.Path == one.Name }) {
+			c.Field = "directories"
 		}
 	case "networks":
 		name := networks[one.Name]

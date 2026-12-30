@@ -293,7 +293,7 @@ ON CONFLICT (swarm_id, id) DO UPDATE SET hash = excluded.hash, document = exclud
 -- when the result is older than that, as a version of this service from before nodes-75 writes none. docker_fresh: the memory is of the document that Docker has now.
 SELECT s.id, s.swarm_id, s.name, s.owner, s.wanted, s.operation, s.replicas, s.asked_replicas, s.volume_names, s.spec_healthy, res.outcome,
   (s.spec IS NOT NULL)::boolean AS defined, coalesce(s.spec_generation = s.generation, false)::boolean AS defines, coalesce((s.spec->>'memoryMb')::integer, 0)::integer AS memory_mb,
-  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') > 0, false)::boolean AS has_data,
+  coalesce(s.spec->>'node', '')::text AS node, coalesce(jsonb_array_length(s.spec->'volumes') + jsonb_array_length(s.spec->'binds') + coalesce(jsonb_array_length(s.spec->'directories'), 0) > 0, false)::boolean AS has_data,
   (s.application IS NOT NULL AND s.name IS NOT NULL)::boolean AS taken,
   (b.service_id IS NOT NULL)::boolean AS has_before, coalesce(ran.ran_replicas, CASE WHEN b.service_id IS NOT NULL THEN b.replicas END) AS ran_replicas,
   coalesce(ran.ran_memory_bytes, CASE WHEN b.service_id IS NOT NULL THEN coalesce((b.spec->>'memoryMb')::bigint * 1048576, 0) END) AS ran_memory_bytes,

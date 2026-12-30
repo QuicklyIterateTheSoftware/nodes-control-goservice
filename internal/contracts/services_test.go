@@ -477,6 +477,23 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 			healthy()
 			return params(admin, "service", otherServiceID)
 		},
+		"a service whose directory another one mounts" + byAdmin: func() map[string]any {
+			m := swarm()
+			m.swarm["abilities"] = []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-directories", "service-logs"}
+			m.report(t)
+			req := serviceRequest(1)
+			req["project"] = "qits"
+			req["component"] = "example"
+			req["directories"] = []any{map[string]any{"name": "data", "path": "/srv-data"}}
+			m.Must(t, testkit.Admin, "PUT", servicesPath+"/"+serviceID, req, nil)
+			return params(admin, "service", otherServiceID)
+		},
+		"a swarm without services, asked by a service of the project qits for a directory of another project": func() map[string]any {
+			m := swarm()
+			m.swarm["abilities"] = []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-directories", "service-logs"}
+			m.report(t)
+			return params(service)
+		},
 		"a healthy service in a swarm that is away" + byAdmin: state(func() { e.twoMinutesAgo(func() { healthy() }) }),
 		"a swarm whose manager has no key for secrets" + byAdmin: state(func() {
 			swarm()

@@ -57,6 +57,10 @@ func (l *Loop) live(ctx context.Context, s *engine.Service) *control.ServiceLive
 	if out.DNS == nil {
 		out.DNS = []string{}
 	}
+	out.Mounts = []control.LiveMount{}
+	for _, m := range s.Spec.Mounts() {
+		out.Mounts = append(out.Mounts, control.LiveMount{Type: m.Type, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+	}
 	raw, err := json.Marshal(out)
 	small := err == nil && len(raw) <= control.MaxServiceLive
 	l.mu.Lock()

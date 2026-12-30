@@ -65,6 +65,10 @@ type Options struct {
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock, and Poll takes the place of pollEvery.
 	Tick, Poll time.Duration
+	// SrvRoot overrides /srv for service directories in tests.
+	SrvRoot string
+	// Fchown overrides unix.Fchown for service directories in tests.
+	Fchown func(fd, uid, gid int) error
 }
 
 // New makes the loop for containers.Join.

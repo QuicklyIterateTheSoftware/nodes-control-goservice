@@ -333,7 +333,7 @@ type askedService struct {
 
 // askedOf is the request that a definition is.
 func askedOf(id, owner, swarm string, d apigen.ServiceDefinition) askedService {
-	return askedService{id: id, owner: owner, swarm: swarm, name: d.Name, size: size{d.Replicas, int64(or(d.MemoryMb, 0)) * mib}, asIs: false, hasData: len(d.Volumes)+len(d.Binds) > 0,
+	return askedService{id: id, owner: owner, swarm: swarm, name: d.Name, size: size{d.Replicas, int64(or(d.MemoryMb, 0)) * mib}, asIs: false, hasData: len(d.Volumes)+len(d.Binds)+len(d.Directories) > 0,
 		node: d.Node, volumes: volumesOf(d), replaces: nil}
 }
 
@@ -477,7 +477,7 @@ func (n *Nodes) scaleRoom(ctx context.Context, w *work, s store.Service, tasks i
 		return nil, err
 	}
 	if d != nil {
-		asked.hasData, asked.node = len(d.Volumes)+len(d.Binds) > 0, d.Node
+		asked.hasData, asked.node = len(d.Volumes)+len(d.Binds)+len(d.Directories) > 0, d.Node
 	}
 	return n.serviceRoom(ctx, w, asked)
 }

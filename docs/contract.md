@@ -1913,11 +1913,13 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   keeps the specification that the tasks run with when nothing but its wording differs. So a service that was taken over and is defined as it is keeps its tasks: `kept` is `true`.
 - **When the registry does not give the image,** as while it is away, also after three tries in 25 s, and the node of the acting manager has an image of this name, the version is made with that one, and the result says
   `imageLocal: true`. An image that the registry says it does not have is still `image-missing`.
+- **`directories`** are managed host directories under `/srv/<project>/<component>/<name>`. Cross-project deployers (`<env>-qits-deployments-goservice`) and human admin writers may specify any valid `project` and `component` slugs; ordinary service callers are locked to their token's `service_project` (`403 directory-refused` otherwise) and default `project` to it when omitted. `component` is required whenever `directories` is non-empty. Two active services in the same swarm cannot mount the same resolved directory unless both set `shared: true` (`409 directory-in-use`). `binds` refuse `/srv` and any path with fewer than three segments below `/srv` (`403 directory-refused`).
 - **Updates** replace one task after the other and are rolled back by Swarm when the new one does not get healthy.
 
 | Status | Code | Meaning |
 |---|---|---|
 | `400` | `invalid-request` | the message names the field, and never shows the value of a secret |
+| `403` | `directory-refused` | the request names a `project` or `/srv` bind that the caller may not mount, or a `/srv` bind with fewer than three segments below `/srv` |
 | `404` | `unknown-service`, `unknown-swarm`, `unknown-node` | there is none. A service is also unknown when it was removed |
 | `409` | `update-running` | the generation before has no result yet. One that has not begun is overtaken by a new definition, but not by a restart or a scale. A takeover is never overtaken. Ask again when it has a result |
 | `409` | `name-taken`, `name-fixed` | another service here has the name in this swarm; the name or the swarm of a service cannot change. Also `name-fixed`: its takeover failed, so it has no name |
@@ -1925,6 +1927,8 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 | `409` | `swarm-away` | only for a request with secrets, when no manager of the swarm ever reported a key for them |
 | `409` | `no-space` | the allotment of the service that requests it has no room for it: section 16.10 |
 | `409` | `no-memory-limit` | the service has no `memoryMb` and needs one there: section 16.10. To wait does not help |
+| `409` | `directory-in-use` | another active service in this swarm mounts the same `/srv/<project>/<component>/<name>` directory without both setting `shared: true` |
+| `409` | `agent-too-old` | the acting manager's agent lacks `service-directories` |
 | `409` | `ended` | the service is being removed or handed back. After a removal take a new id |
 
 `400` is also the answer when `node` is known and not in the swarm. `DELETE` and `handback` answer `202` while the manager has not confirmed it, and `204` when
@@ -1988,7 +1992,7 @@ no manager had heard of the service yet: it is unknown at once then.
 ```
 
 - **It is of no generation.** While an update runs it is the new version, after a rollback the old one with its labels, and it is there before a new request is taken up. `image` beside it is that of the definition.
-- `labels` are only those that begin with `qits.platform.deployments.`. **There is no environment in it, not even a name, no command, no mounts and no other label.**
+- `labels` are only those that begin with `qits.platform.deployments.`. **There is no environment in it, not even a name, no command and no other label.** `mounts` lists the volume and bind mounts (`type`, `source`, `target`, `readOnly`) reported by agents with `service-directories` (omitted by older agents). `directories` on `Service` exposes the resolved managed directories of the last definition.
 - `replicas` is null for a global service. `published` is null when Docker chose the port and does not say it. The `name` of a network is null when it could not be read: the service has it all the same.
   `address` is the virtual address of the service there, null when it has none or not yet.
 - **`live: null` means not known,** never that there is nothing: the agent is from before nodes-74, or it is more than 16 KiB of JSON, of which nothing is cut. A service is never left out for that.
@@ -2000,7 +2004,7 @@ no manager had heard of the service yet: it is unknown at once then.
 
 ### 16.4 Where it runs
 
-Swarm places the tasks. **A service with a volume or a bind mount stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
+Swarm places the tasks. **A service with a volume, a bind mount, or a managed directory stays on one node,** by a placement constraint that the agent adds: the node that it is pinned to already,
 or the one where it runs, or `node` of the request, or the only one that has all its volumes, or, when no node has one, the acting manager's. When several have
 them and nothing decides, it fails and says so. Swarm does not look at the memory. What the allotments of the nodes say to it is in section 16.10.
 
@@ -2104,6 +2108,7 @@ The agents are updated one after the other. `abilities` in `GET /nodes/api/swarm
 | `image-here` | a version fails with `registry-refused` or `pull-failed` while the registry is away, and `imageLocal` is always null |
 | `healthy-since` | `healthySince` is always null, which does not say that the tasks are not healthy |
 | `live` | `live`, `liveAt` and `changedAt` are null, tasks that ended with exit code 0 are missing, and no network is removed |
+| `service-directories` | requests with `directories` are refused with `agent-too-old`, and `live.mounts` is omitted |
 | `existing-secret` | a secret file without content works when the secret is there. When it is not, the version fails too, with another `reason` |
 
 A rollback needs no ability. An older agent can have removed a Docker secret of the version before: it is made again from the content that is kept sealed.

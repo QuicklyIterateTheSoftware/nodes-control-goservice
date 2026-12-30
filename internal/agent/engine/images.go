@@ -77,6 +77,8 @@ type Image struct {
 	ContentKey string `json:"-"`
 	// Health is its own health check, the zero value when it has none; nil when Docker's answer cannot be understood.
 	Health *HealthCheck `json:"-"`
+	// User is Config.User from the image, empty when unset or unreadable.
+	User string `json:"-"`
 }
 
 type imageBody struct {
@@ -87,10 +89,14 @@ type imageBody struct {
 
 func (b imageBody) image() Image {
 	i := b.Image
-	var own struct{ Healthcheck healthBody }
+	var own struct {
+		Healthcheck healthBody
+		User        string
+	}
 	if len(b.Config) == 0 || json.Unmarshal(b.Config, &own) == nil {
 		h := own.Healthcheck
 		i.Health = &HealthCheck{Test: h.Test, Interval: h.Interval, Timeout: h.Timeout, StartPeriod: h.StartPeriod, StartInterval: h.StartInterval, Retries: h.Retries}
+		i.User = own.User
 	}
 	if len(b.RootFS.Layers) == 0 {
 		return i

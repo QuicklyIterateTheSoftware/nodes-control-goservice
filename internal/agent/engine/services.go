@@ -245,6 +245,25 @@ func (d ServiceDocument) VolumeNames() (names []string) {
 	return names
 }
 
+// Mounts are the volume and bind mounts that the containers declare.
+func (d ServiceDocument) Mounts() (mounts []ServiceMount) {
+	var raw []struct {
+		Type     string
+		Source   string
+		Target   string
+		ReadOnly bool
+	}
+	_ = json.Unmarshal(d.at("TaskTemplate", "ContainerSpec", "Mounts"), &raw)
+	for _, m := range raw {
+		kind := cmp.Or(m.Type, "volume")
+		if kind != "volume" && kind != "bind" {
+			continue
+		}
+		mounts = append(mounts, ServiceMount{Type: kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+	}
+	return mounts
+}
+
 // NetworkIDs are those of the networks of the tasks.
 func (d ServiceDocument) NetworkIDs() (ids []string) {
 	for _, at := range [][]string{{"TaskTemplate", "Networks"}, {"Networks"}} { // the second is where Docker's old clients wrote them

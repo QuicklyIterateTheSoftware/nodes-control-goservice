@@ -128,7 +128,7 @@ func (l *Loop) prepare(ctx context.Context, s *situation, strict bool) (doc engi
 	wait := func(what string, err error) (engine.ServiceDocument, *engine.Login, result, bool) {
 		return nil, nil, l.blame(ctx, s, what, err), false
 	}
-	if s.live == nil && len(d.Volumes)+len(d.Binds) > 0 && s.note.Docker != "" {
+	if s.live == nil && len(d.Volumes)+len(d.Binds)+len(d.Directories) > 0 && s.note.Docker != "" {
 		switch left, err := l.lingers(ctx, s, []string{s.note.Docker}); {
 		case err != nil:
 			return wait("the last tasks cannot be looked at", err)
@@ -202,6 +202,18 @@ func (l *Loop) prepare(ctx context.Context, s *situation, strict bool) (doc engi
 	if why != "" {
 		return stop(control.ReasonRefused, why)
 	}
+	if len(d.Directories) > 0 {
+		if node != "" && node != s.facts.node {
+			return stop(control.ReasonRefused, "service directories can only be created on the acting manager node, not on remote node "+node)
+		}
+		im, err := l.docker.Image(ctx, d.Image)
+		if err != nil && !engine.IsNotFound(err) {
+			return wait("its image cannot be looked at", err)
+		}
+		if err := l.ensureDirectories(ctx, s, im); err != nil {
+			return stop(control.ReasonRefused, err.Error())
+		}
+	}
 	if s.note.Node != node {
 		next := s.note
 		next.Node = node
@@ -246,6 +258,9 @@ func (l *Loop) plain(s *situation, secrets containers.ServiceSecrets) engine.Ser
 		if group, ok := l.o.Socket(); ok && !slices.Contains(spec.Groups, strconv.Itoa(group)) {
 			spec.Groups = append(spec.Groups, strconv.Itoa(group))
 		}
+	}
+	for _, dir := range d.Directories {
+		spec.Mounts = append(spec.Mounts, engine.ServiceMount{Type: "bind", Source: dir.Source, Target: dir.Path, ReadOnly: dir.ReadOnly})
 	}
 	if h := d.Health; h != nil {
 		spec.Health = &engine.HealthCheck{Test: []string{"CMD-SHELL", h.Command}, Interval: time.Duration(h.IntervalSeconds) * time.Second, Timeout: time.Duration(h.TimeoutSeconds) * time.Second,
@@ -505,7 +520,7 @@ func attached(s engine.Service, network string) bool {
 // place decides on which node a service with data runs; "" for one without.
 func place(s *situation) (node, why string) {
 	w, d := s.want, s.want.Definition
-	if len(d.Volumes)+len(d.Binds) == 0 {
+	if len(d.Volumes)+len(d.Binds)+len(d.Directories) == 0 {
 		return "", ""
 	}
 	there := func(id string) bool {

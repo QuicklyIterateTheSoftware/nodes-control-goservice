@@ -15562,6 +15562,160 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-swarm-whose-manager-has-an-older-agent-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service whose directory another one mounts, asked by an admin",
+      "slug": "a-service-whose-directory-another-one-mounts-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000002",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-deployments",
+            "swarm": "{swarm}",
+            "name": "dev-other",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "qits",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 409,
+          "file": "a-service-whose-directory-another-one-mounts-asked-by-an-admin/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a swarm without services, asked by a service of the project qits for a directory of another project",
+      "slug": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project",
+      "params": {
+        "authorization": "Bearer contract-service-of-qits",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putService",
+          "method": "PUT",
+          "path": "/nodes/api/services/{service}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/putService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "compareService",
+          "method": "POST",
+          "path": "/nodes/api/services/comparison",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-workspaces",
+            "swarm": "{swarm}",
+            "name": "dev-example",
+            "deployment": "deployment-1",
+            "replicas": 1,
+            "image": "registry.example.org/example:1",
+            "project": "other",
+            "component": "example",
+            "directories": [
+              {
+                "name": "data",
+                "path": "/srv-data"
+              }
+            ]
+          },
+          "status": 403,
+          "file": "a-swarm-without-services-asked-by-a-service-of-the-project-qits-for-a-directory-of-another-project/compareService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },

@@ -22,14 +22,17 @@ const (
 
 // The refusals of services.
 var (
-	ErrUnknownService = refusal("unknown-service", "no such service: nobody requested it, or it was removed or handed back and is gone")
-	ErrServiceEnded   = refusal("ended", "the service with this id is being removed or handed back: after a removal take a new id")
-	ErrUpdateRunning  = refusal("update-running", "the generation before has no result yet, and this cannot overtake it: ask again when it has")
-	errServicesFull   = refusal("too-large", "the definitions of the services in this swarm are together larger than its agent reads")
-	errNoManagerKey   = refusal("swarm-away", "no manager of the swarm has ever reported a key that the secrets could be sealed with")
-	errNameFixed      = refusal("name-fixed", "the service has another name or is in another swarm, and neither can change")
-	errNotTaken       = refusal("name-fixed", "the takeover of this service failed, so it has no name: hand it back, and take it over with a new id")
+	ErrUnknownService     = refusal("unknown-service", "no such service: nobody requested it, or it was removed or handed back and is gone")
+	ErrServiceEnded       = refusal("ended", "the service with this id is being removed or handed back: after a removal take a new id")
+	ErrUpdateRunning      = refusal("update-running", "the generation before has no result yet, and this cannot overtake it: ask again when it has")
+	errServicesFull       = refusal("too-large", "the definitions of the services in this swarm are together larger than its agent reads")
+	errNoManagerKey       = refusal("swarm-away", "no manager of the swarm has ever reported a key that the secrets could be sealed with")
+	errNameFixed          = refusal("name-fixed", "the service has another name or is in another swarm, and neither can change")
+	errNotTaken           = refusal("name-fixed", "the takeover of this service failed, so it has no name: hand it back, and take it over with a new id")
+	errAgentNoDirectories = refusal("agent-too-old", "the agent of the swarm's acting manager does not support service directories yet: ask again when it is updated")
 )
+
+const abilityServiceDirectories = "service-directories"
 
 func (w *work) service(ctx context.Context, raw string) (store.Service, error) {
 	return service(ctx, w.Queries, raw)
@@ -121,14 +124,18 @@ func (w *work) owned(ctx context.Context, id, service string) error {
 	return w.SetServiceOwner(ctx, store.SetServiceOwnerParams{ID: id, Owner: service})
 }
 
-// PutService takes a request for the service id. created says whether it was unknown. service is the caller when it is a service
-// that calls for itself, else "".
-func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRequest, by, service string) (out apigen.Service, created bool, err error) {
+// PutService takes a request for the service id. created says whether it was unknown. callerProject is the caller's token
+// service_project, "" for none. service is the caller when it is a service that calls for itself, else "".
+func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRequest, by, callerProject, service string) (out apigen.Service, created bool, err error) {
 	id, ok := containerID(rawID)
 	if !ok {
 		return out, false, Invalid("the id of a service is a UUID, which the caller chooses")
 	}
 	if err := validService(r); err != nil {
+		return out, false, err
+	}
+	project, err := n.serviceDirectoryAccess(r, callerProject, service)
+	if err != nil {
 		return out, false, err
 	}
 	err = n.work(ctx, func(w *work) error {
@@ -137,7 +144,7 @@ func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRe
 		if err != nil && !created {
 			return err
 		}
-		if err := n.request(ctx, w, id, s, created, r, by, service); err != nil {
+		if err := n.request(ctx, w, id, s, created, r, project, by, service); err != nil {
 			return err
 		}
 		if err := w.owned(ctx, id, service); err != nil {
@@ -149,7 +156,7 @@ func (n *Nodes) PutService(ctx context.Context, rawID string, r apigen.ServiceRe
 	return out, created && err == nil, err
 }
 
-func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceRequest, by, service string) error {
+func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service, created bool, r apigen.ServiceRequest, project, by, service string) error {
 	if !created && ended(s) {
 		return ErrServiceEnded
 	}
@@ -198,7 +205,17 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 			return nil
 		}
 	}
-	d := define(r, swarm.ID, node)
+	d := define(r, project, swarm.ID, node)
+	if len(d.Directories) > 0 {
+		if err := w.hasServiceDirectories(ctx, swarm); err != nil {
+			return err
+		}
+		if conflicts, err := w.directoryConflicts(ctx, swarm.ID, id, d, nil); err != nil {
+			return err
+		} else if len(conflicts) > 0 {
+			return refusal("directory-in-use", "%s", conflicts[0])
+		}
+	}
 	// It is looked at before anything changes, and said last: whoever waits for a result has to hear that.
 	no, err := n.serviceRoom(ctx, w, askedOf(id, or(s.Owner, service), swarm.ID, d))
 	if err != nil {
@@ -352,6 +369,69 @@ func (w *work) nameFree(ctx context.Context, swarm, name string) error {
 		}
 	}
 	return nil
+}
+
+// hasServiceDirectories refuses requests with directories when the swarm's acting manager lacks the service-directories ability.
+func (w *work) hasServiceDirectories(ctx context.Context, swarm store.Swarm) error {
+	if swarm.ActingNode == nil {
+		return nil
+	}
+	agent, err := w.GetDockerAgent(ctx, *swarm.ActingNode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(agent.ServiceAbilities, abilityServiceDirectories) {
+		return errAgentNoDirectories
+	}
+	return nil
+}
+
+// directoryConflicts reports active services in the same swarm that already mount a directory in d without both setting shared: true.
+func (w *work) directoryConflicts(ctx context.Context, swarm, selfID string, d apigen.ServiceDefinition, replaces []string) ([]string, error) {
+	if len(d.Directories) == 0 {
+		return nil, nil
+	}
+	others, err := w.ListServicesOf(ctx, swarm)
+	if err != nil {
+		return nil, err
+	}
+	var conflicts []string
+	for _, other := range others {
+		if other.ID == selfID || ended(other) {
+			continue
+		}
+		if other.Name != nil && slices.Contains(replaces, *other.Name) {
+			continue
+		}
+		od, err := definitionOf(other)
+		if err != nil {
+			return nil, err
+		}
+		if od == nil {
+			continue
+		}
+		otherDirs := map[string]bool{}
+		for _, dir := range od.Directories {
+			if prev, exists := otherDirs[dir.Source]; exists {
+				otherDirs[dir.Source] = prev && dir.Shared
+			} else {
+				otherDirs[dir.Source] = dir.Shared
+			}
+		}
+		for _, b := range od.Binds {
+			otherDirs[b.Source] = false
+		}
+		for _, dir := range d.Directories {
+			otherShared, mounted := otherDirs[dir.Source]
+			if mounted && !(dir.Shared && otherShared) {
+				conflicts = append(conflicts, "the directory "+dir.Source+" is already in use by service "+deref(other.Name)+" ("+other.ID+"): set shared on both services to share it")
+			}
+		}
+	}
+	return conflicts, nil
 }
 
 // define stores the definition of the present generation. Its secrets are sealed for every manager that is known now, as

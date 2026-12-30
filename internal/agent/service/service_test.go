@@ -304,10 +304,10 @@ func TestUninstallAlwaysWorks(t *testing.T) {
 func TestTheRightsOfTheDockerUnit(t *testing.T) {
 	text := "\n" + string(DockerUnitFile())
 	for _, line := range []string{
-		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH", "NoNewPrivileges=yes", "DevicePolicy=closed", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
+		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN", "NoNewPrivileges=yes", "DevicePolicy=closed", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
 		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "MemoryMax=128M", "Environment=GOMEMLIMIT=96MiB", "Restart=always", "RestartSec=2", "StartLimitIntervalSec=0",
 		"StateDirectory=nodes-agent-docker", "StateDirectoryMode=0700", "RuntimeDirectory=nodes-agent-docker", "RuntimeDirectoryMode=0700",
-		"ConfigurationDirectory=nodes-agent", "ConfigurationDirectoryMode=0700", "ReadWritePaths=/etc/nodes-agent",
+		"ConfigurationDirectory=nodes-agent", "ConfigurationDirectoryMode=0700", "ReadWritePaths=/etc/nodes-agent /srv",
 		"After=network.target docker.service nodes-agent.service", "ExecStart=/usr/local/bin/nodes-agent docker",
 	} {
 		if strings.Count(text, "\n"+line+"\n") != 1 {
@@ -321,6 +321,19 @@ func TestTheRightsOfTheDockerUnit(t *testing.T) {
 	}
 	if strings.Count(text, "\nCapabilityBoundingSet") != 1 || strings.Count(text, "\nExec") != 1 || strings.Count(text, "\nReadWritePaths") != 1 {
 		t.Error("more capabilities, another command, or another write path")
+	}
+	// Verify Install creates /srv (0755) so ProtectSystem=strict + ReadWritePaths=/srv starts on a fresh host.
+	root := t.TempDir()
+	for _, dir := range []string{"run/systemd/system", "usr/local/bin"} {
+		_ = os.MkdirAll(filepath.Join(root, dir), 0o755)
+	}
+	program := filepath.Join(t.TempDir(), "nodes-agent")
+	_ = os.WriteFile(program, []byte("bin"), 0o755)
+	if err := (Service{Root: root, Systemctl: func(...string) error { return nil }}).Install(program); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "srv")); err != nil || !info.IsDir() {
+		t.Fatalf("/srv not created on Install: %v", err)
 	}
 	for _, unit := range []string{string(UnitFile()), text, string(UpdateUnitFile())} {
 		for _, bound := range []string{"Requires", "Requisite", "BindsTo", "PartOf", "Upholds", "Conflicts", "Wants=", "PropagatesStopTo", "StopPropagatedFrom", "JoinsNamespaceOf"} {

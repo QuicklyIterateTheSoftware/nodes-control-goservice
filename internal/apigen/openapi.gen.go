@@ -1704,6 +1704,16 @@ type DefinedBind struct {
 	ReadOnly bool   `json:"readOnly"`
 }
 
+// DefinedDirectory: A managed host directory under /srv/<project>/<component>/<name>.
+type DefinedDirectory struct {
+	Name string `json:"name"`
+	// Resolved host path /srv/<project>/<component>/<name>.
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+	Shared   bool   `json:"shared"`
+}
+
 // DefinedDns is the document's schema.
 type DefinedDns struct {
 	// Empty with a resolver.
@@ -4253,16 +4263,34 @@ type Service struct {
 	// before nodes-74, or has it not or as too much. While the swarm is away it is what it was
 	// last: see liveAt of Swarm.
 	Live *ServiceLive `json:"live"`
+	// The managed host directories of the last definition, resolved to
+	// /srv/<project>/<component>/<name>. Omitted when none.
+	Directories []DefinedDirectory `json:"directories,omitempty"`
 }
 
 // ServiceBind: A file or directory of the machine that the service runs on. It keeps the
-// service there.
+// service there. Paths equal to /srv or with fewer than three segments below /srv are
+// refused.
 type ServiceBind struct {
 	// The file or directory of the machine, absolute. It has to be there.
 	Source string `json:"source"`
 	// Where it is in the container: absolute, not /, and each path once.
 	Path     string `json:"path"`
 	ReadOnly *bool  `json:"readOnly,omitempty"`
+}
+
+// ServiceDirectory: A managed host directory under /srv/<project>/<component>/<name>. It
+// keeps the service on one node.
+type ServiceDirectory struct {
+	// Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit,
+	// followed by letters, digits, ., _, or - (never . or .., no /).
+	Name string `json:"name"`
+	// Where it is in the container: absolute, not /, and each path once.
+	Path     string `json:"path"`
+	ReadOnly *bool  `json:"readOnly,omitempty"`
+	// Allow other active services in this swarm that also set shared: true to mount the same
+	// directory.
+	Shared *bool `json:"shared,omitempty"`
 }
 
 // ServiceDefinition: The request without its secrets. Null, [] or {} is what the request left
@@ -4306,9 +4334,14 @@ type ServiceDefinition struct {
 	// Null: Docker's own.
 	Dns *DefinedDns `json:"dns"`
 	// What is published on the machines.
-	Ports       []DefinedPort       `json:"ports"`
-	Volumes     []DefinedVolume     `json:"volumes"`
-	Binds       []DefinedBind       `json:"binds"`
+	Ports   []DefinedPort   `json:"ports"`
+	Volumes []DefinedVolume `json:"volumes"`
+	Binds   []DefinedBind   `json:"binds"`
+	// Project slug for managed directories under /srv/<project>/<component>/<name>.
+	Project string `json:"project,omitempty"`
+	// Component slug for managed directories under /srv/<project>/<component>/<name>.
+	Component   string              `json:"component,omitempty"`
+	Directories []DefinedDirectory  `json:"directories,omitempty"`
 	SecretFiles []DefinedSecretFile `json:"secretFiles"`
 	// Null: that of the image.
 	Health *DefinedHealth `json:"health"`
@@ -4556,7 +4589,7 @@ func (e *ServiceOperation) UnmarshalText(text []byte) (err error) {
 }
 
 // ServiceLive: A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its
-// environment, its command, its mounts and its other labels.
+// environment, its command and its other labels.
 type ServiceLive struct {
 	// Those that begin with qits.platform.deployments. - all of them.
 	Labels map[string]string `json:"labels"`
@@ -4567,8 +4600,58 @@ type ServiceLive struct {
 	Networks []ServiceLiveNetwork `json:"networks"`
 	// The DNS servers of its tasks, by address. None: Docker's own.
 	Dns []string `json:"dns"`
+	// The volume and bind mounts of its containers. Omitted by agents from before nodes-158.
+	Mounts []ServiceLiveMount `json:"mounts,omitempty"`
 	// When Docker last changed the service, by its own clock.
 	UpdatedAt *time.Time `json:"updatedAt"`
+}
+
+// ServiceLiveMountType is the document's schema.
+type ServiceLiveMountType struct{ isServiceLiveMountType string }
+
+// The values of ServiceLiveMountType. There are no others: the zero ServiceLiveMountType is no value, and is not written.
+var (
+	ServiceLiveMountTypeVolume = ServiceLiveMountType{"volume"}
+	ServiceLiveMountTypeBind   = ServiceLiveMountType{"bind"}
+)
+
+// ParseServiceLiveMountType is the ServiceLiveMountType that s names, or an *apicall.EnumError.
+func ParseServiceLiveMountType(s string) (ServiceLiveMountType, error) {
+	switch s {
+	case "volume":
+		return ServiceLiveMountTypeVolume, nil
+	case "bind":
+		return ServiceLiveMountTypeBind, nil
+	}
+	return ServiceLiveMountType{}, &apicall.EnumError{Enum: "ServiceLiveMountType", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero ServiceLiveMountType.
+func (e ServiceLiveMountType) String() string { return e.isServiceLiveMountType }
+
+// IsZero reports whether e is no value.
+func (e ServiceLiveMountType) IsZero() bool { return e == ServiceLiveMountType{} }
+
+// MarshalText refuses the zero ServiceLiveMountType.
+func (e ServiceLiveMountType) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "ServiceLiveMountType"}
+	}
+	return []byte(e.isServiceLiveMountType), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *ServiceLiveMountType) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseServiceLiveMountType(string(text))
+	return err
+}
+
+// ServiceLiveMount is the document's schema.
+type ServiceLiveMount struct {
+	Type     ServiceLiveMountType `json:"type"`
+	Source   string               `json:"source"`
+	Target   string               `json:"target"`
+	ReadOnly bool                 `json:"readOnly"`
 }
 
 // ServiceLiveNetwork is the document's schema.
@@ -4794,9 +4877,17 @@ type ServiceRequest struct {
 	Networks []ServiceNetwork  `json:"networks,omitempty"`
 	Dns      *ServiceDns       `json:"dns,omitempty"`
 	// What is published on the machines.
-	Ports       []ServicePort       `json:"ports,omitempty"`
-	Volumes     []ServiceVolume     `json:"volumes,omitempty"`
-	Binds       []ServiceBind       `json:"binds,omitempty"`
+	Ports   []ServicePort   `json:"ports,omitempty"`
+	Volumes []ServiceVolume `json:"volumes,omitempty"`
+	Binds   []ServiceBind   `json:"binds,omitempty"`
+	// Project slug for managed directories under /srv/<project>/<component>/<name>. Cross-project
+	// deployers and human admins may set any valid slug; ordinary service callers are locked to
+	// their token's service_project.
+	Project string `json:"project,omitempty"`
+	// Component slug for managed directories under /srv/<project>/<component>/<name>. Required
+	// whenever directories is non-empty.
+	Component   string              `json:"component,omitempty"`
+	Directories []ServiceDirectory  `json:"directories,omitempty"`
 	SecretFiles []ServiceSecretFile `json:"secretFiles,omitempty"`
 	Health      *ServiceHealth      `json:"health,omitempty"`
 	Update      *ServiceUpdate      `json:"update,omitempty"`
@@ -5615,7 +5706,8 @@ type Swarm struct {
 	// name: compare (compareService), existing-secret (a secret file without content),
 	// healthy-since and image-here (the fields of the result; and a version is made from an image
 	// that the node has when the registry does not give it), live (live of a service, and
-	// changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the
+	// changedAt of a node), service-directories (managed /srv/<project>/<component>/<name>
+	// directories on services), service-logs (getServiceLogs). Agents are updated one after the
 	// other, so an entry can be missing for a while. Then healthySince and imageLocal say
 	// nothing.
 	Abilities []string `json:"abilities"`
@@ -9901,8 +9993,13 @@ func CompareService400(body Problem) CompareServiceAnswer {
 // CompareService401 answers 401. Not signed in
 func CompareService401() CompareServiceAnswer { return CompareServiceAnswer{apicall.Empty(401)} }
 
-// CompareService403 answers 403. The caller has none of the roles
-func CompareService403() CompareServiceAnswer { return CompareServiceAnswer{apicall.Empty(403)} }
+// CompareService403 answers 403. directory-refused: the request names a project or /srv bind
+// that the caller may not mount, or a /srv bind with fewer than three segments below /srv. A
+// caller with none of the roles gets a 403 too, from the check of its token, with another
+// body
+func CompareService403(body Problem) CompareServiceAnswer {
+	return CompareServiceAnswer{apicall.JSON(403, body)}
+}
 
 // CompareService404 answers 404. unknown-swarm, or unknown-node: the request names one that
 // is not known
@@ -9911,9 +10008,10 @@ func CompareService404(body Problem) CompareServiceAnswer {
 }
 
 // CompareService409 answers 409. agent-too-old: the agent of the acting manager cannot
-// compare yet: it is updated by itself; too-large: the definitions in this swarm are together
-// larger than its agent reads beside another one; swarm-away: the request has secrets, and
-// the acting manager has never reported a key for them
+// compare yet or does not support service directories yet: it is updated by itself;
+// too-large: the definitions in this swarm are together larger than its agent reads beside
+// another one; swarm-away: the request has secrets, and the acting manager has never reported
+// a key for them
 func CompareService409(body Problem) CompareServiceAnswer {
 	return CompareServiceAnswer{apicall.JSON(409, body)}
 }
@@ -9997,8 +10095,11 @@ func PutService400(body Problem) PutServiceAnswer { return PutServiceAnswer{apic
 // PutService401 answers 401. Not signed in
 func PutService401() PutServiceAnswer { return PutServiceAnswer{apicall.Empty(401)} }
 
-// PutService403 answers 403. The caller has none of the roles
-func PutService403() PutServiceAnswer { return PutServiceAnswer{apicall.Empty(403)} }
+// PutService403 answers 403. directory-refused: the request names a project or /srv bind that
+// the caller may not mount, or a /srv bind with fewer than three segments below /srv. A
+// caller with none of the roles gets a 403 too, from the check of its token, with another
+// body
+func PutService403(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(403, body)} }
 
 // PutService404 answers 404. unknown-swarm, or unknown-node: the request names one that is
 // not known
@@ -10011,7 +10112,10 @@ func PutService404(body Problem) PutServiceAnswer { return PutServiceAnswer{apic
 // for them; too-large: the definitions in this swarm are together larger than its agent
 // reads; no-space: the allotment of the service that requests it has not so much memory left
 // on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a
-// node whose allotments apply; ended: it is removed or handed back
+// node whose allotments apply; ended: it is removed or handed back; directory-in-use: another
+// active service in this swarm mounts the same /srv/<project>/<component>/<name> directory
+// without both setting shared: true; agent-too-old: the acting manager does not support
+// service directories yet
 func PutService409(body Problem) PutServiceAnswer { return PutServiceAnswer{apicall.JSON(409, body)} }
 
 // OpRemoveService is the operation removeService.

@@ -905,6 +905,16 @@ components:
         source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
+    DefinedDirectory:
+      type: object
+      required: [name, source, path, readOnly, shared]
+      description: "A managed host directory under /srv/<project>/<component>/<name>."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        source: { type: string, minLength: 1, maxLength: 4096, description: "Resolved host path /srv/<project>/<component>/<name>." }
+        path: { type: string, minLength: 2, maxLength: 4096 }
+        readOnly: { type: boolean }
+        shared: { type: boolean }
     DefinedDns:
       type: object
       required: [servers, resolver]
@@ -2468,14 +2478,27 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ServiceLive"
           - type: "null"
+        directories:
+          type: array
+          description: "The managed host directories of the last definition, resolved to /srv/<project>/<component>/<name>. Omitted when none."
+          items: { $ref: "#/components/schemas/DefinedDirectory" }
     ServiceBind:
       type: object
       required: [source, path]
-      description: "A file or directory of the machine that the service runs on. It keeps the service there."
+      description: "A file or directory of the machine that the service runs on. It keeps the service there. Paths equal to /srv or with fewer than three segments below /srv are refused."
       properties:
         source: { type: string, minLength: 1, maxLength: 4096, description: "The file or directory of the machine, absolute. It has to be there." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
+    ServiceDirectory:
+      type: object
+      required: [name, path]
+      description: "A managed host directory under /srv/<project>/<component>/<name>. It keeps the service on one node."
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: "Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit, followed by letters, digits, ., _, or - (never . or .., no /)." }
+        path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
+        readOnly: { type: boolean }
+        shared: { type: boolean, description: "Allow other active services in this swarm that also set shared: true to mount the same directory." }
     ServiceDefinition:
       type: object
       required: [consumer, swarm, name, deployment, replicas, image, node, memoryMb, init, entrypoint, command, workingDirectory, user, groups, environment, labels, containerLabels, capabilities, sysctls, networks, dns, ports, volumes, binds, secretFiles, health, update, stopGraceSeconds, timeoutSeconds, volatile]
@@ -2550,6 +2573,12 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/DefinedBind" }
+        project: { type: string, maxLength: 63, description: "Project slug for managed directories under /srv/<project>/<component>/<name>." }
+        component: { type: string, maxLength: 63, description: "Component slug for managed directories under /srv/<project>/<component>/<name>." }
+        directories:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/DefinedDirectory" }
         secretFiles:
           type: array
           maxItems: 64
@@ -2688,7 +2717,7 @@ components:
     ServiceLive:
       type: object
       required: [labels, image, replicas, ports, networks, dns, updatedAt]
-      description: "A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its environment, its command, its mounts and its other labels."
+      description: "A service as Swarm has it now, at most 16 KiB of JSON. It says nothing of its environment, its command and its other labels."
       properties:
         labels:
           type: object
@@ -2706,7 +2735,19 @@ components:
           type: array
           description: "The DNS servers of its tasks, by address. None: Docker's own."
           items: { type: string }
+        mounts:
+          type: array
+          description: "The volume and bind mounts of its containers. Omitted by agents from before nodes-158."
+          items: { $ref: "#/components/schemas/ServiceLiveMount" }
         updatedAt: { type: [string, "null"], format: date-time, description: "When Docker last changed the service, by its own clock." }
+    ServiceLiveMount:
+      type: object
+      required: [type, source, target, readOnly]
+      properties:
+        type: { type: string, enum: [volume, bind] }
+        source: { type: string, maxLength: 4096 }
+        target: { type: string, maxLength: 4096 }
+        readOnly: { type: boolean }
     ServiceLiveNetwork:
       type: object
       required: [name, address]
@@ -2826,6 +2867,12 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/ServiceBind" }
+        project: { type: string, maxLength: 63, description: "Project slug for managed directories under /srv/<project>/<component>/<name>. Cross-project deployers and human admins may set any valid slug; ordinary service callers are locked to their token's service_project." }
+        component: { type: string, maxLength: 63, description: "Component slug for managed directories under /srv/<project>/<component>/<name>. Required whenever directories is non-empty." }
+        directories:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/ServiceDirectory" }
         secretFiles:
           type: array
           maxItems: 64
@@ -3242,7 +3289,7 @@ components:
           items: { type: string }
         abilities:
           type: array
-          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-directories (managed /srv/<project>/<component>/<name> directories on services), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -7630,14 +7677,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
+        "403":
+          description: "directory-refused: the request names a project or /srv bind that the caller may not mount, or a /srv bind with fewer than three segments below /srv. A caller with none of the roles gets a 403 too, from the check of its token, with another body"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-swarm, or unknown-node: the request names one that is not known"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "agent-too-old: the agent of the acting manager cannot compare yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
+          description: "agent-too-old: the agent of the acting manager cannot compare yet or does not support service directories yet: it is updated by itself; too-large: the definitions in this swarm are together larger than its agent reads beside another one; swarm-away: the request has secrets, and the acting manager has never reported a key for them"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7728,14 +7779,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
+        "403":
+          description: "directory-refused: the request names a project or /srv bind that the caller may not mount, or a /srv bind with fewer than three segments below /srv. A caller with none of the roles gets a 403 too, from the check of its token, with another body"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-swarm, or unknown-node: the request names one that is not known"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; no-space: the allotment of the service that requests it has not so much memory left on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a node whose allotments apply; ended: it is removed or handed back"
+          description: "update-running: the generation before has begun and has no result yet, or it is a takeover that is not done; name-taken: another service here has the name in this swarm; name-fixed: the name or the swarm of a service cannot change; swarm-away: the request has secrets, and no manager of the swarm has ever reported a key for them; too-large: the definitions in this swarm are together larger than its agent reads; no-space: the allotment of the service that requests it has not so much memory left on the node, for more than this service had before; no-memory-limit: it needs memoryMb on a node whose allotments apply; ended: it is removed or handed back; directory-in-use: another active service in this swarm mounts the same /srv/<project>/<component>/<name> directory without both setting shared: true; agent-too-old: the acting manager does not support service directories yet"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

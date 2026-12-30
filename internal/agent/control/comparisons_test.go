@@ -39,7 +39,7 @@ func TestAnAgentSaysWhatItCanDo(t *testing.T) {
 	if err == nil {
 		err = json.Unmarshal(raw, &body)
 	}
-	if err != nil || len(body.Abilities) != 6 {
+	if err != nil || len(body.Abilities) != 7 {
 		t.Errorf("%s, %v", raw, err)
 	}
 }

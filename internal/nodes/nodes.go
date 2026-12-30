@@ -125,6 +125,8 @@ type Nodes struct {
 	OwnUpdates bool
 	// Core are the swarm services that no allotment holds up (nodes-75).
 	Core CoreServices
+	// RefuseProjectRootMount refuses container directory mounts of bare /srv/<project> once qits-workspaces migrates (nodes-158).
+	RefuseProjectRootMount bool
 	// Personal says that a node is the computer of a person (qits-5485). nil is of a network without any.
 	Personal func(store.Node) bool
 	// LogWait is how long a question about logs waits for its answer, and the call for a clean-up for the look of the agent. 0 is 20 s.
