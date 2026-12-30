@@ -42,6 +42,11 @@ var retryBackoff = []time.Duration{
 // startUpdaterInstall launches the detached transient unit for `update --install --retry`; tests may replace it.
 var startUpdaterInstall func(ctx context.Context, program string) error
 
+// lockRetry acquires the update lock for an `update --install --retry` attempt; tests may replace it.
+var lockRetry = func(ctx context.Context, s service.Service) (func(), error) {
+	return s.Lock(ctx, 0)
+}
+
 func updateOptions(errs io.Writer, s service.Service) update.Options {
 	return update.Options{Service: s, Version: version, Build: build, Log: slog.New(slog.NewTextHandler(errs, nil)), HTTP: client}
 }
@@ -349,7 +354,7 @@ func installUpdaterRetry(ctx context.Context, errs io.Writer, s service.Service)
 		if ctx.Err() != nil || !stillCurrent() {
 			return true, nil
 		}
-		unlock, err := s.Lock(ctx, 0)
+		unlock, err := lockRetry(ctx, s)
 		if err != nil {
 			if ctx.Err() != nil {
 				return true, nil

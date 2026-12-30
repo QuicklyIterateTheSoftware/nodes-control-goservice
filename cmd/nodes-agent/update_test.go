@@ -501,6 +501,60 @@ func TestInstallUpdaterRetry(t *testing.T) {
 			t.Errorf("attempts=%d, want 3", attempts.Load())
 		}
 	})
+
+	t.Run("stops cleanly when state changes before taking lock", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(t *testing.T, p *place)
+		}{
+			{
+				name: "binary replaced",
+				mutate: func(t *testing.T, p *place) {
+					tmp := p.Binary() + ".next"
+					if err := errors.Join(os.WriteFile(tmp, []byte("newer-agent"), 0o755), os.Rename(tmp, p.Binary())); err != nil {
+						t.Errorf("replace the binary: %v", err)
+					}
+				},
+			},
+			{
+				name: "uninstalled",
+				mutate: func(t *testing.T, p *place) {
+					if err := os.Remove(p.UnitPath(service.Unit)); err != nil {
+						t.Errorf("remove unit: %v", err)
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := joined(t)
+				_ = os.Remove(p.UnitPath(service.UpdateUnit))
+				p.calls = nil
+
+				origLockRetry := lockRetry
+				t.Cleanup(func() { lockRetry = origLockRetry })
+				var lockCalls atomic.Int32
+				lockRetry = func(ctx context.Context, s service.Service) (func(), error) {
+					if lockCalls.Add(1) == 1 {
+						tc.mutate(t, p)
+					}
+					return origLockRetry(ctx, s)
+				}
+
+				if err := installUpdaterRetry(t.Context(), io.Discard, p.Service); err != nil {
+					t.Fatalf("expected clean nil after %s, got %v", tc.name, err)
+				}
+				if lockCalls.Load() != 1 {
+					t.Errorf("lockCalls=%d, want 1", lockCalls.Load())
+				}
+				if len(p.calls) != 0 {
+					t.Errorf("unexpected systemctl calls: %q", p.calls)
+				}
+				if p.UpdaterInstalled() {
+					t.Errorf("updater unexpectedly installed")
+				}
+			})
+		}
+	})
 }
 
 // End-to-end subprocess test: with a slow systemctl that times out on the first attempt,
