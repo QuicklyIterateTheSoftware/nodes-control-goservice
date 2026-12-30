@@ -1,7 +1,12 @@
 package server_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +20,9 @@ import (
 func TestTheLine(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "laptop")
+	_, script := fetch(t, e.URL+"/join/sh")
+	rawSum := sha256.Sum256([]byte(script))
+	sum := hex.EncodeToString(rawSum[:])
 	invite := func(at, more string) (out struct{ Token, Line string }) {
 		t.Helper()
 		was := e.URL
@@ -23,10 +31,12 @@ func TestTheLine(t *testing.T) {
 		e.Must(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"`+more+`}`, &out)
 		return out
 	}
-	const start = "curl --proto '=https' -fsSL https://"
 	for _, more := range []string{"", `,"outside":false`} {
-		if out := invite(e.URL, more); out.Line != start+"nodes.example.org/join/sh | sudo env QITS_NODES_TOKEN='"+out.Token+"' sh" {
-			t.Error(out.Line)
+		out := invite(e.URL, more)
+		want := `(t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL https://nodes.example.org/join/sh/` + sum +
+			` -o "$t" && printf '%s  %s\n' '` + sum + `' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='` + out.Token + `' sh "$t")`
+		if out.Line != want {
+			t.Errorf("got\n%s\nwant\n%s", out.Line, want)
 		}
 	}
 	// The port 443 is left out everywhere, and the check before the invitation goes to the address without it.
@@ -35,10 +45,11 @@ func TestTheLine(t *testing.T) {
 		at := "https://nodes.public.example.org" + port.named
 		out := invite(e.Serve(t, e.Nodes, nil), `,"outside":true`)
 		key, _ := downloadkey.FromToken(out.Token, nodes.TokenPrefix)
-		if len(key) != downloadkey.KeyLen || out.Line != "curl --proto '=https' -fsSL -H 'Qits-Key: "+key+"' "+at+"/join/sh"+
-			" | sudo env QITS_NODES_TOKEN='"+out.Token+"' QITS_NODES_URL='"+at+"'"+
-			" QITS_NODES_AUDIENCE='nodes-control.example.org' QITS_NODES_FILES='"+at+"/join' sh" {
-			t.Error(port.of, out.Line)
+		want := `(t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL -H 'Qits-Key: ` + key + `' ` + at + `/join/sh/` + sum +
+			` -o "$t" && printf '%s  %s\n' '` + sum + `' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='` + out.Token + `' QITS_NODES_URL='` + at + `'` +
+			` QITS_NODES_AUDIENCE='nodes-control.example.org' QITS_NODES_FILES='` + at + `/join' sh "$t")`
+		if len(key) != downloadkey.KeyLen || out.Line != want {
+			t.Errorf("%s:\ngot\n%s\nwant\n%s", port.of, out.Line, want)
 		}
 	}
 	e.Outside.Port = ""
@@ -69,9 +80,14 @@ func TestTheLine(t *testing.T) {
 		invite(e.URL, "")
 		e.Outside.Fail(c.host, http.StatusOK)
 	}
-	// The join answers, and the script does not.
+	// Without a loaded agent release, CreateJoinToken answers 503 unavailable with Retry-After: 60.
 	e.Store.Release("")
-	refused(e.URL, "(the join script: the answer is 503)")
+	for _, more := range []string{"", `,"outside":true`} {
+		status, hdr, body := e.Call(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"`+more+`}`)
+		if status != http.StatusServiceUnavailable || hdr.Get("Retry-After") != "60" || !strings.Contains(string(body), `"unavailable"`) {
+			t.Errorf("without release (%s): %d %s %s", more, status, hdr.Get("Retry-After"), body)
+		}
+	}
 	e.Store.Release(testkit.AgentVersion)
 	e.Outside.None = true
 	closed := e.Serve(t, e.Nodes, nil)
@@ -129,7 +145,86 @@ func TestTheLineOfATokenOfBefore(t *testing.T) {
 	e := testkit.Start(t)
 	d := server.Deps{Nodes: e.Nodes, Outside: server.NewOutside("nodes.public."+testkit.Domain, "8443")}
 	token := nodes.TokenPrefix + strings.Repeat("A", 43) + "." + strings.Repeat("B", 43)
-	if line := server.JoinLine(d, token, true); !strings.HasPrefix(line, "curl --proto '=https' -fsSL https://nodes.public.example.org:8443/join/sh | ") {
-		t.Error(line)
+	sum := strings.Repeat("a", 64)
+	want := `(t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL https://nodes.public.example.org:8443/join/sh/` + sum + ` -o "$t" && `
+	if line := server.JoinLine(d, token, sum, true); !strings.HasPrefix(line, want) {
+		t.Errorf("got\n%s\nwant prefix\n%s", line, want)
 	}
+}
+
+// Running the generated one-liner in sh verifies the script's SHA-256 before sudo, removes its temp file on both
+// success and failure, and does not alter the caller's EXIT trap.
+func TestTheLineRunsInSh(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+	var out struct{ Token, Line string }
+	e.Must(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"}`, &out)
+	_, script := fetch(t, e.URL+"/join/sh")
+
+	run := func(t *testing.T, served string, curlExit int) (string, error, bool) {
+		t.Helper()
+		dir := t.TempDir()
+		tmp := filepath.Join(dir, "tmp")
+		if err := os.Mkdir(tmp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		servedFile := filepath.Join(dir, "served.sh")
+		if err := os.WriteFile(servedFile, []byte(served), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sudoMarker := filepath.Join(dir, "sudo-ran")
+		stub := func(name, body string) {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stub("curl", `out=
+while [ $# -gt 0 ]; do
+  if [ "$1" = -o ]; then out="$2"; shift; fi
+  shift
+done
+if [ "$CURL_EXIT" != 0 ]; then exit "$CURL_EXIT"; fi
+cat "$SERVED_FILE" > "$out"`)
+		stub("sudo", `echo "ran:$*" > "$SUDO_MARKER"`)
+
+		// Run inside a parent shell that sets its own EXIT trap; the subshell must not overwrite it.
+		parentTrap := filepath.Join(dir, "parent-trap")
+		cmd := exec.Command("sh", "-c", `trap 'echo kept > "$PARENT_TRAP"' EXIT; `+out.Line)
+		cmd.Env = []string{
+			"PATH=" + dir + ":" + os.Getenv("PATH"),
+			"TMPDIR=" + tmp,
+			"SERVED_FILE=" + servedFile,
+			"SUDO_MARKER=" + sudoMarker,
+			"PARENT_TRAP=" + parentTrap,
+			"CURL_EXIT=" + string(rune('0'+curlExit)),
+		}
+		combined, err := cmd.CombinedOutput()
+		if left, _ := os.ReadDir(tmp); len(left) != 0 {
+			t.Errorf("temp files left behind: %v", left)
+		}
+		if trapOut, _ := os.ReadFile(parentTrap); strings.TrimSpace(string(trapOut)) != "kept" {
+			t.Errorf("caller EXIT trap was altered: %q", trapOut)
+		}
+		_, sudoErr := os.Stat(sudoMarker)
+		return string(combined), err, sudoErr == nil
+	}
+
+	t.Run("unchanged script runs sudo", func(t *testing.T) {
+		combined, err, ran := run(t, script, 0)
+		if err != nil || !ran {
+			t.Errorf("err=%v ran=%v out=%s", err, ran, combined)
+		}
+	})
+	t.Run("tampered script is refused before sudo", func(t *testing.T) {
+		combined, err, ran := run(t, script+"\necho pwned\n", 0)
+		if err == nil || ran {
+			t.Errorf("tampered script should fail before sudo: err=%v ran=%v out=%s", err, ran, combined)
+		}
+	})
+	t.Run("curl failure skips sudo and cleans up", func(t *testing.T) {
+		combined, err, ran := run(t, script, 1)
+		if err == nil || ran {
+			t.Errorf("curl failure should fail before sudo: err=%v ran=%v out=%s", err, ran, combined)
+		}
+	})
 }

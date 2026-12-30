@@ -26,7 +26,7 @@ func TestOutsideUntil(t *testing.T) {
 	opened := func(context.Context, string) error { return nil }
 	invite := func(target string, ttl time.Duration, open func(context.Context, string) error) string {
 		t.Helper()
-		token, err := e.Nodes.Invite(ctx, target, false, ttl, nil, "a test", open)
+		token, err := e.Nodes.Invite(ctx, target, false, ttl, nil, "a test", nil, open)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestTheKeyEndsNoLaterThanTheNeedForThePublicAddress(t *testing.T) {
 	var ended []string
 	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain,
 		Now: ticking{e.Clock}.Now, Random: e.Random, Log: e.Nodes.Log, EndKey: func(id string, _ time.Time) { ended = append(ended, id) }})
-	token, err := other.Invite(ctx, "laptop", false, time.Hour, nil, "a test", func(context.Context, string) error { return nil })
+	token, err := other.Invite(ctx, "laptop", false, time.Hour, nil, "a test", nil, func(context.Context, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +135,11 @@ func TestTheQuestionOfAnInvitation(t *testing.T) {
 		ttl    time.Duration
 		memory *int32
 	}{"no such target": {"nowhere", time.Hour, nil}, "a wrong lifetime": {"laptop", time.Second, nil}, "a wrong limit": {"laptop", time.Hour, &low}, "no target": {"", time.Hour, nil}} {
-		if _, err := e.Nodes.Invite(ctx, call.target, false, call.ttl, call.memory, "a test", open); err == nil || errors.Is(err, closed) || asked != 0 {
+		if _, err := e.Nodes.Invite(ctx, call.target, false, call.ttl, call.memory, "a test", nil, open); err == nil || errors.Is(err, closed) || asked != 0 {
 			t.Errorf("%s: %v, asked %d times", what, err, asked)
 		}
 	}
-	if _, err := e.Nodes.Invite(ctx, "laptop", false, time.Hour, nil, "a test", open); !errors.Is(err, closed) || asked != 1 {
+	if _, err := e.Nodes.Invite(ctx, "laptop", false, time.Hour, nil, "a test", nil, open); !errors.Is(err, closed) || asked != 1 {
 		t.Errorf("%v, asked %d times", err, asked)
 	}
 	if ended := e.Ended.Take(); len(ended) != 0 {
@@ -147,5 +147,79 @@ func TestTheQuestionOfAnInvitation(t *testing.T) {
 	}
 	if _, err := e.Nodes.Join(ctx, earlier, keysOf("laptop")); err != nil {
 		t.Errorf("the earlier token: %v", err)
+	}
+}
+
+// Stored join scripts stay while an active or recently-used token references them (or during the grace window), and
+// CleanUp prunes unreferenced ones afterward.
+func TestJoinScriptPruning(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop", "nas")
+	ctx := t.Context()
+	sha1 := "1111111111111111111111111111111111111111111111111111111111111111"
+	sha2 := "2222222222222222222222222222222222222222222222222222222222222222"
+	s1 := &nodes.JoinScript{SHA256: sha1, AgentVersion: "2026.1224.1", Script: "#!/bin/sh\necho v1\n"}
+	s2 := &nodes.JoinScript{SHA256: sha2, AgentVersion: "2026.1224.2", Script: "#!/bin/sh\necho v2\n"}
+
+	tok1, err := e.Nodes.Invite(ctx, "laptop", false, 2*time.Hour, nil, "a test", s1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Nodes.Invite(ctx, "nas", false, 2*time.Hour, nil, "a test", s2, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok, err := e.Nodes.JoinScript(ctx, sha1)
+	if err != nil || !ok || got != s1.Script {
+		t.Fatalf("JoinScript(sha1) = %q, %v, %v", got, ok, err)
+	}
+	if has, err := e.Nodes.HasJoinScriptAgentVersion(ctx, "2026.1224.1"); err != nil || !has {
+		t.Fatalf("HasJoinScriptAgentVersion(v1) = %v, %v", has, err)
+	}
+
+	// Revoke nas immediately: s2 is still within its 1h grace window, so CleanUp keeps it.
+	if _, err := e.Nodes.Uninvite(ctx, "nas", "a test"); err != nil {
+		t.Fatal(err)
+	}
+	e.Clock.Add(30 * time.Minute)
+	if err := e.Nodes.CleanUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := e.Nodes.JoinScript(ctx, sha2); err != nil || !ok {
+		t.Errorf("s2 pruned before grace window: ok=%v err=%v", ok, err)
+	}
+
+	// Past grace window: s2 is pruned; s1 is still referenced by active tok1 so it stays.
+	e.Clock.Add(31 * time.Minute)
+	if err := e.Nodes.CleanUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := e.Nodes.JoinScript(ctx, sha2); err != nil || ok {
+		t.Errorf("s2 not pruned after grace window: ok=%v err=%v", ok, err)
+	}
+	if has, err := e.Nodes.HasJoinScriptAgentVersion(ctx, "2026.1224.2"); err != nil || has {
+		t.Errorf("HasJoinScriptAgentVersion(v2) = %v, %v; want false", has, err)
+	}
+	if _, ok, err := e.Nodes.JoinScript(ctx, sha1); err != nil || !ok {
+		t.Errorf("s1 pruned while tok1 is active: ok=%v err=%v", ok, err)
+	}
+
+	// Use tok1: s1 stays during UsedKeyLife (15m), then is pruned once past UsedKeyLife.
+	if _, err := e.Nodes.Join(ctx, tok1.Token, keysOf("laptop")); err != nil {
+		t.Fatal(err)
+	}
+	e.Clock.Add(10 * time.Minute)
+	if err := e.Nodes.CleanUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := e.Nodes.JoinScript(ctx, sha1); err != nil || !ok {
+		t.Errorf("s1 pruned during UsedKeyLife: ok=%v err=%v", ok, err)
+	}
+	e.Clock.Add(10 * time.Minute)
+	if err := e.Nodes.CleanUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := e.Nodes.JoinScript(ctx, sha1); err != nil || ok {
+		t.Errorf("s1 not pruned after UsedKeyLife: ok=%v err=%v", ok, err)
 	}
 }

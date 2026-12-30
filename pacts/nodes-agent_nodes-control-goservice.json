@@ -16975,9 +16975,12 @@
         {
           "name": "a join while the service has no database",
           "params": {
+            "platform": "linux-amd64",
             "publicKey": "c3BhcmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "signingKey": "hbbeyooSVGSpSqyKD7jaTl9Hzkn3/2eB+KCxbYWEHR8=",
-            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+            "token": "qits_node_AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+            "version": "2026.0101.000000"
           }
         }
       ],
@@ -22355,7 +22358,9 @@
         {
           "name": "a release of the agent",
           "params": {
-            "platform": "linux-amd64"
+            "platform": "linux-amd64",
+            "sha256": "2a301d8831e6a4dabdf4c0731df90c703b574fbbbcef88fe734d69cfbb9e2990",
+            "version": "2026.1224.93000"
           }
         }
       ],
@@ -22405,7 +22410,8 @@
         {
           "name": "a release of the agent, downloaded too often",
           "params": {
-            "platform": "linux-amd64"
+            "platform": "linux-amd64",
+            "version": "2026.1224.93000"
           }
         }
       ],
@@ -22455,6 +22461,7 @@
         {
           "name": "no release of the agent",
           "params": {
+            "authorization": "Bearer contract-qits-admin",
             "platform": "linux-amd64"
           }
         }

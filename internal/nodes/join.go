@@ -45,11 +45,20 @@ func hash(token string) []byte {
 	return sum[:]
 }
 
+// JoinScript is an immutable rendered join script stored alongside a join token so open invitations keep working across
+// nodes-control releases.
+type JoinScript struct {
+	SHA256       string
+	AgentVersion string
+	Script       string
+}
+
 // Invite makes a join token for a node, or with create for a new one of that name. It is in the answer and nowhere else. With memory, the node
-// gets that limit when it joins; with nil it keeps its own. open is for a machine outside, and nil for one inside: it
+// gets that limit when it joins; with nil it keeps its own. script, when non-nil, is stored in join_script and referenced
+// by the token in the same transaction. open is for a machine outside, and nil for one inside: it
 // returns once the public address answers with key, a download key of no token, and has to keep it open until Invite
 // returns. When it fails, no node and no token is made, and an earlier token still works.
-func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time.Duration, memory *int32, by string, open func(ctx context.Context, key string) error) (apigen.JoinToken, error) {
+func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time.Duration, memory *int32, by string, script *JoinScript, open func(ctx context.Context, key string) error) (apigen.JoinToken, error) {
 	if ttl < MinTTL || ttl > MaxTTL {
 		return apigen.JoinToken{}, Invalid("a join token works for %d to %d minutes", int(MinTTL.Minutes()), int(MaxTTL.Minutes()))
 	}
@@ -123,8 +132,17 @@ func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time
 		if err := n.endKey(ctx, t, node.ID, 0); err != nil { // of the token it replaces
 			return err
 		}
+		var scriptSHA *string
+		if script != nil {
+			if err := t.PutJoinScript(ctx, store.PutJoinScriptParams{
+				Sha256: script.SHA256, AgentVersion: script.AgentVersion, Script: script.Script, CreatedAt: n.now(),
+			}); err != nil {
+				return err
+			}
+			scriptSHA = &script.SHA256
+		}
 		if err := t.PutJoinToken(ctx, store.PutJoinTokenParams{
-			NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory, KeyID: &keyID, KeyExpiresAt: &expires, Outside: &outside,
+			NodeID: node.ID, TokenHash: hash(token), CreatedBy: by, ExpiresAt: expires, MemoryLimitMb: memory, KeyID: &keyID, KeyExpiresAt: &expires, Outside: &outside, ScriptSha256: scriptSHA,
 		}); err != nil {
 			return err
 		}
@@ -141,6 +159,23 @@ func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time
 	return apigen.JoinToken{Token: full, ExpiresAt: expires, Node: out,
 		Line: "", // the server knows where its script is
 	}, nil
+}
+
+// JoinScript returns the stored join script for sha256, or false when unknown.
+func (n *Nodes) JoinScript(ctx context.Context, sha256 string) (string, bool, error) {
+	script, err := store.New(n.Pool).GetJoinScript(ctx, sha256)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return script, true, nil
+}
+
+// HasJoinScriptAgentVersion reports whether any stored join script pins version.
+func (n *Nodes) HasJoinScriptAgentVersion(ctx context.Context, version string) (bool, error) {
+	return store.New(n.Pool).HasJoinScriptAgentVersion(ctx, version)
 }
 
 // Uninvite takes a node's join token back.

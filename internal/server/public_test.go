@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -26,8 +27,12 @@ import (
 // not there. The public ingress asks for a download key before the script and the agent.
 func TestWhatIsPublic(t *testing.T) {
 	e := testkit.Start(t)
-	e.URL = e.Public(t, nil)
 	e.Sync(t, "laptop")
+	e.Token(t, "laptop")
+	_, script := fetch(t, e.URL+"/join/sh")
+	scriptSum := sha256.Sum256([]byte(script))
+	shaHex := hex.EncodeToString(scriptSum[:])
+	e.URL = e.Public(t, nil)
 	var spec struct {
 		Paths map[string]map[string]any
 	}
@@ -35,10 +40,14 @@ func TestWhatIsPublic(t *testing.T) {
 		t.Fatalf("%d paths, %v", len(spec.Paths), err)
 	}
 	paths := []string{"/", "/nodes", "/nodes/", "/nodes/q/health", "/nodes/q/health/ready", "/nodes/q/openapi", "/join/", "/join/x", "/join/sh/",
-		"/join/nodes-agent", "/join/nodes-agent/", "/join/nodes-agent/linux-386", "/nodes/api/agent", "/nodes/api/agent/", "/nodes/api/agent/x",
+		"/join/sh/not-a-hash", "/join/sh/" + strings.ToUpper(shaHex), "/join/sh/" + strings.Repeat("0", 64), "/join/sh/" + shaHex,
+		"/join/nodes-agent", "/join/nodes-agent/", "/join/nodes-agent/linux-386",
+		"/join/nodes-agent/2026.0101.000000/linux-amd64", "/join/nodes-agent/" + testkit.AgentVersion + "/linux-386",
+		"/join/nodes-agent/" + testkit.AgentVersion + "/linux-amd64", "/join/nodes-agent/" + testkit.AgentVersion + "/linux-arm64",
+		"/nodes/api/agent", "/nodes/api/agent/", "/nodes/api/agent/x",
 		"/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64", "/join/../nodes/api/nodes", "/nodes/api/agent/../nodes", "//join", "/JOIN", "/join/%73h/x", "/join/sh", "/join/probe", "/join/probe/x"}
 	for path := range spec.Paths {
-		paths = append(paths, strings.NewReplacer("{platform}", "linux-amd64", "{node}", "laptop", "{caller}", "laptop", "{callee}", "laptop", "{suggestion}", testkit.ID(1)).Replace(path))
+		paths = append(paths, strings.NewReplacer("{platform}", "linux-amd64", "{version}", testkit.AgentVersion, "{sha256}", shaHex, "{node}", "laptop", "{caller}", "laptop", "{callee}", "laptop", "{suggestion}", testkit.ID(1)).Replace(path))
 	}
 	var open []string
 	for _, path := range paths {
@@ -59,7 +68,15 @@ func TestWhatIsPublic(t *testing.T) {
 		}
 	}
 	slices.Sort(open)
-	want := []string{"GET /join/nodes-agent/linux-amd64", "GET /join/nodes-agent/linux-arm64", "GET /join/sh", "POST /join"}
+	want := []string{
+		"GET /join/nodes-agent/" + testkit.AgentVersion + "/linux-amd64",
+		"GET /join/nodes-agent/" + testkit.AgentVersion + "/linux-arm64",
+		"GET /join/nodes-agent/linux-amd64",
+		"GET /join/nodes-agent/linux-arm64",
+		"GET /join/sh",
+		"GET /join/sh/" + shaHex,
+		"POST /join",
+	}
 	if !slices.Equal(open, want) {
 		t.Errorf("public are\n%s\nwant\n%s", strings.Join(open, "\n"), strings.Join(want, "\n"))
 	}

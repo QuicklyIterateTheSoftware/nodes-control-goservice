@@ -35,7 +35,7 @@ func Public(d Deps) http.Handler {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == PublicPrefix:
 			api.ServeHTTP(w, r)
-		case r.Method == http.MethodGet && (r.URL.Path == PublicPrefix+"/sh" || isProgramPath(r.URL.Path)):
+		case r.Method == http.MethodGet && (isScriptPath(r.URL.Path) || isProgramPath(r.URL.Path)):
 			downloads.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
@@ -43,8 +43,24 @@ func Public(d Deps) http.Handler {
 	})
 }
 
-// isProgramPath is the path of the agent for a platform.
+// isScriptPath is /join/sh or /join/sh/<64 lowercase hex>.
+func isScriptPath(path string) bool {
+	if path == PublicPrefix+"/sh" {
+		return true
+	}
+	sum, ok := strings.CutPrefix(path, PublicPrefix+"/sh/")
+	return ok && isSHA256(sum)
+}
+
+// isProgramPath is /join/nodes-agent/<platform> or /join/nodes-agent/<version>/<platform>.
 func isProgramPath(path string) bool {
-	platform, ok := strings.CutPrefix(path, PublicPrefix+"/nodes-agent/")
-	return ok && slices.Contains(programs.Platforms, platform)
+	rest, ok := strings.CutPrefix(path, PublicPrefix+"/nodes-agent/")
+	if !ok {
+		return false
+	}
+	if slices.Contains(programs.Platforms, rest) {
+		return true
+	}
+	version, platform, ok := strings.Cut(rest, "/")
+	return ok && programs.ValidVersion(version) && slices.Contains(programs.Platforms, platform)
 }

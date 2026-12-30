@@ -227,6 +227,28 @@ func (q *Queries) DeleteTestsWith(ctx context.Context, nodeID string) error {
 	return err
 }
 
+const deleteUnusedJoinScripts = `-- name: DeleteUnusedJoinScripts :exec
+DELETE FROM join_script js
+WHERE js.created_at < $1::timestamptz
+  AND NOT EXISTS (
+    SELECT FROM join_token jt
+    WHERE jt.script_sha256 = js.sha256
+      AND jt.expires_at > $2::timestamptz
+      AND (jt.used_at IS NULL OR jt.used_at + make_interval(secs => $3::float8) > $2::timestamptz)
+  )
+`
+
+type DeleteUnusedJoinScriptsParams struct {
+	Before         time.Time
+	Now            time.Time
+	UsedKeySeconds float64
+}
+
+func (q *Queries) DeleteUnusedJoinScripts(ctx context.Context, arg DeleteUnusedJoinScriptsParams) error {
+	_, err := q.db.Exec(ctx, deleteUnusedJoinScripts, arg.Before, arg.Now, arg.UsedKeySeconds)
+	return err
+}
+
 const deleteUpdaterQuestion = `-- name: DeleteUpdaterQuestion :exec
 DELETE FROM agent_updater_question WHERE node_id = $1
 `
@@ -281,8 +303,19 @@ func (q *Queries) GetDownloadKey(ctx context.Context) ([]byte, error) {
 	return seed, err
 }
 
+const getJoinScript = `-- name: GetJoinScript :one
+SELECT script FROM join_script WHERE sha256 = $1
+`
+
+func (q *Queries) GetJoinScript(ctx context.Context, sha256 string) (string, error) {
+	row := q.db.QueryRow(ctx, getJoinScript, sha256)
+	var script string
+	err := row.Scan(&script)
+	return script, err
+}
+
 const getJoinToken = `-- name: GetJoinToken :one
-SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at, key_id, key_expires_at, outside FROM join_token WHERE token_hash = $1
+SELECT node_id, token_hash, created_by, memory_limit_mb, expires_at, used_at, key_id, key_expires_at, outside, script_sha256 FROM join_token WHERE token_hash = $1
 `
 
 func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken, error) {
@@ -298,6 +331,7 @@ func (q *Queries) GetJoinToken(ctx context.Context, tokenHash []byte) (JoinToken
 		&i.KeyID,
 		&i.KeyExpiresAt,
 		&i.Outside,
+		&i.ScriptSha256,
 	)
 	return i, err
 }
@@ -460,6 +494,17 @@ func (q *Queries) GetSuggestion(ctx context.Context, id string) (Suggestion, err
 		&i.Settled,
 	)
 	return i, err
+}
+
+const hasJoinScriptAgentVersion = `-- name: HasJoinScriptAgentVersion :one
+SELECT EXISTS (SELECT FROM join_script WHERE agent_version = $1)
+`
+
+func (q *Queries) HasJoinScriptAgentVersion(ctx context.Context, agentVersion string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasJoinScriptAgentVersion, agentVersion)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertAllowedPort = `-- name: InsertAllowedPort :exec
@@ -1283,12 +1328,34 @@ func (q *Queries) PutDownloadKey(ctx context.Context, arg PutDownloadKeyParams) 
 	return result.RowsAffected(), nil
 }
 
+const putJoinScript = `-- name: PutJoinScript :exec
+INSERT INTO join_script (sha256, agent_version, script, created_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (sha256) DO NOTHING
+`
+
+type PutJoinScriptParams struct {
+	Sha256       string
+	AgentVersion string
+	Script       string
+	CreatedAt    time.Time
+}
+
+func (q *Queries) PutJoinScript(ctx context.Context, arg PutJoinScriptParams) error {
+	_, err := q.db.Exec(ctx, putJoinScript,
+		arg.Sha256,
+		arg.AgentVersion,
+		arg.Script,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const putJoinToken = `-- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside, script_sha256) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
   memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at,
-  outside = excluded.outside
+  outside = excluded.outside, script_sha256 = excluded.script_sha256
 `
 
 type PutJoinTokenParams struct {
@@ -1300,6 +1367,7 @@ type PutJoinTokenParams struct {
 	KeyID         *string
 	KeyExpiresAt  *time.Time
 	Outside       *bool
+	ScriptSha256  *string
 }
 
 func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) error {
@@ -1312,6 +1380,7 @@ func (q *Queries) PutJoinToken(ctx context.Context, arg PutJoinTokenParams) erro
 		arg.KeyID,
 		arg.KeyExpiresAt,
 		arg.Outside,
+		arg.ScriptSha256,
 	)
 	return err
 }

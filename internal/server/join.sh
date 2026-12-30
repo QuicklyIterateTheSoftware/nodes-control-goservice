@@ -2,13 +2,13 @@
 # Makes this machine a node of the network of {{DOMAIN}}, or brings the agent of one up to date. The whole line, with
 # the token, comes from `qits nodes invite --node <this machine>`:
 #
-#   curl --proto '=https' -fsSL {{URL}}/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
+#   (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL {{URL}}/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' sh "$t")
 #
 # or, for a machine outside, at the public host, which gives out the script and the agent only with the download key
 # that is in the token:
 #
-#   curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh | sudo env \
-#     QITS_NODES_TOKEN='<token>' QITS_NODES_URL='...' QITS_NODES_AUDIENCE='...' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+#   (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL -H 'Qits-Key: <key>' https://nodes.public.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env \
+#     QITS_NODES_TOKEN='<token>' QITS_NODES_URL='...' QITS_NODES_AUDIENCE='...' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh "$t")
 #
 # The public host is named with :8443 where the public ingress has that port, and without a port on 443.
 #
@@ -23,7 +23,7 @@
 # sets, beside the token:
 #   QITS_NODES_URL       the control service
 #   QITS_NODES_AUDIENCE  whom the agent's tokens are for, when the URL does not say it
-#   QITS_NODES_FILES     where the agent is: as nodes-agent/<platform> when it ends with /join (the public host of the
+#   QITS_NODES_FILES     where the agent is: as nodes-agent/<version>/<platform> when it ends with /join (the public host of the
 #                        control service), else as nodes-agent-<platform>/<version> (the public files of qits-artifacts)
 #
 # Everything is in main, called on the last line, so a download that is cut short runs nothing.
@@ -58,8 +58,8 @@ main() {
     *) die "there is no agent for $(uname -m)." ;;
   esac
   case "${QITS_NODES_FILES:-}" in
-    '') from="$url/join/nodes-agent/$platform" ;;
-    */join) from="$QITS_NODES_FILES/nodes-agent/$platform" ;;
+    '') from="$url/join/nodes-agent/$version/$platform" ;;
+    */join) from="$QITS_NODES_FILES/nodes-agent/$version/$platform" ;;
     *) from="$QITS_NODES_FILES/nodes-agent-$platform/$version" ;;
   esac
   case "$url $from" in

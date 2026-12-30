@@ -11,8 +11,7 @@ import (
 )
 
 // OpenPaths are the only paths that answer without a credential, on an exact match: the deployer's
-// health probes, the names (they go into the public DNS zone), the join (its token is the proof) with the
-// agent that a new machine downloads for it (a program that is no secret), and
+// health probes, the names (they go into the public DNS zone), the join (its token is the proof), and
 // the calls of the agents (each carries a signed token of its own). Those that are operations are the ones that
 // docs/openapi.yml marks with x-qits-open.
 var OpenPaths = []string{
@@ -22,9 +21,6 @@ var OpenPaths = []string{
 	"/nodes/q/health/started",
 	"/nodes/api/names",
 	"/join",
-	"/join/sh",
-	"/join/nodes-agent/linux-amd64",
-	"/join/nodes-agent/linux-arm64",
 	"/nodes/api/agent/peers",
 	"/nodes/api/agent/report",
 	"/nodes/api/agent/resources",
@@ -32,9 +28,12 @@ var OpenPaths = []string{
 	"/nodes/api/agent/update",
 }
 
-// OpenPrefixes are the calls of the agents about containers and services, most of which have an id in their path. They and all below them
-// are open in the same way: each checks the agent's token itself.
+// OpenPrefixes are the join script and agent downloads (both current and pinned versions), and the calls of the agents
+// about containers and services, most of which have an id in their path. They and all below them are open in the same
+// way: each agent call checks its token itself.
 var OpenPrefixes = []string{
+	"/join/sh",
+	"/join/nodes-agent",
 	"/nodes/api/agent/containers",
 	"/nodes/api/agent/container-logs",
 	"/nodes/api/agent/service-comparisons",

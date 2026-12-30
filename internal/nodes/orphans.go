@@ -212,9 +212,18 @@ func (n *Nodes) CleanUp(ctx context.Context) error {
 		if err := w.DeleteOldRemovedImages(ctx, n.now().Add(-removedImagesFor)); err != nil {
 			return err
 		}
+		now := n.now()
+		if err := w.DeleteUnusedJoinScripts(ctx, store.DeleteUnusedJoinScriptsParams{
+			Before: now.Add(-joinScriptGrace), Now: now, UsedKeySeconds: UsedKeyLife.Seconds(),
+		}); err != nil {
+			return err
+		}
 		return n.dropOldQuestions(ctx, w)
 	})
 }
+
+// joinScriptGrace is how long an unreferenced join_script row stays before CleanUp prunes it.
+const joinScriptGrace = time.Hour
 
 // KeepCleaningUp does CleanUp every so often, until ctx ends.
 func (n *Nodes) KeepCleaningUp(ctx context.Context, every time.Duration) {
