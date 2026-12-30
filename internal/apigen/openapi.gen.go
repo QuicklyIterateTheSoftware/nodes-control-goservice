@@ -357,6 +357,9 @@ type AgentRolloutNode struct {
 	// What the updater of this node waits for before installing the offered build, and since
 	// when; null when it does not wait.
 	Waiting *AgentUpdateWait `json:"waiting"`
+	// Since when this node has been behind the offered build, persisting across releases until it
+	// becomes current; null when current or not yet asked.
+	BehindSince *time.Time `json:"behindSince"`
 }
 
 // AgentRolloutNodeState: current: it has the build that this service offers, or that of a

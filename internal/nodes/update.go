@@ -75,10 +75,12 @@ func (a UpdateAsk) by() string {
 // A node with the agent of a later release keeps it, and nobody waits for it: the service was put back to an earlier
 // release, whose fault may be the service's alone, and each change of the agent restarts the network of the node.
 type rollout struct {
-	newest Release
-	now    time.Time
-	nodes  []store.Node // that have joined, in their order
-	rows   map[string]store.AgentUpdate
+	newest  Release
+	now     time.Time
+	nodes   []store.Node // that have joined, in their order
+	rows    map[string]store.AgentUpdate
+	behind  map[string]store.AgentUpdateBehind
+	gateway map[string]bool
 
 	ownUpdates bool
 	personal   func(store.Node) bool
@@ -95,43 +97,158 @@ func (n *Nodes) readRollout(ctx context.Context, q *store.Queries, newest Releas
 	if err != nil {
 		return nil, err
 	}
+	behind, err := q.ListAgentUpdateBehind(ctx)
+	if err != nil {
+		return nil, err
+	}
 	public, err := publicAddresses(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	r := &rollout{newest: newest, now: now, rows: map[string]store.AgentUpdate{}, ownUpdates: n.OwnUpdates, personal: n.personal}
+	r := &rollout{
+		newest:     newest,
+		now:        now,
+		rows:       map[string]store.AgentUpdate{},
+		behind:     map[string]store.AgentUpdateBehind{},
+		gateway:    map[string]bool{},
+		ownUpdates: n.OwnUpdates,
+		personal:   n.personal,
+	}
 	for _, row := range rows {
 		r.rows[row.NodeID] = row
 	}
-	gateway := map[string]bool{}
+	for _, row := range behind {
+		r.behind[row.NodeID] = row
+	}
 	for _, p := range public {
-		gateway[p.NodeID] = true
+		r.gateway[p.NodeID] = true
 	}
 	r.nodes = slices.DeleteFunc(all, func(m store.Node) bool { return m.Address == nil })
-	r.sort(gateway)
+	r.sort()
 	return r, nil
 }
 
-func (r *rollout) sort(gateway map[string]bool) {
-	last := func(m store.Node) int {
+func (r *rollout) rank(m store.Node) int {
+	switch {
+	case r.rows[m.ID].PlatformHost:
+		return 2
+	case r.gateway[m.ID]:
+		return 1
+	}
+	return 0
+}
+
+// current reports whether a node has the newest build (or a later one) and is not still under an update.
+func (r *rollout) current(m store.Node) bool {
+	row, ok := r.rows[m.ID]
+	return ok && !r.under(m) && (row.Installed == r.newest.Build || r.later(m) && !watched(row, m))
+}
+
+// eligibleCanary reports whether a non-personal node is a live, non-skipped candidate that can prove
+// the newest build before higher-rank nodes receive it.
+func (r *rollout) eligibleCanary(m store.Node) bool {
+	if r.personal(m) || r.skipped(m) || r.current(m) {
+		return false
+	}
+	return r.asks(m) || r.under(m) ||
+		m.LastContactAt != nil && r.now.Sub(*m.LastContactAt) < lately && older(deref(m.AgentVersion), r.newest.Version)
+}
+
+// canarySatisfied reports whether the canary guard for a node of the given rank is satisfied:
+// ordinary (0) is always satisfied; gateway (1) requires an ordinary non-personal node to be current
+// or none to be eligible/asking; platform host (2) requires a non-platform-host non-personal node
+// to be current or none to be eligible/asking.
+func (r *rollout) canarySatisfied(rank int) bool {
+	if rank == 0 {
+		return true
+	}
+	hasCandidate := false
+	for _, m := range r.nodes {
+		if r.personal(m) || r.rank(m) >= rank {
+			continue
+		}
+		if r.current(m) {
+			return true
+		}
+		if r.eligibleCanary(m) {
+			hasCandidate = true
+		}
+	}
+	return !hasCandidate
+}
+
+// deferred reports whether a node recently yielded its offer while waiting for release steps.
+func (r *rollout) deferred(m store.Node) bool {
+	b, ok := r.behind[m.ID]
+	return ok && b.DeferredAt != nil && r.now.Sub(*b.DeferredAt) < lately
+}
+
+// otherEligible reports another non-personal, non-skipped, non-deferred node that is behind, asking,
+// and eligible to take the offer right now (respecting the canary guard), or nil if none.
+func (r *rollout) otherEligible(selfID string) *store.Node {
+	for i, m := range r.nodes {
+		if m.ID == selfID || r.personal(m) || r.skipped(m) || r.deferred(m) || r.under(m) || r.busy(m) {
+			continue
+		}
+		if !r.asks(m) {
+			continue
+		}
+		if r.rows[m.ID].Installed == r.newest.Build || r.later(m) {
+			continue
+		}
+		if m.AgentVersion == nil && r.now.Sub(*m.JoinedAt) < lately {
+			continue
+		}
+		if !r.canarySatisfied(r.rank(m)) {
+			continue
+		}
+		return &r.nodes[i]
+	}
+	return nil
+}
+
+func (r *rollout) sort() {
+	canary := [3]bool{true, r.canarySatisfied(1), r.canarySatisfied(2)}
+	bucket := func(m store.Node) int {
 		switch {
 		case r.personal(m):
 			return 4
 		case r.skipped(m):
 			return 3
-		case r.rows[m.ID].PlatformHost:
-			return 2
-		case gateway[m.ID]:
-			return 1
+		}
+		rank := r.rank(m)
+		if !canary[rank] {
+			return rank
 		}
 		return 0
 	}
-	slices.SortFunc(r.nodes, func(a, b store.Node) int {
-		c := cmp.Compare(last(a), last(b))
-		if c == 0 && last(a) == 3 { // the one that failed last comes last, or it would hold up the other skipped ones for ever
-			c = r.rows[a.ID].SkippedAt.Compare(*r.rows[b.ID].SkippedAt)
+	cmpBool := func(a, b bool) int {
+		if a == b {
+			return 0
 		}
-		return cmp.Or(c, a.Address.Compare(*b.Address))
+		if !a {
+			return -1
+		}
+		return 1
+	}
+	slices.SortFunc(r.nodes, func(a, b store.Node) int {
+		ba, bb := bucket(a), bucket(b)
+		if c := cmp.Compare(ba, bb); c != 0 {
+			return c
+		}
+		switch ba {
+		case 3: // the one that failed last comes last, or it would hold up the other skipped ones for ever
+			return cmp.Or(r.rows[a.ID].SkippedAt.Compare(*r.rows[b.ID].SkippedAt), a.Address.Compare(*b.Address))
+		case 4:
+			return a.Address.Compare(*b.Address)
+		default:
+			return cmp.Or(
+				cmpBool(r.deferred(a), r.deferred(b)),
+				compareVersion(deref(a.AgentVersion), deref(b.AgentVersion)),
+				cmp.Compare(r.rank(a), r.rank(b)),
+				a.Address.Compare(*b.Address),
+			)
+		}
 	})
 }
 
@@ -349,11 +466,23 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			if out = toWait("%s", other); !ask.own && ask.Installed == newest.Build {
 				out = isCurrent(true) // the runner has nothing to wait for
 			}
-			return setWait()
+			if ask.own && ask.Proven {
+				return setWait()
+			}
+			return nil
 		}
 		r, err := n.readRollout(ctx, t.Queries, newest, now)
 		if err != nil {
 			return err
+		}
+		if ask.Installed == newest.Build && !r.under(self) || r.later(self) {
+			if err := t.ClearAgentUpdateBehind(ctx, self.ID); err != nil {
+				return err
+			}
+		} else if ask.Installed != newest.Build && !r.later(self) {
+			if err := t.MarkAgentUpdateBehind(ctx, store.MarkAgentUpdateBehindParams{NodeID: self.ID, Since: now}); err != nil {
+				return err
+			}
 		}
 		if ask.Installed == newest.Build {
 			out = isCurrent(!r.under(self))
@@ -378,6 +507,18 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 		if holder != nil && holder.ID != self.ID {
 			stopped, failed = holder, why
 			return wait("%s was told to install %s and has not come back with it", holder.TargetName, newest.Version)
+		}
+		if ask.own && ask.Proven && ask.Waiting != nil && holder != nil && holder.ID == self.ID && owner(row) == byAgent && row.Problem == nil {
+			if next := r.otherEligible(self.ID); next != nil {
+				withdraw(&row)
+				if err := t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row)); err != nil {
+					return err
+				}
+				if err := t.DeferAgentUpdate(ctx, store.DeferAgentUpdateParams{NodeID: self.ID, Since: now, DeferredAt: &now}); err != nil {
+					return err
+				}
+				return wait("yielding to %s while waiting for release steps", next.TargetName)
+			}
 		}
 		for _, m := range r.nodes {
 			if m.ID != self.ID && !r.personal(m) && r.busy(m) {
@@ -411,6 +552,9 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			offer(&row, now)
 			row.Silent = self.LastContactAt == nil || now.Sub(*self.LastContactAt) >= lately
 			if err := t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row)); err != nil {
+				return err
+			}
+			if err := t.ClearAgentUpdateDeferred(ctx, self.ID); err != nil {
 				return err
 			}
 		}
@@ -583,8 +727,12 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 		waiting[row.NodeID] = &apigen.AgentUpdateWait{Reason: row.Reason, Since: row.Since}
 	}
 	for _, m := range r.nodes {
+		var behindSince *time.Time
+		if b, ok := r.behind[m.ID]; ok {
+			behindSince = &b.Since
+		}
 		v := apigen.AgentRolloutNode{Node: apigen.NodeRef{ID: m.ID, Target: m.TargetName}, State: apigen.AgentRolloutNodeStateUnknown,
-			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil, UpdatedBy: nil, UpdaterAskedAt: asked[m.ID], Waiting: nil}
+			AgentVersion: m.AgentVersion, Installed: nil, AskedAt: nil, UpdatedBy: nil, UpdaterAskedAt: asked[m.ID], Waiting: nil, BehindSince: behindSince}
 		row, ok := r.rows[m.ID]
 		if ok {
 			by := apigen.AgentUpdaterRunner
@@ -606,6 +754,7 @@ func (n *Nodes) showRollout(ctx context.Context, q *store.Queries, newest *Relea
 				v.Waiting = waiting[m.ID]
 			case ok && (row.Installed == is.Build || r.later(m) && !watched(row, m)):
 				v.State = apigen.AgentRolloutNodeStateCurrent
+				v.BehindSince = nil
 			case r.asks(m):
 				v.State, *all = apigen.AgentRolloutNodeStateWaiting, apigen.AgentRolloutStateRunning
 			}
@@ -673,9 +822,11 @@ func (n *Nodes) RetryAgentRollout(ctx context.Context, newest *Release, skip boo
 }
 
 // older reports whether version a of the agent is before b. A version that is none, as "dev", is older than all.
-func older(a, b string) bool {
+func older(a, b string) bool { return compareVersion(a, b) < 0 }
+
+func compareVersion(a, b string) int {
 	x, y := numbers(a), numbers(b)
-	return slices.Compare(x[:], y[:]) < 0
+	return slices.Compare(x[:], y[:])
 }
 
 func numbers(version string) (out [3]int) {
