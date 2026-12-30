@@ -309,7 +309,8 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 		has := all.limits(room.ID, "") - all.limits(room.ID, c.ID)
 		return room, w.maintained(ctx, noSpace(memoryMb, 0, has, takers{node: room.ID}, ""), heldBack([]store.ListRoomsRow{room}, need, int64(memoryMb)*mib), need.asker, now)
 	}
-	if why := unwell(room); why != "" && !need.memoryOnly { // else what runs would end for one that cannot come
+	// What runs would end for one that cannot come. With a silent Docker nothing ends, and the change waits as it does for a node that is away.
+	if why := unwell(room); why != "" && !need.memoryOnly && room.DockerVersion != nil {
 		return room, nodeUnfit(room.TargetName, why)
 	}
 	if enough {

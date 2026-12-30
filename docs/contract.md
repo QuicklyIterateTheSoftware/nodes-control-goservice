@@ -1626,7 +1626,7 @@ which the check passes. There is nothing to set and nothing to end by hand.
 - **Load is no fault.** What takes too long does not count, nor does a pull that fails, a port in use, or a request that Docker finds wrong. The agent starts no container to try it out. What nobody can measure passes.
 - `GET /nodes/api/nodes` has `health` of each node: `null`, or `{"since": "<time>", "reason": "<the problems in one line>", "problems": [{"check": "disk", "problem": "<for people>"}]}`. The row of the node in the live stream has it too, and is without it when all is well;
   `freeMemoryMb` is `null` meanwhile. **A service that chooses the node itself leaves such a node out**, as one in maintenance. More checks can come, so show `reason` and do not decide by `check`.
-- **The refusal** is `node-unfit` with the reason when the request names the node, or for a start or a changed request of a container that has its place there: the one that runs stays as it is. Without a name another
+- **The refusal** is `node-unfit` with the reason when the request names the node, or for a start or a changed request of a container that has its place there: the one that runs stays as it is. (While Docker is silent, a changed request that needs no more memory is taken and waits, as for a node that is away.) Without a name another
   node gets it. When no node is left, it is `no-space`, whose message names the nodes that are left out for this. An unchanged request, `PUT .../memory`, a stop and giving up work as ever.
 - An agent from before nodes-145 reports only a Docker that does not answer, and does so with the first answer that is late.
 

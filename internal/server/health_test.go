@@ -139,7 +139,7 @@ func TestTheStreamSaysThatANodeIsUnwell(t *testing.T) {
 	alpha.reportsHealth(t, diskFull())
 	s.until("the node is unwell", func(string) bool {
 		n, ok := s.rows[testkit.ID(1)]
-		return ok && n.FreeMemoryMb == nil && n.Health != nil && n.Health.Problems[0].Check == "disk"
+		return ok && n.FreeMemoryMb == nil && strings.Contains(string(n.Health), `"check":"disk"`)
 	})
 	alpha.report(t)
 	s.until("it is well", func(string) bool {

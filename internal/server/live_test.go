@@ -46,7 +46,7 @@ type liveRow struct {
 	Target          string
 	FreeMemoryMb    *int64
 	Maintenance     *struct{ Until *time.Time }
-	Health          *nodeHealth
+	Health          json.RawMessage // of a node an object, of a container a word
 	AllotmentsApply bool
 	Services        []allotment
 	Running         *int
