@@ -199,21 +199,29 @@ func TestDeployServiceWithDirectories(t *testing.T) {
 	first.Definition.Component = "demo"
 	first.Definition.Directories = []control.ServiceDirectory{
 		{Name: "data", Source: "/srv/qits/demo/data", Path: "/var/lib/app", ReadOnly: false, Shared: false},
+		{Name: "cache", Source: "/srv/qits/demo/cache", Path: "/var/cache/app", ReadOnly: false, Shared: false, Cache: true},
 	}
 	w.runs(first)
 
-	// Directory created on disk and chowned once to 1000:1001.
+	// Directories created on disk and chowned once each to 1000:1001.
 	if info, err := os.Stat(filepath.Join(srv, "qits/demo/data")); err != nil || !info.IsDir() {
 		t.Fatalf("directory not created: %v", err)
 	}
-	if len(chowned) != 1 || chowned[0] != [2]int{1000, 1001} {
+	if _, err := os.Stat(filepath.Join(srv, "qits/demo/data/CACHEDIR.TAG")); !os.IsNotExist(err) {
+		t.Fatalf("non-cache directory should not have CACHEDIR.TAG: %v", err)
+	}
+	rawTag, err := os.ReadFile(filepath.Join(srv, "qits/demo/cache/CACHEDIR.TAG"))
+	if err != nil || !strings.HasPrefix(string(rawTag), "Signature: 8a477f597d28d172789f06886806bc55\n") {
+		t.Fatalf("cache directory missing CACHEDIR.TAG: %v %q", err, rawTag)
+	}
+	if len(chowned) != 2 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} {
 		t.Fatalf("unexpected chown calls: %+v", chowned)
 	}
 
-	// Service pinned to acting manager and mounts bind /srv/qits/demo/data -> /var/lib/app.
+	// Service pinned to acting manager and mounts bind /srv/qits/demo/data -> /var/lib/app and /srv/qits/demo/cache -> /var/cache/app.
 	sp := w.spec("dev-one")
-	if len(sp.TaskTemplate.ContainerSpec.Mounts) != 1 {
-		t.Fatalf("expected 1 mount, got %+v", sp.TaskTemplate.ContainerSpec.Mounts)
+	if len(sp.TaskTemplate.ContainerSpec.Mounts) != 2 {
+		t.Fatalf("expected 2 mounts, got %+v", sp.TaskTemplate.ContainerSpec.Mounts)
 	}
 	m := sp.TaskTemplate.ContainerSpec.Mounts[0]
 	if m.Type != "bind" || m.Source != "/srv/qits/demo/data" || m.Target != "/var/lib/app" || m.ReadOnly {
@@ -223,8 +231,8 @@ func TestDeployServiceWithDirectories(t *testing.T) {
 		t.Fatalf("expected node placement constraint, got %v", c)
 	}
 
-	// Live mounts report the bind mount.
-	if live := w.report(one).Live; live == nil || len(live.Mounts) != 1 || live.Mounts[0].Type != "bind" || live.Mounts[0].Source != "/srv/qits/demo/data" {
+	// Live mounts report the bind mounts.
+	if live := w.report(one).Live; live == nil || len(live.Mounts) != 2 || live.Mounts[0].Type != "bind" || live.Mounts[0].Source != "/srv/qits/demo/data" {
 		t.Fatalf("unexpected live mounts: %+v", live)
 	}
 }

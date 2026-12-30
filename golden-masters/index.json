@@ -11546,7 +11546,8 @@
               "process-sandbox",
               "keep-on-pull-failure",
               "terminal",
-              "cleanup-run"
+              "cleanup-run",
+              "managed-directories"
             ]
           },
           "status": 200,

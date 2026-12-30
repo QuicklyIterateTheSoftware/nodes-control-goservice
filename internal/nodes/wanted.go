@@ -201,7 +201,24 @@ func wantedContainer(c store.Container, volumes []store.ContainerVolume, shared 
 		out.Spec.KeepOnPullFailure = r.KeepOnPullFailure
 	}
 	for _, d := range r.Directories {
-		out.Spec.Directories = append(out.Spec.Directories, apigen.WantedDirectory{Source: d.Source, Path: d.Path, ReadOnly: is(d.ReadOnly), Create: is(d.Create)})
+		var wd apigen.WantedDirectory
+		if d.Name != "" {
+			managed := true
+			wd = apigen.WantedDirectory{
+				Source:   "/srv/" + r.Project + "/" + r.Component + "/" + d.Name,
+				Path:     d.Path,
+				ReadOnly: is(d.ReadOnly),
+				Create:   true,
+				Managed:  &managed,
+			}
+		} else {
+			wd = apigen.WantedDirectory{Source: d.Source, Path: d.Path, ReadOnly: is(d.ReadOnly), Create: is(d.Create)}
+		}
+		if is(d.Cache) {
+			cache := true
+			wd.Cache = &cache
+		}
+		out.Spec.Directories = append(out.Spec.Directories, wd)
 	}
 	return out, nil
 }

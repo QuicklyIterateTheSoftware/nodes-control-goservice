@@ -52,6 +52,8 @@ type world struct {
 	timeout time.Duration
 	memory  func() int64 // what is in use on the machine
 	room    int64        // on the disk of Docker, negative when nobody can measure it
+	srvRoot string
+	fchown  func(fd, uid, gid int) error
 
 	revision int64
 	want     map[string]control.WantedContainer
@@ -130,6 +132,8 @@ func (w *world) start() {
 		Free:        w.free,
 		Device:      func(p string) (int, bool) { w.mu.Lock(); f := w.device; w.mu.Unlock(); return f(p) },
 		Write:       writeWithoutSync,
+		SrvRoot:     w.srvRoot,
+		Fchown:      w.fchown,
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			w.mu.Lock()
 			w.pauses = append(w.pauses, d)

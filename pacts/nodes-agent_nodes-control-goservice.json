@@ -12799,7 +12799,8 @@
               "process-sandbox",
               "keep-on-pull-failure",
               "terminal",
-              "cleanup-run"
+              "cleanup-run",
+              "managed-directories"
             ],
             "agentVersion": "2026.1224.93000",
             "containerNetworks": [],

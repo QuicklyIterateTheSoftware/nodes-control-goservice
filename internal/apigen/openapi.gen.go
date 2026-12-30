@@ -122,9 +122,9 @@ type AgentContainerReport struct {
 	// container with directories.
 	Directories *bool `json:"directories,omitempty"`
 	// What the agent can do with containers beyond its first versions: tmpfs, swap,
-	// process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), and cleanup-run
-	// (section 20.5). Others are kept and mean nothing here. Left out by an agent from before
-	// nodes-70, which gets no container that needs one.
+	// process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), cleanup-run
+	// (section 20.5), and managed-directories. Others are kept and mean nothing here. Left out by
+	// an agent from before nodes-70, which gets no container that needs one.
 	Abilities []string `json:"abilities,omitempty"`
 	// The names of all volumes of a node in a swarm, without those that Docker named itself. []
 	// outside of a swarm. Left out by an agent from before nodes-14, which gets no services.
@@ -1455,16 +1455,25 @@ type ContainerLogs struct {
 
 // ContainerDirectory is the document's schema.
 type ContainerDirectory struct {
+	// Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit,
+	// followed by letters, digits, ., _, or - (never . or .., no /). Mutually exclusive with
+	// source; requires component on the request. Created safely on the node with O_NOFOLLOW and
+	// initial ownership.
+	Name string `json:"name,omitempty"`
 	// The directory of the node: absolute and in its shortest form. It is /srv/<project>, with
-	// the project of the calling service, or below it.
-	Source string `json:"source"`
+	// the project of the calling service, or below it. Mutually exclusive with name.
+	Source string `json:"source,omitempty"`
 	// Where it is in the container: absolute, not /, and each path once, over volumes and
 	// sharedVolumes too.
 	Path     string `json:"path"`
 	ReadOnly *bool  `json:"readOnly,omitempty"`
 	// Docker makes the source when it is missing, owned by root with mode 0755. Without it a
-	// missing source fails the container.
+	// missing source fails the container. Managed directories (with name) are always created
+	// safely by the agent.
 	Create *bool `json:"create,omitempty"`
+	// Mark this directory as a cache by writing a CACHEDIR.TAG file inside it so backups (restic
+	// --exclude-caches) skip it.
+	Cache *bool `json:"cache,omitempty"`
 }
 
 // ContainerMemory is the document's schema.
@@ -1503,6 +1512,14 @@ type ContainerRegistryLogin struct {
 type ContainerRequest struct {
 	// Who requests it, for example qits-workspaces. Printable characters.
 	Consumer string `json:"consumer"`
+	// The project slug that owns managed directories below /srv/<project>/<component>/<name>.
+	// Ordinary project callers may only name their own project (or leave it out to default to
+	// their token's service_project); cross-project callers (such as qits-deployments or admins)
+	// must name it when requesting managed directories.
+	Project string `json:"project,omitempty"`
+	// The catalog component slug for managed directories below /srv/<project>/<component>/<name>.
+	// Required when any entry in directories uses name.
+	Component string `json:"component,omitempty"`
 	// What it is for the consumer, for people. Printable characters.
 	Reference string `json:"reference,omitempty"`
 	// The most memory it may use, in MiB, with what is in its tmpfs and without swapMb. The only
@@ -1796,6 +1813,8 @@ type DefinedDirectory struct {
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly"`
 	Shared   bool   `json:"shared"`
+	// Whether this directory is marked as a cache (CACHEDIR.TAG). Omitted when false.
+	Cache *bool `json:"cache,omitempty"`
 }
 
 // DefinedDns is the document's schema.
@@ -4453,6 +4472,9 @@ type ServiceDirectory struct {
 	// Allow other active services in this swarm that also set shared: true to mount the same
 	// directory.
 	Shared *bool `json:"shared,omitempty"`
+	// Mark this directory as a cache by writing a CACHEDIR.TAG file inside it so backups (restic
+	// --exclude-caches) skip it.
+	Cache *bool `json:"cache,omitempty"`
 }
 
 // ServiceDefinition: The request without its secrets. Null, [] or {} is what the request left
@@ -6376,6 +6398,11 @@ type WantedDirectory struct {
 	// Docker makes the source when it is missing. Without it a missing source fails the
 	// container.
 	Create bool `json:"create"`
+	// True when the directory was requested by name under /srv/<project>/<component>/<name> and
+	// the agent creates it with O_NOFOLLOW and initial ownership.
+	Managed *bool `json:"managed,omitempty"`
+	// True when the agent writes CACHEDIR.TAG inside the directory.
+	Cache *bool `json:"cache,omitempty"`
 }
 
 // WantedMirror: The mirror of the node as its agent is to run it (docs/contract.md, section

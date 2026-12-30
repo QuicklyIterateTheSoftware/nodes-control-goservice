@@ -172,6 +172,7 @@ type ServiceDirectory struct {
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly"`
 	Shared   bool   `json:"shared"`
+	Cache    bool   `json:"cache,omitempty"`
 }
 
 // ServiceSecretFile is a Docker secret as a file. Its content is in Sealed.

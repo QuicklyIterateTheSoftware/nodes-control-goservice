@@ -201,3 +201,45 @@ func TestCheckDirectories(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestManagedAndCacheDirectories(t *testing.T) {
+	srv := filepath.Join(t.TempDir(), "srv")
+	if err := os.Mkdir(srv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var chowned [][2]int
+	w := silence(t)
+	w.srvRoot = srv
+	w.fchown = func(_, uid, gid int) error {
+		chowned = append(chowned, [2]int{uid, gid})
+		return nil
+	}
+	w.d.SetDirectories("/srv/qits/qits-release/go-cache", "/srv/qits/qits-release/work")
+	w.start()
+
+	c := wanted(one, 1)
+	c.Spec.User = "1000:1001"
+	c.Spec.Directories = []control.Directory{
+		{Source: "/srv/qits/qits-release/go-cache", Path: "/go-cache", Create: true, Managed: true, Cache: true},
+		{Source: "/srv/qits/qits-release/work", Path: "/work", Create: true, Managed: true},
+	}
+	w.ask(c)
+	w.reaches(one, control.StateRunning, 1)
+
+	// Both directories created and chowned once to 1000:1001; only cache dir gets CACHEDIR.TAG.
+	if len(chowned) != 2 || chowned[0] != [2]int{1000, 1001} || chowned[1] != [2]int{1000, 1001} {
+		t.Fatalf("unexpected chown calls: %+v", chowned)
+	}
+	raw, err := os.ReadFile(filepath.Join(srv, "qits/qits-release/go-cache/CACHEDIR.TAG"))
+	if err != nil || !strings.HasPrefix(string(raw), "Signature: 8a477f597d28d172789f06886806bc55\n") {
+		t.Fatalf("missing CACHEDIR.TAG: %v %q", err, raw)
+	}
+	if _, err := os.Stat(filepath.Join(srv, "qits/qits-release/work/CACHEDIR.TAG")); !os.IsNotExist(err) {
+		t.Fatalf("non-cache dir should not have CACHEDIR.TAG: %v", err)
+	}
+	// Docker CreateMountpoint is false because the agent already created them safely.
+	mounts := w.container(one).Config.HostConfig.Mounts
+	if len(mounts) != 2 || mounts[0].BindOptions != nil || mounts[1].BindOptions != nil {
+		t.Fatalf("unexpected mounts: %+v", mounts)
+	}
+}

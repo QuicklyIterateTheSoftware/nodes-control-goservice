@@ -64,10 +64,11 @@ type needs struct {
 
 // The abilities of an agent that a request can need. One without them would run the container, and leave out what it does not know.
 const (
-	abilityTmpfs             = "tmpfs"
-	abilitySwap              = "swap"
-	abilitySandbox           = "process-sandbox"
-	abilityKeepOnPullFailure = "keep-on-pull-failure"
+	abilityTmpfs              = "tmpfs"
+	abilitySwap               = "swap"
+	abilitySandbox            = "process-sandbox"
+	abilityKeepOnPullFailure  = "keep-on-pull-failure"
+	abilityManagedDirectories = "managed-directories"
 )
 
 func needsOf(r apigen.ContainerRequest) needs {
@@ -83,6 +84,9 @@ func needsOf(r apigen.ContainerRequest) needs {
 	}
 	if is(r.KeepOnPullFailure) {
 		need.abilities = append(need.abilities, abilityKeepOnPullFailure)
+	}
+	if slices.ContainsFunc(r.Directories, func(d apigen.ContainerDirectory) bool { return d.Name != "" || is(d.Cache) }) {
+		need.abilities = append(need.abilities, abilityManagedDirectories)
 	}
 	return need
 }

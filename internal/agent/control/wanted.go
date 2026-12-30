@@ -142,6 +142,10 @@ type Directory struct {
 	ReadOnly bool   `json:"readOnly"`
 	// Create lets Docker make it when it is missing. Without it that is a failure.
 	Create bool `json:"create"`
+	// Managed is true for /srv/<project>/<component>/<name> directories created safely by the agent with O_NOFOLLOW and initial ownership.
+	Managed bool `json:"managed,omitempty"`
+	// Cache writes CACHEDIR.TAG inside the directory so restic --exclude-caches skips it.
+	Cache bool `json:"cache,omitempty"`
 }
 
 // Tmpfs is a directory in memory.
@@ -421,6 +425,12 @@ func (s *ContainerSpec) check() error {
 func (d *Directory) check() error {
 	if !absolute(d.Source) || path.Clean(d.Source) != d.Source || !strings.HasPrefix(d.Source, "/srv/") {
 		return fmt.Errorf("it wants the directory %.80q", d.Source)
+	}
+	if d.Managed {
+		parts := strings.Split(strings.TrimPrefix(d.Source, "/srv/"), "/")
+		if len(parts) != 3 {
+			return fmt.Errorf("its managed directory %.80q must have three segments below /srv/", d.Source)
+		}
 	}
 	if !absolute(d.Path) {
 		return fmt.Errorf("its directory %.80q has the path %.80q", d.Source, d.Path)

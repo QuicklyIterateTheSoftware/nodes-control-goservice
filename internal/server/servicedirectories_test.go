@@ -27,20 +27,20 @@ func TestServiceDirectoriesAuthorizationAndResolution(t *testing.T) {
 		"component": "web",
 		"directories": []any{
 			map[string]any{"name": "data", "path": "/var/lib/data"},
-			map[string]any{"name": "cache", "path": "/var/cache/app", "readOnly": true, "shared": true},
+			map[string]any{"name": "cache", "path": "/var/cache/app", "readOnly": true, "shared": true, "cache": true},
 		},
 	})
 	var got struct {
 		ID          string
 		Directories []struct {
-			Name, Source, Path string
-			ReadOnly, Shared   bool
+			Name, Source, Path      string
+			ReadOnly, Shared, Cache bool
 		}
 	}
 	e.Must(t, testkit.Deployer, "PUT", servicesPath+"/"+cid(1), body, &got)
 	if len(got.Directories) != 2 ||
-		got.Directories[0].Source != "/srv/alpha-proj/web/data" || got.Directories[0].Path != "/var/lib/data" || got.Directories[0].ReadOnly || got.Directories[0].Shared ||
-		got.Directories[1].Source != "/srv/alpha-proj/web/cache" || !got.Directories[1].ReadOnly || !got.Directories[1].Shared {
+		got.Directories[0].Source != "/srv/alpha-proj/web/data" || got.Directories[0].Path != "/var/lib/data" || got.Directories[0].ReadOnly || got.Directories[0].Shared || got.Directories[0].Cache ||
+		got.Directories[1].Source != "/srv/alpha-proj/web/cache" || !got.Directories[1].ReadOnly || !got.Directories[1].Shared || !got.Directories[1].Cache {
 		t.Fatalf("unexpected resolved directories: %+v", got.Directories)
 	}
 

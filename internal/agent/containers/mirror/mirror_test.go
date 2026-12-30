@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -42,9 +43,9 @@ type world struct {
 	c   *engine.Client
 	l   *Loop
 	dir string
-	// host is /srv/qits of the machine: the helpers work on it as they do there.
-	host string
-	end  func()
+	// host is hostRoot (/srv/qits/qits-workspaces/node-work) and mirrorHost is mirrorRoot (/srv/qits/qits-mirror) of the machine: the helpers work on them as they do there.
+	host, mirrorHost string
+	end              func()
 
 	mu      sync.Mutex
 	log     bytes.Buffer
@@ -103,7 +104,7 @@ func (w *world) Open(c *control.WantedContainer) (containers.Secrets, error) {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), sick: map[string]bool{bad: true, ends: true}, at: "172.30.0.1", files: throughMirror, helped: map[string]bool{}, end: func() {}}
+	w := &world{t: t, d: enginetest.New(t), dir: t.TempDir(), host: t.TempDir(), mirrorHost: t.TempDir(), sick: map[string]bool{bad: true, ends: true}, at: "172.30.0.1", files: throughMirror, helped: map[string]bool{}, end: func() {}}
 	w.c = engine.New(w.d.Socket)
 	w.d.AddNetwork("qits-system-runner-leases-a1b2c3d4", "172.30.0.0/16")
 	w.d.AddNetwork("qits-system-runner-build-a1b2c3d4", "172.31.0.0/16")
@@ -175,8 +176,13 @@ func (w *world) lives(ctx context.Context) {
 			}
 			if !w.helped[c.ID] {
 				w.helped[c.ID] = true
-				if script := c.Config.Entrypoint[2]; code == 0 && strings.Contains(script, "cd "+hostRoot+"\n") {
-					code = w.onHost(script)
+				if script := c.Config.Entrypoint[2]; code == 0 {
+					switch {
+					case strings.Contains(script, "cd "+hostRoot+"\n"):
+						code = w.onHost(script)
+					case strings.Contains(script, "cd "+mirrorRoot+"\n"):
+						code = w.onMirrorHost(script)
+					}
 				}
 				w.scripts = append(w.scripts, c.Config.Entrypoint[2])
 				for _, e := range c.Config.Env {
@@ -231,6 +237,21 @@ func (w *world) onHost(script string) int {
 		if was, err := before.Stat(); err != nil || !os.SameFile(was, now) {
 			w.d.ReplaceDirectory(directory)
 		}
+	} else {
+		w.d.SetPath(directory, fs.ModeDir)
+	}
+	return 0
+}
+
+// onMirrorHost runs a helper script on mirrorRoot (/srv/qits/qits-mirror) and registers the created directories in the fake engine.
+func (w *world) onMirrorHost(script string) int {
+	out, err := exec.Command("sh", "-c", "chown() { :; }\n"+strings.ReplaceAll(script, mirrorRoot, w.mirrorHost)).CombinedOutput()
+	if err != nil {
+		w.t.Errorf("a mirrorRoot helper on the machine: %v: %s", err, out)
+		return 1
+	}
+	for _, p := range []string{packagesDirectory, imagesDirectory, toldDirectory} {
+		w.d.SetPath(p, fs.ModeDir)
 	}
 	return 0
 }
@@ -403,7 +424,7 @@ func TestANodeThatWasNeverSwitchedIsOnlyLookedAt(t *testing.T) {
 	w.goesOn(time.Minute)
 	r := w.report()
 	if r.Addresses == nil || *r.Addresses != (control.MirrorAddresses{Git: "http://172.30.0.1:47380/git/", Packages: "http://172.30.0.1:47380/artifacts/registry/", Images: "http://172.31.0.1:47381"}) ||
-		!r.Serves.All() || r.StatusVolume != "qits-system-runner-node-git-a1b2c3d4" || r.Directory != "/srv/qits/mirror/githost" || r.Problem != nil {
+		!r.Serves.All() || r.StatusVolume != "qits-system-runner-node-git-a1b2c3d4" || r.Directory != directory || r.Problem != nil {
 		t.Errorf("%+v", r)
 	}
 	for _, call := range w.d.Calls() {
@@ -441,9 +462,11 @@ func TestTheAgentTakesTheMirrorOnceTheRunnerLeavesIt(t *testing.T) {
 	w.onlyOne()
 	c, _ := w.d.Container(base)
 	h := c.Config.HostConfig
-	if h.NetworkMode != "host" || h.Memory != 512<<20 || h.RestartPolicy.Name != "unless-stopped" || len(h.Mounts) != 3 ||
-		h.Mounts[0].Source != "qits-system-runner-mirror-git-a1b2c3d4" || h.Mounts[0].Target != gitTarget || h.Mounts[1].Source != "qits-system-runner-mirror-artifacts-a1b2c3d4" || h.Mounts[2].Source != "qits-system-runner-mirror-images-a1b2c3d4" {
-		t.Errorf("%+v", h)
+	if c.Config.User != mirrorUser || h.NetworkMode != "host" || h.Memory != 512<<20 || h.RestartPolicy.Name != "unless-stopped" || len(h.Mounts) != 3 ||
+		h.Mounts[0].Type != "bind" || h.Mounts[0].Source != directory || h.Mounts[0].Target != gitTarget ||
+		h.Mounts[1].Type != "bind" || h.Mounts[1].Source != packagesDirectory || h.Mounts[1].Target != packagesTarget ||
+		h.Mounts[2].Type != "bind" || h.Mounts[2].Source != imagesDirectory || h.Mounts[2].Target != imagesTarget {
+		t.Errorf("user=%q %+v", c.Config.User, h)
 	}
 	for _, e := range []string{"QITS_MIRROR_NODE_BIND_ADDRESS=172.30.0.1", "QITS_MIRROR_NODE_PORT=47380", "QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS=172.31.0.1", "QITS_MIRROR_NODE_IMAGES_PORT=47381",
 		"QITS_MIRROR_NODE_GIT=true", "QITS_MIRROR_NODE_ARTIFACTS=true", "QITS_MIRROR_NODE_IMAGES=true", "QITS_MIRROR_NODE_CLIENT_SECRET=hush-hush"} {
@@ -451,8 +474,16 @@ func TestTheAgentTakesTheMirrorOnceTheRunnerLeavesIt(t *testing.T) {
 			t.Errorf("no %s", e)
 		}
 	}
-	if v, err := w.c.Volume(t.Context(), "qits-system-runner-mirror-git-a1b2c3d4"); err != nil || v.Directory != directory {
-		t.Errorf("%+v, %v", v, err)
+	for _, tagPath := range []string{
+		filepath.Join(w.host, "mirror/githost/CACHEDIR.TAG"),
+		filepath.Join(w.mirrorHost, "artifacts/CACHEDIR.TAG"),
+		filepath.Join(w.mirrorHost, "images/CACHEDIR.TAG"),
+		filepath.Join(w.mirrorHost, "node-git/CACHEDIR.TAG"),
+	} {
+		raw, err := os.ReadFile(tagPath)
+		if err != nil || !strings.HasPrefix(string(raw), "Signature: 8a477f597d28d172789f06886806bc55\n") {
+			t.Errorf("cache tag at %s: %v %q", tagPath, err, raw)
+		}
 	}
 	if login, _ := w.d.PulledWith(two); login.Username != "me" {
 		t.Error("it was pulled without the login")

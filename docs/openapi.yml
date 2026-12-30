@@ -124,7 +124,7 @@ components:
         abilities:
           type: array
           maxItems: 100
-          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox, keep-on-pull-failure (docs/contract.md, section 14.12), cleanup-run (section 20.5), and managed-directories. Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
           items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
@@ -815,12 +815,14 @@ components:
         problem: { type: [string, "null"], description: "Why there are none, for people: for example no container was made yet." }
     ContainerDirectory:
       type: object
-      required: [source, path]
+      required: [path]
       properties:
-        source: { type: string, minLength: 2, maxLength: 4096, description: "The directory of the node: absolute and in its shortest form. It is /srv/<project>, with the project of the calling service, or below it." }
+        name: { type: string, minLength: 1, maxLength: 128, description: "Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit, followed by letters, digits, ., _, or - (never . or .., no /). Mutually exclusive with source; requires component on the request. Created safely on the node with O_NOFOLLOW and initial ownership." }
+        source: { type: string, minLength: 2, maxLength: 4096, description: "The directory of the node: absolute and in its shortest form. It is /srv/<project>, with the project of the calling service, or below it. Mutually exclusive with name." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once, over volumes and sharedVolumes too." }
         readOnly: { type: boolean }
-        create: { type: boolean, description: "Docker makes the source when it is missing, owned by root with mode 0755. Without it a missing source fails the container." }
+        create: { type: boolean, description: "Docker makes the source when it is missing, owned by root with mode 0755. Without it a missing source fails the container. Managed directories (with name) are always created safely by the agent." }
+        cache: { type: boolean, description: "Mark this directory as a cache by writing a CACHEDIR.TAG file inside it so backups (restic --exclude-caches) skip it." }
     ContainerMemory:
       type: object
       required: [memoryMb]
@@ -855,6 +857,8 @@ components:
       description: "A request is at most 128 KiB of JSON."
       properties:
         consumer: { type: string, minLength: 1, maxLength: 128, description: "Who requests it, for example qits-workspaces. Printable characters." }
+        project: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", description: "The project slug that owns managed directories below /srv/<project>/<component>/<name>. Ordinary project callers may only name their own project (or leave it out to default to their token's service_project); cross-project callers (such as qits-deployments or admins) must name it when requesting managed directories." }
+        component: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", description: "The catalog component slug for managed directories below /srv/<project>/<component>/<name>. Required when any entry in directories uses name." }
         reference: { type: string, maxLength: 200, description: "What it is for the consumer, for people. Printable characters." }
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "The most memory it may use, in MiB, with what is in its tmpfs and without swapMb. The only limit there is." }
         swapMb: { type: integer, format: int32, minimum: 0, maximum: 1048576, description: "How much swap it may use beside memoryMb, in MiB. Left out or 0: none. It does not count as memory of the node, and a change of the memory keeps it. On a node without swap the container runs without any." }
@@ -983,6 +987,7 @@ components:
         path: { type: string, minLength: 2, maxLength: 4096 }
         readOnly: { type: boolean }
         shared: { type: boolean }
+        cache: { type: boolean, description: "Whether this directory is marked as a cache (CACHEDIR.TAG). Omitted when false." }
     DefinedDns:
       type: object
       required: [servers, resolver]
@@ -2604,6 +2609,7 @@ components:
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once." }
         readOnly: { type: boolean }
         shared: { type: boolean, description: "Allow other active services in this swarm that also set shared: true to mount the same directory." }
+        cache: { type: boolean, description: "Mark this directory as a cache by writing a CACHEDIR.TAG file inside it so backups (restic --exclude-caches) skip it." }
     ServiceDefinition:
       type: object
       required: [consumer, swarm, name, deployment, replicas, image, node, memoryMb, init, entrypoint, command, workingDirectory, user, groups, environment, labels, containerLabels, capabilities, sysctls, networks, dns, ports, volumes, binds, secretFiles, health, update, stopGraceSeconds, timeoutSeconds, volatile]
@@ -3754,6 +3760,8 @@ components:
         path: { type: string }
         readOnly: { type: boolean }
         create: { type: boolean, description: "Docker makes the source when it is missing. Without it a missing source fails the container." }
+        managed: { type: boolean, description: "True when the directory was requested by name under /srv/<project>/<component>/<name> and the agent creates it with O_NOFOLLOW and initial ownership." }
+        cache: { type: boolean, description: "True when the agent writes CACHEDIR.TAG inside the directory." }
     WantedMirror:
       type: object
       required: [manager, image, environment, secretNames, sealed, sealedFor, resets]

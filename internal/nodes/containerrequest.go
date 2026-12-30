@@ -38,6 +38,10 @@ func validRequest(r apigen.ContainerRequest) error {
 	switch {
 	case !printable(r.Consumer, 128):
 		return Invalid("consumer is not 1 to 128 printable characters")
+	case r.Project != "" && !slugName.MatchString(r.Project):
+		return Invalid("project is not of the form %s", slugName)
+	case r.Component != "" && !slugName.MatchString(r.Component):
+		return Invalid("component is not of the form %s", slugName)
 	case r.Reference != "" && !printable(r.Reference, 200):
 		return Invalid("reference is not at most 200 printable characters")
 	case !printable(r.Image, 512) || strings.Contains(r.Image, " ") || strings.HasPrefix(r.Image, "-"):
@@ -221,7 +225,17 @@ func validMounts(r apigen.ContainerRequest) error {
 	}
 	for i, d := range r.Directories {
 		what := fmt.Sprintf("directories[%d]", i)
-		if !shortest(d.Source) {
+		switch {
+		case (d.Name != "") == (d.Source != ""):
+			return Invalid("%s must have either name or source, not both", what)
+		case d.Name != "":
+			if r.Component == "" {
+				return Invalid("component is required when directories use name")
+			}
+			if !dirName.MatchString(d.Name) {
+				return Invalid("the name of %s is not of the form %s", what, dirName)
+			}
+		case !shortest(d.Source):
 			return Invalid("the source of %s is not absolute and in its shortest form, or it is /", what)
 		}
 		if err := at(what, d.Path); err != nil {
@@ -248,12 +262,55 @@ func validMounts(r apigen.ContainerRequest) error {
 	return nil
 }
 
-// mayMount refuses directories that are not of the caller's project. project is what its token says, "" for none: only a
-// service has one. When refuseProjectRoot is true, mounting bare /srv/<project> itself is also refused (nodes-158).
-func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest) error {
+// containerDirectoryAccess enforces project ownership and /srv layout rules for containers.
+// Source-based entries stay locked to the calling service's project (with optional bare /srv/<project> refusal).
+// Name-based managed entries match Swarm service directory rules: ordinary project callers are locked to their
+// own project (defaulting to callerProject), while cross-project callers (qits-deployments or admins) must name project.
+func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProject, callerService string) error {
+	crossProject := callerService == "" || (n.Core.Owner != "" && callerService == n.Core.Owner)
+	if !crossProject && r.Project != "" && (callerProject == "" || r.Project != callerProject) {
+		return refusal("directory-refused", "project %q is not allowed: a service of the project %q may only request directories for its own project", r.Project, callerProject)
+	}
 	if len(r.Directories) == 0 {
 		return nil
 	}
+	hasSource, hasManaged := false, false
+	for _, d := range r.Directories {
+		if d.Source != "" {
+			hasSource = true
+		}
+		if d.Name != "" {
+			hasManaged = true
+		}
+	}
+	if hasSource {
+		if err := mayMount(callerProject, n.RefuseProjectRootMount, *r); err != nil {
+			return err
+		}
+	}
+	if hasManaged {
+		project := r.Project
+		if !crossProject {
+			if project == "" {
+				if callerProject == "" {
+					return refusal("directory-refused", "the caller's token names no project, and a directory has to be in /srv/<project>/<component>/<name>")
+				}
+				if !slugName.MatchString(callerProject) {
+					return refusal("directory-refused", "the project %q of the caller's token is not a valid project slug", callerProject)
+				}
+				project = callerProject
+			}
+		} else if project == "" {
+			return Invalid("project is required when directories use name")
+		}
+		r.Project = project
+	}
+	return nil
+}
+
+// mayMount refuses source-based directories that are not of the caller's project. project is what its token says, "" for none: only a
+// service has one. When refuseProjectRoot is true, mounting bare /srv/<project> itself is also refused (nodes-158).
+func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest) error {
 	if project == "" {
 		return refusal("directory-refused", "the caller's token names no project, and a directory has to be in /srv/<project>")
 	}
@@ -262,6 +319,9 @@ func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest)
 	}
 	root := "/srv/" + project
 	for _, d := range r.Directories {
+		if d.Source == "" {
+			continue
+		}
 		if refuseProjectRoot && d.Source == root {
 			return refusal("directory-refused", "the directory %q is not allowed: mount a subdirectory below %s/", d.Source, root)
 		}
