@@ -1857,6 +1857,8 @@ no manager had heard of the service yet: it is unknown at once then.
 - **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
 - It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
   check may take. When Swarm is rolling back at that moment, the agent waits as long once more.
+- **When Swarm pauses its rollback,** as it does at the first task of the old version that fails, the agent goes on watching for the same time, as Swarm still starts tasks again. The result is `rolled-back` once all tasks of the
+  old version have run for `update.monitorSeconds`. When the time is over without that, it is `failed`, and `problem` says that the old version did not come back either. Until then it is `pending`.
 
 ### 16.3 What a service shows
 

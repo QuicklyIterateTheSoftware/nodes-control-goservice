@@ -37,7 +37,14 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 			}
 			return l.waits(ctx, s, true)
 		case engine.UpdateRollbackPaused:
-			return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, "the old version did not come back either: "+message, false)
+			// Swarm gives up its rollback at the first task that fails, and says nothing more. The restart policy goes on, so the tasks tell.
+			switch {
+			case cameBack(s, l.host.Now()):
+			case !n.Longer || l.host.Now().Before(n.Until):
+				return l.waits(ctx, s, true)
+			default:
+				return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, "the old version did not come back either: "+message, false)
+			}
 		}
 		why := n.Message
 		if why == "" {
@@ -78,6 +85,11 @@ func healthySince(s *situation) *time.Time {
 		return nil // there are none
 	}
 	return &since
+}
+
+// cameBack reports whether all tasks are of the version that the service has again, and have run for as long as Swarm would watch them.
+func cameBack(s *situation, now time.Time) bool {
+	return converged(s) && !slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && now.Sub(t.At) < s.note.Monitor })
 }
 
 // waits lets Swarm go on until the time is over.

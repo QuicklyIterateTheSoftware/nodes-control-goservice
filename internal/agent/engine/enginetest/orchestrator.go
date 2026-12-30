@@ -375,6 +375,10 @@ func (e *Engine) advance(s *service, t *task) (changed bool) {
 		return true
 	case "assigned":
 		im, err := e.fetch(t)
+		if r := e.cluster.rejects[t.spec.image()]; r != nil && r.left > 0 {
+			r.left--
+			err = r.err
+		}
 		if err == "" {
 			err = e.contain(t, im)
 		}

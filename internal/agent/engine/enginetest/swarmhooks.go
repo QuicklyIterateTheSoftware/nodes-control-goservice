@@ -51,6 +51,18 @@ func (e *Engine) Mend(what string) {
 	e.kick()
 }
 
+// Reject has the next tasks with this image rejected by their node, before there is a container.
+func (e *Engine) Reject(image string, times int, err string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cluster.rejects[image] = &rejection{times, err}
+}
+
+type rejection struct {
+	left int
+	err  string
+}
+
 func (e *Engine) holdSwarm(what, name string) (release func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

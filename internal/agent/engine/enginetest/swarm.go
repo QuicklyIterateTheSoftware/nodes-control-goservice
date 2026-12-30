@@ -44,8 +44,9 @@ type swarm struct {
 	subnets  int
 	started  map[string]int // how many tasks, by the name of the service
 	broken   map[string][]string
-	holds    map[string]int // by "what name"
-	pending  bool           // a step is due
+	rejects  map[string]*rejection // by the image
+	holds    map[string]int        // by "what name"
+	pending  bool                  // a step is due
 }
 
 type service struct {
@@ -104,7 +105,7 @@ type swarmConfig struct {
 
 func newSwarm() *swarm {
 	return &swarm{index: 10, pools: []string{"10.0.0.0/8"}, size: 24, services: map[string]*service{}, tasks: map[string]*task{}, secrets: map[string]*secret{}, configs: map[string]*swarmConfig{}, started: map[string]int{}, broken: map[string][]string{},
-		holds: map[string]int{}, nodes: []*SwarmNode{{ID: LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active"}}}
+		rejects: map[string]*rejection{}, holds: map[string]int{}, nodes: []*SwarmNode{{ID: LocalNode, Hostname: "node", Role: "manager", State: "ready", Availability: "active"}}}
 }
 
 // newSwarmID is like Swarm's: 25 characters, of which one at least is no hexadecimal digit.

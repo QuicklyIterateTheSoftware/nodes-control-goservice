@@ -130,6 +130,96 @@ func TestABrokenVersionIsTriedOnce(t *testing.T) {
 	w.gets(one, control.OutcomeHealthy, 3)
 }
 
+// pausesItsRollback deploys a version that fails, and has Swarm pause the rollback, as the first task of the old one fails too.
+func (w *world) pausesItsRollback(fail func()) {
+	w.t.Helper()
+	first := of(one, 1, "app:1")
+	first.Definition.Update.Order = "stop-first" // else the old task runs on
+	w.runs(first)
+	w.d.Break("app:2", "cannot open the store")
+	back := w.d.HoldRollback("dev-one")
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:2" })
+	w.until("it is rolling back", func() bool { return w.report(one).State == control.StateRollingBack })
+	fail()
+	back()
+	w.until("the rollback is paused", func() bool { return w.service("dev-one").Update == "rollback_paused" })
+}
+
+func (w *world) pending(when string) {
+	w.t.Helper()
+	w.rests2()
+	if r := w.report(one).Result; r == nil || r.Outcome != control.OutcomePending {
+		w.t.Fatalf("%s: %s", when, w.show())
+	}
+}
+
+// As seen with a real Docker: updating, rollback_started, two tasks of the old version rejected, of which the first one makes it rollback_paused for good, and then a third one that is healthy.
+func TestAPausedRollbackWhoseOldVersionComesBack(t *testing.T) {
+	w := newWorld(t)
+	var release func()
+	w.pausesItsRollback(func() {
+		w.d.Reject("app:1", 2, "context canceled")
+		release = w.d.HoldTasks("dev-one")
+	})
+	w.until("the third one is starting", func() bool {
+		var states []string
+		for _, task := range w.d.Tasks("dev-one") {
+			if task.Image == "app:1" {
+				states = append(states, task.State)
+			}
+		}
+		return slices.Equal(states, []string{"shutdown", "rejected", "rejected", "starting"})
+	})
+	w.pending("while it starts")
+	running := func() (id string) {
+		w.until("one runs", func() bool {
+			for _, task := range w.d.Tasks("dev-one") {
+				if task.State == "running" && task.Desired == "running" {
+					id = task.ID
+				}
+			}
+			return id != ""
+		})
+		return id
+	}
+	release()
+	first := running()
+	w.pending("it only runs since now")
+	w.later(4 * time.Second)
+	w.d.ExitTask(first, 1)
+	w.until("it has ended", func() bool { return w.d.TasksStarted("dev-one") == 6 })
+	running()
+	w.later(2 * time.Second)
+	w.pending("another one began again")
+	w.later(4 * time.Second)
+	r := w.gets(one, control.OutcomeRolledBack, 2)
+	if text(r.Reason) != control.ReasonUnhealthy || !strings.Contains(text(r.Problem), "update rolled back") || len(r.FailedTasks) != 1 || !strings.Contains(text(r.FailedTasks[0].Log), "cannot open the store") {
+		t.Errorf("%s", w.show())
+	}
+	if s := w.report(one); s.State != control.StateRunning || s.Image != "app:1" || w.service("dev-one").Update != "rollback_paused" {
+		t.Errorf("%s", w.show())
+	}
+	w.settled(one)
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:1b" })
+	w.gets(one, control.OutcomeHealthy, 3)
+}
+
+func TestAPausedRollbackWhoseOldVersionStaysDown(t *testing.T) {
+	w := newWorld(t)
+	w.pausesItsRollback(func() { w.d.Break("app:1", "no") })
+	w.pending("it is tried again")
+	w.later(181 * time.Second)
+	w.until("it gets the time once more", func() bool { return w.l.notes.get(one).Longer })
+	w.pending("in that time")
+	w.later(181 * time.Second)
+	if r := w.gets(one, control.OutcomeFailed, 2); text(r.Reason) != control.ReasonUnhealthy || !strings.Contains(text(r.Problem), "the old version did not come back either: rollback paused") {
+		t.Errorf("%s", w.show())
+	}
+	w.settled(one)
+	w.next(one, control.OperationDeploy, func(_ *wanting, d *definition) { d.Image = "app:1b" })
+	w.gets(one, control.OutcomeHealthy, 3)
+}
+
 func TestANewServiceThatNeverGetsHealthy(t *testing.T) {
 	w := newWorld(t)
 	w.d.Break("app:1", "no")
