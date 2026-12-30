@@ -55,8 +55,8 @@ type Host interface {
 // Options are for tests; the zero value is this machine.
 type Options struct {
 	Docker *engine.Client
-	// Cgroup, Proc and Sys are where Linux has its files, and Data is where Docker has its own.
-	Cgroup, Proc, Sys, Data string
+	// Cgroup, Proc and Sys are where Linux has its files.
+	Cgroup, Proc, Sys string
 	Read                    time.Duration
 	Sleep                   func(ctx context.Context, d time.Duration) bool
 }
@@ -107,7 +107,7 @@ func newLoop(h Host, o Options) *Loop {
 		o.Sleep = agent.Wait
 	}
 	o.Cgroup, o.Proc, o.Sys = cmp.Or(o.Cgroup, "/sys/fs/cgroup"), cmp.Or(o.Proc, "/proc"), cmp.Or(o.Sys, "/sys")
-	o.Data, o.Read = cmp.Or(o.Data, "/var/lib/docker"), cmp.Or(o.Read, readEvery)
+	o.Read = cmp.Or(o.Read, readEvery)
 	l := &Loop{o: o, host: h, log: h.Log(), docker: o.Docker, changed: make(chan string, 256), due: make(chan struct{}, 1), said: map[string]bool{},
 		known: map[string]*container{}, past: map[string]past{}}
 	if raw, err := statefile.Read(l.file(), 1<<20); err == nil {
@@ -128,18 +128,18 @@ func (l *Loop) Run(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	l.disk = countsDisk(l.o.Data)
-	if !l.disk {
-		l.log.Info("the disk use of containers is not known on this machine: its file system does it outside of them")
-	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { l.follow(ctx) })
 	tick := time.NewTicker(l.o.Read)
 	defer tick.Stop()
 	var looked time.Time
+	placed := false
 	for {
 		if now := l.host.Now(); looked.IsZero() || now.Sub(looked) >= lookEvery || now.Before(looked) {
+			if !placed { // until Docker has answered, no disk use is known
+				placed = l.place(ctx)
+			}
 			l.look(ctx)
 			looked = now
 		}
@@ -152,6 +152,22 @@ func (l *Loop) Run(ctx context.Context) error {
 		case <-tick.C:
 		}
 	}
+}
+
+// place finds out whether the kernel counts what containers read and write where Docker has them.
+func (l *Loop) place(ctx context.Context) bool {
+	info, err := l.docker.Info(ctx)
+	if err != nil {
+		return false
+	}
+	counts := countsDisk(cmp.Or(info.DockerRootDir, "/var/lib/docker"))
+	if !counts {
+		l.log.Info("the disk use of containers is not known on this machine: its file system does it outside of them")
+	}
+	l.mu.Lock()
+	l.disk = counts
+	l.mu.Unlock()
+	return true
 }
 
 func cgroup2(root string) bool {

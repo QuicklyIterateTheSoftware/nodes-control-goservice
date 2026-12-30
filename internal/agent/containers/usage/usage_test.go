@@ -42,7 +42,7 @@ func newWorld(t *testing.T) *world {
 	w.d.Load("registry.example.org/qits/app:7", enginetest.Image{})
 	w.cli = engine.New(w.d.Socket)
 	top := t.TempDir()
-	w.o = Options{Docker: w.cli, Cgroup: filepath.Join(top, "cgroup"), Proc: filepath.Join(top, "proc"), Sys: filepath.Join(top, "sys"), Data: top}
+	w.o = Options{Docker: w.cli, Cgroup: filepath.Join(top, "cgroup"), Proc: filepath.Join(top, "proc"), Sys: filepath.Join(top, "sys")}
 	w.write(filepath.Join(w.o.Cgroup, "cgroup.controllers"), "memory\n")
 	w.write(filepath.Join(w.o.Proc, "stat"), "cpu  100 20 30 5000 700 6 4 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\ncpu1 1 1 1 1 1 1 1 1 1 1\n")
 	w.write(filepath.Join(w.o.Proc, "meminfo"), "MemTotal:       8000 kB\nMemFree: 1 kB\nMemAvailable:   3000 kB\n")
@@ -330,7 +330,7 @@ func TestTheLoopHearsOfAStart(t *testing.T) {
 	for until := time.Now().Add(20 * time.Second); ; {
 		w.l.mu.Lock()
 		k := w.l.known[id]
-		read := k != nil && !k.last.at.IsZero()
+		read := k != nil && !k.last.at.IsZero() && k.last.disk != nil // where the test runs is no ZFS
 		w.l.mu.Unlock()
 		if read {
 			return
