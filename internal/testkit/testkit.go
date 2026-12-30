@@ -51,9 +51,11 @@ import (
 )
 
 // Deployer is the service whose swarm service CoreService is one that no allotment holds up.
+// Orchestrator is the service that runs cross-project backup and restore containers.
 const (
-	Deployer    = "dev-qits-deployments-goservice"
-	CoreService = "dev-core"
+	Deployer     = "dev-qits-deployments-goservice"
+	Orchestrator = "dev-qits-orchestrator-goservice"
+	CoreService  = "dev-core"
 )
 
 // Main runs a test package with the shared test Postgres.
@@ -140,7 +142,8 @@ func StartLimited(t *testing.T, limits *server.Limits) *Env {
 		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log), Changed: e.Told.add, DeviceRemoved: bus.Removed(e.Events), Happened: bus.Happened(e.Events), EndKey: e.Ended.end,
 		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
-		Core: nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
+		Core:         nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
+		Orchestrator: Orchestrator,
 	})
 	e.Reset(t)
 	e.Outside.service = e.Public(t, nil)

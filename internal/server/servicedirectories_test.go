@@ -79,6 +79,15 @@ func TestServiceDirectoriesAuthorizationAndResolution(t *testing.T) {
 	// Ordinary service caller without a project in token is refused (403 directory-refused).
 	e.Refused(t, 403, "directory-refused", "my-svc", "PUT", servicesPath+"/"+cid(3), body2)
 
+	// Orchestrator gains no cross-project privileges on PUT /nodes/api/services (neither managed directories nor /srv binds).
+	orchestratorOfQits := testkit.Orchestrator + " of qits"
+	e.Refused(t, 403, "directory-refused", orchestratorOfQits, "PUT", servicesPath+"/"+cid(3), bodyOtherProj)
+	e.Refused(t, 403, "directory-refused", orchestratorOfQits, "PUT", servicesPath+"/"+cid(3), definition("d1", map[string]any{
+		"name":  "orch-cross-bind",
+		"binds": []any{map[string]any{"source": "/srv/other-proj/worker/state", "path": "/state"}},
+	}))
+	e.Refused(t, 403, "directory-refused", testkit.Orchestrator, "PUT", servicesPath+"/"+cid(3), bodyOtherProj)
+
 	// Validation: component required when directories non-empty; project required for cross-project deployer.
 	e.Refused(t, 400, "invalid-request", testkit.Deployer, "PUT", servicesPath+"/"+cid(3), definition("d1", map[string]any{
 		"name":        "no-comp",

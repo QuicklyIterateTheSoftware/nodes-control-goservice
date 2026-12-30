@@ -74,7 +74,7 @@ func TestTheCoreServices(t *testing.T) {
 	required(t)
 	t.Setenv("QITS_NODES_CORE_SERVICES", "dev-one,dev-two")
 	c, err := Load()
-	if err != nil || c.CoreServices != "dev-one,dev-two" || c.Deployer() != "dev-qits-deployments-goservice" {
+	if err != nil || c.CoreServices != "dev-one,dev-two" || c.Deployer() != "dev-qits-deployments-goservice" || c.Orchestrator() != "dev-qits-orchestrator-goservice" {
 		t.Fatalf("got %+v, %v", c, err)
 	}
 	for _, wrong := range []string{"dev-one, dev-two", "dev-one,", "*"} {

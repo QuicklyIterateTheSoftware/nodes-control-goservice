@@ -280,6 +280,10 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			laptop()
 			return params(service)
 		},
+		"a node with Docker, asked by qits-orchestrator for a directory of another project": func() map[string]any {
+			laptop()
+			return params(orchestrator)
+		},
 		"a node whose agent knows the process sandbox, asked by a service of the project qits": func() map[string]any {
 			laptop().able(t)
 			return params(service)

@@ -63,6 +63,8 @@ const (
 	nobody = bearer + "no-role"
 	// A service of the project qits, as its token says.
 	service = bearer + "service-of-qits"
+	// qits-orchestrator-goservice, allowed cross-project /srv/<project>/<component>/<name> container mounts.
+	orchestrator = bearer + "orchestrator"
 	// The runner of the target laptop.
 	runner = bearer + "runner-of-laptop"
 	// Tokens that the agent of the node laptop signs.
@@ -135,6 +137,8 @@ func start(t *testing.T) (*platform, string) {
 				caller = testkit.QitsIdp
 			case "service-of-qits":
 				caller = serviceOfQits
+			case "orchestrator":
+				caller = testkit.Orchestrator + " of qits"
 			case "app-of-the-phone":
 				caller = "phone " + deviceID + " of " + personID
 			case "person":

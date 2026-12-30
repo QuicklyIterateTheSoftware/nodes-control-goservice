@@ -1336,7 +1336,7 @@ another volume.
 
 - **Which ones:** `source` is `/srv/<project>` or below it, absolute and in its shortest form. `<project>` is the project of the calling
   service, the claim `service_project` of its token. Anything else is refused with `directory-refused`. A person or an admin agent has no such
-  claim, so they cannot request a directory themselves.
+  claim, so they cannot request a `source` directory themselves. As an exception for backup and single-component restore, `<env>-qits-orchestrator-goservice` may mount `/srv/<project>/<component>/<name>` (or a subdirectory below it, read-only or read-write, as either a managed `name` entry with explicit `project` and `component` or a 3+-segment `source` entry) across all projects; bare `/srv`, `/srv/<project>`, `/srv/<project>/<component>`, and any path outside `/srv/` are refused with `403 directory-refused`. `<env>-qits-orchestrator-goservice` gains no cross-project privileges on `PUT /nodes/api/services`.
 - **When it is checked:** on every `PUT`, also one that repeats a request. Not on `start`, which repeats what was allowed already.
 - `path` follows the rules of the volumes, and each path is there once over `volumes`, `sharedVolumes` and `directories`.
 - **A missing source fails the generation,** and `problem` says so. With `create: true` Docker makes it, owned by root with mode 0755.

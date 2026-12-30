@@ -125,6 +125,8 @@ type Nodes struct {
 	OwnUpdates bool
 	// Core are the swarm services that no allotment holds up (nodes-75).
 	Core CoreServices
+	// Orchestrator is the service principal (<env>-qits-orchestrator-goservice) allowed to mount cross-project /srv/<project>/<component>/<name> container directories for backup and restore (nodes-164).
+	Orchestrator string
 	// RefuseProjectRootMount refuses container directory mounts of bare /srv/<project> once qits-workspaces migrates (nodes-158).
 	RefuseProjectRootMount bool
 	// Personal says that a node is the computer of a person (qits-5485). nil is of a network without any.

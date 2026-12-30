@@ -257,3 +257,89 @@ func TestManagedContainerDirectories(t *testing.T) {
 	}))
 	e.Refused(t, 400, "invalid-request", ofQits, "PUT", containersPath+"/"+cid(3), request(100, mounting(map[string]any{"path": "/x"})))
 }
+
+func TestOrchestratorCrossProjectDirectories(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.abilities = []string{"managed-directories"}
+	alpha.report(t)
+
+	orchestratorOfQits := testkit.Orchestrator + " of qits"
+
+	// Orchestrator (with or without service_project) may mount cross-project managed directories
+	// read-only (backup) and read-write (restore), and must name project explicitly.
+	e.Refused(t, 400, "invalid-request", orchestratorOfQits, "PUT", containersPath+"/"+cid(1), request(100, map[string]any{
+		"component":   "web",
+		"directories": []any{map[string]any{"name": "data", "path": "/data", "readOnly": true}},
+	}))
+	e.Refused(t, 400, "invalid-request", testkit.Orchestrator, "PUT", containersPath+"/"+cid(1), request(100, map[string]any{
+		"component":   "web",
+		"directories": []any{map[string]any{"name": "data", "path": "/data"}},
+	}))
+
+	putAs(t, e, orchestratorOfQits, cid(1), request(100, map[string]any{
+		"project":   "other",
+		"component": "web",
+		"directories": []any{
+			map[string]any{"name": "data", "path": "/backup", "readOnly": true},
+			map[string]any{"name": "uploads", "path": "/restore", "readOnly": false},
+		},
+	}))
+	putAs(t, e, testkit.Orchestrator, cid(2), request(100, map[string]any{
+		"project":     "other",
+		"component":   "web",
+		"directories": []any{map[string]any{"name": "data", "path": "/data"}},
+	}))
+
+	// Orchestrator (with or without service_project) may mount cross-project 3+-segment source paths
+	// under /srv/<project>/<component>/<name> both read-only and read-write.
+	putAs(t, e, orchestratorOfQits, cid(3), request(100, mounting(
+		map[string]any{"source": "/srv/other/web/data", "path": "/backup", "readOnly": true},
+		map[string]any{"source": "/srv/other/web/data/sub", "path": "/restore", "readOnly": false},
+	)))
+	putAs(t, e, testkit.Orchestrator, cid(4), request(100, mounting(
+		map[string]any{"source": "/srv/third-proj/api/state", "path": "/state"},
+	)))
+
+	list := alpha.take(t)
+	if len(list.Containers) != 4 {
+		t.Fatalf("expected 4 containers, got %d", len(list.Containers))
+	}
+	wantManaged := []wantedDirectory{
+		{Source: "/srv/other/web/data", Path: "/backup", ReadOnly: true, Create: true, Managed: true},
+		{Source: "/srv/other/web/uploads", Path: "/restore", Create: true, Managed: true},
+	}
+	if got := list.Containers[0].Spec.Directories; !slices.Equal(got, wantManaged) {
+		t.Errorf("managed directories = %+v, want %+v", got, wantManaged)
+	}
+	wantSource := []wantedDirectory{
+		{Source: "/srv/other/web/data", Path: "/backup", ReadOnly: true},
+		{Source: "/srv/other/web/data/sub", Path: "/restore"},
+	}
+	if got := list.Containers[2].Spec.Directories; !slices.Equal(got, wantSource) {
+		t.Errorf("source directories = %+v, want %+v", got, wantSource)
+	}
+
+	// Orchestrator is refused (403 directory-refused) for /srv, /srv/<project>, /srv/<project>/<component>,
+	// non-/srv paths, and invalid project/component/name segments — even for its own project.
+	for _, bad := range []string{
+		"/srv",
+		"/srv/other",
+		"/srv/other/comp",
+		"/srv/qits",
+		"/srv/qits/comp",
+		"/etc",
+		"/srv-other/a/b/c",
+		"/srv/Bad/comp/data",
+		"/srv/other/Bad/data",
+		"/srv/other/comp/.hidden",
+	} {
+		for _, caller := range []string{orchestratorOfQits, testkit.Orchestrator} {
+			e.Refused(t, 403, "directory-refused", caller, "PUT", containersPath+"/"+cid(5), request(100, mounting(directory(bad, "/data"))))
+		}
+	}
+
+	// Ordinary project callers remain restricted to their own service_project.
+	e.Refused(t, 403, "directory-refused", ofQits, "PUT", containersPath+"/"+cid(5), request(100, mounting(directory("/srv/other/web/data", "/data"))))
+}
