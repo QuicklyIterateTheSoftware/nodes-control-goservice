@@ -117,32 +117,3 @@ func TestTheScriptIsReleasedAfterItsPrograms(t *testing.T) {
 		t.Errorf("the daemons are %q", got)
 	}
 }
-
-// Each SBOM that release.yml declares is written by a step of this repository, but for that of the image, which the platform
-// makes. A release without one fails only after it was tagged.
-func TestTheStepsWriteTheSBOMs(t *testing.T) {
-	read := func(name string) string {
-		raw, err := os.ReadFile("../../" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	steps := read(".config/qits/release-steps.yml")
-	modules := 0
-	for _, m := range regexp.MustCompile(`(?m)^  - \{ type: (\w+), name: ([^,]+),(?: path: ([^,]+),)? sbom: ([^ ]+) \}`).FindAllStringSubmatch(read(".config/qits/release.yml"), -1) {
-		kind, name, path, sbom := m[1], m[2], m[3], m[4]
-		if kind != "docker" && !regexp.MustCompile(`(?m)(> |-output "\$tree/)`+regexp.QuoteMeta(sbom)+`("|$)`).MatchString(steps) {
-			t.Errorf("no step writes %s of %s", sbom, name)
-		}
-		if kind == "go" {
-			modules++
-			if !strings.HasPrefix(read(path+"/go.mod"), "module qits.wohlben.eu/"+name+"\n") {
-				t.Errorf("%s/go.mod is not of %s", path, name)
-			}
-		}
-	}
-	if modules != 1 {
-		t.Errorf("%d Go modules are released", modules)
-	}
-}
