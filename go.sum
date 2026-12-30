@@ -143,8 +143,8 @@ gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c h1:m/r7OM+Y2Ty1sgBQ7Qb27VgI
 gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c/go.mod h1:3r5CMtNQMKIvBlrmM9xWUNamjKBYPOWyXOjmg5Kts3g=
 qits.wohlben.eu/public-ingress-golib v0.20261230.93306 h1:cqedf6nSGesVxbteceemAqYBEo//Dhfl20wMu0gjiaw=
 qits.wohlben.eu/public-ingress-golib v0.20261230.93306/go.mod h1:ElwdPP3XIKX6BUs2qfoRKcODis/h1kVEjEFAQPobPFc=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261230.90157 h1:+tGRcEFq1UWTwNT2tQAEKnYfwdPCNfYTYsNyVOtIaVE=
-qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261230.90157/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261230.141740 h1:44ewrBqer5E1ePGygiKSl5VlkKoTP+CugztpN/57Bsk=
+qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261230.141740/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
 qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051 h1:lG8V3lSWyiWGkCTbXmxibFJM1hvttRbEV3I11gVRuew=
 qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051/go.mod h1:V/Z7eXkfc4sVznSSRCocEla7gf+FGaWOh5FYpZ4brI8=
 qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007 h1:srAicRDAlIymGLlK/8sej6//iCJ72jCgPB4ZCUPbBX8=
