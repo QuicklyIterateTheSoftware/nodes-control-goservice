@@ -480,7 +480,7 @@ func theCycleOfAnAgent(t *testing.T, client *http.Client, base, person string) {
 		t.Errorf("%+v", update)
 	}
 	step("PUT", "/nodes/api/nodes/box/name", person, map[string]any{"name": "case"}, nil)
-	step("DELETE", "/nodes/api/nodes/case/entry", person, nil, nil)
+	step("DELETE", "/nodes/api/nodes/case/entry?leaveBehind=true", person, nil, nil)
 }
 
 // storeOfAgents has the agent of the service, and a newer one.

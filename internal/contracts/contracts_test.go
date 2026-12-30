@@ -782,6 +782,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
 		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
 		"internal/agent.answers.back":       "asks HEAD / of the control service, which is no operation, and reads only that anything answers",
+		"internal/figures.Exporter.post":    "exports OTLP metrics, as the telemetry of every service does: the protocol of OpenTelemetry. internal/figures tests what is sent and how a refusal is read",
 		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
 		"internal/agent/engine.Client.exchange": "asks the Docker of the same machine at its unix socket: Docker's own API, and no service of the platform. " +
 			"internal/agent/engine/enginetest holds the client to it",
@@ -813,6 +814,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"agent_update":           entitydocs.Domain("getAgentRollout"),
 			"agent_updater_question": entitydocs.Domain("getAgentRollout"),
 			"agent_update_wait":      entitydocs.Domain("getAgentRollout"),
+			"agent_update_behind":    entitydocs.Domain("getAgentRollout"),
 			"agent_token":            entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"service_key":            entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
 			"join_token":             entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),

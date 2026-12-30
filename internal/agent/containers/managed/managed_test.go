@@ -212,7 +212,7 @@ func TestManagedInventoryPlatformOnlyAndNoSecretValues(t *testing.T) {
 }
 
 func TestFollowIgnoresExecAndHealthEvents(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	d := enginetest.New(t)
@@ -252,8 +252,17 @@ func TestFollowIgnoresExecAndHealthEvents(t *testing.T) {
 	waitUntil(t, 2*time.Second, "initial look", func() bool {
 		return countCalls(d.Calls(), "GET /containers/json") >= 1
 	})
-	// Allow any startup replay from Since=-5s to coalesce and finish.
-	time.Sleep(3 * pause)
+	// The start replays the events of the last 5 s, and its looks take as long as the machine
+	// is busy: go on when there was none for ten pauses in a row.
+	looks, quietSince := -1, time.Now()
+	waitUntil(t, 8*time.Second, "the looks of the start to end", func() bool {
+		calls := d.Calls()
+		n := countCalls(calls, "GET /containers/json") + countCalls(calls, "GET /images/json") + countCalls(calls, "GET /volumes")
+		if n != looks {
+			looks, quietSince = n, time.Now()
+		}
+		return time.Since(quietSince) >= 10*pause
+	})
 
 	// Open a control watcher subscribed specifically to exec/health events to prove
 	// enginetest genuinely emits and filters Actions on the wire.

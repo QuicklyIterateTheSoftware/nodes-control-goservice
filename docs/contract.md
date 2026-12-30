@@ -23,7 +23,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
-| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
+| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
 | consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
 | person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
@@ -244,7 +244,7 @@ starts with its stored list, before it asks anybody.
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
-| `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` and `/nodes/api/agent/service-comparisons/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
+| `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` and `/nodes/api/agent/service-comparisons/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -923,10 +923,13 @@ seconds of its start (`NRestarts`). Otherwise it puts the old program back toget
 agent, which ends one that hangs after 30 seconds, counts as well, but only while the node has routes to a shared network. While the runner swaps the files,
 `/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
 
-**The order.** One node after the other, by address; gateways after the rest, the platform host last. A node that was told
-to install holds up all others until its agent has reported the new version, also one before it that was away until then. Nobody waits for a node whose runner has
-not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may
-have the agent of a later release, which stays.
+**The order.** One node after the other, with a canary guard and older-version-first catch-up (nodes-155):
+
+- **Canary guard:** a gateway is not offered the newest build until at least one ordinary (non-personal) node is `current` on it, or no ordinary node is eligible/asking. The platform host is not offered the newest build until at least one non-platform-host (non-personal) node is `current` on it, or no non-platform-host node is eligible/asking.
+- **Catch-up order:** active non-skipped, non-personal nodes whose canary guard is satisfied come first, sorted by `(deferred, agentVersion ascending, rank ascending, address ascending)`, where rank is ordinary (0), gateway (1), platform host (2). Gateways waiting on canary come next, then the platform host waiting on canary, then skipped nodes (by `skippedAt`, then address), then personal computers (by address). When all nodes share the same version, the order is ordinary nodes, then gateways, then the platform host, by address. When releases arrive quickly, once a lower-rank node proves the newest build, a node on a strictly older `agentVersion` (including the platform host) updates ahead of nodes already on a newer version.
+- **`behindSince`:** the service records when a node first asks while behind the offered build (`agent_update_behind`) and keeps that timestamp across subsequent releases until the node becomes `current` (or rejoins / is removed). `GET /nodes/api/agent-rollout` and `qits nodes update show` expose it as `behindSince`.
+
+A node that was told to install holds up all others until its agent has reported the new version, also one before it that was away until then (unless it yields while waiting for release steps, see 12.1). Nobody waits for a node whose runner has not asked for 15 minutes, unless it was told to install. A node that has joined gets its first offer when its agent has reported, or after 15 minutes: it may have the agent of a later release, which stays.
 
 **The first failure stops it for all.** `GET /nodes/api/agent-rollout` says which node, since when, which build and why. It
 goes on as below, and not by a report of the agent: when the old program could not be put back, the new one may start again
@@ -979,7 +982,7 @@ The answer has the fields that the runner gets. The updater reads `state`, `reas
 - A new program asks once itself before it is kept (`update --check`), with `installed` as its own build and `proven` `false`: `failed` can still follow. So the
   service offers nothing in the answer, goes on to no other node, and notes only that the updater is there. The answer is `wait`.
 - An offer whose update was cut off, or where the old program had no contact afterwards either, is tried again up to 3 times without a word to the service. An offer also waits up to 2 hours while a release step or image build runs on the node, asking every 5 minutes meanwhile with `waiting` (`reason` and `since`). So the service calls an update failed after 15 minutes without a question, or after 3 hours with them (`atMost`).
-- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
+- **Waiting for release steps.** Before downloading and again under the lock before exchanging the binary, the updater checks whether a release step or image build is running on the node (`internal/agent/steps`, the same read-only `docker top` look as the node mirror). On a node where `docker.service` is not `active`, `/var/run/docker.sock` is not touched. While busy — including when Docker is active but does not answer — the updater records `waitSince` in `state.json`, polls every 15 seconds, and asks `POST /nodes/api/agent/update` every 5 minutes carrying `waiting` (`reason`, `since`), which `GET /nodes/api/agent-rollout` (`qits nodes update show`) exposes on the installing node. If another non-personal, non-skipped, non-deferred node is behind, asking, and eligible right now (respecting the canary guard), the control service withdraws the waiting node's offer, defers it for 15 minutes (or until offered again), clears its wait state, and answers `wait` so the other node can proceed without waiting for the release steps to finish. If no other eligible node can proceed (for example all others are `current`, or the waiting node is the only eligible canary), the waiting node keeps its offer and its 2-hour cap unchanged. Once idle, or after 2 hours (`waitSince` survives updater restarts), it proceeds with a warning. `--try`, rollback (`back`/`restore`), and cut-off recovery (`resume`) never wait.
 
 **The proof.** The new version stays when at one moment within 3 minutes all of this is true: systemd has not restarted a process for 90 seconds, the status of
 both processes names the new version, is fresh and was written after these 90 seconds (so one that hangs is seen, without a watchdog), their last contact with the control service is at least 60 seconds after the start, and another node is reached.
@@ -1598,9 +1601,35 @@ the node from the first one's state, and goes through another node as that does 
 | `GET /nodes/api/agent/containers` | the agent refuses an answer of more than 16 MiB, one from before nodes-14 of more than 4 MiB |
 | `PUT /nodes/api/agent/containers` | 16 MiB, and 10000 each of containers, volumes, services, volume names and containers of tasks |
 | `PUT /nodes/api/agent/containers/<id>/inspect` | 256 KiB |
+| `PUT /nodes/api/agent/container-usage` | 16 MiB, 10000 containers |
 | `PUT /nodes/api/agent/services/<id>/inspect` | 512 KiB |
 | `PUT /nodes/api/agent/container-logs/<question>` | 1 MiB, 1000 lines |
 | `PUT /nodes/api/agent/service-comparisons/<question>` | 1 MiB, 10000 changes |
+
+**`PUT /nodes/api/agent/container-usage`** (nodes-146) is what every container of the machine uses, whoever made it: memory, processor and disk, as
+amounts only. Schema: `AgentContainersUsage` in `openapi.yml`.
+
+- The agent reads the cgroup v2 files of each running container every 5 s. It sends all of them once a minute: the last reading, the highest one since the last
+  report that arrived, and the kernel's own peak. A container that ended is sent at once, with `endedAt` and its last reading, and again until that arrives.
+- Totals (`cpuMs`, `disk`, `kills`, `limitHits`, `outOfMemoryEvents`) only grow while a container runs. So a lost report costs detail and no amount. The
+  counters of memory go on when the same container starts again; `peakBytes` begins anew.
+- `null` is not known, and never 0. `disk` is `null` on ZFS, which does its work outside of the containers' cgroups. Only whole disks are counted, as for
+  the machine: the kernel counts what goes through LVM, dm-crypt or md for that device and for the disk below it.
+- The times are by the service's clock: the agent adds the difference that a `clock-skew` told it.
+- One entry that cannot be (a label over 255 bytes, a figure below 0, a time more than 5 minutes ahead) is left out, and the service's log says so. The
+  others are passed on, and the answer is `204`. Only a body that cannot be read, or one over the limits, is a `400`, and the agent drops that report.
+- The service keeps none of it. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
+
+| Kind | Id | From |
+|---|---|---|
+| `deployment` | the application | the label `qits.platform.deployments.app-name` |
+| `workspace` | `ws-<number>` | the `reference` of qits-workspaces, also with a word behind it. An agent has no container of its own: it is in that of its workspace, maybe with others |
+| `release` | the request's part of the reference `<request>-c<number>` | the `reference` of qits-release. One container serves many steps |
+| `other` | consumer and reference, the part of the node (`nodes mirror`), or the swarm service | |
+| `unknown` | the container's name | no label says whose it is |
+
+- `503` `unavailable`: qits-observability did not take it, and the agent sends it with the next report. One from before nodes-146 refuses the names; that is no
+  error for the agent, and the service tries again after 10 minutes. A control service from before nodes-146 answers `404`: the agent goes on trying once a minute.
 
 ### 15.1 The wanted list
 
@@ -2971,9 +3000,9 @@ A name is a DNS label, so 1 to 63 characters of `a-z`, `0-9` and `-`, with none 
 | `has-services` | it is the last manager here of a swarm with services that are wanted, or tasks of a swarm run on it |
 | `has-allotments` | services still have an allotment there (section 14.11). The lists of other services, such as the placement of qits-workspaces, are not known here |
 | `share-in-use` | other nodes use its shared network, or it is the entrance of the devices |
-| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine. With `?leaveBehind=true` it is deleted all the same |
+| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine; or it is not known whether, because the machine has left the network or its agent has not reported its volumes. With `?leaveBehind=true` it is deleted all the same |
 
-**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known. The agent, the
+**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known: nothing for a machine that had left the network, so delete a node without removing it first. The agent, the
 images and the directories below `/srv` stay too. The agent is not heard any more; `sudo nodes-agent uninstall` takes it away.
 
 **While qits-system has targets**, both lists agree in one direction:
@@ -2981,4 +3010,5 @@ images and the directories below `/srv` stay too. The agent is not heard any mor
 - A new target gives a node, with the target's id. When a node of its name is there and has no target, that node is the target's, and no second one is made.
 - A deleted target changes nothing here. A deleted node does not come back with its target.
 - A node follows the new name of its target until it is renamed here. From then on its name here counts, and that of the target stays as it was.
+- When another node has the new name of the target, the node keeps its name of before, and a warning is logged. It follows once the name is free.
 - The calls take the id of the target for the node too, also where the two differ.

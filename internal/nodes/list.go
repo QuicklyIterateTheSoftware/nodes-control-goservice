@@ -123,12 +123,16 @@ func (n *Nodes) Delete(ctx context.Context, name string, leaveBehind bool, by st
 		if err := n.unused(ctx, t, node); err != nil {
 			return err
 		}
-		if out, err = leftOn(ctx, t.Queries, node); err != nil {
+		known := false
+		if out, known, err = leftOn(ctx, t.Queries, node); err != nil {
 			return err
 		}
 		if left := slices.Concat(out.Containers, out.Volumes); len(left) > 0 && !leaveBehind {
 			return refusal("has-leftovers", "the machine still has %d volumes and %d ended containers of the platform, as far as is known: %s. Remove them first, or leave them behind on it",
 				len(out.Volumes), len(out.Containers), some(left, ", "))
+		}
+		if !known && !leaveBehind {
+			return refusal("has-leftovers", "it is not known which volumes are still on the machine: it left the network, or its agent has not reported them. They can hold data and sign-ins. Look there first, or leave them behind on it")
 		}
 		if err := n.drop(ctx, t, node); err != nil {
 			return err
@@ -190,21 +194,29 @@ func (n *Nodes) unused(ctx context.Context, t *tx, node store.Node) error {
 }
 
 // leftOn is what the machine of a node keeps: every volume of the platform, and the containers that were given up and whose end
-// it has not confirmed, or that nobody here knows.
-func leftOn(ctx context.Context, q *store.Queries, node store.Node) (apigen.DeletedNode, error) {
-	out := apigen.DeletedNode{ID: node.ID, Target: node.TargetName, Containers: []string{}, Volumes: []string{}}
+// it has not confirmed, or that nobody here knows. It is not known when a machine is or was there and there is no list of its volumes: that goes
+// with each removal and join (dockerAway).
+func leftOn(ctx context.Context, q *store.Queries, node store.Node) (out apigen.DeletedNode, known bool, err error) {
+	out = apigen.DeletedNode{ID: node.ID, Target: node.TargetName, Containers: []string{}, Volumes: []string{}}
 	volumes, err := q.ListVolumeNamesOf(ctx, node.ID)
 	if err != nil {
-		return out, err
+		return out, false, err
 	}
 	out.Volumes = append(out.Volumes, volumes...)
 	managed, err := q.GetNodeManaged(ctx, node.ID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	} else if err == nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.GetDockerAgent(ctx, node.ID); errors.Is(err, pgx.ErrNoRows) {
+			known = node.Address == nil // no machine, or one whose agent never came to Docker
+		} else if err != nil {
+			return out, false, err
+		}
+	} else if err != nil {
+		return out, false, err
+	} else {
+		known = true
 		var list []apigen.ManagedVolume
 		if err := json.Unmarshal(managed.Volumes, &list); err != nil {
-			return out, err
+			return out, false, err
 		}
 		for _, v := range list {
 			out.Volumes = append(out.Volumes, v.Name)
@@ -214,7 +226,7 @@ func leftOn(ctx context.Context, q *store.Queries, node store.Node) (apigen.Dele
 	out.Volumes = slices.Compact(out.Volumes)
 	containers, err := q.ListContainersLeftOn(ctx, node.ID)
 	out.Containers = append(out.Containers, containers...)
-	return out, err
+	return out, known, err
 }
 
 // drop deletes a node with all that is known of it here. unused has seen that it is not the entrance for devices.

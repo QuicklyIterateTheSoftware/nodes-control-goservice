@@ -191,6 +191,23 @@ func (d Deps) PutAgentContainers(ctx context.Context, call apigen.PutAgentContai
 	return apigen.PutAgentContainers200(missing), nil
 }
 
+func (d Deps) PutAgentContainerUsage(ctx context.Context, call apigen.PutAgentContainerUsageCall) (apigen.PutAgentContainerUsageAnswer, error) {
+	agent, err := d.dockerAgent(ctx, call.NodesAgentToken())
+	if err == nil {
+		var body apigen.AgentContainersUsage
+		if body, err = call.Body(maxContainerReport); err != nil {
+			err = unreadable(err)
+		} else {
+			err = d.Nodes.ReportUsage(ctx, agent, body)
+		}
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAgentContainerUsageAnswer]{400: apigen.PutAgentContainerUsage400, 401: withTime(d, apigen.PutAgentContainerUsage401),
+			429: later(apigen.PutAgentContainerUsage429), 503: apigen.PutAgentContainerUsage503})
+	}
+	return apigen.PutAgentContainerUsage204(), nil
+}
+
 func (d Deps) PutAgentContainerInspect(ctx context.Context, call apigen.PutAgentContainerInspectCall) (apigen.PutAgentContainerInspectAnswer, error) {
 	agent, err := d.dockerAgent(ctx, call.NodesAgentToken())
 	if err == nil {
