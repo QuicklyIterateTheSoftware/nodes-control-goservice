@@ -58,7 +58,12 @@ func (l *Loop) tendRun(ctx context.Context) {
 			l.endRun(control.RunStopped, why)
 		}
 	}
-	if list == nil || list.Cleanup.Run == nil || !l.heard() || l.ready() != nil {
+	if list == nil || !l.heard() || l.ready() != nil {
+		return
+	}
+	lost := l.notes.Lost
+	l.notes.Lost = false // a run that a later list names is a new one. The next write has it
+	if list.Cleanup.Run == nil {
 		return
 	}
 	w := *list.Cleanup.Run
@@ -72,8 +77,16 @@ func (l *Loop) tendRun(ctx context.Context) {
 	}
 	l.notes.Runs = append(slices.Clone(l.notes.Runs), w.ID)
 	l.notes.Runs = l.notes.Runs[max(len(l.notes.Runs)-runsKept, 0):]
-	if err := l.write(); err != nil {
-		l.endRun(control.RunStopped, words(err))
+	if lost {
+		l.endRun(control.RunStopped, "the agent has lost its notes, or has them from an older version, so it may have begun this run before: ask again")
+		return
+	}
+	if err := l.writeWithReserve(); err != nil {
+		why := words(err)
+		if noSpace(err) {
+			why = "the disk of the node is completely full: the agent cannot note the run, and removes nothing without that. Free a few MB by hand, then ask again"
+		}
+		l.endRun(control.RunStopped, why)
 		return
 	}
 	l.show()
@@ -185,6 +198,7 @@ func (l *Loop) endRun(state, problem string) {
 	if err := l.write(); err != nil {
 		l.log.Warn("the end of a clean-up cannot be noted", "run", r.ID, "error", err)
 	}
+	l.reserve()
 	l.show()
 	l.host.Changed()
 }

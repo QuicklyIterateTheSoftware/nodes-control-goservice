@@ -4682,7 +4682,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &schedule [id, days, start, end, zone, containers, reason, holds, nextStartsAt, createdBy]
+          columns: &schedule [id, days, start, end, zone, containers, reason, holds, startedAt, nextStartsAt, createdBy]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -5673,7 +5673,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CleanupRunDetails" }
         "400":
-          description: "invalid-request: unusedFor is no duration from 10 minutes to 30 days"
+          description: "invalid-request: unusedFor is empty or no duration from 10 minutes to 30 days, or the body has a field that this operation does not know"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

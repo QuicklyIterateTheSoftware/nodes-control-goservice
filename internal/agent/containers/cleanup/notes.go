@@ -43,6 +43,11 @@ type notes struct {
 	// Run is the last run that somebody asked for, and Runs are the ids of the last ones, with that: none of them happens again.
 	Run  *control.ReportedCleanupRun `json:"run,omitempty"`
 	Runs []string                    `json:"runs,omitempty"`
+	// Exact says that no counter has more than the time that was watched, and that Runs are all. An agent from before leaves it out: it could add up to mostCounted too much to what it first saw at
+	// a removal, and may know nothing of runs.
+	Exact bool `json:"exact"`
+	// Lost says that Runs may lack some, as the file was lost, damaged or of such an agent. It ends with the first list that the control service has confirmed.
+	Lost bool `json:"lost,omitempty"`
 }
 
 type networkNotes struct {
@@ -88,7 +93,7 @@ func (n notes) joined() notes {
 var errDamaged = errors.New("the notes are damaged, or of a newer agent")
 
 func emptyNotes() notes {
-	return notes{Version: notesVersion, counters: counters{Ours: map[string]bool{}, Unused: map[string]int64{}, Seen: map[string]int64{}}}
+	return notes{Version: notesVersion, Exact: true, Lost: true, counters: counters{Ours: map[string]bool{}, Unused: map[string]int64{}, Seen: map[string]int64{}}}
 }
 
 func notesFile(dir string) string { return filepath.Join(dir, "cleanup.state") }
@@ -116,6 +121,14 @@ func loadNotes(dir string) (notes, error) {
 	for _, number := range n.Seen {
 		if number < 1 || number > 1<<40 {
 			return emptyNotes(), errDamaged
+		}
+	}
+	if !n.Exact {
+		n.Exact, n.Lost = true, true
+		for k, seconds := range n.Unused {
+			if n.Unused[k] = seconds - int64(mostCounted/time.Second); n.Unused[k] <= 0 {
+				delete(n.Unused, k) // it begins with the next look
+			}
 		}
 	}
 	return n, nil
