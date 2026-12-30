@@ -351,6 +351,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		{"a node's list, unsigned", "GET", secure + peers, "", host, 401, "agent-refused"},
 		{"a token with qits-system away", "POST", plain + "/nodes/api/join-tokens", person, map[string]string{"X-Body": `{"target":"laptop"}`}, 503, "system-unavailable"},
 		{"a device for somebody else by an admin", "POST", plain + "/nodes/api/devices", person, map[string]string{"X-Body": device}, 403, "owner-refused"},
+		{"the devices for another service", "GET", plain + "/nodes/api/devices", idp.Mint(t, "dev-qits-ci", "qits:system", "clients/dev-qits-ci"), nil, 403, "people-only"},
 		{"a device for somebody else by the idp", "POST", plain + "/nodes/api/devices", idp.Mint(t, testkit.QitsIdp, "qits:system", "clients/"+testkit.QitsIdp), map[string]string{"X-Body": device}, 201, `"owner":"somebody"`},
 	} {
 		if code, body := call(t, client, tc.method, tc.url, tc.token, tc.headers, tc.headers["X-Body"]); code != tc.want || !strings.Contains(string(body), tc.body) {

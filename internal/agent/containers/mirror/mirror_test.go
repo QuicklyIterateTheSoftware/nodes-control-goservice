@@ -162,7 +162,7 @@ func (w *world) lives(ctx context.Context) {
 				mirrors++
 			}
 			if c.Config.Image == ends && c.Config.Labels[labelHelper] == "" && !c.State.Restarting {
-				w.d.Exit(c.ID, 1)
+				w.d.ExitIfRunning(c.ID, 1)
 			}
 			if c.Config.Labels[labelHelper] == "" {
 				continue
@@ -199,9 +199,7 @@ func (w *world) lives(ctx context.Context) {
 			if then != nil {
 				then()
 			}
-			if now, ok := w.d.Container(c.ID); ok && now.State.Running {
-				w.d.Exit(c.ID, code)
-			}
+			w.d.ExitIfRunning(c.ID, code)
 		}
 		all := w.d.Containers()
 		w.mu.Lock()

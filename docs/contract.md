@@ -2504,8 +2504,7 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 | a person: `credential_type` is `cli`, and there is no `context_kind` | all calls, without any role | `404` `unknown-device`; adding one for them is `403` `owner-refused` |
 | `qits:admin`, `qits:admin-agent`, `qits:desk-admin` | all calls. Who adds one without an `owner` is its owner | all calls but adding one: that is `403` `owner-refused` |
 | qits-idp: the client `<environment>-qits-idp-goservice` with its own token (no `act`) | none: it has to say the `owner` | all calls. It alone adds devices for others, when it connects them |
-| another service, `qits:system` | none | all calls but adding one: that is `403` `owner-refused` |
-| everybody else, also `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
+| everybody else, also other `qits:system` services, `qits:agent` and `qits:desk` | `403` `people-only` | `403` `people-only` |
 
 **The token of the qits app adds its own phone and nothing else.** qits-idp puts the id of the phone into it as the claim `peer_id`. With that claim
 `POST` needs the same `id`, or it is `403` `other-device`, for an admin too: the token outlives the removal of its phone by minutes. A token without the

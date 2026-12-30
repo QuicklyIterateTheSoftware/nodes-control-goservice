@@ -65,7 +65,7 @@ func TestAMirrorIsSwitchedAndSwitchedBack(t *testing.T) {
 			w.later(time.Second)
 			for _, c := range alpha.d.Containers() {
 				if c.State.Running && c.Config.Labels["qits.nodes.mirror.helper"] != "" {
-					alpha.d.Exit(c.ID, 0)
+					alpha.d.ExitIfRunning(c.ID, 0)
 				}
 				if strings.HasSuffix(c.Name, "-next") {
 					_, _ = docker.CreateVolume(t.Context(), "qits-system-runner-mirror-guest-"+id8, map[string]string{"qits.system.runner.version": "v1", "qits.nodes.mirror.claim": c.ID[:12]})
