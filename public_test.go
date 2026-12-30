@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/door"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/public-ingress-golib"
 )
@@ -18,6 +19,13 @@ import (
 type noToken struct{}
 
 func (noToken) Token(context.Context) (string, error) { return "", errors.New("no token") }
+
+// held is a door that is open.
+func held(log *slog.Logger) *door.Door {
+	d := &door.Door{Until: func(context.Context) (time.Time, error) { return time.Time{}, nil }, TellEnded: func(context.Context) error { return nil }, Now: time.Now, Log: log}
+	d.Hold()
+	return d
+}
 
 // The service registers at the host that the deployer names, and only there; without one nothing is public.
 func TestTheRegistrationAtThePublicIngress(t *testing.T) {
@@ -57,12 +65,17 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	for host, port := range map[string]string{"": "", "nodes.public.example.test": ""} { // none, and half of one
 		t.Setenv(publicingress.EnvEndpointHost, host)
 		t.Setenv(publicingress.EnvEndpointPort, port)
-		ends(servePublic(t.Context(), server.Deps{}, issuer, noToken{}, quiet))
+		ctx, stop := context.WithCancel(t.Context())
+		if host != "" {
+			time.AfterFunc(100*time.Millisecond, stop) // the door tries again, until the service stops
+		}
+		ends(servePublic(ctx, held(quiet), server.Deps{}, issuer, noToken{}, quiet))
+		stop()
 	}
 	t.Setenv(publicingress.EnvEndpointHost, "nodes.public.example.test")
 	t.Setenv(publicingress.EnvEndpointPort, "8443")
 	ctx, stop := context.WithCancel(t.Context())
-	done := servePublic(ctx, server.Deps{}, issuer, noToken{}, quiet)
+	done := servePublic(ctx, held(quiet), server.Deps{}, issuer, noToken{}, quiet)
 	select {
 	case hello := <-heard:
 		if hello != "nodes.public.example.test public-ingress/1" {
@@ -73,7 +86,8 @@ func TestTheRegistrationAtThePublicIngress(t *testing.T) {
 	}
 	stop()
 	ends(done)
-	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 || got.Issuer != issuer {
+	if strings.Join(got.Prefixes, " ") != "/join /join/sh /join/nodes-agent" || got.MaxBodyBytes != 4<<10 || len(got.ExtraHeaders) != 0 || got.Issuer != issuer ||
+		got.DrainTimeout != publicingress.DefaultMaxRequestDuration { // so no request is cut when the door closes
 		t.Errorf("%+v", got)
 	}
 }

@@ -8,15 +8,19 @@ import (
 	"slices"
 	"time"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/door"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/public-ingress-golib"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 )
 
-// publicWait is longer than publicingress takes to release (1 s) and to drain (20 s), and shorter than a task has to
-// stop (30 s).
+// publicWait bounds the last public calls when the service stops: they may take publicDrain, and a task has 30 s.
 const publicWait = 25 * time.Second
+
+// publicDrain is what a join or a download under way gets when the public join closes: as long as publicingress lets any
+// request run, so none is cut.
+const publicDrain = publicingress.DefaultMaxRequestDuration
 
 // publicOptions is for tests.
 var publicOptions = func(*publicingress.Options) {}
@@ -41,27 +45,34 @@ func newIssuer(ctx context.Context, network *nodes.Nodes) (*publicingress.Issuer
 	}}, nil
 }
 
-// servePublic registers what is public at the public ingress until ctx ends. A failure is only logged: the private
-// network has the service without it. The channel closes when the last call is answered.
-func servePublic(ctx context.Context, d server.Deps, issuer *publicingress.Issuer, tokens trust.TokenSource, log *slog.Logger) <-chan struct{} {
+// newDoor opens the public join while an invitation for a machine outside needs it. servePublic runs it.
+func newDoor(network *nodes.Nodes, log *slog.Logger) *door.Door {
+	return &door.Door{Until: network.OutsideUntil, TellEnded: network.TellEnded, Now: network.Now, Log: log}
+}
+
+// servePublic runs the door until ctx ends: while it is open, what is public is registered at the public ingress. A
+// failure is only logged: the private network has the service without it. The channel closes when the last call is
+// answered.
+func servePublic(ctx context.Context, entrance *door.Door, d server.Deps, issuer *publicingress.Issuer, tokens trust.TokenSource, log *slog.Logger) <-chan struct{} {
 	done := make(chan struct{})
 	if os.Getenv(publicingress.EnvEndpointHost) == "" {
 		log.Info("no public endpoint: the deployer named no public host", "variable", publicingress.EnvEndpointHost)
 		close(done)
 		return done
 	}
+	// The certificate is there before a session needs it: its first failed attempt is repeated only after 30 s, which is
+	// longer than an invitation waits.
 	workload := &trust.Workload{URL: trust.WorkloadURL(), Tokens: tokens}
 	go workload.Run(ctx)
 	opts := publicingress.Options{
 		Prefixes: slices.Clone(server.PublicPrefixes), Handler: server.Public(d), Workload: workload, Log: log,
-		MaxBodyBytes: server.MaxPublicBody, Issuer: issuer,
+		MaxBodyBytes: server.MaxPublicBody, DrainTimeout: publicDrain, Issuer: issuer,
 	}
 	publicOptions(&opts)
+	entrance.Serve = func(ctx context.Context) error { return publicingress.Serve(ctx, opts) }
 	go func() {
 		defer close(done)
-		if err := publicingress.Serve(ctx, opts); err != nil {
-			log.Error("nothing is public: the registration at the public ingress did not start", "error", err)
-		}
+		entrance.Run(ctx)
 	}()
 	return done
 }

@@ -149,6 +149,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	probes.AddReadiness("database", network.Pool.Ping)
 	outside := server.NewOutside("nodes.public."+Domain, cmp.Or(e.Outside.Port, "8443"))
 	outside.HTTP.Transport = e.Outside
+	outside.Pauses = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 	e.Outside.at(outside.Join)
 	if e.Outside.None {
 		outside.Join = ""
@@ -157,7 +158,7 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 	if e.Programs != nil {
 		agents = e.Programs
 	}
-	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Probes: &probes, Log: log, Environment: Environment})
+	api := server.New(server.Deps{Auth: validator, Nodes: network, Limits: limits, Programs: agents, Outside: outside, Hold: e.Outside.hold, Probes: &probes, Log: log, Environment: Environment})
 	srv := httptest.NewUnstartedServer(ingress.Wrap(api, ingress.Options{CORS: true, Domain: Domain}.Gated(validator, client, log)))
 	srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
@@ -500,6 +501,30 @@ type Outside struct {
 	mu      sync.Mutex
 	join    string
 	fail    map[string]int
+	holds   Holds
+	asked   int
+}
+
+// Holds are those that invitations took of the public address.
+type Holds struct{ Open, Taken int }
+
+func (o *Outside) hold() func() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.holds.Open++
+	o.holds.Taken++
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.holds.Open--
+	}
+}
+
+// Seen is how the public address was held so far, and how many requests went there.
+func (o *Outside) Seen() (Holds, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.holds, o.asked
 }
 
 func (o *Outside) at(join string) {
@@ -524,8 +549,12 @@ func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	o.mu.Lock()
 	status, failing := o.fail[r.URL.Host]
-	join := o.join
+	join, held := o.join, o.holds.Open > 0
+	o.asked++
 	o.mu.Unlock()
+	if !held {
+		return nil, errors.New("asked without a hold")
+	}
 	if failing && status == 0 {
 		return nil, errors.New("connection refused")
 	}
@@ -533,6 +562,17 @@ func (o *Outside) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	}
 	switch r.Method + " " + r.URL.String() {
+	case "GET " + join + "/join/sh":
+		// The public ingress checks the key, and takes it off.
+		key, err := downloadkey.Parse(r.Header.Get("Qits-Key"))
+		if err != nil || !key.Verify(IssuerKey().Public().(ed25519.PublicKey)) {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		}
+		to, err := http.NewRequestWithContext(r.Context(), r.Method, o.service+"/join/sh", nil)
+		if err != nil {
+			return nil, err
+		}
+		return http.DefaultTransport.RoundTrip(to)
 	case "POST " + join + "/join":
 		to, err := http.NewRequestWithContext(r.Context(), r.Method, o.service+"/join", r.Body)
 		if err != nil {

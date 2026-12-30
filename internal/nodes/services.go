@@ -218,7 +218,7 @@ func (n *Nodes) request(ctx context.Context, w *work, id string, s store.Service
 }
 
 // decided is the result of a deployment whose definition was tried already, nil when it is to be tried: whoever lost the answer or the result asks again, and may say
-// it in other words then (nodes-127). One that was healthy can come back by its own name over a definition that failed, as nothing good may run.
+// it in other words then (nodes-127). Only what was healthy last can come back by its own name over a definition that failed, as nothing good may run.
 func (w *work) decided(ctx context.Context, id, deployment string) (*store.ServiceResult, error) {
 	results, err := w.ListServiceResults(ctx, id) // the newest first
 	if err != nil {
@@ -229,10 +229,27 @@ func (w *work) decided(ctx context.Context, id, deployment string) (*store.Servi
 	switch {
 	case i < 0 || results[i].Outcome == apigen.ServiceOutcomePending.String():
 		return nil, nil
-	case results[i].Outcome == apigen.ServiceOutcomeHealthy.String() && results[0].Outcome == apigen.ServiceOutcomeFailed.String():
+	case results[i].Outcome == apigen.ServiceOutcomeHealthy.String() && results[0].Outcome == apigen.ServiceOutcomeFailed.String() &&
+		healthyLast(results, deployment):
 		return nil, nil
 	}
 	return &results[i], nil
+}
+
+// healthyLast reports whether a deployment has the last healthy definition that was requested, or the one that a later rollback put back (nodes-134). Both count: a consumer
+// that did not hear of the rollback still asks for the first. The results are those of definitions, the newest first.
+func healthyLast(results []store.ServiceResult, deployment string) bool {
+	healthy := func(r store.ServiceResult) bool { return r.Outcome == apigen.ServiceOutcomeHealthy.String() }
+	requested := slices.IndexFunc(results, func(r store.ServiceResult) bool { return healthy(r) && r.ReturnsTo == nil })
+	if requested >= 0 && deref(results[requested].Deployment) == deployment {
+		return true
+	}
+	ran := slices.IndexFunc(results, healthy)
+	for ran >= 0 && results[ran].ReturnsTo != nil { // to an earlier one each time, which can be a rollback too
+		to := *results[ran].ReturnsTo
+		ran = slices.IndexFunc(results, func(r store.ServiceResult) bool { return r.Generation == to })
+	}
+	return ran >= 0 && deref(results[ran].Deployment) == deployment
 }
 
 // memberOf is the id in a swarm of a node that a request names.

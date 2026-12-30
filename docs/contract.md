@@ -43,7 +43,9 @@ How the agents build and choose the paths between them is in section 10. The con
   **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
   `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
-  and takes off. Nothing else is there, everything else is a `404`. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
+  and takes off. Nothing else is there, everything else is a `404`. **They are open only while an invitation with `outside`
+  is** (section 5), or 15 minutes after its token was used. At other times the ingress answers `401`, `404` or `503`, and nothing
+  reaches the control service. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
   address that it was started with.
 
 | What | Value |
@@ -467,7 +469,7 @@ Refusals are not signed: a hostile ingress can keep a machine from joining in an
   with the old keys loses its tunnels. A gateway that was only detected is an ordinary node until the new agent has reported.
 - **A repeated join does no harm.** The same token with the same two keys gets the current list again,
   until the token expires or the node's keys change. So an agent whose answer was lost sends the same
-  request again.
+  request again. At the public address that works for 15 minutes after the first join, because it closes then.
 
 A token is made for one target by an admin: `POST /nodes/api/join-tokens`
 `{"target": "<name or id>", "ttlMinutes": 60, "memoryLimitMb": 128}`. `ttlMinutes` is optional, 5 to 1440,
@@ -490,9 +492,13 @@ The public address has a port only when it is not 443: with the ingress on 8443 
 in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.
 
 A token of before has no download key, and its line no `-H`. The token itself is the same and works at both addresses. The
-control service makes a join without a token at the public address first, and answers `409` `outside-unavailable` when that
-does not reach it. No token is made then, and an earlier one still works. The `message` is a sentence for
-people.
+control service opens the public address first. It answers once a join without a token reaches it there and the script comes
+with a download key, which can take 15 seconds, and `409` `outside-unavailable` when they do not in that time. No token is made
+then, and an earlier one still works. The `message` is a sentence for people.
+
+**The public address closes** when no invitation with `outside` is open: within seconds after the last one has expired, was
+taken back or replaced by one without `outside`, or its node was removed, and 15 minutes after its token was used, or when the token
+expires if that is sooner. A join or a download that is under way then still gets its answer, for up to 5 minutes.
 
 The script and `nodes-agent join` take the token from `QITS_NODES_TOKEN`, and ask for it on the terminal when it is not
 there. A token has only the characters `A-Z a-z 0-9 _ - . = + / ~`, so it needs no quoting of its own. The script works as a
@@ -1528,6 +1534,7 @@ A machine that is only switched off needs none: it is away, and gets nothing (se
 | `DELETE` of the same path | ends it, also before it has started |
 | `GET`, `POST` `.../maintenance/schedules` `{"days": ["SAT", "SUN"], "start": "22:00", "end": "06:00", "zone": "Europe/Berlin", "reason": "backups", "containers": "keep"}` | the recurring ones, and another one |
 | `DELETE .../maintenance/schedules/<id>` | removes one. It ends when it holds |
+| `DELETE .../maintenance/schedules/<id>/occurrence` | ends one that holds for this time only. It starts again when it would anyway |
 
 The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits:system`. `GET /nodes/api/nodes` has `maintenance` of each node: what holds now, or `null`.
 
@@ -1537,6 +1544,8 @@ The writes are for `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits
   holds already, its start stays, so the same call makes it longer or shorter. The new window replaces all of the old one: give `reason` and `containers` again.
 - A recurring window starts on its `days` (none: every day) at `start` and ends at `end`, in the local time of `zone`, so it keeps its hours over daylight saving time. An `end` at or before `start` is on the next day; an equal one makes a whole day. The day is
   the one on which it starts. A time that the clocks leave out in spring is the moment at which they are put forward, and one that they show twice in autumn is one of the two, always the same in a zone.
+- **A recurring window that is ended for this time** ends at that moment as it does by the clock: the containers that it has stopped start again, unless another window still holds. `endedAt` of the schedule is that moment, until the end that was planned, and
+  `nextStartsAt` is as ever. The same call again changes nothing until then, and answers `200`. A window that does not hold is refused with `409` and `not-holding`. What takes place is always one occurrence, so of a window of whole days on every day only the rest of this day is ended.
 - A window by hand starts and ends at most ten years from now. One without `until` lasts until somebody ends it.
 - **Windows that overlap or follow one another without a gap are one maintenance**, with one start and one end: `until` is when the last one ends. These are the rules of the windows of targets in qits-system.
 - It holds by the clock, from the first moment to the last. Nobody has to call, and this service may be down when it starts or ends.
@@ -1795,7 +1804,9 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
   and the answer is `200` with the service as it is. So a caller that lost the result, or that builds its definition from what it finds and says it in other words the next time, never starts a version again that was rolled back.
   - **The result** is `result` of the answer while that generation is the present one, and in any case the newest one with the operation `deploy` and no `returnsTo` in `results?deployment=`. Read it there before you ask again.
   - `superseded` is a result too. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
-  - **One exception:** a deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+  - **One exception:** the last deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
+    An older one that was `healthy` is not taken again: request its definition with another `deployment`.
+    After a rollback that got `healthy` (section 16.8) there can be two: the last one that was requested and was `healthy`, and the one whose definition the rollback put back.
   - The memory of it is that of the results: the last 20 generations of the service, and nothing once the service is removed or handed back.
   - While the result is `pending`, another definition with the same `deployment` is a new request, as with any other: it overtakes one that has not begun, and gets `update-running` after that.
 - Each request that changes something, each restart and each change of `replicas` is a new **generation** with one **result**.

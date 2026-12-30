@@ -222,6 +222,7 @@ type JoinToken struct {
 	UsedAt        *time.Time
 	KeyID         *string
 	KeyExpiresAt  *time.Time
+	Outside       *bool
 }
 
 type LogQuestion struct {
@@ -245,6 +246,7 @@ type MaintenanceSchedule struct {
 	Containers string
 	CreatedBy  string
 	CreatedAt  time.Time
+	EndedAt    *time.Time
 }
 
 type MaintenanceStop struct {

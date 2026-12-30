@@ -60,7 +60,7 @@ func TestTheLine(t *testing.T) {
 		status int
 		says   string
 	}{
-		{join, 0, join + "/join does not lead to this service (connection refused)"},
+		{join, 0, join + "/join did not open within 15 seconds (connection refused). No token was made. Without `outside`"},
 		{join, http.StatusNotFound, "(the answer is 404)"}, // of the ingress: it has no code
 		{join, http.StatusServiceUnavailable, "(the answer is 503)"},
 	} {
@@ -69,15 +69,59 @@ func TestTheLine(t *testing.T) {
 		invite(e.URL, "")
 		e.Outside.Fail(c.host, http.StatusOK)
 	}
+	// The join answers, and the script does not.
+	e.Store.Release("")
+	refused(e.URL, "(the join script: the answer is 503)")
+	e.Store.Release(testkit.AgentVersion)
 	e.Outside.None = true
 	closed := e.Serve(t, e.Nodes, nil)
 	refused(closed, "this service has no public address")
 	invite(closed, "")
 
-	// A refusal leaves the earlier token.
+	// A refusal leaves the earlier token, and makes none.
 	token := invite(e.URL, "").Token
+	stored := func() (hash string) {
+		t.Helper()
+		if err := e.Pool.QueryRow(t.Context(), "SELECT string_agg(encode(token_hash, 'hex'), ' ') FROM join_token").Scan(&hash); err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	before := stored()
 	refused(closed, "")
+	e.Outside.Fail(join, http.StatusNotFound)
+	refused(e.URL, "")
+	e.Outside.Fail(join, http.StatusOK)
+	if after := stored(); after != before {
+		t.Errorf("the tokens were %s and are %s", before, after)
+	}
 	e.Must(t, "", "POST", "/join", testkit.JoinBody(token, "laptop"), nil)
+}
+
+// The public address is held open from the first question until the token is stored, and only for a machine outside whose
+// request is right.
+func TestTheHoldOfAnInvitation(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+	seen := func(what string, taken int, asks bool) {
+		t.Helper()
+		holds, asked := e.Outside.Seen()
+		if holds.Taken != taken || holds.Open != 0 || asked > 0 != asks {
+			t.Errorf("%s: %+v, %d questions", what, holds, asked)
+		}
+	}
+	const tokens = "/nodes/api/join-tokens"
+	e.Must(t, testkit.Admin, "POST", tokens, `{"target":"laptop"}`, nil)
+	e.Refused(t, 404, "unknown-node", testkit.Admin, "POST", tokens, `{"target":"nowhere","outside":true}`)
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "POST", tokens, `{"target":"laptop","outside":true,"ttlMinutes":1}`)
+	seen("one for inside, and wrong ones", 0, false)
+	e.Must(t, testkit.Admin, "POST", tokens, `{"target":"laptop","outside":true}`, nil)
+	seen("one for outside", 1, true)
+	e.Outside.Fail("nodes.public.example.org:8443", http.StatusServiceUnavailable)
+	e.Refused(t, 409, "outside-unavailable", testkit.Admin, "POST", tokens, `{"target":"laptop","outside":true}`)
+	seen("one that is refused", 2, true)
+	e.Refused(t, 404, "unknown-node", testkit.Admin, "POST", tokens, `{"target":"nowhere","outside":true}`)
+	seen("a wrong target while the address is closed", 2, true)
 }
 
 // A token of before has no download key, and its line sends none.

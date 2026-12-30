@@ -72,6 +72,21 @@ func (q *Queries) DeleteMaintenanceWindow(ctx context.Context, nodeID string) (i
 	return result.RowsAffected(), nil
 }
 
+const endMaintenanceOccurrence = `-- name: EndMaintenanceOccurrence :exec
+UPDATE maintenance_schedule SET ended_at = $3::timestamptz WHERE id = $1 AND node_id = $2
+`
+
+type EndMaintenanceOccurrenceParams struct {
+	ID     string
+	NodeID string
+	At     time.Time
+}
+
+func (q *Queries) EndMaintenanceOccurrence(ctx context.Context, arg EndMaintenanceOccurrenceParams) error {
+	_, err := q.db.Exec(ctx, endMaintenanceOccurrence, arg.ID, arg.NodeID, arg.At)
+	return err
+}
+
 const forgetMaintenanceStop = `-- name: ForgetMaintenanceStop :exec
 DELETE FROM maintenance_stop m USING container c WHERE c.id = m.container_id AND c.id = $1 AND c.node_id = $2 AND c.generation = $3
 `
@@ -161,7 +176,7 @@ func (q *Queries) KeepMemoryTurns(ctx context.Context, arg KeepMemoryTurnsParams
 }
 
 const listMaintenanceSchedules = `-- name: ListMaintenanceSchedules :many
-SELECT id, node_id, days, start_time, end_time, zone, reason, containers, created_by, created_at FROM maintenance_schedule ORDER BY created_at, id
+SELECT id, node_id, days, start_time, end_time, zone, reason, containers, created_by, created_at, ended_at FROM maintenance_schedule ORDER BY created_at, id
 `
 
 func (q *Queries) ListMaintenanceSchedules(ctx context.Context) ([]MaintenanceSchedule, error) {
@@ -184,6 +199,7 @@ func (q *Queries) ListMaintenanceSchedules(ctx context.Context) ([]MaintenanceSc
 			&i.Containers,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.EndedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -76,6 +77,74 @@ func TestAHealthyDeploymentComesBackOverAFailedOne(t *testing.T) {
 	alpha.decides(t, id, 3, "failed", nil)
 	if s := putService(t, e, id, 200, other("d1")); s.Generation != 3 || s.Result.Outcome != "failed" {
 		t.Errorf("it is tried once: %+v", s)
+	}
+}
+
+// "back" is a rollback in these histories, any other word a deployment.
+func TestOnlyTheLastHealthyDeploymentComesBack(t *testing.T) {
+	image := func(deployment string) map[string]any {
+		return definition(deployment, map[string]any{"image": "example:" + deployment})
+	}
+	for _, c := range []struct {
+		history        string
+		taken, refused []string
+	}{
+		{"d1 healthy, d2 healthy, d3 failed", []string{"d2"}, []string{"d1", "d3"}},
+		{"d1 healthy, d2 healthy, d3 failed, d4 failed", []string{"d2"}, []string{"d1", "d3", "d4"}},
+		{"d1 healthy, d2 healthy, d3 failed, d2 failed", nil, []string{"d1", "d2", "d3"}},
+		{"d1 healthy, d2 failed, back healthy, d3 failed", []string{"d1"}, []string{"d2", "d3"}},
+		{"d1 healthy, d2 healthy, back healthy, d3 failed", []string{"d1", "d2"}, []string{"d3"}},
+		{"d1 healthy, d2 healthy, back failed", []string{"d2"}, []string{"d1"}},
+		{"d1 healthy, d2 healthy, back healthy, d3 healthy, back healthy, d4 failed", []string{"d1", "d3"}, []string{"d2", "d4"}}, // the second one goes back to the first
+		{"d1 healthy, d2 healthy, d3 pending", nil, []string{"d1", "d2"}},
+		{"d1 healthy, d2 healthy, d3 healthy", nil, []string{"d1", "d2", "d3"}},
+		{"d1 healthy, d2 healthy, d3 rolled-back", nil, []string{"d1", "d2", "d3"}},
+	} {
+		for i := range max(1, len(c.taken)) { // one that is taken changes the history, so each has its own
+			name := c.history
+			if len(c.taken) > 0 {
+				name += ", then " + c.taken[i]
+			}
+			t.Run(name, func(t *testing.T) {
+				e, alpha := oneManager(t)
+				id := cid(1)
+				outcomes := map[string]string{}
+				var before service
+				for _, step := range strings.Split(c.history, ", ") {
+					word, outcome, _ := strings.Cut(step, " ")
+					if word == "back" {
+						s := callService(t, e, "POST", "/"+id+"/rollback", 200, nil)
+						before = alpha.decides(t, id, s.Generation, outcome, nil)
+						continue
+					}
+					generation := before.Generation
+					if before = alpha.becomes(t, id, outcome, nil, image(word)); before.Generation != generation+1 {
+						t.Fatalf("%s: %+v", step, before)
+					}
+					outcomes[word] = outcome
+				}
+				revision := workload(t, e)
+				for _, d := range c.refused {
+					s := putService(t, e, id, 200, other(d))
+					if s.Generation != before.Generation || s.Result.Outcome != before.Result.Outcome || str(s.Image) != str(before.Image) || workload(t, e) != revision {
+						t.Fatalf("%s is taken: %+v %+v", d, s, s.Result)
+					}
+					if w := alpha.only(t); w.Generation != before.Generation || w.Definition["image"] != str(before.Image) {
+						t.Errorf("%s: %+v", d, w)
+					}
+					if r := resultsOf(t, e, id, "?deployment="+d); len(r) == 0 || r[0].Outcome != outcomes[d] {
+						t.Errorf("%s: %+v", d, r)
+					}
+				}
+				if len(c.taken) == 0 {
+					return
+				}
+				d := c.taken[i]
+				if s := putService(t, e, id, 200, image(d)); s.Generation != before.Generation+1 || str(s.Result.Deployment) != d || s.Result.Outcome != "pending" || str(s.Image) != "example:"+d {
+					t.Errorf("%s is not taken: %+v %+v", d, s, s.Result)
+				}
+			})
+		}
 	}
 }
 

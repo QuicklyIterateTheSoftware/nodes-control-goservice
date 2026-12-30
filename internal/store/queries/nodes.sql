@@ -53,10 +53,11 @@ WHERE id = $1 AND (last_contact_at IS NULL OR last_contact_at < sqlc.arg(before)
 DELETE FROM node WHERE id = $1;
 
 -- name: PutJoinToken :exec
-INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO join_token (node_id, token_hash, created_by, expires_at, memory_limit_mb, key_id, key_expires_at, outside) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (node_id) DO UPDATE
 SET token_hash = excluded.token_hash, created_by = excluded.created_by, expires_at = excluded.expires_at,
-  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at;
+  memory_limit_mb = excluded.memory_limit_mb, used_at = NULL, key_id = excluded.key_id, key_expires_at = excluded.key_expires_at,
+  outside = excluded.outside;
 
 -- name: GetJoinToken :one
 SELECT * FROM join_token WHERE token_hash = $1;
@@ -69,6 +70,13 @@ DELETE FROM join_token WHERE node_id = $1;
 
 -- name: ListJoinTokens :many
 SELECT node_id, expires_at, used_at FROM join_token;
+
+-- name: GetOutsideUntil :one
+-- The end of the invitation for a machine outside that ends last: that of its token, or of its key once it is used.
+-- LEAST leaves out a NULL.
+SELECT LEAST(expires_at, used_at + make_interval(secs => sqlc.arg(used_key_seconds)::float8))::timestamptz AS until
+FROM join_token WHERE outside IS NOT FALSE
+ORDER BY until DESC LIMIT 1;
 
 -- name: ListPublicAddresses :many
 SELECT * FROM public_address ORDER BY node_id, address;

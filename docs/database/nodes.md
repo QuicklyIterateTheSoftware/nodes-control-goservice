@@ -217,6 +217,7 @@ erDiagram
     timestamptz key_expires_at
     text key_id
     integer memory_limit_mb
+    boolean outside
     bytea token_hash UK "not null"
     timestamptz used_at
   }
@@ -238,6 +239,7 @@ erDiagram
     text created_by "not null"
     smallint[] days "not null"
     text end_time "not null"
+    timestamptz ended_at
     uuid node_id FK "not null"
     text reason
     text start_time "not null"
