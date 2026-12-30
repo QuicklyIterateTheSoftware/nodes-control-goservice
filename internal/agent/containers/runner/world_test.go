@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent/statefile"
 )
 
 const (
@@ -127,6 +129,7 @@ func (w *world) start() {
 		Lstat:       w.lstat,
 		Free:        w.free,
 		Device:      func(p string) (int, bool) { w.mu.Lock(); f := w.device; w.mu.Unlock(); return f(p) },
+		Write:       writeWithoutSync,
 		Sleep: func(ctx context.Context, d time.Duration) bool {
 			w.mu.Lock()
 			w.pauses = append(w.pauses, d)
@@ -160,6 +163,37 @@ func (w *world) start() {
 			}
 		})
 	}
+}
+
+// writeWithoutSync replaces path via a temporary file and rename without fsync(2),
+// keeping runner tests independent of host disk flush latency while preserving blocked-path failures.
+func writeWithoutSync(path string, parts ...[]byte) (err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + statefile.TempSuffix
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	for _, p := range parts {
+		if _, err = f.Write(p); err != nil {
+			return err
+		}
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // stop ends the loop as a restart of the agent does.
