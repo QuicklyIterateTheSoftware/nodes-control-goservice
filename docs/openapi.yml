@@ -161,6 +161,11 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ReportedMirror"
           - type: "null"
+        health:
+          type: array
+          maxItems: 8
+          description: "Why this machine takes no new containers now (docs/contract.md, section 14.14). Left out when it does, and by an agent from before nodes-145. Taken over also while docker is null."
+          items: { $ref: "#/components/schemas/HealthProblem" }
         managed:
           description: "What this node's agent manages of the platform in Docker: images, volumes, configs and secrets. Null or left out until the agent has looked, and by one from before nodes-20."
           oneOf:
@@ -1241,6 +1246,13 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ServiceResult"
           - type: "null"
+    HealthProblem:
+      type: object
+      required: [check, problem]
+      description: "A check of a node that fails."
+      properties:
+        check: { type: string, maxLength: 32, description: "docker: Docker does not answer. disk: too little room for Docker's files. start: Docker could not make or start the last containers. Others can come." }
+        problem: { type: string, description: "For people." }
     LiveNode:
       type: object
       required: [id, target, freeMemoryMb, allotmentsApply, services]
@@ -1248,10 +1260,13 @@ components:
       properties:
         id: { type: string }
         target: { type: string, description: "The target's name in qits-system." }
-        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. A refusal without that number is because of allotments: then the row of the service in services says it. Nothing is kept for anybody. Null: the node takes no container now, as while maintenance is there." }
+        freeMemoryMb: { type: [integer, "null"], format: int64, description: "What a new container can have there now, in MiB: by it a service that was refused for no-space knows when to ask again: once it is not below the freeMemoryNeededMb of the refusal. A refusal without that number is because of allotments: then the row of the service in services says it. Nothing is kept for anybody. Null: the node takes no container now, as while maintenance or health is there." }
         maintenance:
           description: "What holds now. Left out when no maintenance window of the node holds: the row that comes without it says that the node takes work again."
           allOf: [{ $ref: "#/components/schemas/Maintenance" }]
+        health:
+          description: "Why the node gets no new containers. Left out when nothing is wrong: the row that comes without it says that the node takes work again."
+          allOf: [{ $ref: "#/components/schemas/NodeHealth" }]
         allotmentsApply: { type: boolean, description: "The allotments of the node decide what a service gets there. A service without a row in services then gets nothing." }
         services:
           type: array
@@ -1477,7 +1492,7 @@ components:
       enum: [running, done, failed]
     Node:
       type: object
-      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, proxy, report, capabilities]
+      required: [id, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, health, proxy, report, capabilities]
       description: A node of the network, joined or not.
       properties:
         id: { type: string, description: "It never changes. A node that came with a target of qits-system has the target's id." }
@@ -1506,6 +1521,11 @@ components:
           oneOf:
           - $ref: "#/components/schemas/Maintenance"
           - type: "null"
+        health:
+          description: "Why the node gets no new containers, as its agent found out. What runs there goes on, and it ends by itself. Null: nothing is wrong."
+          oneOf:
+          - $ref: "#/components/schemas/NodeHealth"
+          - type: "null"
         proxy: { type: boolean, description: "The proxy for the programs of this machine is switched on (docs/contract.md, section 22)." }
         report:
           description: Null until its agent has reported.
@@ -1517,6 +1537,16 @@ components:
       type: string
       enum: [not-a-dns-label, in-use]
       description: "Only of a node that has its name from a target of qits-system. not-a-dns-label: it cannot be a DNS name. in-use: another node still has it."
+    NodeHealth:
+      type: object
+      required: [since, reason, problems]
+      properties:
+        since: { type: string, format: date-time, description: "Since when these checks fail." }
+        reason: { type: string, description: "The problems in one line, for people." }
+        problems:
+          type: array
+          description: "At least one."
+          items: { $ref: "#/components/schemas/HealthProblem" }
     NodeNaming:
       type: object
       required: [name]
@@ -3843,11 +3873,12 @@ paths:
         summary: "List the nodes of the network by their name, those that have not joined too: address, last contact, number of public addresses and open ports, and the agent's version."
         notes:
         - A node with a public address is a gateway.
+        - A node with a health.reason gets no new containers until that is over. What runs there goes on.
         examples:
         - qits nodes list
         - qits nodes list -o json
         output:
-          columns: [target, address, lastContactAt, publicAddresses, allowedPorts, report.agentVersion, nameProblem, id]
+          columns: [target, address, lastContactAt, publicAddresses, allowedPorts, report.agentVersion, nameProblem, health.reason, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       responses:
@@ -3981,7 +4012,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.until, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
+          columns: [target, id, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.until, health.since, health.reason, report.agentVersion, report.port, report.wsl2Nat, report.addresses, report.reportedAt]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:
@@ -4021,7 +4052,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.since, maintenance.until, report.agentVersion, joinTokenExpiresAt, id]
+          columns: &node [target, name, nameProblem, address, joinedAt, lastContactAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance.since, maintenance.until, health.reason, report.agentVersion, joinTokenExpiresAt, id]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
       parameters:

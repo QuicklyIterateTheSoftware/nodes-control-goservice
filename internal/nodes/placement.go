@@ -213,7 +213,7 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		if waitsFor(room, need) { // whatever else there is now, it can be waited for
 			return none, w.maintained(ctx, noSpace(r.MemoryMb, 0, 0, by, ""), heldBack([]store.ListRoomsRow{room}, need, asked), who, now)
 		}
-		if why := unfit(room, need, now); why != "" {
+		if why := cmp.Or(unfit(room, need, now), unwell(room)); why != "" {
 			return none, nodeUnfit(room.TargetName, why)
 		}
 		rooms = []store.ListRoomsRow{room}
@@ -223,10 +223,11 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 			return none, nodeUnfit(known[0].TargetName, lacks(known[0], need)+", and no other node can take it either")
 		}
 		rooms = slices.DeleteFunc(slices.Clone(known), func(room store.ListRoomsRow) bool {
-			return inMaintenance(room) || unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
+			return inMaintenance(room) || unwell(room) != "" || unfit(room, needs{kvm: need.kvm, directories: need.directories}, now) != ""
 		})
 		able := slices.DeleteFunc(slices.Clone(rooms), func(room store.ListRoomsRow) bool { return tooOld(room, need) != "" })
 		waits := slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return waitsFor(room, need) })
+		waits = waits || slices.ContainsFunc(known, func(room store.ListRoomsRow) bool { return unwell(room) != "" && lacks(room, need) == "" })
 		if len(rooms) > 0 && len(able) == 0 && !waits { // to wait for memory would not help
 			return none, nodeUnfit(rooms[0].TargetName, tooOld(rooms[0], need)+", as do those of all other nodes that could take it")
 		}
@@ -234,7 +235,9 @@ func (w *work) place(ctx context.Context, r apigen.ContainerRequest, who asker, 
 		slices.SortStableFunc(rooms, func(a, b store.ListRoomsRow) int { return cmp.Compare(free(b), free(a)) })
 		by = takersOf(known, rooms, need, asked)
 	}
-	refuse := func(err error) error { return w.maintained(ctx, err, heldBack(candidates, need, asked), who, now) }
+	refuse := func(err error) error {
+		return w.maintained(ctx, withUnwell(err, candidates, need, now), heldBack(candidates, need, asked), who, now)
+	}
 	if len(rooms) == 0 {
 		return none, refuse(noSpace(r.MemoryMb, 0, 0, by, ""))
 	}
@@ -309,6 +312,10 @@ func (w *work) stays(ctx context.Context, c store.Container, memoryMb int32, nee
 		}
 		has := all.limits(room.ID, "") - all.limits(room.ID, c.ID)
 		return room, w.maintained(ctx, noSpace(memoryMb, 0, has, takers{node: room.ID}, ""), heldBack([]store.ListRoomsRow{room}, need, int64(memoryMb)*mib), need.asker, now)
+	}
+	// What runs would end for one that cannot come. With a silent Docker nothing ends, and the change waits as it does for a node that is away.
+	if why := unwell(room); why != "" && !need.memoryOnly && room.DockerVersion != nil {
+		return room, nodeUnfit(room.TargetName, why)
 	}
 	if enough {
 		return room, nil

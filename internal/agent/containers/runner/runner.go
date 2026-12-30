@@ -65,6 +65,8 @@ type Options struct {
 	Lstat func(path string) (fs.FileInfo, error)
 	// Memory is what is in use on the machine, without the files that Linux only keeps in memory.
 	Memory func() (used int64, err error)
+	// Free is how many bytes an unprivileged program can still write to the file system of a directory.
+	Free func(dir string) (int64, error)
 	// Sleep waits, and reports whether ctx goes on.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	// Tick is how often the loop looks at the clock.
@@ -104,10 +106,16 @@ type Runner struct {
 	volumes   []engine.Volume
 	sizes     map[string]int64
 	applied   int64
-	settled   bool // the notes fit the list: before that nothing is done
-	noNotes   bool // they cannot be written
-	seen      bool // everything there was looked at once
-	silent    bool // Docker did not answer the last time
+	settled   bool      // the notes fit the list: before that nothing is done
+	noNotes   bool      // they cannot be written
+	seen      bool      // everything there was looked at once
+	silent    bool      // Docker did not answer the last time
+	untold    bool      // nor before, since the start, and it may still be only slow: no report says so yet
+	answered  time.Time // the last good look, or the start
+	root      string    // where Docker keeps its files
+	health    health
+	disked    time.Time // when the disk was last measured
+	disking   bool
 	everUp    bool
 	listening bool
 	looking   bool
@@ -212,6 +220,9 @@ func newRunner(h Host, o Options) (*Runner, error) {
 			return m.UsedBytes, err
 		}
 	}
+	if o.Free == nil {
+		o.Free = free
+	}
 	if o.Sleep == nil {
 		o.Sleep = agent.Wait
 	}
@@ -220,7 +231,7 @@ func newRunner(h Host, o Options) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runner{o: o, host: h, log: h.Log(), docker: o.Docker, notes: n,
+	return &Runner{o: o, host: h, log: h.Log(), docker: o.Docker, notes: n, answered: h.Now(),
 		wake: make(chan struct{}, 1), listen: make(chan struct{}, 1), slots: make(chan struct{}, pullsAtOnce),
 		reads: make(chan struct{}, readsAtOnce), papers: make(chan struct{}, 1),
 		items: map[string]*item{}, pulls: map[string]*pull{}, locks: map[string]*lock{}, inUse: map[string]bool{}}, nil
@@ -402,6 +413,7 @@ func (r *Runner) Report() (control.ContainersReport, bool) {
 		d := *r.engine
 		out.Docker = &d
 	}
+	out.Health = r.problems()
 	if r.machine != nil && r.host.Now().Sub(r.machineAt) < machineFor {
 		m := *r.machine
 		out.Memory = &m
@@ -426,7 +438,7 @@ func (r *Runner) Report() (control.ContainersReport, bool) {
 		}
 		out.Volumes = append(out.Volumes, one)
 	}
-	return out, r.seen || r.silent
+	return out, r.seen || r.silent && !r.untold
 }
 
 // report is the container as it is told.

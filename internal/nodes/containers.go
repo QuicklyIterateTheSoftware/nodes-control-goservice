@@ -257,6 +257,9 @@ func (n *Nodes) replace(ctx context.Context, w *work, c store.Container, r apige
 	} else if full {
 		return errListFull
 	}
+	if room.SealingKey == nil && (len(r.Secrets) > 0 || r.RegistryLogin != nil) { // another machine has joined, and has not reported yet
+		return nodeUnfit(room.TargetName, "its agent has no key for secrets")
+	}
 	closed, err := seal(n.Random, deref(room.SealingKey), r)
 	if err != nil {
 		return err

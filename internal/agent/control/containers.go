@@ -58,9 +58,23 @@ type ContainersReport struct {
 	Cleanup *ReportedCleanup `json:"cleanup,omitempty"`
 	// Mirror is nil until somebody has looked, and from an agent of before.
 	Mirror *ReportedMirror `json:"mirror,omitempty"`
+	// Health is why this machine takes no new containers now, empty when it does.
+	Health []HealthProblem `json:"health,omitempty"`
 	// Managed is nil until somebody has looked, and from an agent of before nodes-20.
 	Managed *ReportedManaged `json:"managed,omitempty"`
 }
+
+// HealthProblem is a check that fails.
+type HealthProblem struct {
+	Check   string `json:"check"`
+	Problem string `json:"problem"`
+}
+
+// The checks of the agent.
+const (
+	HealthDisk  = "disk"  // room for Docker's files
+	HealthStart = "start" // Docker makes and starts containers
+)
 
 // ContainerAbilities are those of this agent. Abilities are those for services.
 func ContainerAbilities() []string {
