@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -24,6 +25,10 @@ const (
 	// MaxUseSubjects bounds what one connection of GET /nodes/api/use/live can ask for, and maxUseStreams the connections.
 	MaxUseSubjects = 200
 	maxUseStreams  = 256
+	// MaxUseStreamsPerCaller bounds those of one person or service: a tab has one.
+	MaxUseStreamsPerCaller = 16
+	// betweenLists is the shortest time between two lists of one connection: each takes the lock that the reports of the agents need.
+	betweenLists = 200 * time.Millisecond
 
 	// watchFor is how long the agents go on reporting every 5 s without another word, and watchAgain how much of it is left when it is said again. So
 	// the wanted lists change about once a minute while somebody looks.
@@ -46,6 +51,9 @@ type useStream struct {
 	until time.Time           // until when the agents report every 5 s
 	nodes map[string]*nodeUse // by the id of the node
 	rev   int64               // of the last report; each row has that of the report that changed it
+
+	open    int            // connections, from their handshake on
+	callers map[string]int // and those of each caller
 }
 
 type nodeUse struct {
@@ -62,7 +70,7 @@ type containerUse struct {
 }
 
 func newUseStream(n *Nodes) *useStream {
-	return &useStream{n: n, nodes: map[string]*nodeUse{}}
+	return &useStream{n: n, nodes: map[string]*nodeUse{}, callers: map[string]int{}}
 }
 
 // start opens the stream until ctx ends.
@@ -253,13 +261,19 @@ func (n *Nodes) UseLive(ctx context.Context, socket live.Socket, may func(kind s
 	if hub == nil {
 		return live.ErrClosed
 	}
-	watching := false
+	watching, last := false, time.Time{}
 	defer func() {
 		if watching {
 			s.watchers.Add(-1)
 		}
 	}()
-	return hub.ServeSocket(ctx, socket, live.SocketOptions{Until: until, Subscribe: func(_ context.Context, message []byte) (live.Subscription, error) {
+	return hub.ServeSocket(ctx, socket, live.SocketOptions{Until: until, Subscribe: func(ctx context.Context, message []byte) (live.Subscription, error) {
+		select { // of those that come meanwhile the hub keeps the newest
+		case <-time.After(betweenLists - time.Since(last)):
+		case <-ctx.Done():
+			return live.Subscription{}, ctx.Err()
+		}
+		last = time.Now()
 		wanted, refused, list, err := useSubjects(message, may)
 		if err != nil {
 			return live.Subscription{}, err
@@ -287,15 +301,30 @@ func (n *Nodes) UseLive(ctx context.Context, socket live.Socket, may func(kind s
 	}})
 }
 
-// UseStreams says whether there is room for another connection.
-func (n *Nodes) UseStreams() error {
-	switch hub := n.use.hub.Load(); {
-	case hub == nil:
-		return live.ErrClosed
-	case hub.Open() >= maxUseStreams:
-		return live.ErrTooMany
+// OpenUse counts a connection of caller from its handshake on, before it has asked for anything, until left is called. The hub counts only those that have.
+func (n *Nodes) OpenUse(caller string) (left func(), err error) {
+	s := n.use
+	if hub := s.hub.Load(); hub == nil {
+		return nil, live.ErrClosed
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.open >= maxUseStreams:
+		return nil, live.ErrTooMany
+	case s.callers[caller] >= MaxUseStreamsPerCaller:
+		return nil, fmt.Errorf("%w: %d of one caller", live.ErrTooMany, MaxUseStreamsPerCaller)
+	}
+	s.open++
+	s.callers[caller]++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.open--
+		if s.callers[caller]--; s.callers[caller] == 0 {
+			delete(s.callers, caller)
+		}
+	}), nil
 }
 
 // useSubjects reads the message of a client: what it gets, the frames of what it does not, and the number of the list.

@@ -292,6 +292,83 @@ func TestWhoSeesWhichUse(t *testing.T) {
 	e.Refused(t, 426, "invalid-request", testkit.Admin, "GET", useLivePath, nil)
 }
 
+// One caller cannot take the connections of all, also not with ones that ask for nothing.
+func TestTheConnectionsOfOneCaller(t *testing.T) {
+	e := testkit.Start(t)
+	var open []*watcher
+	for range nodes.MaxUseStreamsPerCaller {
+		open = append(open, watches(t, e, e.URL, testkit.Admin))
+	}
+	home := "https://qits." + testkit.Domain
+	if _, res, err := dialUse(t, e, e.URL, testkit.Admin, home); err == nil || res == nil || res.StatusCode != 503 {
+		t.Fatalf("one more: %v %v", res, err)
+	}
+	watches(t, e, e.URL, "qits:agent").asks("deployment/shop") // another caller
+	_ = open[0].conn.Close(websocket.StatusNormalClosure, "")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		conn, _, err := dialUse(t, e, e.URL, testkit.Admin, home)
+		if err == nil {
+			_ = conn.CloseNow()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after one left: %v", err)
+		}
+	}
+}
+
+// Lists that come all the time cost no more than five a second, and the newest one counts.
+func TestListsThatComeFast(t *testing.T) {
+	e := testkit.Start(t)
+	page := watches(t, e, e.URL, testkit.Admin).asks("deployment/a")
+	began := time.Now()
+	for n := range 100 {
+		page.list++
+		message := fmt.Sprintf(`{"list":%d,"subscribe":[{"kind":"deployment","id":"a%d"}]}`, page.list, n)
+		if err := page.conn.Write(t.Context(), websocket.MessageText, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readies := 0
+	for {
+		_, raw, err := page.conn.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f struct {
+			Kind string
+			List int64
+		}
+		_ = json.Unmarshal(raw, &f)
+		if f.Kind == "ready" {
+			readies++
+		}
+		if f.List == page.list {
+			break
+		}
+	}
+	if most := 2 + int(time.Since(began)/(200*time.Millisecond)); readies > most {
+		t.Errorf("%d lists were read in %s", readies, time.Since(began))
+	}
+}
+
+// What cannot be is in the log once a minute, and not every 5 s.
+func TestALiveReportFillsNoLog(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	said := func() int { return strings.Count(e.Log.String(), "figures of a node were left out") }
+	wrong := reading(1, "x", 0, -1, 0, nil)
+	sendsUse(t, alpha, true, machineAt(0, 0), wrong)
+	if said() != 0 {
+		t.Error("a live report is told")
+	}
+	sendsUse(t, alpha, false, machineAt(0, 0), wrong)
+	if said() != 1 {
+		t.Errorf("that of the minute is told %d times", said())
+	}
+}
+
 func TestTheListThatCannotBe(t *testing.T) {
 	e := testkit.Start(t)
 	many := strings.Repeat(`{"kind":"deployment","id":"a"},`, nodes.MaxUseSubjects)

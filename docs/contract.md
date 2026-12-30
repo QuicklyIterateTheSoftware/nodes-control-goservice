@@ -1489,7 +1489,7 @@ Browsers send the token as the subprotocols `qits.bearer, <token>`, as for a ter
 <- {"kind":"ready","list":1}
 ```
 
-- **The client always sends the whole list**, at most 200 of them, and again when it shows something else: on the same connection come the rows of what is new, `gone` for what left the list, and `ready`
+- **The client always sends the whole list**, at most 200 of them and 160 KiB, and again when it shows something else, but not more often than every 200 ms (of what comes faster only the newest counts): on the same connection come the rows of what is new, `gone` for what left the list, and `ready`
   with the number `list` of the message, if it had one: so the client knows which of its lists is complete.
 - The kinds are those of section 15 (`deployment`, `workspace`, `release`, `other`, `unknown`) and `node`. After `ready`, what has no row uses nothing that is known. `gone` says the same later.
 - **A row is what runs now**, with the figures and the rules of `GET /observability/api/memory/containers`: `null` is not known. `workingSetPeakBytes` is only that of about the last minute. What ended, and the
@@ -1501,7 +1501,7 @@ Browsers send the token as the subprotocols `qits.bearer, <token>`, as for a ter
   marked with `live`. These reports are for the stream only: nothing of them is stored or passed on. An agent that does not know this goes on with a report each minute, and the stream has that.
 - A client that is slow gets the newest row of each and not every one. It holds nobody up.
 - **It can end at any time.** Connect again after a pause that grows, and send the list. Until then the plain read is there. Close codes: 1008 for a list that cannot be read, or none within 10 s; 1012 when the service
-  ends; 1013 when too many are open (256); 1000 when the token has expired.
+  ends; 1013 when too many are open. There can be 256, and 16 of one caller, and what is over that gets a `503` instead of the WebSocket; 1000 when the token has expired.
 - Nothing of it is in the database. While a deployment replaces this service, a connection to one task does not hear of what an agent tells the other one: for some seconds the figures can stand still.
 
 ### 14.11 How much memory a service may use

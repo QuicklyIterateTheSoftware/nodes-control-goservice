@@ -72,7 +72,7 @@ func (n *Nodes) ReportUsage(ctx context.Context, agent Agent, r apigen.AgentCont
 	if err != nil {
 		return err
 	}
-	if len(wrong) > 0 {
+	if len(wrong) > 0 && !is(r.Live) { // the report of the minute has the same, and says so
 		n.Log.WarnContext(ctx, "figures of a node were left out", "node", agent.id, "count", len(wrong), "first", wrong[0])
 	}
 	q := store.New(n.Pool)

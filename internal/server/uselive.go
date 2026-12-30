@@ -16,6 +16,9 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/live"
 )
 
+// maxUseMessage holds the largest list that is taken, of 200 subjects.
+const maxUseMessage = 160 << 10
+
 // useReaders are those of getContainerUsage at qits-observability, which has the same figures.
 var useReaders = []string{"qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:agent"}
 
@@ -52,10 +55,12 @@ func (d Deps) StreamUse(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
-	if err := d.Nodes.UseStreams(); err != nil {
+	left, err := d.Nodes.OpenUse(claims.Subject)
+	if err != nil {
 		problem(w, http.StatusServiceUnavailable, apigen.Problem{Code: "unavailable", Message: err.Error()})
 		return
 	}
+	defer left()
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // the origin is checked above
 		Subprotocols:       []string{auth.WebSocketBearerMarker},
@@ -64,7 +69,7 @@ func (d Deps) StreamUse(w http.ResponseWriter, r *http.Request) {
 		return // it is answered
 	}
 	defer conn.CloseNow() //nolint:errcheck // closed below, or broken
-	conn.SetReadLimit(256 << 10)
+	conn.SetReadLimit(maxUseMessage)
 	var until time.Time
 	if claims.ExpiresAt != nil {
 		until = claims.ExpiresAt.Time
