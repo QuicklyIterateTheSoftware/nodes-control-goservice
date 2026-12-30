@@ -1,0 +1,21 @@
+{
+  "nodes": [
+    {
+      "changes": [
+        "invitation",
+        "joined",
+        "report"
+      ],
+      "nodeId": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "changes": [
+        "invitation",
+        "joined",
+        "maintenance",
+        "report"
+      ],
+      "nodeId": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}

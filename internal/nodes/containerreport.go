@@ -308,7 +308,8 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 				return err
 			}
 		}
-		if was, ok := before[c.ID]; ok {
+		was, ok := before[c.ID]
+		if ok {
 			row.FirstSeenAt = was.FirstSeenAt
 			keepLimit(was, &row, late[c.ID])
 			if was.State == row.State && was.Generation == row.Generation {
@@ -319,6 +320,12 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 			} else if same {
 				continue
 			}
+			err = n.containerKilled(ctx, w, &was, row)
+		} else {
+			err = n.containerKilled(ctx, w, nil, row)
+		}
+		if err != nil {
+			return err
 		}
 		if c.State == apigen.ReportedContainerStateExited || c.State == apigen.ReportedContainerStateFailed {
 			// Once its agent has heard of a stop, it says stopped of every container. So this one had ended before that.

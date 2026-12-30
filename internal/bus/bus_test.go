@@ -98,6 +98,13 @@ func TestPublishedEventsAreKept(t *testing.T) {
 		}
 		names = append(names, to.sent[0].Name)
 	}
+	for _, name := range []string{nodes.NodeLost, nodes.NodeBack, nodes.NodeMaintenanceStarted, nodes.NodeMaintenanceEnded, nodes.NodeOomKilled} {
+		to, happened := &recorder{}, nodes.Happening{ID: "0198c0de-0000-7000-8000-000000000001", Name: name}
+		if err := Happened(to)(t.Context(), happened); err != nil || len(to.sent) != 1 || to.sent[0].Keep != eventstream.KeepDays(30) || to.sent[0].ID != happened.ID {
+			t.Fatalf("%s: %v, %+v", name, err, to.sent)
+		}
+		names = append(names, name)
+	}
 	slices.Sort(names)
 	if want := slices.Sorted(maps.Keys(keep)); !slices.Equal(names, want) {
 		t.Errorf("published %v, the table has %v", names, want)

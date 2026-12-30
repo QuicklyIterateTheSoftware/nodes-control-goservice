@@ -619,7 +619,7 @@ func TestTwoTasksWithDifferentSettings(t *testing.T) {
 	m.Store.Release(next)
 	old := m.URL
 	second := nodes.New(&nodes.Nodes{Pool: m.Pool, Targets: m.System, Network: nodes.Default, Domain: testkit.Domain, Now: m.Clock.Now, Random: m.Random, Log: m.Nodes.Log,
-		Announce: m.Nodes.Announce, Changed: m.Nodes.Changed, DeviceRemoved: m.Nodes.DeviceRemoved, EndKey: m.Nodes.EndKey, OwnUpdates: true})
+		Announce: m.Nodes.Announce, Changed: m.Nodes.Changed, DeviceRemoved: m.Nodes.DeviceRemoved, Happened: m.Nodes.Happened, EndKey: m.Nodes.EndKey, OwnUpdates: true})
 	fresh := m.Serve(t, second, nil)
 	m.URL = fresh
 	m.says(m.own("laptop"), "install", "")

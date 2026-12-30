@@ -1897,6 +1897,68 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putNodeMaintenance",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/maintenance",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "until": "2h",
+            "reason": "kernel upgrade",
+            "containers": "stop"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putNodeMaintenance.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.window.setBy"
+            ],
+            "instants": [
+              "$.maintenance.since",
+              "$.maintenance.until",
+              "$.window.setAt",
+              "$.window.startsAt",
+              "$.window.until"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "publishes": [
+            "NodeMaintenanceStarted",
+            "NodesChanged"
+          ],
+          "events": [
+            {
+              "name": "NodeMaintenanceStarted",
+              "file": "nodes-asked-by-an-admin/putNodeMaintenance.NodeMaintenanceStarted.json",
+              "frozen": {
+                "ids": [
+                  "$.nodeId",
+                  "$.startedBy"
+                ],
+                "instants": [
+                  "$.startedAt",
+                  "$.until"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "NodesChanged",
+              "file": "nodes-asked-by-an-admin/putNodeMaintenance.NodesChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.nodes[*].nodeId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -7426,9 +7488,24 @@
             "listFilteredTo": null
           },
           "publishes": [
+            "NodeMaintenanceEnded",
             "NodesChanged"
           ],
           "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-in-maintenance-asked-by-an-admin/endNodeMaintenance.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            },
             {
               "name": "NodesChanged",
               "file": "a-node-in-maintenance-asked-by-an-admin/endNodeMaintenance.NodesChanged.json",
@@ -7633,6 +7710,31 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-in-maintenance-asked-by-an-admin/listNodes.json",
+          "frozen": {
+            "ids": [
+              "$[*].id"
+            ],
+            "instants": [
+              "$[*].capabilities.dockerReportedAt",
+              "$[*].joinedAt",
+              "$[*].lastContactAt",
+              "$[*].maintenance.since",
+              "$[*].maintenance.until",
+              "$[*].report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -7674,9 +7776,24 @@
             "listFilteredTo": null
           },
           "publishes": [
+            "NodeMaintenanceEnded",
             "NodesChanged"
           ],
           "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin/endMaintenanceOccurrence.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            },
             {
               "name": "NodesChanged",
               "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin/endMaintenanceOccurrence.NodesChanged.json",
@@ -7733,9 +7850,24 @@
             "listFilteredTo": null
           },
           "publishes": [
+            "NodeMaintenanceEnded",
             "NodesChanged"
           ],
           "events": [
+            {
+              "name": "NodeMaintenanceEnded",
+              "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin-for-this-occurrence/endMaintenanceOccurrence.NodeMaintenanceEnded.json",
+              "frozen": {
+                "ids": [
+                  "$.endedBy",
+                  "$.nodeId"
+                ],
+                "instants": [
+                  "$.endedAt"
+                ],
+                "strings": []
+              }
+            },
             {
               "name": "NodesChanged",
               "file": "a-node-whose-recurring-maintenance-holds-asked-by-an-admin-for-this-occurrence/endMaintenanceOccurrence.NodesChanged.json",
@@ -26758,6 +26890,108 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "container-oom-killed",
+      "events": [
+        {
+          "name": "NodeContainerOomKilled",
+          "file": "events/container-oom-killed.NodeContainerOomKilled.json",
+          "frozen": {
+            "ids": [
+              "$.containerId",
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.killedAt"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "maintenance-over",
+      "events": [
+        {
+          "name": "NodeMaintenanceEnded",
+          "file": "events/maintenance-over.NodeMaintenanceEnded.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.endedAt"
+            ],
+            "strings": []
+          }
+        },
+        {
+          "name": "NodesChanged",
+          "file": "events/maintenance-over.NodesChanged.json",
+          "frozen": {
+            "ids": [
+              "$.nodes[*].nodeId"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-back",
+      "events": [
+        {
+          "name": "NodeBack",
+          "file": "events/node-back.NodeBack.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.backAt",
+              "$.lostSince",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-lost",
+      "events": [
+        {
+          "name": "NodeLost",
+          "file": "events/node-lost.NodeLost.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.lastContactAt",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
+          }
+        },
+        {
+          "name": "NodesChanged",
+          "file": "events/node-lost.NodesChanged.json",
+          "frozen": {
+            "ids": [
+              "$.nodes[*].nodeId"
+            ],
+            "instants": [],
+            "strings": []
           }
         }
       ]

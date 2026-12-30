@@ -232,6 +232,18 @@ type EndedDownloadKey struct {
 	Until  time.Time
 }
 
+type Happening struct {
+	ID          string
+	Seq         *int64
+	Name        string
+	About       string
+	OccurredAt  time.Time
+	Description string
+	Payload     []byte
+	WrittenAt   time.Time
+	ToldAt      *time.Time
+}
+
 type JoinToken struct {
 	NodeID        string
 	TokenHash     []byte
@@ -339,6 +351,11 @@ type NodeCleanup struct {
 	Found    []byte
 	Others   []byte
 	Networks []byte
+}
+
+type NodeLost struct {
+	NodeID string
+	Since  time.Time
 }
 
 type NodeManaged struct {

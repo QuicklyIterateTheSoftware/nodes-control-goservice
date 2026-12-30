@@ -889,6 +889,36 @@ data:{"kind":"nodes","ids":["0198c0de-0000-7000-8000-000000000002","0198c0de-000
 - The roles are those of `GET /nodes/api/nodes`. `ping`, the end of the stream and `503` are as in section 14.10. A control service from before nodes-104 ignores `of` and sends the stream of section 14.10, which
   never says `nodes`: a frame of the kind `node`, `container` or `service` means that there is no such stream there.
 
+### 11.2 What happens to a node
+
+Five events (nodes-144), for whoever has to know at once: the desk in qits-projects is told of each. qits-events keeps them for 30 days. All fields are always there, and every event has `nodeId` and `nodeName`, the name of the target.
+
+| Event | When | More fields |
+|---|---|---|
+| `NodeLost` | no process of the node's agent has called for 5 minutes | `lastContactAt` (to 30 s), `maintenance` |
+| `NodeBack` | it calls again, after a `NodeLost` | `lostSince`, which is the `lastContactAt` of that, `backAt`, `maintenance` |
+| `NodeMaintenanceStarted` | a maintenance of section 14.13 starts, by hand or by the clock | `startedAt`, `until`, `reason`, `containers`, `startedBy` |
+| `NodeMaintenanceEnded` | it ends | `endedAt`, `endedBy` |
+| `NodeContainerOomKilled` | a container was killed because it needed more memory than it may have, or a process in it | `containerId`, `reference`, `serviceId`, `serviceName`, `consumer`, `memoryMb`, `runs`, `killedAt` |
+
+```json
+{ "nodeId": "0198c0de-0000-7000-8000-000000000002", "nodeName": "laptop", "lastContactAt": "2026-12-30T17:02:10Z",
+  "maintenance": { "since": "2026-12-30T17:00:00Z", "until": "2026-12-30T21:00:00Z", "reason": "kernel upgrade" } }
+```
+
+**A lost node is no alarm by itself.** It is switched off or asleep, as a laptop often is, or cut off, or broken: from here all of that looks the same. `maintenance` is what holds at that time, or `null`. While one holds, the loss is expected.
+
+- **Not lost:** a node that misses calls for less than 5 minutes, and one that was told to install an agent in the last 15 minutes.
+- **A fault of this side loses nobody.** After a start of this service, and after 2 minutes in which it could not look or in which no node called at all, every node has 5 minutes again. So when really all nodes are gone, or the only one, nothing is told.
+- **Which nodes were away before the release with these events** was never told. Their `NodeBack` comes all the same.
+
+**Maintenance.** Windows that overlap or follow one another are one maintenance, with one start and one end. A change of its end is not told: read `until` again. `until` is `null` when somebody has to end it. `startedBy` is `null` for a recurring window, and `endedBy` when the time ran out.
+
+**Killed for memory.** A container has `containerId`, and its `reference` and `memoryMb` when it is one of section 14. A swarm service has `serviceId` and `serviceName`, or neither when its manager has not told of it yet. `runs` says that
+the container runs on, as only a process in it was killed. For one container or service at most one event comes in 10 minutes. **A kill can be missed:** Docker forgets it when it starts the container again, and says of a container only whether, not how often. What is neither a container nor a service of this service is not seen.
+
+**Once as a rule.** Each event is written together with what it tells, and published from there until it is taken. A second try has the same event id, so qits-events has it once. During a deployment a task of a release from before these events can take the start or the end of a maintenance, and tells nobody.
+
 ## 12. Updates of the agent
 
 Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**

@@ -17,6 +17,7 @@ type work struct {
 	revision int64 // 0 before change
 	keep     bool  // what a refusal has written is kept: whose turn it is. Nothing else is written before one
 	tell     bool  // wake waiting Wanted calls without bumping wanted_revision (e.g. cleanup networks)
+	happened bool  // it wrote events, told after the commit
 }
 
 // bump is the revision of this write.
@@ -59,6 +60,9 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 		n.workload.tell()
 	}
 	n.tellLive()
+	if w.happened {
+		n.tellHappened(ctx)
+	}
 	return refused
 }
 
