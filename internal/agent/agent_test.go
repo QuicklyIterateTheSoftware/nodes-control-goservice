@@ -254,6 +254,15 @@ const open80 = `{"protocol":"tcp","port":80}`
 // Changes of the network arrive without a restart, and a restart needs nobody.
 func TestALifeOfANode(t *testing.T) {
 	p, gate, laptop, nas := office(t)
+	defer func() {
+		if t.Failed() {
+			for _, b := range []*box{gate, laptop, nas} {
+				raw, _ := json.Marshal(b.status())
+				state, _ := agent.Load(b.dir)
+				t.Logf("%s\n%s\n%s", b.log, raw, state.List)
+			}
+		}
+	}()
 	reach(t, laptop, gate)
 	reach(t, laptop, nas)
 	nas.host.Listen(t, 80)
@@ -270,15 +279,6 @@ func TestALifeOfANode(t *testing.T) {
 
 	// The agents find out that they are at one place, and an accepted suggestion moves the connection.
 	var suggested []struct{ ID string }
-	defer func() {
-		if t.Failed() {
-			for _, b := range []*box{gate, laptop, nas} {
-				raw, _ := json.Marshal(b.status())
-				state, _ := agent.Load(b.dir)
-				t.Logf("%s\n%s\n%s", b.log, raw, state.List)
-			}
-		}
-	}()
 	eventually(t, "a suggestion", 40*time.Second, func() bool {
 		p.Must(t, testkit.Admin, "GET", "/nodes/api/suggestions", nil, &suggested)
 		return len(suggested) > 0

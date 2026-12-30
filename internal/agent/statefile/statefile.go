@@ -22,11 +22,21 @@ const TempSuffix = ".tmp"
 // Write replaces the file at path with the parts, one after the other. Only its owner can read it.
 // Two writers of one path must not run at the same time.
 func Write(path string, parts ...[]byte) error {
+	return write(path, true, parts...)
+}
+
+// WriteRuntime replaces an ephemeral file at path with the parts, one after the other, without syncing to disk.
+// Only its owner can read it. Two writers of one path must not run at the same time.
+func WriteRuntime(path string, parts ...[]byte) error {
+	return write(path, false, parts...)
+}
+
+func write(path string, sync bool, parts ...[]byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return Replace(path, 0o600, func(f io.Writer) error {
+	return replace(path, 0o600, sync, func(f io.Writer) error {
 		for _, p := range parts {
 			if _, err := f.Write(p); err != nil {
 				return err
@@ -37,7 +47,11 @@ func Write(path string, parts ...[]byte) error {
 }
 
 // Replace writes the file at path anew, in a directory that is there.
-func Replace(path string, mode fs.FileMode, content func(io.Writer) error) (err error) {
+func Replace(path string, mode fs.FileMode, content func(io.Writer) error) error {
+	return replace(path, mode, true, content)
+}
+
+func replace(path string, mode fs.FileMode, sync bool, content func(io.Writer) error) (err error) {
 	root := os.Geteuid() == 0
 	dir, err := open(filepath.Dir(path), root)
 	if err != nil {
@@ -76,8 +90,10 @@ func Replace(path string, mode fs.FileMode, content func(io.Writer) error) (err 
 	if err = content(f); err != nil {
 		return err
 	}
-	if err = f.Sync(); err != nil {
-		return err
+	if sync {
+		if err = f.Sync(); err != nil {
+			return err
+		}
 	}
 	if err = f.Close(); err != nil {
 		return err
@@ -85,10 +101,12 @@ func Replace(path string, mode fs.FileMode, content func(io.Writer) error) (err 
 	if err = dir.Rename(tmp, name); err != nil {
 		return err
 	}
-	// This makes the rename last. A file system that cannot sync a directory is not an error.
-	if d, err := dir.Open("."); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+	if sync {
+		// This makes the rename last. A file system that cannot sync a directory is not an error.
+		if d, err := dir.Open("."); err == nil {
+			_ = d.Sync()
+			_ = d.Close()
+		}
 	}
 	return nil
 }
