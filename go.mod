@@ -27,7 +27,8 @@ require (
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
-	qits.wohlben.eu/qits-integrations-golib v0.20261230.144611
+	qits.wohlben.eu/qits-integrations-golib v0.20261230.183332
+	qits.wohlben.eu/qits-release-golden-masters v0.20261230.164140
 	qits.wohlben.eu/qits-system-golden-masters v0.20261229.233724
 )
 
@@ -68,5 +69,4 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20260819154853-08b0e4226688 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
-	qits.wohlben.eu/qits-release-golden-masters v0.20261230.164140 // indirect
 )

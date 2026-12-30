@@ -2,5 +2,5 @@
 # config.go embeds this file. MIRROR_NODE is the mirror that the agents of nodes-control run, on the nodes that were switched to them
 # (docs/contract.md, section 23). The runner of qits-system has the same line in its own repository, for the other nodes.
 # GLANCES is the image that the agents run for a machine's load view (nodes-20).
-ARG MIRROR_NODE=registry.qits.${QITS_DOMAIN}/qits/qits-mirror-node-go:2026.1230.152106
+ARG MIRROR_NODE=registry.qits.${QITS_DOMAIN}/qits/qits-mirror-node-go:2026.1230.180135
 ARG GLANCES=registry.qits.${QITS_DOMAIN}/hub/nicolargo/glances:4.5.6-full
