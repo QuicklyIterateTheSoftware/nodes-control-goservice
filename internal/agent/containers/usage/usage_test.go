@@ -394,8 +394,16 @@ func TestTheLoopHearsOfAStart(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	id := w.run("late", nil)
+	w.d.WaitListening(1)
+	id, _, err := w.cli.Create(t.Context(), engine.Spec{Name: "late", Image: "registry.example.org/qits/app:7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As with the real Docker, its cgroup is there before anybody hears of the start. The clock of this test stands, so no later look would find it.
 	w.uses(id, mib, 0, mib, 0)
+	if _, err := w.cli.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
 	for until := time.Now().Add(20 * time.Second); ; {
 		w.l.mu.Lock()
 		k := w.l.known[id]
