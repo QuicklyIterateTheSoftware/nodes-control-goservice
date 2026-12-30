@@ -192,6 +192,84 @@ func TestAnInvitationThatFailsMakesNoNode(t *testing.T) {
 	}
 }
 
+// The token cannot be stored, after its node was made: that is gone too, and the next invitation works.
+func TestANodeAndItsTokenAreMadeTogether(t *testing.T) {
+	e := testkit.Start(t)
+	body := map[string]any{"target": "box", "create": true}
+	e.Exec(t, "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$")
+	e.Exec(t, "CREATE TRIGGER no BEFORE INSERT ON join_token FOR EACH ROW EXECUTE FUNCTION no()")
+	if status, _, _ := e.Call(t, admin, "POST", "/nodes/api/join-tokens", body); status < 500 {
+		t.Errorf("%d", status)
+	}
+	if list := listed(t, e); len(list) != 0 {
+		t.Errorf("%q", list)
+	}
+	e.Exec(t, "DROP TRIGGER no ON join_token")
+	e.Refused(t, 404, "unknown-node", admin, "POST", "/nodes/api/join-tokens", map[string]any{"target": "box"}) // without create
+	if status, _, raw := e.Call(t, admin, "POST", "/nodes/api/join-tokens", body); status != 201 || len(listed(t, e)) != 1 {
+		t.Errorf("%d %s", status, raw)
+	}
+}
+
+// The list of the machine's volumes goes when it leaves the network. They are still there, and can hold sign-ins.
+func TestAVolumeIsNotForgottenByARemoval(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "spare")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	unknown := func(when string) {
+		t.Helper()
+		if status, _, body := e.Call(t, admin, "DELETE", entry("alpha"), nil); status != 409 || !strings.Contains(string(body), "has-leftovers") || !strings.Contains(string(body), "not known") {
+			t.Errorf("%s: %d %s", when, status, body)
+		}
+	}
+	unknown("before its agent says which it has")
+	alpha.manages(t, "agent_claude")
+	if status, _, body := e.Call(t, admin, "DELETE", entry("alpha"), nil); status != 409 || !strings.Contains(string(body), "agent_claude") {
+		t.Errorf("%d %s", status, body)
+	}
+	e.Must(t, admin, "DELETE", nodesPath+"/alpha", nil, nil)
+	unknown("after it left")
+	e.Must(t, admin, "DELETE", entry("alpha")+"?leaveBehind=true", nil, nil)
+	e.Must(t, admin, "DELETE", entry("spare"), nil, nil) // no machine was ever there
+}
+
+// manages has the agent say that these are all volumes of the platform on its machine.
+func (m *machine) manages(t *testing.T, volumes ...string) {
+	t.Helper()
+	list := []any{}
+	for _, name := range volumes {
+		list = append(list, map[string]any{"name": name, "driver": "local", "mountpoint": "/x", "sizeBytes": 1, "unused": false, "kind": "container", "usedBy": []string{}})
+	}
+	body := m.body()
+	body["managed"] = map[string]any{"images": []any{}, "volumes": list, "configs": []any{}, "secrets": []any{}}
+	m.Must(t, "", "PUT", wantedPath, body, nil, m.headers(t)...)
+}
+
+// Another node has the new name of a target: both nodes keep theirs, in the DNS too.
+func TestATargetTakesNoNameOfAnotherNode(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "beta", "gamma")
+	e.Join(t, "alpha", "alpha")
+	address := str(get(t, e, "alpha").Address)
+	box := createNode(t, e, "box")
+	e.Sync(t, "box", "beta", "gamma")
+	if n := get(t, e, testkit.ID(1)); str(n.Name) != "alpha" || n.Target != "alpha" || get(t, e, "box").ID != box.ID {
+		t.Errorf("%+v", n)
+	}
+	equal(t, names(t, e), []string{"alpha private " + address})
+	if !strings.Contains(e.Log.String(), "a node keeps its name") {
+		t.Error("it is not logged")
+	}
+	// Whoever wanted the name that is kept now does not get it either.
+	e.Sync(t, "box", "alpha", "beta")
+	equal(t, listed(t, e), []string{testkit.ID(1) + " alpha", testkit.ID(2) + " beta", box.ID + " box", testkit.ID(3) + " gamma"})
+	// The name is free.
+	rename(t, e, "box", "case")
+	e.Sync(t, "box", "alpha", "beta")
+	equal(t, listed(t, e), []string{testkit.ID(2) + " alpha", testkit.ID(3) + " beta", testkit.ID(1) + " box", box.ID + " case"})
+	equal(t, names(t, e), []string{"box private " + address})
+}
+
 func TestANodeIsDeleted(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha", "beta")
@@ -268,7 +346,7 @@ func TestTheLastManagerOfServicesIsNotDeleted(t *testing.T) {
 	// Another manager can go on with them.
 	e, _, _ = twoManagers(t)
 	putService(t, e, cid(1), 201, definition("one", nil))
-	e.Must(t, admin, "DELETE", entry("alpha"), nil, nil)
+	e.Must(t, admin, "DELETE", entry("alpha")+"?leaveBehind=true", nil, nil)
 	if s := viewService(t, e, cid(1)); s.Wanted != "running" {
 		t.Errorf("%+v", s)
 	}
@@ -280,7 +358,7 @@ func TestTheLastManagerOfServicesIsNotDeleted(t *testing.T) {
 	e.Refused(t, 409, "has-services", admin, "DELETE", entry("alpha")+"?leaveBehind=true", nil)
 	alpha.swarm.tasks = []any{}
 	alpha.report(t)
-	e.Must(t, admin, "DELETE", entry("alpha"), nil, nil)
+	e.Must(t, admin, "DELETE", entry("alpha")+"?leaveBehind=true", nil, nil)
 }
 
 func TestWhoMayChangeTheList(t *testing.T) {

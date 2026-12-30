@@ -432,9 +432,9 @@ func TestTheTargetNamesTheNode(t *testing.T) {
 		t.Errorf("list %+v", own)
 	}
 
-	// A name in use: who has it keeps it.
+	// A name in use: who has it keeps it, and so does who wanted it.
 	e.Sync(t, "host", "notebook", "notebook", "spare")
-	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || b.Name != nil || str(b.NameProblem) != "in-use" {
+	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || str(b.Name) != "box" || b.Target != "box" {
 		t.Errorf("in use: %+v %+v", a, b)
 	}
 	if n := get(t, e, "notebook"); n.ID != testkit.ID(2) {

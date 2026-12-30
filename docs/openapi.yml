@@ -1073,7 +1073,7 @@ components:
     DeletedNode:
       type: object
       required: [id, target, volumes, containers]
-      description: "A node that is no more, and what its machine still has of the platform, as far as was known here. What is on a machine that never reported it is not known."
+      description: "A node that is no more, and what its machine still has of the platform, as far as was known here. What is on a machine that has left the network, or never reported it, is not known and not named."
       properties:
         id: { type: string }
         target: { type: string, description: The name that it had. }
@@ -4020,6 +4020,7 @@ paths:
         notes:
         - "It is refused while the node has containers, swarm services, allotments, or a shared network that others use."
         - "Nothing on the machine is removed. What is known to be there is shown; `sudo nodes-agent uninstall` on the machine takes the agent away."
+        - "Delete a node without `qits nodes remove` before it: afterwards it is not known which volumes are on the machine, and only --leave-behind deletes it."
         - "With --leave-behind it goes although volumes of the platform are still on the machine: for one that is lost, or whose data somebody still wants."
         - "Its target in qits-system stays, and does not bring the node back."
         confirm: "Delete {node} from the list of nodes, with its settings? What is on the machine stays there."
@@ -4041,7 +4042,7 @@ paths:
         schema: { type: string }
       - name: leaveBehind
         in: query
-        description: "Delete it although volumes or ended containers of the platform are still on the machine, as far as is known."
+        description: "Delete it although volumes or ended containers of the platform are still on the machine, or nobody knows whether."
         schema: { type: boolean, default: false }
       responses:
         "200":
@@ -4062,7 +4063,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "has-containers: containers have their place there; has-services: it is the last manager of the swarm of services, or tasks run there; has-allotments: services still have an allotment there; share-in-use: other nodes or the devices use its network; has-leftovers: volumes, or containers that were given up, are still there, and leaveBehind is not set"
+          description: "has-containers: containers have their place there; has-services: it is the last manager of the swarm of services, or tasks run there; has-allotments: services still have an allotment there; share-in-use: other nodes or the devices use its network; has-leftovers: volumes, or containers that were given up, are still there, or it is not known whether, as after removeNode; and leaveBehind is not set"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
