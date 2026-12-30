@@ -10472,6 +10472,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ],
               "id": "qv1t2x0k9m3c7r5b8n4d6f0gh",
@@ -11553,6 +11554,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ],
               "id": "no id",

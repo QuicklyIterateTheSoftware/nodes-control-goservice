@@ -82,7 +82,7 @@ func newManager(t *testing.T, d *docker) *manager {
 		return map[string]any{"version": "29.1", "swarm": role, "kvm": false, "architecture": "amd64", "swarmNodeId": id}
 	}
 	m := &manager{docker: d, swarm: map[string]any{"id": swarmID, "managers": 1, "upstreamDns": []any{"192.0.2.53"}, "revision": 0, "unmanaged": []any{}, "services": []any{},
-		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-logs"},
+		"abilities": []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-directories", "service-logs"},
 		"nodes":     []any{machine(laptopInIt, "laptop", "manager"), machine(platformInIt, "platform", "worker")}}}
 	d.member = map[string]any{"docker": engine(laptopInIt, "manager"), "volumeNames": []any{"example-data"}, "containerNetworks": []any{}, "taskContainers": []any{}, "swarm": m.swarm}
 	d.report(t)
@@ -479,8 +479,6 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		},
 		"a service whose directory another one mounts" + byAdmin: func() map[string]any {
 			m := swarm()
-			m.swarm["abilities"] = []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-directories", "service-logs"}
-			m.report(t)
 			req := serviceRequest(1)
 			req["project"] = "qits"
 			req["component"] = "example"
@@ -489,9 +487,7 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 			return params(admin, "service", otherServiceID)
 		},
 		"a swarm without services, asked by a service of the project qits for a directory of another project": func() map[string]any {
-			m := swarm()
-			m.swarm["abilities"] = []any{"compare", "existing-secret", "healthy-since", "image-here", "live", "service-directories", "service-logs"}
-			m.report(t)
+			swarm()
 			return params(service)
 		},
 		"a healthy service in a swarm that is away" + byAdmin: state(func() { e.twoMinutesAgo(func() { healthy() }) }),

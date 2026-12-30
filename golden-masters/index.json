@@ -21434,6 +21434,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
@@ -21760,6 +21761,7 @@
                 "healthy-since",
                 "image-here",
                 "live",
+                "service-directories",
                 "service-logs"
               ]
             },
