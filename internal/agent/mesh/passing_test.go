@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/agenttest"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
@@ -52,6 +55,9 @@ func (m *Mesh) passages() (out []passage) {
 	for _, e := range m.passing.out {
 		out = append(out, *e)
 	}
+	slices.SortFunc(out, func(a, b passage) int { // two looks at the same table are equal
+		return cmp.Or(slices.Compare(a.service[:], b.service[:]), cmp.Compare(a.at, b.at))
+	})
 	return out
 }
 
@@ -166,19 +172,24 @@ func TestADeviceAtAnotherNode(t *testing.T) {
 	} {
 		g.mesh.sweepPassing(time.Now().Add(time.Hour)) // the marks of before
 		phone.TUN.Inject(p)
-		seq := rand.Uint32()
-		port := uint16(20000 + rand.IntN(20000))
-		mark := numbered(phone.Addr, there, port, 443, tcpSyn, seq, 0)
-		phone.TUN.Inject(mark)
-		buf, end := make([]byte, 2000), time.Now().Add(5*time.Second)
+		var seq uint32
+		var marks []uint32
+		mark := func(wait time.Duration) { // each is another connection: when the last one is there, no other is still on its way
+			seq = rand.Uint32()
+			marks = append(marks, seq)
+			phone.TUN.Inject(numbered(phone.Addr, there, uint16(20000+rand.IntN(20000)), 443, tcpSyn, seq, 0))
+			_ = plain.SetReadDeadline(time.Now().Add(wait))
+		}
+		wait := time.Second
+		mark(wait)
+		buf := make([]byte, 2000)
 		for {
-			_ = plain.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 			n, err := plain.Read(buf)
 			if err != nil {
-				if time.Now().After(end) {
+				if wait *= 2; wait > 10*time.Second {
 					t.Fatalf("after %s: %v", what, err)
 				}
-				phone.TUN.Inject(mark) // a busy machine can lose one
+				mark(wait) // a busy machine can lose one
 				continue
 			}
 			got := buf[:n]
@@ -197,7 +208,7 @@ func TestADeviceAtAnotherNode(t *testing.T) {
 			}
 		}
 		for _, e := range g.mesh.passages() { // one for another node would not be seen at this relay
-			if e.service != there.As4() || e.first != seq {
+			if e.service != there.As4() || !slices.Contains(marks, e.first) {
 				t.Errorf("%s begins a connection: %+v", what, e)
 			}
 		}
@@ -248,8 +259,7 @@ func TestTheEndOfTheWayOfDevices(t *testing.T) {
 		if n := len(g.mesh.passages()); n != 0 {
 			t.Errorf("%s: %d connections", end.what, n)
 		}
-		time.Sleep(200 * time.Millisecond) // what the other node has already
-		had := up.Received()
+		had := settled(t, end.what+": the download", up.Received) // what the entrance has already
 		time.Sleep(1500 * time.Millisecond)
 		if up.Received() != had {
 			t.Errorf("%s: a download goes on", end.what)
@@ -264,6 +274,30 @@ func TestTheEndOfTheWayOfDevices(t *testing.T) {
 			t.Errorf("%s, and back: the old connection goes on", end.what)
 		}
 	}
+}
+
+// settled waits until what was under way has arrived, and returns the count: until it has not changed for 300 ms.
+func settled(t testing.TB, what string, count func() int64) int64 {
+	t.Helper()
+	had, since := count(), time.Now()
+	eventually(t, what+" comes to rest", 10*time.Second, func() bool {
+		if n := count(); n != had {
+			had, since = n, time.Now()
+		}
+		return time.Since(since) > 300*time.Millisecond
+	})
+	return had
+}
+
+// deaf is the kernel of a device that answers nothing. It counts what it gets.
+type deaf struct {
+	tun.Device
+	got atomic.Int64
+}
+
+func (d *deaf) Write(b [][]byte, _ int) (int, error) {
+	d.got.Add(int64(len(b)))
+	return len(b), nil
 }
 
 // received counts what a device gets, but for the handshakes and keepalives of WireGuard.
@@ -284,32 +318,46 @@ func TestOnlyAnswersReachADevice(t *testing.T) {
 	w.start()
 	g.mesh.Open(moved, b.Key)
 	relay := listen(t, b)
+	kernel := &deaf{Device: phone.TUN.Device} // a real one ends what it does not know with a reset, whenever that comes
+	phone.TUN.Device = kernel
 	phone.On(t, g.Key, entrance, "10.231.0.0/16")
-	phone.Listen(t, 443)
 	joined(t, g, b)
-	at, first := uint16(0), uint32(0)
-	ask := func(from uint16) { // the port at the entrance, and the number of the SYN
+	from, at, first := uint16(5000), uint16(0), uint32(0)
+	ask := func() { // the port of the device, the one at the entrance, and the number of the SYN
 		t.Helper()
-		first = rand.Uint32()
-		ip := numbered(phone.Addr, there, from, 443, tcpSyn, first, 0)
 		buf := make([]byte, 2000)
-		eventually(t, "a SYN at the relay", 10*time.Second, func() bool {
-			phone.TUN.Inject(ip)
-			_ = relay.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-			n, err := relay.Read(buf)
-			at = binary.BigEndian.Uint16(buf[20:])
-			return err == nil && n == 40 && binary.BigEndian.Uint32(buf[24:]) == first
-		})
+		for wait := time.Second; wait < 20*time.Second; wait *= 2 {
+			// Each try is another connection. Packets keep their order, so when the last one is there, no other is still on its way.
+			from, first = from+1, rand.Uint32()
+			phone.TUN.Inject(numbered(phone.Addr, there, from, 443, tcpSyn, first, 0))
+			for _ = relay.SetReadDeadline(time.Now().Add(wait)); ; {
+				n, err := relay.Read(buf)
+				if err != nil {
+					break
+				}
+				if n == 40 && binary.BigEndian.Uint32(buf[24:]) == first {
+					at = binary.BigEndian.Uint16(buf[20:])
+					return
+				}
+			}
+		}
+		t.Fatal("no SYN at the relay")
 	}
-	ask(5000)
-	got := received(w, "phone3")
+	ask()
+	got := &kernel.got
+	stopped := func() (n uint64) {
+		for _, m := range []*Mesh{b.mesh, g.mesh} {
+			n += m.Counts().Refused + m.Counts().Blocked
+		}
+		return n
+	}
 	none := func(what string, p []byte) {
 		t.Helper()
-		before, had := g.mesh.passages(), got.Load()
+		before, had, was := g.mesh.passages(), got.Load(), stopped()
 		if _, err := relay.Write(p); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(60 * time.Millisecond)
+		eventually(t, what+" is refused", 10*time.Second, func() bool { return stopped() > was })
 		if n := got.Load() - had; n != 0 {
 			t.Errorf("%s: the device gets %d packets", what, n)
 		}
@@ -321,9 +369,9 @@ func TestOnlyAnswersReachADevice(t *testing.T) {
 		t.Helper()
 		for what, p := range map[string][]byte{
 			"a new connection": numbered(there, g.Addr, 443, at, tcpSyn, 7, 0), "one straight to the device": numbered(there, phone.Addr, 443, 443, tcpSyn, 7, 0),
-			"an answer straight to it": numbered(there, phone.Addr, 443, 5000, tcpSyn|tcpAck, 7, first+1), "another service": numbered(there.Next(), g.Addr, 443, at, tcpSyn|tcpAck, 7, first+1),
+			"an answer straight to it": numbered(there, phone.Addr, 443, from, tcpSyn|tcpAck, 7, first+1), "another service": numbered(there.Next(), g.Addr, 443, at, tcpSyn|tcpAck, 7, first+1),
 			"another port of the service": numbered(there, g.Addr, 80, at, tcpSyn|tcpAck, 7, first+1), "another port here": numbered(there, g.Addr, 443, at^1, tcpSyn|tcpAck, 7, first+1),
-			"the port of the device": numbered(there, g.Addr, 443, 5000, tcpSyn|tcpAck, 7, first+1), "UDP": datagram(there, g.Addr, 443, at), "a ping": raw(1, there, g.Addr, []byte{8, 0, 0, 0, 0, 0, 0, 0}),
+			"the port of the device": numbered(there, g.Addr, 443, from, tcpSyn|tcpAck, 7, first+1), "UDP": datagram(there, g.Addr, 443, at), "a ping": raw(1, there, g.Addr, []byte{8, 0, 0, 0, 0, 0, 0, 0}),
 			"no part of the network": numbered(netip.MustParseAddr("10.231.48.1"), g.Addr, 443, at, tcpSyn|tcpAck, 7, first+1),
 		} {
 			none(what, p)
@@ -346,9 +394,10 @@ func TestOnlyAnswersReachADevice(t *testing.T) {
 	passes := func(what string, p []byte) {
 		t.Helper()
 		had := got.Load()
-		_, _ = relay.Write(p)
-		eventually(t, what, 3*time.Second, func() bool { return got.Load() > had })
-		time.Sleep(50 * time.Millisecond)
+		if _, err := relay.Write(p); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, what, 10*time.Second, func() bool { return got.Load() > had })
 	}
 	passes("the answer", numbered(there, g.Addr, 443, at, tcpSyn|tcpAck, 7, first+1))
 	always()
@@ -356,7 +405,7 @@ func TestOnlyAnswersReachADevice(t *testing.T) {
 		"SYN and ACK": func(p []byte) { p[33] = tcpSyn | tcpAck }, "SYN and FIN": func(p []byte) { p[33] = tcpSyn | tcpFin }, "SYN and RST": func(p []byte) { p[33] = tcpSyn | tcpRst },
 		"a header beyond the end": func(p []byte) { p[32] = 0x60 }, "a header too short": func(p []byte) { p[32] = 0x40 }, "a fragment": func(p []byte) { p[6] = 0x20 },
 	} {
-		p, before := numbered(phone.Addr, there, 5000, 443, tcpAck, first+1, 8), g.mesh.passages()
+		p, before := numbered(phone.Addr, there, from, 443, tcpAck, first+1, 8), g.mesh.passages()
 		change(p)
 		g.mesh.fromDevice(p, time.Now())
 		if now := g.mesh.passages(); !slices.Equal(now, before) {
@@ -367,12 +416,15 @@ func TestOnlyAnswersReachADevice(t *testing.T) {
 	passes("its end", numbered(there, g.Addr, 443, at, tcpFin|tcpAck, 8, first+1))
 
 	// One that the service refuses leaves nothing.
-	ask(5001)
+	ask()
 	passes("a refusal", numbered(there, g.Addr, 443, at, tcpRst|tcpAck, 0, first+1))
-	if slices.ContainsFunc(g.mesh.passages(), func(e passage) bool { return e.outward.port == 5001 }) {
+	if slices.ContainsFunc(g.mesh.passages(), func(e passage) bool { return e.outward.port == from }) {
 		t.Error("a refused connection stays")
 	}
 	none("after that", numbered(there, g.Addr, 443, at, tcpSyn|tcpAck, 7, first+1))
+	if n := settled(t, "the device", got.Load); n != 4 {
+		t.Errorf("the device got %d packets, not the 4 answers", n)
+	}
 }
 
 // The plan's main danger: a device and the machine with the same service and the same port at the entrance.
@@ -548,8 +600,7 @@ func TestARemovedDeviceAtAnotherNode(t *testing.T) {
 	if n := len(g.mesh.passages()); n != 0 {
 		t.Errorf("%d connections of the removed one", n)
 	}
-	time.Sleep(200 * time.Millisecond)
-	had := up.Received()
+	had := settled(t, "the old download", up.Received)
 	time.Sleep(2 * time.Second)
 	if up.Received() != had {
 		t.Error("the removed one still sends")
@@ -561,11 +612,12 @@ func TestARemovedDeviceAtAnotherNode(t *testing.T) {
 	leave()
 	relay := listen(t, b)
 	got := received(w, "next")
+	had = settled(t, "the next one", got.Load)
 	for range 5 {
 		_, _ = relay.Write(numbered(there, g.Addr, 443, old[0].at, tcpAck, 7, old[0].first+1))
 	}
 	time.Sleep(300 * time.Millisecond)
-	if n := got.Load(); n != 0 {
+	if n := got.Load() - had; n != 0 {
 		t.Errorf("the next one gets %d old answers", n)
 	}
 	// A packet of the removed one that is just inside begins nothing.
@@ -600,8 +652,7 @@ func TestARestartOfTheEntranceOpensNothing(t *testing.T) {
 	own.Listen(t, 443)
 	joined(t, g, b)
 	eventually(t, "the device is back at the entrance's own network", 20*time.Second, func() bool { return phone.Dial(own, 443, time.Second) == nil })
-	time.Sleep(200 * time.Millisecond)
-	had := up.Received()
+	had := settled(t, "the old download", up.Received)
 	closed(t, "a new connection after the start", phone.Host, vip, 443)
 	time.Sleep(2 * time.Second)
 	if up.Received() != had {
@@ -686,16 +737,17 @@ func TestDevicesDoNotStarveTheMachine(t *testing.T) {
 	if all := m.passages(); len(all) != 1 || all[0].device != phones[2].Addr.As4() {
 		t.Errorf("%d connections, the old ones and a new one", len(all))
 	}
+	silentOne := there.Next()
 	m.sweepPassing(now.Add(time.Hour))
-	m.fromDevice(numbered(phone.Addr, there, 1000, 443, tcpSyn, 1, 0), now)
-	// Without a buffer of its own a device gets none of the machine's, in both directions.
+	m.fromDevice(numbered(phone.Addr, silentOne, 1000, 443, tcpSyn, 1, 0), now)
+	// Without a buffer of its own (an answer would need one too, so there is none) a device gets none of the machine's, in both directions.
 	c := m.clients[3].Load()
 	var held []*pkt
 	for q := m.pool.get(&c.share, 100); q != nil; q = m.pool.get(&c.share, 100) {
 		held = append(held, q)
 	}
 	busy, all := m.Counts().Busy, m.passages()
-	m.fromDevice(numbered(phone.Addr, there, 1000, 443, tcpSyn, 1, 0), now)
+	m.fromDevice(numbered(phone.Addr, silentOne, 1000, 443, tcpSyn, 1, 0), now)
 	if n := m.Counts().Busy - busy; n != 1 {
 		t.Errorf("a device without buffers: %d packets lost, not 1", n)
 	}
