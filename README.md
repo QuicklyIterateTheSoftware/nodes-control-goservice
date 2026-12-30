@@ -13,7 +13,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 - **A new target of qits-system still gives a node** (`internal/nodes/sync.go`), with the target's id, or is the node that has its name already. The targets are read at the
   start, every three minutes, after a `TargetRenamed`, and before a node is made. A deleted target leaves its node. Without qits-system only that is missing:
   after 90 s one warning is logged. `system_target` has every target that was seen, so that a node deleted here does not come back.
-- **Its name** follows a new name of its target until somebody renames it here: whoever does that means this list, and no later sync may undo it.
+- **Its name** follows a new name of its target, unless another node has that, until somebody renames it here: whoever does that means this list, and no later sync may undo it.
   A target's name that is no DNS label, or that another node still has, gives no name: the node says so in `nameProblem`, and a warning is logged. It works without one.
 - **Going back to a version from before nodes-143** keeps every node with its id, keys, containers and services, also those without a target. That version tries to delete
   these at each sync, and the trigger `node_stays` keeps them. But it takes back an open invitation of such a node, switches the entrance for devices off when it is there, cannot rename or
