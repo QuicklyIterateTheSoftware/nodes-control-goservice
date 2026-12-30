@@ -1530,8 +1530,10 @@ type ContainerDirectory struct {
 	// source; requires component on the request. Created safely on the node with O_NOFOLLOW and
 	// initial ownership.
 	Name string `json:"name,omitempty"`
-	// The directory of the node: absolute and in its shortest form. It is /srv/<project>, with
-	// the project of the calling service, or below it. Mutually exclusive with name.
+	// The directory of the node: absolute and in its shortest form. Ordinary service callers may
+	// mount /srv/<project> (of their token's service_project) or below it;
+	// qits-orchestrator-goservice may mount /srv/<project>/<component>/<name> or below it across
+	// all projects for backup and restore. Mutually exclusive with name.
 	Source string `json:"source,omitempty"`
 	// Where it is in the container: absolute, not /, and each path once, over volumes and
 	// sharedVolumes too.
@@ -1584,8 +1586,8 @@ type ContainerRequest struct {
 	Consumer string `json:"consumer"`
 	// The project slug that owns managed directories below /srv/<project>/<component>/<name>.
 	// Ordinary project callers may only name their own project (or leave it out to default to
-	// their token's service_project); cross-project callers (such as qits-deployments or admins)
-	// must name it when requesting managed directories.
+	// their token's service_project); cross-project callers (such as qits-deployments,
+	// qits-orchestrator, or admins) must name it when requesting managed directories.
 	Project string `json:"project,omitempty"`
 	// The catalog component slug for managed directories below /srv/<project>/<component>/<name>.
 	// Required when any entry in directories uses name.

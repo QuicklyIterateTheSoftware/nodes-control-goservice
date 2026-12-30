@@ -50,6 +50,9 @@ var coreServices = regexp.MustCompile(`^[a-zA-Z0-9_-]+(,[a-zA-Z0-9_-]+)*$`)
 // Deployer is the service that runs the swarm services of the platform, as the subject of its token.
 func (c Config) Deployer() string { return c.Environment + "-qits-deployments-goservice" }
 
+// Orchestrator is the service that runs backup and restore containers across projects, as the subject of its token.
+func (c Config) Orchestrator() string { return c.Environment + "-qits-orchestrator-goservice" }
+
 //go:embed Dockerfile.pins
 var pins string
 

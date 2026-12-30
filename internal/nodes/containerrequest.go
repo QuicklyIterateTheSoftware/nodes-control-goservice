@@ -263,11 +263,13 @@ func validMounts(r apigen.ContainerRequest) error {
 }
 
 // containerDirectoryAccess enforces project ownership and /srv layout rules for containers.
-// Source-based entries stay locked to the calling service's project (with optional bare /srv/<project> refusal).
+// Source-based entries stay locked to the calling service's project (with optional bare /srv/<project> refusal),
+// except for qits-orchestrator-goservice which may mount /srv/<project>/<component>/<name> across all projects for backup and restore.
 // Name-based managed entries match Swarm service directory rules: ordinary project callers are locked to their
-// own project (defaulting to callerProject), while cross-project callers (qits-deployments or admins) must name project.
+// own project (defaulting to callerProject), while cross-project callers (qits-deployments, qits-orchestrator, or admins) must name project.
 func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProject, callerService string) error {
-	crossProject := callerService == "" || (n.Core.Owner != "" && callerService == n.Core.Owner)
+	isOrchestrator := n.Orchestrator != "" && callerService == n.Orchestrator
+	crossProject := callerService == "" || (n.Core.Owner != "" && callerService == n.Core.Owner) || isOrchestrator
 	if !crossProject && r.Project != "" && (callerProject == "" || r.Project != callerProject) {
 		return refusal("directory-refused", "project %q is not allowed: a service of the project %q may only request directories for its own project", r.Project, callerProject)
 	}
@@ -284,7 +286,11 @@ func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProje
 		}
 	}
 	if hasSource {
-		if err := mayMount(callerProject, n.RefuseProjectRootMount, *r); err != nil {
+		if isOrchestrator {
+			if err := mayMountOrchestrator(*r); err != nil {
+				return err
+			}
+		} else if err := mayMount(callerProject, n.RefuseProjectRootMount, *r); err != nil {
 			return err
 		}
 	}
@@ -304,6 +310,25 @@ func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProje
 			return Invalid("project is required when directories use name")
 		}
 		r.Project = project
+	}
+	return nil
+}
+
+// mayMountOrchestrator allows qits-orchestrator-goservice to mount /srv/<project>/<component>/<name> (or below it)
+// across all projects for backup and restore, refusing /srv, /srv/<project>, /srv/<project>/<component>, and non-/srv paths.
+func mayMountOrchestrator(r apigen.ContainerRequest) error {
+	for _, d := range r.Directories {
+		if d.Source == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(d.Source, "/srv/")
+		if !ok {
+			return refusal("directory-refused", "the directory %q is not allowed: qits-orchestrator may only mount under /srv/<project>/<component>/<name>", d.Source)
+		}
+		parts := strings.Split(rest, "/")
+		if len(parts) < 3 || !slugName.MatchString(parts[0]) || !slugName.MatchString(parts[1]) || !dirName.MatchString(parts[2]) {
+			return refusal("directory-refused", "the directory %q is not allowed: qits-orchestrator may only mount /srv/<project>/<component>/<name> or below it", d.Source)
+		}
 	}
 	return nil
 }

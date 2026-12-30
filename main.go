@@ -139,6 +139,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		OwnUpdates:             cfg.OwnUpdates,
 		UnusedImagesFor:        cfg.UnusedImagesFor,
 		Core:                   nodes.CoreServices{Owner: cfg.Deployer(), Names: strings.Split(cfg.CoreServices, ",")},
+		Orchestrator:           cfg.Orchestrator(),
 		RefuseProjectRootMount: cfg.RefuseProjectRootMount,
 
 		MirrorVersion:   config.MirrorVersion(),
