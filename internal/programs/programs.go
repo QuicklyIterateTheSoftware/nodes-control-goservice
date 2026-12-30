@@ -207,6 +207,9 @@ var (
 	digests  = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 )
 
+// ValidVersion is whether v is a release version of the store.
+func ValidVersion(v string) bool { return versions.MatchString(v) }
+
 // program reads one release, and notes its build.
 func (p *Programs) program(ctx context.Context, platform string, r Release) (none Program, _ error) {
 	name := "nodes-agent-" + platform
@@ -252,6 +255,31 @@ func (p *Programs) List(ctx context.Context, name string) ([]Release, error) {
 		out = append(out, Release{Version: v.Version, SHA256: digest[1]})
 	}
 	return out, nil
+}
+
+// ErrNotFound is returned by Open when the store answers 404 for a version (for example because it was pruned).
+var ErrNotFound = errors.New("the store has no such version")
+
+// Open streams one version of name from the store without buffering it in memory. The caller closes the body.
+// length is -1 when the store sent no Content-Length.
+func (p *Programs) Open(ctx context.Context, name, version string) (body io.ReadCloser, length int64, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.Base+"/daemons/"+name+"/"+version, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	res, err := p.HTTP.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("the store did not answer: %w", err)
+	}
+	if res.StatusCode == http.StatusNotFound {
+		_ = res.Body.Close()
+		return nil, 0, ErrNotFound
+	}
+	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
+		return nil, 0, fmt.Errorf("the store answered %d", res.StatusCode)
+	}
+	return res.Body, res.ContentLength, nil
 }
 
 // Read is one version of name.

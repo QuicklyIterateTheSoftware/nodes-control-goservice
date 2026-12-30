@@ -72,6 +72,8 @@ type Usage interface {
 	Due() <-chan struct{}
 	// Report is what to send now, nil for nothing. arrived is called with whether it did, before the next Report.
 	Report() (u *control.ContainersUsage, arrived func(bool))
+	// Watch says until when somebody looks at the figures, by this machine's clock. A time that has passed: nobody does.
+	Watch(until time.Time)
 }
 
 // UsageLoop is optionally implemented by a Loop that measures. Its Usage is nil when it does not.

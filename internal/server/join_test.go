@@ -3,10 +3,14 @@ package server_test
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +20,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
@@ -120,9 +125,13 @@ printf '%s' '`+fetched+`' > "$1"`)
 	keyed := "QITS_NODES_TOKEN=qits_node_" + key + "~" + strings.TrimPrefix(secret, "qits_node_")
 	for _, public := range []string{"https://nodes.public.example.net", "https://nodes.public.example.net:8443"} {
 		for name, s := range map[string]string{"plain": plain, "served": script} {
+			ver := testkit.AgentVersion
+			if name == "plain" {
+				ver = "2026.1224.1"
+			}
 			out, err := run(name, s, program, keyed, "QITS_NODES_URL="+public, "QITS_NODES_FILES="+public+"/join")
 			if err != nil || !strings.Contains(out, "started: join --url "+public+" --audience ") || !strings.Contains(out, "with the token") ||
-				!strings.Contains(out, " -H @- "+public+"/join/nodes-agent/linux-amd64 -o ") || !strings.Contains(out, "header: Qits-Key: "+key+"\n") ||
+				!strings.Contains(out, " -H @- "+public+"/join/nodes-agent/"+ver+"/linux-amd64 -o ") || !strings.Contains(out, "header: Qits-Key: "+key+"\n") ||
 				strings.Contains(out, "-H @- "+key) {
 				t.Errorf("%s with a download key at %s: %v %s", name, public, err, out)
 			}
@@ -215,5 +224,126 @@ func TestTheScriptTriesAgain(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(to); !strings.HasPrefix(string(raw), "nodes-agent ") {
 		t.Errorf("%q", raw)
+	}
+}
+
+// An invitation made on release v1 keeps working after a nodes-control release v2 changes both join.sh and the agent
+// binary: v1's line still fetches v1's script by SHA-256 and streams v1's agent binary from qits-artifacts, while
+// unreferenced versions and malformed paths answer 404 on both private and public handlers.
+func TestAnInvitationSurvivesARelease(t *testing.T) {
+	const v1, v2, unreferenced = "2026.1224.93000", "2026.1230.100000", "2026.0101.000000"
+	e := testkit.Start(t)
+	e.Sync(t, "laptop")
+
+	// Fake qits-artifacts with both v1 and v2 (and unreferenced, which must never be fetched).
+	store := published{{v1, v1}}
+	var probed []string
+	var storeDown bool
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/daemons/") {
+			probed = append(probed, r.URL.Path)
+		}
+		if storeDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		store.ServeHTTP(w, r)
+	}))
+	t.Cleanup(artSrv.Close)
+
+	deploy := func(own string) (privateURL, publicURL string) {
+		p := &programs.Programs{Own: testkit.Build(own), Base: artSrv.URL, HTTP: artSrv.Client(), Log: slog.New(slog.NewJSONHandler(e.Log, nil))}
+		if err := p.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.Programs = p
+		return e.Serve(t, e.Nodes, nil), e.Public(t, nil)
+	}
+
+	// Invite on v1.
+	e.URL, _ = deploy(v1)
+	var inv struct{ Token, Line string }
+	e.Must(t, testkit.Admin, "POST", "/nodes/api/join-tokens", `{"target":"laptop"}`, &inv)
+	_, v1Script := fetch(t, e.URL+"/join/sh")
+	v1SumArr := sha256.Sum256([]byte(v1Script))
+	v1Sum := hex.EncodeToString(v1SumArr[:])
+	if !strings.Contains(inv.Line, "/join/sh/"+v1Sum) {
+		t.Fatalf("v1 line does not reference %s: %s", v1Sum, inv.Line)
+	}
+	v1Amd64 := store.program(v1, v1, "linux-amd64")
+
+	// Release v2: both join.sh and nodes-agent change.
+	rawJoinSh, err := os.ReadFile("join.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.WithJoinScript(t, string(rawJoinSh)+"\n# v2 change\n")
+	store = published{{v2, v2}, {v1, v1}, {unreferenced, unreferenced}}
+	priv2, pub2 := deploy(v2)
+	e.URL = priv2
+	probed = nil
+
+	// /join/sh now serves v2, while /join/sh/<v1Sum> still serves v1 on both private and public handlers.
+	_, v2Script := fetch(t, priv2+"/join/sh")
+	if v2Script == v1Script || !strings.Contains(v2Script, v2) {
+		t.Fatalf("expected v2 script on /join/sh")
+	}
+	for name, base := range map[string]string{"private": priv2, "public": pub2} {
+		res, got := fetch(t, base+"/join/sh/"+v1Sum)
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/x-shellscript; charset=utf-8" || res.Header.Get("Cache-Control") != "no-store" || got != v1Script {
+			t.Errorf("%s /join/sh/<v1>: %d ct=%s cc=%s match=%v", name, res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("Cache-Control"), got == v1Script)
+		}
+		// Pinned v1 agent binary is streamed from qits-artifacts.
+		res, bin := fetch(t, base+"/join/nodes-agent/"+v1+"/linux-amd64")
+		if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" || bin != v1Amd64 {
+			t.Errorf("%s /join/nodes-agent/v1: %d match=%v", name, res.StatusCode, bin == v1Amd64)
+		}
+		// Current v2 agent binary is served from memory (no store probe).
+		beforeProbe := len(probed)
+		res, bin2 := fetch(t, base+"/join/nodes-agent/"+v2+"/linux-amd64")
+		if res.StatusCode != 200 || bin2 != store.program(v2, v2, "linux-amd64") || len(probed) != beforeProbe {
+			t.Errorf("%s /join/nodes-agent/v2: %d probes=%d", name, res.StatusCode, len(probed)-beforeProbe)
+		}
+		// Unreferenced version returns 404 without probing qits-artifacts.
+		beforeProbe = len(probed)
+		if res, _ := fetch(t, base+"/join/nodes-agent/"+unreferenced+"/linux-amd64"); res.StatusCode != 404 || len(probed) != beforeProbe {
+			t.Errorf("%s unreferenced version: %d probes=%d", name, res.StatusCode, len(probed)-beforeProbe)
+		}
+		// Malformed script hashes and paths return 404.
+		for _, bad := range []string{
+			"/join/sh/not-a-hash",
+			"/join/sh/" + strings.ToUpper(v1Sum),
+			"/join/sh/" + strings.Repeat("0", 64),
+			"/join/sh/" + v1Sum + "/extra",
+			"/join/nodes-agent/bad;ver/linux-amd64",
+			"/join/nodes-agent/" + v1 + "/linux-386",
+		} {
+			if res, _ := fetch(t, base+bad); res.StatusCode != 404 {
+				t.Errorf("%s %s: %d, want 404", name, bad, res.StatusCode)
+			}
+		}
+	}
+
+	// Pruned v1 from qits-artifacts returns 404; unreachable qits-artifacts returns 503 with Retry-After: 60.
+	storeDown = true
+	if res, _ := fetch(t, priv2+"/join/nodes-agent/"+v1+"/linux-amd64"); res.StatusCode != 503 || res.Header.Get("Retry-After") != "60" {
+		t.Errorf("store down: %d Retry-After=%s", res.StatusCode, res.Header.Get("Retry-After"))
+	}
+	storeDown = false
+	store = published{{v2, v2}}
+	if res, _ := fetch(t, priv2+"/join/nodes-agent/"+v1+"/linux-amd64"); res.StatusCode != 404 {
+		t.Errorf("pruned version: %d, want 404", res.StatusCode)
+	}
+
+	// v1's token still joins on v2.
+	e.Must(t, "", "POST", "/join", testkit.JoinBody(inv.Token, "laptop"), nil)
+
+	// Verify testkit.Store.OpenErr returns 503 on versioned endpoint too.
+	e.Programs = nil
+	e.Store.Release(v2)
+	e.Store.OpenErr = errors.New("unreachable")
+	privStore := e.Serve(t, e.Nodes, nil)
+	if res, _ := fetch(t, privStore+"/join/nodes-agent/"+v1+"/linux-amd64"); res.StatusCode != 503 {
+		t.Errorf("testkit.Store.OpenErr: %d, want 503", res.StatusCode)
 	}
 }

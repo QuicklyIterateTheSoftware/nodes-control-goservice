@@ -399,7 +399,7 @@ func (p *Process) writeStatus() {
 	}
 	raw, err := json.Marshal(st)
 	if err == nil {
-		err = statefile.Write(StatusFile(p.o.RuntimeDir), raw)
+		err = statefile.WriteRuntime(StatusFile(p.o.RuntimeDir), raw)
 	}
 	if err != nil {
 		p.o.Log.Warn("the status cannot be written", "error", err)

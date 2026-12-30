@@ -47,7 +47,7 @@ func loadWanted(dir, node string) (*control.WantedList, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	l.Logs, l.ServiceLogs, l.Comparisons, l.Terminals = nil, nil, nil, nil
+	l.Logs, l.ServiceLogs, l.Comparisons, l.Terminals, l.WatchUntil = nil, nil, nil, nil, time.Time{}
 	return l, string(etag), nil
 }
 
@@ -83,6 +83,8 @@ func (s *session) follow(ctx context.Context) {
 			continue
 		}
 		same := etag == "" || etag == p.etag // nothing to wait with: what stands between has changed the answer
+		// While somebody looks at the figures the list changes once a minute by that alone. Two versions of the service, each with people who look, must not make this a race.
+		same = same || !l.WatchUntil.IsZero() && l.Revision == p.revision && len(l.Logs)+len(l.ServiceLogs)+len(l.Comparisons)+len(l.Terminals) == 0
 		p.etag = etag
 		if err := statefile.Write(wantedFile(p.o.StateDir), []byte(etag+"\n"), raw); err != nil {
 			p.o.Log.Error("the list of containers cannot be saved; after a restart the last one counts", "error", err)
@@ -95,6 +97,7 @@ func (s *session) follow(ctx context.Context) {
 			// requested again to another node.
 			p.Changed()
 		}
+		s.watch(l)
 		p.take(l)
 		p.upToDate()
 		before := seen
@@ -207,6 +210,17 @@ func (s *session) report(ctx context.Context) {
 		case <-p.poke:
 		}
 		again.Stop()
+	}
+}
+
+// watch passes on until when somebody looks at what containers use.
+func (s *session) watch(l *control.WantedList) {
+	if u, ok := s.p.loop.(UsageLoop); ok && u.Usage() != nil {
+		until := l.WatchUntil
+		if !until.IsZero() {
+			until = until.Add(-s.c.Skew()) // the time is of the service's clock
+		}
+		u.Usage().Watch(until)
 	}
 }
 

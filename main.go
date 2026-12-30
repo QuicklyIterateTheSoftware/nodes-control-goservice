@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/bus"
 	"qits.wohlben.eu/nodes-control-goservice/internal/certificate"
 	"qits.wohlben.eu/nodes-control-goservice/internal/config"
@@ -191,10 +193,15 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
+	go network.KeepDiskHistoryPruned(ctx, time.Hour)
 	go network.KeepMaintenance(ctx, time.Second)
 	go network.KeepMirrorClients(ctx, 10*time.Second)
 	go network.Terminals.RunReaper(ctx)
 	defer network.Terminals.CloseAll()
+
+	if _, err := network.RegisterMetrics(otel.Meter("nodes-control/nodes"), nil); err != nil {
+		log.Warn("node resource gauges unavailable", "error", err)
+	}
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

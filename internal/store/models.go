@@ -252,6 +252,13 @@ type Happening struct {
 	ToldAt      *time.Time
 }
 
+type JoinScript struct {
+	Sha256       string
+	AgentVersion string
+	Script       string
+	CreatedAt    time.Time
+}
+
 type JoinToken struct {
 	NodeID        string
 	TokenHash     []byte
@@ -262,6 +269,7 @@ type JoinToken struct {
 	KeyID         *string
 	KeyExpiresAt  *time.Time
 	Outside       *bool
+	ScriptSha256  *string
 }
 
 type LogQuestion struct {
@@ -359,6 +367,13 @@ type NodeCleanup struct {
 	Found    []byte
 	Others   []byte
 	Networks []byte
+}
+
+type NodeDiskHistory struct {
+	NodeID          string
+	At              time.Time
+	LowestFreeBytes int64
+	TotalBytes      int64
 }
 
 type NodeLost struct {

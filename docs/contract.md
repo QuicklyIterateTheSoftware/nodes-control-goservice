@@ -21,7 +21,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | From | To | Address | Proof of who asks |
 |---|---|---|---|
 | joining machine | control service | `POST /join` | a join token |
-| new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
+| new machine | control service | `GET /join/sh/<sha256>` (and `GET /join/sh`), the script that joins it, and `GET /join/nodes-agent/<version>/<platform>` (and `GET /join/nodes-agent/<platform>`), the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5) |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
 | second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
@@ -42,7 +42,8 @@ How the agents build and choose the paths between them is in section 10. The con
   depend on the tunnels of this network: only when that fails does the agent go through another node (section 13).
   **They may use a shared network** (section 19): its routes and the tunnels start from what is on the machine's disk, and never ask the service.
 - **`POST /join` is public too**, at `https://nodes.public.<domain>`, through the public ingress, and so are
-  `GET /join/sh` and `GET /join/nodes-agent/<platform>`, but only with a download key (section 5), which the ingress checks
+  `GET /join/sh`, `GET /join/sh/<sha256>`, `GET /join/nodes-agent/<platform>` and `GET /join/nodes-agent/<version>/<platform>`,
+  but only with a download key (section 5), which the ingress checks
   and takes off. Nothing else is there, everything else is a `404`. **They are open only while an invitation with `outside`
   is** (section 5), or 15 minutes after its token was used. At other times the ingress answers `401`, `404` or `503`, and nothing
   reaches the control service. A machine that joined there stores `https://nodes.<domain>`. A join goes only to the
@@ -413,6 +414,10 @@ service, `out-of-date` when older, and `missing` when none came since the last j
 since `receivedAt`. `containerMemory` says how the memory is given to containers now (section 14.3). A removal and a join delete the values, and so does the deletion of the node. They are no change of
 section 11: its stream does not tell of them.
 
+The service also exports fresh readings (at most 60 s old) as OTel gauges under `_service/nodes-control` (`qits.node.storage.*`, `qits.nodes.storage.*.min`, `qits.node.cpu.*`, `qits.node.io.pressure.full.ratio`, `qits.node.memory.*`), selecting the file system backing `/var/lib/docker` (longest mount-point prefix with `sizeBytes > 0`) and merging Postgres with an in-memory last-seen cache so fresh readings survive database write failures. `.config/qits/observability.yml` warns on `qits.nodes.storage.free.ratio.min` (WARN < 20 %, CRIT < 10 %, 2 m) and `qits.nodes.storage.free.min` (WARN < 25 GiB, CRIT < 12 GiB, 2 m).
+
+`GET /nodes/api/nodes/<name or id>/disk-history` (`?hours=1..240`, default `24`), for the read roles, returns the 5-minute low-water-mark free bytes and total bytes of the file system backing `/var/lib/docker`, oldest first, retained for 10 days (`node_disk_history`, pruned hourly). Intervals with no report have no row; unwritten intervals are buffered in memory up to 24 h on database write errors. Invalid `hours` answers `400` `invalid-request`; an unknown node answers `404` `unknown-node`.
+
 ## 5. Joining: `POST /join`
 
 **What `POST /nodes/api/join-tokens` gives is `qits_node_<download key>~<43 characters>.<43 characters>`:** the download
@@ -480,14 +485,16 @@ it the node keeps its value, which is 128 at first. An admin changes it later wi
 A new token for the same node replaces the earlier one.
 
 The answer also has `line`: what a person pastes on the machine, as it is. Only the control service decides what is in
-it, so nobody else builds or takes apart such a line:
+it, so nobody else builds or takes apart such a line. It carries the SHA-256 of the rendered join script stored for the
+invitation, verifies the downloaded script before running `sudo`, and wraps the command in a subshell so the temporary
+file is always removed without altering the caller's `EXIT` trap:
 
-    curl --proto '=https' -fsSL https://nodes.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL https://nodes.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' sh "$t")
 
 **For a machine without a way to the private network** the request has `"outside": true` (default `false`). Then the line takes
 the script and the agent from the public address of section 1, with the token's download key, and joins there:
 
-    curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>/join/sh | sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh
+    (t=$(mktemp); trap 'rm -f "$t"' EXIT; curl --proto '=https' -fsSL -H 'Qits-Key: <download key>' https://nodes.public.<domain>/join/sh/<sha256> -o "$t" && printf '%s  %s\n' '<sha256>' "$t" | sha256sum -c - && sudo env QITS_NODES_TOKEN='<token>' QITS_NODES_URL='https://nodes.public.<domain>' QITS_NODES_AUDIENCE='nodes-control.<domain>' QITS_NODES_FILES='https://nodes.public.<domain>/join' sh "$t")
 
 The public address has a port only when it is not 443: with the ingress on 8443 it is `https://nodes.public.<domain>:8443`
 in the line and its variables. The ingress keeps 8443 open, so lines and agents that name it go on working.
@@ -1476,6 +1483,34 @@ A new container of 6000 MiB with `/dev/kvm`, which two of four nodes have:
 - The Go module `qits.wohlben.eu/nodes-control-golib` (`golib/` here, package `containers`) does all this: `Follow` connects, connects again, and names the
   containers and swarm services that ended meanwhile; `Container.InForce` is the rule of section 14.4, and `Refusal.MayFit` the one for `no-space`, with `Refusal.Counts` for the nodes.
 
+### 14.10.1 The stream of use: `GET /nodes/api/use/live`
+
+A WebSocket (nodes-153) with what containers and nodes use, about every 5 s, for pages. One connection has all that a page shows. Schema of the rows: `LiveUse` and `LiveNodeUse` in `openapi.yml`.
+Browsers send the token as the subprotocols `qits.bearer, <token>`, as for a terminal (section 24).
+
+```
+-> {"list":1,"subscribe":[{"kind":"deployment","id":"shop"},{"kind":"workspace","id":"ws-7"},{"kind":"node","id":"laptop"}]}
+
+<- {"kind":"deployment","id":"shop","row":{"kind":"deployment","id":"shop","use":{"running":2,"workingSetBytes":314572800,"cpuCores":0.5, ...},"versions":[...],"containers":[...]}}
+<- {"kind":"node","id":"laptop","row":{"name":"laptop","cores":16,"cpuCores":3.2, ...}}
+<- {"kind":"ready","list":1}
+```
+
+- **The client always sends the whole list**, at most 200 of them and 160 KiB, and again when it shows something else, but not more often than every 200 ms (of what comes faster only the newest counts): on the same connection come the rows of what is new, `gone` for what left the list, and `ready`
+  with the number `list` of the message, if it had one: so the client knows which of its lists is complete.
+- The kinds are those of section 15 (`deployment`, `workspace`, `release`, `other`, `unknown`) and `node`. After `ready`, what has no row uses nothing that is known. `gone` says the same later.
+- **A row is what runs now**, with the figures and the rules of `GET /observability/api/memory/containers`: `null` is not known. `workingSetPeakBytes` is only that of about the last minute. What ended, and the
+  highest of a day, is there and not here: read that once when the page opens.
+- A container is left out when its node has not been heard of for 5 minutes.
+- **Who sees what:** the roles of that read. Who is bound to a project gets deployments and nodes only. For anything else comes `{"kind":"refused","id":"workspace/ws-7", ...}`, and the connection stays. So does
+  a kind that this service does not know.
+- **Nobody pays while nobody watches.** While a connection asks for something, the wanted list has `watchUntil`, up to 2 minutes ahead, and is renewed while somebody watches. Until then the agents report every 5 s,
+  marked with `live`. These reports are for the stream only: nothing of them is stored or passed on. An agent that does not know this goes on with a report each minute, and the stream has that.
+- A client that is slow gets the newest row of each and not every one. It holds nobody up.
+- **It can end at any time.** Connect again after a pause that grows, and send the list. Until then the plain read is there. Close codes: 1008 for a list that cannot be read, or none within 10 s; 1012 when the service
+  ends; 1013 when too many are open. There can be 256, and 16 of one caller, and what is over that gets a `503` instead of the WebSocket; 1000 when the token has expired.
+- Nothing of it is in the database. While a deployment replaces this service, a connection to one task does not hear of what an agent tells the other one: for some seconds the figures can stand still.
+
 ### 14.11 How much memory a service may use
 
 An admin can give each service an **allotment** on each node: a percentage of its usable memory (section 14.3). It is a maximum and guarantees nothing, and the
@@ -1669,7 +1704,9 @@ amounts only. Schema: `AgentContainersUsage` in `openapi.yml`.
 - The times are by the service's clock: the agent adds the difference that a `clock-skew` told it.
 - One entry that cannot be (a label over 255 bytes, a figure below 0, a time more than 5 minutes ahead) is left out, and the service's log says so. The
   others are passed on, and the answer is `204`. Only a body that cannot be read, or one over the limits, is a `400`, and the agent drops that report.
-- The service keeps none of it. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
+- **`live`** (nodes-153): while the wanted list has a `watchUntil` that is ahead, by the service's clock, each reading is sent as well, with all containers and `"live": true`. The report of each minute is sent as
+  always and has the highest reading since the one before it, whatever was sent in between.
+- The service keeps none of it but the last reading, in memory, for section 14.10.1. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
 
 | Kind | Id | From |
 |---|---|---|
@@ -1743,6 +1780,8 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 **Labels** on everything that it makes: `qits.nodes.id` (the container's, the volume's or the network's id), and on containers also `qits.nodes.generation`,
 `qits.nodes.consumer` and `qits.nodes.secrets` (the names only), on volumes `qits.nodes.volume` and `qits.nodes.consumer`. A container is called `nodes-<id>`, its volumes
 `nodes-<id>-<name>`. **What has no `qits.nodes.id` is never touched,** also when it has a name that is needed: the container fails then. Only unused images of this platform are, which have no label (section 20).
+
+**`watchUntil`** is there while somebody looks at what containers use (section 14.10.1). It changes the revision of nothing, and a list that is new only by it is taken like any other.
 
 ### 15.2 The report
 

@@ -673,6 +673,77 @@ type AgentReport struct {
 	Proxy *ReportedProxy `json:"proxy,omitempty"`
 }
 
+// LiveUseFigures: The figures of a container, or a sum, named as in getContainerUsage of
+// qits-observability. A null amount is not known, never 0.
+type LiveUseFigures struct {
+	Running int32 `json:"running"`
+	// memory.current, with the files that Linux only keeps.
+	UsageBytes *int64 `json:"usageBytes"`
+	// What a limit is judged by.
+	WorkingSetBytes *int64 `json:"workingSetBytes"`
+	InUseBytes      *int64 `json:"inUseBytes"`
+	// Null without a limit; of a sum also when one of the containers has none.
+	LimitBytes *int64 `json:"limitBytes"`
+	// memory.peak since the start; of a sum the highest of one container.
+	PeakBytes *int64 `json:"peakBytes"`
+	// The highest of the readings of about the last minute, so that nothing is missed between two
+	// rows. The highest of a day is qits-observability's.
+	WorkingSetPeakBytes *int64 `json:"workingSetPeakBytes"`
+	InUsePeakBytes      *int64 `json:"inUsePeakBytes"`
+	// Of the containers of this row, since each was made.
+	OomKills  int64 `json:"oomKills"`
+	LimitHits int64 `json:"limitHits"`
+	OomEvents int64 `json:"oomEvents"`
+	// Processors used, on average between the last two readings. Null after the first one.
+	CpuCores   *float64 `json:"cpuCores"`
+	CpuSeconds *float64 `json:"cpuSeconds"`
+	// Since the start. Null on ZFS.
+	DiskReadBytes  *int64 `json:"diskReadBytes"`
+	DiskWriteBytes *int64 `json:"diskWriteBytes"`
+}
+
+// LiveUseVersion is the document's schema.
+type LiveUseVersion struct {
+	Version *string        `json:"version"`
+	Use     LiveUseFigures `json:"use"`
+}
+
+// LiveUseContainer is the document's schema.
+type LiveUseContainer struct {
+	// Docker's.
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Node    string  `json:"node"`
+	Version *string `json:"version"`
+	// When it was read.
+	SeenAt time.Time      `json:"seenAt"`
+	Use    LiveUseFigures `json:"use"`
+}
+
+// LiveUse: The row of a deployment, a workspace, a release or something else: its containers
+// that run, with their sums.
+type LiveUse struct {
+	Kind string         `json:"kind"`
+	ID   string         `json:"id"`
+	Use  LiveUseFigures `json:"use"`
+	// The sums of each version of a deployment. Empty for other kinds.
+	Versions   []LiveUseVersion   `json:"versions"`
+	Containers []LiveUseContainer `json:"containers"`
+}
+
+// LiveNodeUse: The row of a node: the whole machine.
+type LiveNodeUse struct {
+	Name           string    `json:"name"`
+	SeenAt         time.Time `json:"seenAt"`
+	Cores          *int64    `json:"cores"`
+	CpuCores       *float64  `json:"cpuCores"`
+	CpuSeconds     *float64  `json:"cpuSeconds"`
+	MemoryBytes    *int64    `json:"memoryBytes"`
+	UsedBytes      *int64    `json:"usedBytes"`
+	DiskReadBytes  *int64    `json:"diskReadBytes"`
+	DiskWriteBytes *int64    `json:"diskWriteBytes"`
+}
+
 // AgentContainersUsage: What the containers of a node use, whoever made them (nodes-146).
 // Amounts only. A total only grows while a container runs, and null is not known, never 0.
 type AgentContainersUsage struct {
@@ -680,6 +751,9 @@ type AgentContainersUsage struct {
 	// containers.
 	Node       *AgentMachineUsage    `json:"node"`
 	Containers []AgentContainerUsage `json:"containers"`
+	// A report in between, since the wanted list says watchUntil. It is for the open streams
+	// only, and nothing of it is passed on. Left out: false.
+	Live *bool `json:"live,omitempty"`
 }
 
 // AgentMachineUsage is the document's schema.
@@ -3152,6 +3226,28 @@ type NodeReport struct {
 	Addresses []ReportedAddress `json:"addresses"`
 	// How its proxy does. Null: it has none, or its agent is too old to say.
 	Proxy *ReportedProxy `json:"proxy"`
+}
+
+// NodeDiskHistory: The free disk of a node over the requested hours, on the file system
+// backing /var/lib/docker.
+type NodeDiskHistory struct {
+	// The id of the node.
+	NodeID string `json:"nodeId"`
+	// The node's target name.
+	Name string `json:"name"`
+	// One for every five minutes in which the node sent its figures, oldest first.
+	Points []NodeDiskPoint `json:"points"`
+}
+
+// NodeDiskPoint is the document's schema.
+type NodeDiskPoint struct {
+	// When the five minutes start.
+	At time.Time `json:"at"`
+	// The fewest bytes free in them on the disk backing /var/lib/docker. The newest point may
+	// still say up to 1 GiB too much.
+	LowestFreeBytes int64 `json:"lowestFreeBytes"`
+	// Bytes that disk has in all.
+	TotalBytes int64 `json:"totalBytes"`
 }
 
 // NodeResources: What the agent of a node last measured of its machine.
@@ -6147,6 +6243,9 @@ type WantedList struct {
 	// Terminals that a person opened and whose agent stream is waiting to connect. Only for an
 	// agent that has the ability terminal. Left out: none.
 	Terminals []WantedTerminal `json:"terminals,omitempty"`
+	// Somebody looks at what containers use (nodes-153): until then the agent reports it every 5
+	// s too, with live. Left out: nobody does.
+	WatchUntil *time.Time `json:"watchUntil,omitempty"`
 }
 
 // WantedCleanup is the document's schema.
@@ -8316,6 +8415,54 @@ func ListCleanups401() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Em
 // ListCleanups403 answers 403. The caller has none of the roles
 func ListCleanups403() ListCleanupsAnswer { return ListCleanupsAnswer{apicall.Empty(403)} }
 
+// OpGetNodeDiskHistory is the operation getNodeDiskHistory.
+var OpGetNodeDiskHistory = apicall.Operation{ID: "getNodeDiskHistory", Pattern: "GET /nodes/api/nodes/{node}/disk-history"}
+
+// GetNodeDiskHistoryCall is a call of getNodeDiskHistory.
+type GetNodeDiskHistoryCall struct{ isGetNodeDiskHistoryCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c GetNodeDiskHistoryCall) Node() string { return c.isGetNodeDiskHistoryCall.Text("path", "node") }
+
+// Hours is the query parameter hours. How many hours back, 1 to 240. Default 24.
+func (c GetNodeDiskHistoryCall) Hours() (*int32, error) {
+	return apicall.Optional(c.isGetNodeDiskHistoryCall, "query", "hours", apicall.Int32)
+}
+
+// GetNodeDiskHistoryAnswer is an answer of getNodeDiskHistory. Only the functions below make one.
+type GetNodeDiskHistoryAnswer struct{ isGetNodeDiskHistoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetNodeDiskHistoryAnswer) With(name, value string) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{a.isGetNodeDiskHistoryAnswer.With(name, value)}
+}
+
+// GetNodeDiskHistory200 answers 200. The node's points, oldest first; none when it sent
+// nothing in that time
+func GetNodeDiskHistory200(body NodeDiskHistory) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(200, body)}
+}
+
+// GetNodeDiskHistory400 answers 400. invalid-request: hours is no whole number from 1 to 240
+func GetNodeDiskHistory400(body Problem) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(400, body)}
+}
+
+// GetNodeDiskHistory401 answers 401. Not signed in
+func GetNodeDiskHistory401() GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.Empty(401)}
+}
+
+// GetNodeDiskHistory403 answers 403. The caller has none of the roles
+func GetNodeDiskHistory403() GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.Empty(403)}
+}
+
+// GetNodeDiskHistory404 answers 404. unknown-node: no such target
+func GetNodeDiskHistory404(body Problem) GetNodeDiskHistoryAnswer {
+	return GetNodeDiskHistoryAnswer{apicall.JSON(404, body)}
+}
+
 // OpGetNodeCleanup is the operation getNodeCleanup.
 var OpGetNodeCleanup = apicall.Operation{ID: "getNodeCleanup", Pattern: "GET /nodes/api/nodes/{node}/cleanup"}
 
@@ -8805,8 +8952,8 @@ func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
 }
 
 // CreateJoinToken503 answers 503. system-unavailable: the node is not known here, and
-// qits-system cannot be asked whether it has a new target of this name. With create it is not
-// needed
+// qits-system cannot be asked whether it has a new target of this name (with create it is not
+// needed); unavailable: no release of the agent has been read yet (Retry-After: 60)
 func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }
@@ -9369,6 +9516,9 @@ func DismissSuggestion409(body Problem) DismissSuggestionAnswer {
 
 // OpStreamLive is the operation streamLive.
 var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /nodes/api/live"}
+
+// OpStreamUse is the operation streamUse.
+var OpStreamUse = apicall.Operation{ID: "streamUse", Pattern: "GET /nodes/api/use/live"}
 
 // OpListContainers is the operation listContainers.
 var OpListContainers = apicall.Operation{ID: "listContainers", Pattern: "GET /nodes/api/containers"}
@@ -11467,6 +11617,9 @@ type NodesEndpoints interface {
 	// ListCleanups answers GET /nodes/api/cleanups.
 	// What is unused on all nodes, and what the agents have removed
 	ListCleanups(ctx context.Context, call ListCleanupsCall) (ListCleanupsAnswer, error)
+	// GetNodeDiskHistory answers GET /nodes/api/nodes/{node}/disk-history.
+	// The free disk of a node over the last hours, up to 10 days
+	GetNodeDiskHistory(ctx context.Context, call GetNodeDiskHistoryCall) (GetNodeDiskHistoryAnswer, error)
 	// GetNodeCleanup answers GET /nodes/api/nodes/{node}/cleanup.
 	// What is unused on a node, and what its agent has removed
 	GetNodeCleanup(ctx context.Context, call GetNodeCleanupCall) (GetNodeCleanupAnswer, error)
@@ -11631,6 +11784,10 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpListCleanups.Pattern, gate(OpListCleanups, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListCleanups(ctx, ListCleanupsCall{c})
 		return a.isListCleanupsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetNodeDiskHistory.Pattern, gate(OpGetNodeDiskHistory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetNodeDiskHistory(ctx, GetNodeDiskHistoryCall{c})
+		return a.isGetNodeDiskHistoryAnswer, err
 	}, options...)))
 	mux.Handle(OpGetNodeCleanup.Pattern, gate(OpGetNodeCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetNodeCleanup(ctx, GetNodeCleanupCall{c})
@@ -11946,6 +12103,10 @@ type ContainersEndpoints interface {
 	// happens (Server-Sent Events)
 	// It is raw: a stream of events
 	StreamLive(w http.ResponseWriter, r *http.Request)
+	// StreamUse answers GET /nodes/api/use/live.
+	// A WebSocket with what containers and nodes use, as it is measured
+	// It is raw: a web socket
+	StreamUse(w http.ResponseWriter, r *http.Request)
 	// ListContainers answers GET /nodes/api/containers.
 	// The containers of all nodes
 	ListContainers(ctx context.Context, call ListContainersCall) (ListContainersAnswer, error)
@@ -11985,6 +12146,7 @@ type ContainersEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterContainers(mux apicall.Mux, h ContainersEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
+	mux.Handle(OpStreamUse.Pattern, gate(OpStreamUse, http.HandlerFunc(h.StreamUse)))
 	mux.Handle(OpListContainers.Pattern, gate(OpListContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListContainers(ctx, ListContainersCall{c})
 		return a.isListContainersAnswer, err

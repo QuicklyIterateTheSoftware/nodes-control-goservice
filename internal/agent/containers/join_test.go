@@ -2,12 +2,14 @@ package containers
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -447,6 +449,7 @@ type usageLoop struct {
 	due     chan struct{}
 	arrived []bool
 	runs    int
+	until   []time.Time
 }
 
 func (u *usageLoop) Run(ctx context.Context) error {
@@ -458,7 +461,8 @@ func (u *usageLoop) Run(ctx context.Context) error {
 	}
 	return nil
 }
-func (u *usageLoop) Due() <-chan struct{} { return u.due }
+func (u *usageLoop) Due() <-chan struct{}  { return u.due }
+func (u *usageLoop) Watch(until time.Time) { u.until = append(u.until, until) }
 func (u *usageLoop) Report() (*control.ContainersUsage, func(bool)) {
 	return &control.ContainersUsage{Containers: []control.ContainerUsage{{ID: "a", Name: "box"}}}, func(ok bool) { u.arrived = append(u.arrived, ok) }
 }
@@ -516,4 +520,48 @@ func TestTheUsageInTheProcess(t *testing.T) {
 			}
 		})
 	})
+}
+
+// Who measures hears until when somebody looks, by the clock of this machine, and that nobody does.
+func TestUntilWhenSomebodyLooks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := joined(t)
+		u, loop := &usageLoop{due: make(chan struct{}), runs: 1}, m.o.Loop
+		m.o.Loop = func(p *Process) (Loop, error) {
+			l, err := loop(p)
+			l.(*joint).usage = u
+			return l, err
+		}
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(10 * time.Second)
+		until := time.Now().Add(2 * time.Minute).UTC()
+		m.service.change(func() { m.service.watchUntil = &until })
+		time.Sleep(10 * time.Second)
+		m.service.change(func() { m.service.watchUntil = nil })
+		time.Sleep(5 * time.Second)
+		_ = stop()
+		if n := len(u.until); n < 3 || !u.until[0].IsZero() || !u.until[n-2].Equal(until) || !u.until[n-1].IsZero() {
+			t.Errorf("heard %v, not %v", u.until, until)
+		}
+	})
+}
+
+func TestTheTimeOfWhoLooksIsThatOfTheService(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // its clock is ten minutes ahead
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprintf(w, `{"code":"clock-skew","message":"","serverTime":%q}`, now.Add(10*time.Minute).Format(time.RFC3339))
+	}))
+	defer srv.Close()
+	_, key, _ := ed25519.GenerateKey(nil)
+	c := &control.Client{Base: srv.URL, HTTP: srv.Client(), Now: func() time.Time { return now }, ID: laptop, Key: key}
+	_ = c.PutContainersUsage(t.Context(), control.ContainersUsage{})
+	u := &usageLoop{}
+	s := &session{p: &Process{loop: &joint{usage: u}}, c: c}
+	s.watch(&control.WantedList{WatchUntil: now.Add(12 * time.Minute)})
+	if len(u.until) != 1 || !u.until[0].Equal(now.Add(2*time.Minute)) {
+		t.Errorf("until %v", u.until)
+	}
 }

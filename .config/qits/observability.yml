@@ -1,0 +1,38 @@
+# Metric rules qits-observability evaluates on nodes-control's own metrics (nodes-142), loaded at
+# every release of this repository. A rule reads the series of the source `_service/nodes-control`
+# (the application deployments.yml names), pools every series of its metric, aggregates them over
+# the window and judges the value against warn and crit. A change of state is a RuleStateChanged
+# event; CRIT opens a work issue in project `nodes`, which the rule resolves once it leaves CRIT.
+#
+# Disk (nodes-142): matching qits-system's thresholds (qits-4266), a node is WARN below 20 % or
+# 25 GiB free and CRIT below 10 % or 12 GiB, held for two minutes. The rules read the gauges of
+# the node with the least room (internal/nodes/metrics.go): one series each, so a rule judges the
+# worst node rather than all of them pooled; `max` over the window means the value stayed below
+# for the whole window, not one dip. Which node it is: `qits observe metrics --source
+# _service/nodes-control --name qits.node.storage.free`, or `qits nodes resources`.
+rules:
+  - id: node-disk-free-share
+    description: >-
+      A node's disk has less than 20 % free (CRIT below 10 %), held 2 minutes. Find it with
+      `qits observe metrics --source _service/nodes-control --name qits.node.storage.free` or
+      `qits nodes resources` and free unused images, volumes or build cache with
+      `qits nodes cleanups run` before it is full.
+    metric: qits.nodes.storage.free.ratio.min
+    aggregation: max
+    window: 2m
+    direction: below
+    warn: 0.20
+    crit: 0.10
+
+  - id: node-disk-free-bytes
+    description: >-
+      A node's disk has less than 25 GiB free (CRIT below 12 GiB), held 2 minutes. Find it with
+      `qits observe metrics --source _service/nodes-control --name qits.node.storage.free` or
+      `qits nodes resources` and free unused images, volumes or build cache with
+      `qits nodes cleanups run` before it is full.
+    metric: qits.nodes.storage.free.min
+    aggregation: max
+    window: 2m
+    direction: below
+    warn: 26843545600 # 25 GiB
+    crit: 12884901888 # 12 GiB

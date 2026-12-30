@@ -9,7 +9,11 @@ exceptions:
     reason: the subtree of what a new machine downloads, a script and a program, which are no JSON
   - route: GET /join/sh
     reason: answers a shell script, inside that subtree
+  - route: GET /join/sh/{sha256}
+    reason: answers an immutable shell script by its SHA-256, inside that subtree
   - route: GET /join/nodes-agent/{platform}
     reason: answers a program, inside that subtree
+  - route: GET /join/nodes-agent/{version}/{platform}
+    reason: answers a pinned version of the program, inside that subtree
   - route: POST /run
     reason: no door of the service; the helper inside the virtual machine of docs/trials/update-trial.sh, which no image holds

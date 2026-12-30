@@ -43,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-integrations-golib/trust"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
@@ -357,6 +358,24 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Must(t, testkit.Admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil, nil)
 			return params(admin, "suggestion", id)
 		},
+		"the stream of use, asked by a page of another origin": func() map[string]any { return params(admin) },
+		// Counted as the handler does it, without connections: those would be closed after 10 s in which they ask for nothing.
+		"as many streams of use as one caller can have, asked by an admin": func() map[string]any {
+			var left []func()
+			for range nodes.MaxUseStreamsPerCaller {
+				leave, err := e.Nodes.OpenUse(testkit.Admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				left = append(left, leave)
+			}
+			e.leave = func() {
+				for _, leave := range left {
+					leave()
+				}
+			}
+			return params(admin)
+		},
 		"no such suggestion, asked by an admin": func() map[string]any { return params(admin, "suggestion", noSuggestion) },
 
 		// The agent.
@@ -399,14 +418,26 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 
 		// Joining.
-		"a release of the agent": func() map[string]any { return map[string]any{"platform": "linux-amd64"} },
+		"a release of the agent": func() map[string]any {
+			e.Sync(t, "laptop")
+			e.Token(t, "laptop")
+			var sha string
+			if err := e.Pool.QueryRow(t.Context(), "SELECT sha256 FROM join_script LIMIT 1").Scan(&sha); err != nil {
+				t.Fatal(err)
+			}
+			return map[string]any{"platform": "linux-amd64", "version": testkit.AgentVersion, "sha256": sha}
+		},
 		"a release of the agent, downloaded too often": func() map[string]any {
 			e.now.Store(e.busy)
-			return map[string]any{"platform": "linux-amd64"}
+			return map[string]any{"platform": "linux-amd64", "version": testkit.AgentVersion}
 		},
 		"no release of the agent": func() map[string]any {
+			e.Sync(t, "laptop")
 			e.Store.Release("")
-			return map[string]any{"platform": "linux-amd64"}
+			return map[string]any{"platform": "linux-amd64", "authorization": admin}
+		},
+		"no such join script or agent version": func() map[string]any {
+			return map[string]any{"platform": "linux-amd64", "version": "2026.0101.000000", "sha256": strings.Repeat("0", 64)}
 		},
 		"a join token of the first node": func() map[string]any {
 			e.Sync(t, "platform")
@@ -439,6 +470,9 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		"a join while the service has no database": func() map[string]any {
 			network()
 			out := testkit.JoinBody(e.Token(t, "spare"), "spare")
+			out["platform"] = "linux-amd64"
+			out["version"] = "2026.0101.000000"
+			out["sha256"] = strings.Repeat("a", 64)
 			e.now.Store(e.broken)
 			return out
 		},
@@ -777,7 +811,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			token("a commissioned token", "deleteToken", "(glances image-pull)", nil, revokeToken),
 			token("no commissioned token with the given id", "deleteToken", "(glances image-pull, gone already)", nil, revokeToken),
 		),
-		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
+		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch, IssueWorkload: trust.PactIssueWorkload}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody, Newest: eventstream.PactNewest,
 			After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
@@ -844,6 +878,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/agent/engine.Client.hijack": "hijacks Docker's unix socket on the same machine for exec and attach TTY streams: Docker's own API, " +
 			"held by internal/agent/engine/enginetest",
 		"internal/agent/containers/mirror.ready": "asks the mirror of the same machine whether a part is ready, and reads only the status: a probe, and no operation",
+		"internal/programs.Programs.Open":        "streams GET /artifacts/daemons/{daemon}/{version} from qits-artifacts-goservice, the same getDaemon operation already covered by internal/programs.Programs.get",
 	}})
 }
 
@@ -854,7 +889,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 		Units: []entitydocs.Unit{{Name: "nodes", Schema: "migrations"}},
 		Tables: map[string]entitydocs.Marking{
 			"network":                entitydocs.Domain("getAgentPeers", "join"),
-			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
+			"node":                   entitydocs.Domain("getNode", "listAgentPins", "listNodes", "listSubnets", "listCleanups", "getNodeCleanup", "listCleanupRuns", "runCleanup", "listMirrors", "getNodeMirror", "listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets", "getNodeDiskHistory"),
 			"system_target":          entitydocs.Technical("the targets of qits-system that were seen, and which node each is; a node that was deleted does not come back with its target"),
 			"reported_address":       view,
 			"path":                   entitydocs.Domain("listNodePaths"),
@@ -866,6 +901,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"public_address":         view,
 			"allowed_port":           view,
 			"node_resources":         entitydocs.Domain("listNodeResources"),
+			"node_disk_history":      entitydocs.Domain("getNodeDiskHistory"),
 			"agent_update":           entitydocs.Domain("getAgentRollout"),
 			"agent_updater_question": entitydocs.Domain("getAgentRollout"),
 			"agent_update_wait":      entitydocs.Domain("getAgentRollout"),
@@ -873,6 +909,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"agent_token":            entitydocs.Technical("the used tokens of agents, until they expire: each works once"),
 			"service_key":            entitydocs.Technical("the key that signs the answers to joins; its public half is in every join token"),
 			"join_token":             entitydocs.Technical("the hash of a one-time secret; a node shows until when its token works"),
+			"join_script":            entitydocs.Technical("the immutable rendered join script of each invitation, by its SHA-256, so open invitations keep working across releases"),
 			"download_key":           entitydocs.Technical("the key that signs the download keys of join tokens; the public ingress learns its public half"),
 			"ended_download_key":     entitydocs.Technical("the download keys that ended before their expiry; the public ingress learns each one"),
 

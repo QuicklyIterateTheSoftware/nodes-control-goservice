@@ -546,6 +546,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinScript",
+      "table": "join_script",
+      "marking": "technical",
+      "reason": "the immutable rendered join script of each invitation, by its SHA-256, so open invitations keep working across releases",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.JoinToken",
       "table": "join_token",
       "marking": "technical",
@@ -770,6 +780,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getNodeMirror",
           "method": "GET",
           "path": "/nodes/api/nodes/{node}/mirror",
@@ -889,6 +907,25 @@
           "method": "GET",
           "path": "/nodes/api/cleanups",
           "dto": "CleanupOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.NodeDiskHistory",
+      "table": "node_disk_history",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getNodeDiskHistory",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/disk-history",
+          "dto": "NodeDiskHistory",
           "kind": "schema",
           "cardinality": "single"
         }

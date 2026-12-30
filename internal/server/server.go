@@ -76,6 +76,8 @@ func Register(mux Mux, d Deps) {
 		apigen.OpGetNode:              readers,
 		apigen.OpListAgentPins:        readers,
 		apigen.OpListNodeResources:    readers,
+		apigen.OpStreamUse:            useReaders,
+		apigen.OpGetNodeDiskHistory:   readers,
 		apigen.OpCreateNode:           writers,
 		apigen.OpPutNodeName:          writers,
 		apigen.OpDeleteNode:           writers,
@@ -293,6 +295,27 @@ func (d Deps) GetNode(ctx context.Context, call apigen.GetNodeCall) (apigen.GetN
 	return apigen.GetNode200(node), nil
 }
 
+func (d Deps) GetNodeDiskHistory(ctx context.Context, call apigen.GetNodeDiskHistoryCall) (apigen.GetNodeDiskHistoryAnswer, error) {
+	hours := nodes.DiskHistoryDefaultHours
+	h, err := call.Hours()
+	if err != nil {
+		err = nodes.Invalid("hours must be a whole number from %d to %d", nodes.DiskHistoryMinHours, nodes.DiskHistoryMaxHours)
+	} else if h != nil {
+		hours = int(*h)
+	}
+	var out apigen.NodeDiskHistory
+	if err == nil {
+		out, err = d.Nodes.DiskHistory(ctx, call.Node(), hours)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetNodeDiskHistoryAnswer]{
+			400: apigen.GetNodeDiskHistory400,
+			404: apigen.GetNodeDiskHistory404,
+		})
+	}
+	return apigen.GetNodeDiskHistory200(out), nil
+}
+
 func (d Deps) RemoveNode(ctx context.Context, call apigen.RemoveNodeCall) (apigen.RemoveNodeAnswer, error) {
 	node, err := d.Nodes.Remove(ctx, call.Node(), by(ctx))
 	if err != nil {
@@ -442,27 +465,33 @@ func (d Deps) CreateJoinToken(ctx context.Context, call apigen.CreateJoinTokenCa
 	body, err := call.Body(maxBody)
 	var token apigen.JoinToken
 	outside := false
+	var script *nodes.JoinScript
 	if err != nil {
 		err = unreadable(err)
 	} else {
+		rendered, sum, version, ok := d.renderJoinScript()
+		if !ok {
+			return apigen.CreateJoinToken503(noProgram).With("Retry-After", "60"), nil
+		}
+		script = &nodes.JoinScript{SHA256: sum, AgentVersion: version, Script: rendered}
 		outside = body.Outside != nil && *body.Outside
 		ttl := nodes.DefaultTTL
 		if body.TTLMinutes != nil {
 			ttl = time.Duration(*body.TTLMinutes) * time.Minute
 		}
-		token, err = d.invite(ctx, body, ttl, outside)
+		token, err = d.invite(ctx, body, ttl, script, outside)
 	}
 	if err != nil {
 		return refused(err, problems[apigen.CreateJoinTokenAnswer]{
 			400: apigen.CreateJoinToken400, 404: apigen.CreateJoinToken404, 409: apigen.CreateJoinToken409, 503: apigen.CreateJoinToken503})
 	}
-	token.Line = d.joinLine(token.Token, outside)
+	token.Line = d.joinLine(token.Token, script.SHA256, outside)
 	return apigen.CreateJoinToken201(token).With("Cache-Control", "no-store"), nil
 }
 
 // invite makes the token. For a machine outside the public address stays open from the question whether it is until the
 // token is stored, which then keeps it open.
-func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time.Duration, outside bool) (apigen.JoinToken, error) {
+func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time.Duration, script *nodes.JoinScript, outside bool) (apigen.JoinToken, error) {
 	var open func(context.Context, string) error
 	if outside {
 		release := func() {}
@@ -477,7 +506,7 @@ func (d Deps) invite(ctx context.Context, body apigen.JoinTokenRequest, ttl time
 			return d.Outside.open(ctx, key)
 		}
 	}
-	return d.Nodes.Invite(ctx, body.Target, body.Create != nil && *body.Create, ttl, body.MemoryLimitMb, by(ctx), open)
+	return d.Nodes.Invite(ctx, body.Target, body.Create != nil && *body.Create, ttl, body.MemoryLimitMb, by(ctx), script, open)
 }
 
 func (d Deps) Join(ctx context.Context, call apigen.JoinCall) (apigen.JoinAnswer, error) {

@@ -179,7 +179,11 @@ func (e *Env) Serve(t testing.TB, network *nodes.Nodes, limits *server.Limits) s
 func (e *Env) Public(t testing.TB, limits *server.Limits) string {
 	t.Helper()
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	srv := httptest.NewServer(server.Public(server.Deps{Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: limits, Programs: e.Store, Log: log}))
+	var agents server.Programs = e.Store
+	if e.Programs != nil {
+		agents = e.Programs
+	}
+	srv := httptest.NewServer(server.Public(server.Deps{Auth: &auth.Validator{IdpURL: e.Idp.URL}, Nodes: e.Nodes, Limits: limits, Programs: agents, Log: log}))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -192,6 +196,7 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "DELETE FROM swarm")
 	e.Exec(t, "DELETE FROM system_target")
 	e.Exec(t, "SELECT set_config('nodes.delete', 'on', true); DELETE FROM node") // without arguments it is one transaction
+	e.Exec(t, "DELETE FROM join_script")
 	e.Exec(t, "DELETE FROM device")
 	e.Exec(t, "DELETE FROM device_entrance_lost")
 	e.Exec(t, "DELETE FROM deleted_person")
@@ -210,6 +215,7 @@ func (e *Env) Reset(t testing.TB) {
 	e.Random.reset()
 	e.Ended.Take()
 	e.Quiet(t)
+	e.Store.Reset()
 	e.Store.Release("2026.1224.93000")
 }
 
@@ -454,15 +460,25 @@ func (e *Env) Refused(t testing.TB, status int, code, caller, method, path strin
 	}
 }
 
-// Store has one release of the agent, which is a short text.
+// Store has one release of the agent, which is a short text, and remembers past releases for Open.
 type Store struct {
 	mu      sync.Mutex
 	version string
 	build   string
+	history map[string]map[string][]byte
+	// OpenErr, when non-nil, is returned by Open.
+	OpenErr error
 	// Extra makes the programs larger.
 	Extra []byte
 	// Real gives other programs, those that run on a machine (docs/trials/update-trial.sh); nil for the texts.
 	Real func(platform string) (programs.Program, bool)
+}
+
+// Reset forgets past releases and OpenErr.
+func (s *Store) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.history, s.OpenErr = nil, nil
 }
 
 // Release makes version the newest; "" is a store that has not been read.
@@ -470,6 +486,43 @@ func (s *Store) Release(version string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.version, s.build = version, version
+	if version != "" {
+		if s.history == nil {
+			s.history = map[string]map[string][]byte{}
+		}
+		perPlatform := map[string][]byte{}
+		for _, platform := range programs.Platforms {
+			content := []byte("nodes-agent " + version + " for " + platform + "\n")
+			content = append(content, s.Extra...)
+			perPlatform[platform] = content
+		}
+		s.history[version] = perPlatform
+	}
+}
+
+// Prune removes version from the store's history so Open returns programs.ErrNotFound.
+func (s *Store) Prune(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.history, version)
+}
+
+// Open is that of programs.Programs.
+func (s *Store) Open(_ context.Context, name, version string) (io.ReadCloser, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.OpenErr != nil {
+		return nil, 0, s.OpenErr
+	}
+	platform, ok := strings.CutPrefix(name, "nodes-agent-")
+	if !ok {
+		return nil, 0, programs.ErrNotFound
+	}
+	content, ok := s.history[version][platform]
+	if !ok {
+		return nil, 0, programs.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(content)), int64(len(content)), nil
 }
 
 // ReleaseUnchanged makes version the newest, with the agent of the release before.
