@@ -145,6 +145,7 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListServices:         readers,
 		apigen.OpGetService:           readers,
 		apigen.OpListServiceResults:   readers,
+		apigen.OpGetServiceLogs:       readers,
 		apigen.OpListSwarms:           readers,
 		apigen.OpListSwarmVolumeNodes: readers,
 		apigen.OpPutService:           writers,

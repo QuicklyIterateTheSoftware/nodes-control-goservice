@@ -508,6 +508,16 @@ type ServiceKey struct {
 	CreatedAt time.Time
 }
 
+type ServiceLogQuestion struct {
+	ID        string
+	ServiceID string
+	NodeID    string
+	TaskID    *string
+	Lines     int32
+	AskedAt   time.Time
+	Answer    []byte
+}
+
 type ServiceQuestion struct {
 	ID      string
 	NodeID  string

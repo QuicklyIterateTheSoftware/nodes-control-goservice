@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const answerServiceLogQuestion = `-- name: AnswerServiceLogQuestion :execrows
+UPDATE service_log_question SET answer = $3 WHERE id = $1 AND node_id = $2 AND answer IS NULL
+`
+
+type AnswerServiceLogQuestionParams struct {
+	ID     string
+	NodeID string
+	Answer []byte
+}
+
+func (q *Queries) AnswerServiceLogQuestion(ctx context.Context, arg AnswerServiceLogQuestionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, answerServiceLogQuestion, arg.ID, arg.NodeID, arg.Answer)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const answerServiceQuestion = `-- name: AnswerServiceQuestion :execrows
 UPDATE service_question SET answer = $3 WHERE id = $1 AND node_id = $2 AND answer IS NULL
 `
@@ -98,6 +116,18 @@ func (q *Queries) DeleteService(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteServiceLogQuestion = `-- name: DeleteServiceLogQuestion :execrows
+DELETE FROM service_log_question WHERE id = $1 AND answer IS NOT NULL
+`
+
+func (q *Queries) DeleteServiceLogQuestion(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteServiceLogQuestion, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteServiceSecrets = `-- name: DeleteServiceSecrets :exec
 DELETE FROM service_secret WHERE service_id = $1
 `
@@ -179,6 +209,30 @@ func (q *Queries) DeleteUnusedSwarm(ctx context.Context, id string) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const dropOldServiceLogQuestions = `-- name: DropOldServiceLogQuestions :many
+DELETE FROM service_log_question WHERE asked_at < $1::timestamptz RETURNING node_id
+`
+
+func (q *Queries) DropOldServiceLogQuestions(ctx context.Context, before time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, dropOldServiceLogQuestions, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var node_id string
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dropOldServiceQuestions = `-- name: DropOldServiceQuestions :many
 DELETE FROM service_question WHERE asked_at < $1::timestamptz RETURNING node_id
 `
@@ -215,6 +269,18 @@ type DropOldServiceResultsParams struct {
 func (q *Queries) DropOldServiceResults(ctx context.Context, arg DropOldServiceResultsParams) error {
 	_, err := q.db.Exec(ctx, dropOldServiceResults, arg.ServiceID, arg.Generation)
 	return err
+}
+
+const dropServiceLogQuestion = `-- name: DropServiceLogQuestion :execrows
+DELETE FROM service_log_question WHERE id = $1
+`
+
+func (q *Queries) DropServiceLogQuestion(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, dropServiceLogQuestion, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const dropServiceQuestion = `-- name: DropServiceQuestion :execrows
@@ -343,6 +409,17 @@ func (q *Queries) GetServiceInspect(ctx context.Context, arg GetServiceInspectPa
 	return document, err
 }
 
+const getServiceLogAnswer = `-- name: GetServiceLogAnswer :one
+SELECT answer FROM service_log_question WHERE id = $1
+`
+
+func (q *Queries) GetServiceLogAnswer(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getServiceLogAnswer, id)
+	var answer []byte
+	err := row.Scan(&answer)
+	return answer, err
+}
+
 const getServiceResult = `-- name: GetServiceResult :one
 SELECT service_id, generation, operation, deployment, outcome, kept, reason, problem, failed_tasks, image_digest, requested_at, requested_by, at, healthy_since, image_local, returns_to, ran_replicas, ran_memory_bytes FROM service_result WHERE service_id = $1 AND generation = $2
 `
@@ -453,6 +530,31 @@ func (q *Queries) InsertService(ctx context.Context, arg InsertServiceParams) er
 		arg.RequestedBy,
 		arg.ChangedAt,
 		arg.ChangedRevision,
+	)
+	return err
+}
+
+const insertServiceLogQuestion = `-- name: InsertServiceLogQuestion :exec
+INSERT INTO service_log_question (id, service_id, node_id, task_id, lines, asked_at) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertServiceLogQuestionParams struct {
+	ID        string
+	ServiceID string
+	NodeID    string
+	TaskID    *string
+	Lines     int32
+	AskedAt   time.Time
+}
+
+func (q *Queries) InsertServiceLogQuestion(ctx context.Context, arg InsertServiceLogQuestionParams) error {
+	_, err := q.db.Exec(ctx, insertServiceLogQuestion,
+		arg.ID,
+		arg.ServiceID,
+		arg.NodeID,
+		arg.TaskID,
+		arg.Lines,
+		arg.AskedAt,
 	)
 	return err
 }
@@ -993,6 +1095,42 @@ func (q *Queries) ListServiceLoads(ctx context.Context) ([]ListServiceLoadsRow, 
 			&i.IsGlobal,
 			&i.DockerMemoryBytes,
 			&i.DockerFresh,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceLogQuestionsOf = `-- name: ListServiceLogQuestionsOf :many
+SELECT id, service_id, task_id, lines FROM service_log_question WHERE node_id = $1 AND answer IS NULL ORDER BY asked_at, id LIMIT 100
+`
+
+type ListServiceLogQuestionsOfRow struct {
+	ID        string
+	ServiceID string
+	TaskID    *string
+	Lines     int32
+}
+
+func (q *Queries) ListServiceLogQuestionsOf(ctx context.Context, nodeID string) ([]ListServiceLogQuestionsOfRow, error) {
+	rows, err := q.db.Query(ctx, listServiceLogQuestionsOf, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServiceLogQuestionsOfRow
+	for rows.Next() {
+		var i ListServiceLogQuestionsOfRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ServiceID,
+			&i.TaskID,
+			&i.Lines,
 		); err != nil {
 			return nil, err
 		}

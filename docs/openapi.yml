@@ -1936,6 +1936,38 @@ components:
         error: { type: [string, "null"] }
         exitCode: { type: [integer, "null"], format: int32 }
         log: { type: [string, "null"], description: "The end of its output. The service keeps the last 6 KiB. Null when there is none." }
+    ReportedServiceLogLine:
+      type: object
+      required: [at, task, slot, nodeId, stream, text]
+      properties:
+        at: { type: string, format: date-time }
+        task: { type: string, minLength: 1, maxLength: 64 }
+        slot: { type: integer, format: int32, minimum: 0 }
+        nodeId: { type: [string, "null"], maxLength: 64 }
+        stream: { $ref: "#/components/schemas/ContainerLogStream" }
+        text: { type: string, description: "One line. A longer one is cut after 16 KiB." }
+    ReportedServiceLogs:
+      type: object
+      required: [tasks, lines, problem]
+      properties:
+        tasks:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ReportedServiceLogTask" }
+        lines:
+          type: array
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/ReportedServiceLogLine" }
+        problem: { type: [string, "null"], description: "Why no logs could be read at all, for people." }
+    ReportedServiceLogTask:
+      type: object
+      required: [id, slot, nodeId, state, problem]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        slot: { type: integer, format: int32, minimum: 0 }
+        nodeId: { type: [string, "null"], maxLength: 64 }
+        state: { type: string, maxLength: 64 }
+        problem: { type: [string, "null"], description: "Why the log of this task could not be read, for people." }
     ReportedMemory:
       type: object
       required: [usedBytes, ownBytes]
@@ -2606,6 +2638,51 @@ components:
         service:
           description: "As if it was requested. Its id is that of the service with this name, or one that nobody has."
           $ref: "#/components/schemas/WantedService"
+    ServiceLogLine:
+      type: object
+      required: [at, task, slot, node, stream, text]
+      properties:
+        at: { type: string, format: date-time }
+        task: { type: string, description: "The Swarm task ID." }
+        slot: { type: integer, format: int32, minimum: 0 }
+        node: { type: [string, "null"], description: "Display label of the node: target name if known, else hostname, else swarm node ID." }
+        stream: { $ref: "#/components/schemas/ContainerLogStream" }
+        text: { type: string, description: "One line. A longer one is cut after 16 KiB." }
+    ServiceLogQuestion:
+      type: object
+      required: [id, service, task, limit]
+      description: "Somebody waits for the end of the log of a swarm service. The agent answers with putAgentServiceLogs."
+      properties:
+        id: { type: string }
+        service: { type: string }
+        task: { type: [string, "null"], description: "One Swarm task ID, or null for the active tasks of the service." }
+        limit: { type: integer, format: int32, minimum: 1, maximum: 200 }
+    ServiceLogs:
+      type: object
+      required: [tasks, lines, problem]
+      properties:
+        tasks:
+          type: array
+          description: "Each queried task, in slot and newest-first order."
+          items: { $ref: "#/components/schemas/ServiceLogTask" }
+        lines:
+          type: array
+          description: "The oldest first, across all queried tasks."
+          items: { $ref: "#/components/schemas/ServiceLogLine" }
+        problem: { type: [string, "null"], description: "Why no logs could be read at all, for people." }
+    ServiceLogTask:
+      type: object
+      required: [id, slot, node, state, problem]
+      properties:
+        id: { type: string }
+        slot: { type: integer, format: int32, minimum: 0 }
+        node:
+          description: "The machine of the swarm that the task runs on. Null when Swarm does not name one."
+          oneOf:
+          - $ref: "#/components/schemas/ServiceTaskNode"
+          - type: "null"
+        state: { type: string }
+        problem: { type: [string, "null"], description: "Why the log of this task could not be read, for people." }
     ServiceResult:
       type: object
       required: [generation, operation, deployment, outcome, kept, reason, problem, failedTasks, imageDigest, requestedAt, requestedBy, at, healthySince, imageLocal, returnsTo]
@@ -2919,7 +2996,7 @@ components:
           items: { type: string }
         abilities:
           type: array
-          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
+          description: "What the agent of the acting manager can do with services beyond its first version, by name: compare (compareService), existing-secret (a secret file without content), healthy-since and image-here (the fields of the result; and a version is made from an image that the node has when the registry does not give it), live (live of a service, and changedAt of a node), service-logs (getServiceLogs). Agents are updated one after the other, so an entry can be missing for a while. Then healthySince and imageLocal say nothing."
           items: { type: string }
         unmanaged:
           type: array
@@ -3193,6 +3270,10 @@ components:
         logs:
           type: array
           items: { $ref: "#/components/schemas/LogQuestion" }
+        serviceLogs:
+          type: array
+          description: "Questions about the logs of swarm services that somebody waits for. Only for an agent that has the ability service-logs. Left out: none."
+          items: { $ref: "#/components/schemas/ServiceLogQuestion" }
         comparisons:
           type: array
           description: "Definitions that somebody waits to have compared. Only for an agent that has the ability compare. Left out: none."
@@ -7119,6 +7200,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/services/{service}/logs:
+    get:
+      summary: "The end of the log of a running swarm service"
+      description: >-
+        The acting manager of the swarm is asked for the end of the log of the service's tasks, on whatever node of the swarm they run, which takes up to 20 seconds. Without task it reads each active task of the service.
+      operationId: getServiceLogs
+      tags: [Services]
+      x-qits-action:
+        version: 1
+        command: nodes services logs
+        summary: "Show the end of the log of a running swarm service, the oldest line first."
+        notes:
+        - "The acting manager of the swarm is asked for it, which takes up to 20 seconds."
+        - "Without `--task` it reads the end of the log of each active task of the service."
+        examples:
+        - qits nodes services logs 3f2a9c1e-0000-4000-8000-000000000001
+        - qits nodes services logs 3f2a9c1e-0000-4000-8000-000000000001 --task t1k9m3c7r5b8n4d6f0ghw2x5y --limit 100
+        args:
+          service: { position: 1, label: service id, completes: nodes services list }
+          task: { option: --task }
+          limit: { option: --limit }
+        output:
+          rows: lines
+          columns: [at, slot, node, stream, text]
+          text: problem
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: service
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      - name: task
+        in: query
+        description: "One Swarm task ID. When omitted, reads the end of the log of each active task of the service."
+        schema: { type: string }
+      - name: limit
+        in: query
+        description: "How many lines at most from the end of each task's log, 1 to 200. 200 when left out."
+        schema: { type: integer, format: int32, minimum: 1, maximum: 200, default: 200 }
+      responses:
+        "200":
+          description: "The end of the log, the oldest line first"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceLogs" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-service: none has this id, or it was removed or handed back and is gone"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "ended: the service is being removed or handed back; agent-too-old: the acting manager cannot read service logs yet"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: there is no acting manager, nothing new came from it for 60 s, or its Swarm does not answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: "no-answer: the acting manager has not answered in time"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/services/{service}/restart:
     post:
       summary: "Restart a service"
@@ -7848,6 +8003,52 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ReportedComparison" }
+      responses:
+        "204": { description: Whoever asked gets it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-question: nobody waits for it any more"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/service-logs/{question}:
+    put:
+      summary: "The answer to a question about service logs"
+      description: >-
+        At most 1 MiB.
+      operationId: putAgentServiceLogs
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      - name: question
+        in: path
+        required: true
+        description: "The id of the question in the wanted list."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportedServiceLogs" }
       responses:
         "204": { description: Whoever asked gets it }
         "400":

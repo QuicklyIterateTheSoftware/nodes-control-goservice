@@ -22,6 +22,7 @@ type Services interface {
 	Look()
 	ServiceInspector
 	ServiceComparer
+	ServiceLogger
 }
 
 // Subnets reads which ranges of addresses are in use on this node, and makes it a swarm when that is wanted. It is called as a Loop is.
@@ -83,6 +84,11 @@ type ServiceInspector interface {
 // ServiceComparer says what a definition of a service would change, and changes nothing. What goes wrong is a Problem of the answer, and ctx ends when nobody waits any more.
 type ServiceComparer interface {
 	Compare(ctx context.Context, q control.ServiceQuestion) control.ServiceComparison
+}
+
+// ServiceLogger reads the end of the log of a swarm service. What goes wrong is a Problem of the answer, and ctx ends when nobody waits any more.
+type ServiceLogger interface {
+	ServiceLogs(ctx context.Context, q control.ServiceLogQuestion) control.ServiceLogAnswer
 }
 
 const (
@@ -221,6 +227,10 @@ func (j *joint) Report() (control.ContainersReport, bool) {
 
 func (j *joint) Compare(ctx context.Context, q control.ServiceQuestion) control.ServiceComparison {
 	return j.services.Compare(ctx, q)
+}
+
+func (j *joint) ServiceLogs(ctx context.Context, q control.ServiceLogQuestion) control.ServiceLogAnswer {
+	return j.services.ServiceLogs(ctx, q)
 }
 
 func (j *joint) InspectService(ctx context.Context, id string) ([]byte, string, error) {

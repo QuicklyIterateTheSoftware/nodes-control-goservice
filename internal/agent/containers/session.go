@@ -47,7 +47,7 @@ func loadWanted(dir, node string) (*control.WantedList, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	l.Logs, l.Comparisons, l.Terminals = nil, nil, nil
+	l.Logs, l.ServiceLogs, l.Comparisons, l.Terminals = nil, nil, nil, nil
 	return l, string(etag), nil
 }
 
@@ -87,8 +87,8 @@ func (s *session) follow(ctx context.Context) {
 		if err := statefile.Write(wantedFile(p.o.StateDir), []byte(etag+"\n"), raw); err != nil {
 			p.o.Log.Error("the list of containers cannot be saved; after a restart the last one counts", "error", err)
 		}
-		questions, comparisons, terms := l.Logs, l.Comparisons, l.Terminals
-		l.Logs, l.Comparisons, l.Terminals = nil, nil, nil
+		questions, serviceLogs, comparisons, terms := l.Logs, l.ServiceLogs, l.Comparisons, l.Terminals
+		l.Logs, l.ServiceLogs, l.Comparisons, l.Terminals = nil, nil, nil, nil
 		p.o.Log.Info("new list of containers", "revision", l.Revision, "containers", len(l.Containers), "services", len(l.Services), "removals", len(l.Removals))
 		if l.Revision < p.revision {
 			// The service has an older database, or an empty one. Until it knows what is here, it gives a container that is
@@ -103,6 +103,12 @@ func (s *session) follow(ctx context.Context) {
 			seen[q.ID] = true
 			if !before[q.ID] {
 				s.wg.Go(func() { s.answer(ctx, q) })
+			}
+		}
+		for _, q := range serviceLogs {
+			seen[q.ID] = true
+			if !before[q.ID] {
+				s.wg.Go(func() { s.answerServiceLogs(ctx, q) })
 			}
 		}
 		for _, q := range comparisons {
@@ -300,6 +306,28 @@ func (s *session) answer(ctx context.Context, q control.LogQuestion) {
 		problem := "the page is too large: ask for fewer lines"
 		a = control.LogAnswer{Problem: &problem}
 		s.send(ctx, "logs of the container "+q.Container, func() error { return s.c.PutLogs(ctx, q.ID, a) })
+	}
+}
+
+// answerServiceLogs reads the end of the log of a swarm service, and sends it while somebody waits.
+func (s *session) answerServiceLogs(ctx context.Context, q control.ServiceLogQuestion) {
+	ctx, cancel := context.WithTimeout(ctx, answerWithin)
+	defer cancel()
+	l, ok := s.p.loop.(ServiceLogger)
+	if !ok {
+		return
+	}
+	select {
+	case s.answering <- struct{}{}:
+		defer func() { <-s.answering }()
+	case <-ctx.Done():
+		return
+	}
+	a := l.ServiceLogs(ctx, q)
+	if s.send(ctx, "logs of the service "+q.Service, func() error { return s.c.PutServiceLogs(ctx, q.ID, a) }) {
+		problem := "the logs are too large: ask for fewer lines"
+		a = control.ServiceLogAnswer{Tasks: []control.ServiceLogTask{}, Lines: []control.ServiceLogLine{}, Problem: &problem}
+		s.send(ctx, "logs of the service "+q.Service, func() error { return s.c.PutServiceLogs(ctx, q.ID, a) })
 	}
 }
 

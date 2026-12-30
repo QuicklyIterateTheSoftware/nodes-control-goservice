@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
+	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 )
 
 const (
@@ -92,6 +93,40 @@ func (d Deps) ListServiceResults(ctx context.Context, call apigen.ListServiceRes
 		return refused(err, problems[apigen.ListServiceResultsAnswer]{404: apigen.ListServiceResults404})
 	}
 	return apigen.ListServiceResults200(list), nil
+}
+
+func (d Deps) GetServiceLogs(ctx context.Context, call apigen.GetServiceLogsCall) (apigen.GetServiceLogsAnswer, error) {
+	limit, err := call.Limit()
+	var logs apigen.ServiceLogs
+	if err != nil {
+		err = nodes.Invalid("limit is no number of lines")
+	} else {
+		logs, err = d.Nodes.ServiceLogs(ctx, call.Service(), call.Task(), limit)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.GetServiceLogsAnswer]{
+			400: apigen.GetServiceLogs400, 404: apigen.GetServiceLogs404, 409: apigen.GetServiceLogs409,
+			503: apigen.GetServiceLogs503, 504: apigen.GetServiceLogs504,
+		})
+	}
+	return apigen.GetServiceLogs200(logs).With("Cache-Control", "no-store"), nil
+}
+
+func (d Deps) PutAgentServiceLogs(ctx context.Context, call apigen.PutAgentServiceLogsCall) (apigen.PutAgentServiceLogsAnswer, error) {
+	agent, err := d.dockerAgent(ctx, call.NodesAgentToken())
+	if err == nil {
+		var body apigen.ReportedServiceLogs
+		if body, err = call.Body(maxLogs); err != nil {
+			err = unreadableContainer(err)
+		} else {
+			err = d.Nodes.AnswerServiceLogs(ctx, agent, call.Question(), body)
+		}
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutAgentServiceLogsAnswer]{400: apigen.PutAgentServiceLogs400,
+			401: withTime(d, apigen.PutAgentServiceLogs401), 404: apigen.PutAgentServiceLogs404, 429: later(apigen.PutAgentServiceLogs429)})
+	}
+	return apigen.PutAgentServiceLogs204(), nil
 }
 
 func (d Deps) RestartService(ctx context.Context, call apigen.RestartServiceCall) (apigen.RestartServiceAnswer, error) {
