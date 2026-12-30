@@ -8082,8 +8082,8 @@ func RunCleanup200(body CleanupRunDetails) RunCleanupAnswer {
 	return RunCleanupAnswer{apicall.JSON(200, body)}
 }
 
-// RunCleanup400 answers 400. invalid-request: unusedFor is no duration from 10 minutes to 30
-// days
+// RunCleanup400 answers 400. invalid-request: unusedFor is empty or no duration from 10
+// minutes to 30 days, or the body has a field that this operation does not know
 func RunCleanup400(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(400, body)} }
 
 // RunCleanup401 answers 401. Not signed in
