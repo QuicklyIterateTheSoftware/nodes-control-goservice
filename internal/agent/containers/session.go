@@ -210,6 +210,32 @@ func (s *session) report(ctx context.Context) {
 	}
 }
 
+// sendUsage sends what containers use, whenever there is something. It is told of nothing else: a control service from before nodes-146 refuses it.
+func (s *session) sendUsage(ctx context.Context, u Usage) {
+	failing := false
+	limit := rate.NewLimiter(rate.Every(time.Second), 3) // many containers that end at once are few calls
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-u.Due():
+		}
+		if limit.Wait(ctx) != nil {
+			return
+		}
+		r, arrived := u.Report()
+		if r == nil {
+			continue
+		}
+		err := s.c.PutContainersUsage(ctx, *r)
+		arrived(err == nil)
+		if err != nil && !failing && ctx.Err() == nil {
+			s.p.o.Log.Info("what the containers use did not arrive; it is sent again with the next report", "error", err)
+		}
+		failing = err != nil
+	}
+}
+
 func digest(r control.ContainersReport) [sha256.Size]byte {
 	h := sha256.New()
 	_ = json.NewEncoder(h).Encode(r)

@@ -8613,6 +8613,1467 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000002",
+            "node": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000002",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000002",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (agent-refused)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers of a node that was removed, asked by its agent",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002",
+            "terminal": "00000000-0000-4000-8000-0000000000fe"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000001",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000001",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "agent-refused",
+            "message": "no joined node has signed this: the node was removed or replaced, or the token is wrong"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (clock-skew)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node whose clock is ten minutes slow",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-ten-minutes-ago",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002",
+            "terminal": "00000000-0000-4000-8000-0000000000fe"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000001",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000001",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-ten-minutes-ago"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "clock-skew",
+            "message": "the token is expired or not valid yet: sign with the time of serverTime",
+            "serverTime": "2026-01-01T00:00:00Z"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.serverTime": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (invalid-request)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node with wrong values",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000001",
+                "cpuMs": -1,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000001",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "invalid-request",
+            "message": "containers[0] has a figure below 0"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 400
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (rate-limited)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked too often by the agent of their node",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002",
+            "terminal": "00000000-0000-4000-8000-0000000000fe"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000001",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000001",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "rate-limited",
+            "message": "too many calls: try again later"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Retry-After": [
+            "5"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            },
+            "Retry-After": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 429
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (token-replayed)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node with a token that was used",
+          "params": {
+            "agentToken": "contract-agent-of-laptop-used",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "question": "00000000-0000-4000-8000-000000000002",
+            "terminal": "00000000-0000-4000-8000-0000000000fe"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000001",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000001",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop-used"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "token-replayed",
+            "message": "the token was used already: sign a new one for each call"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 401
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putAgentContainerUsage"
+          },
+          "qits-trigger": {
+            "app": "nodes-agent",
+            "kind": "schedule",
+            "schedule": "nodes-agent docker"
+          }
+        }
+      },
+      "description": "nodes-agent docker: putAgentContainerUsage (unavailable)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "containers, asked by the agent of their node, while qits-observability does not answer",
+          "params": {
+            "agentToken": "contract-agent-of-laptop",
+            "container": "00000000-0000-4000-8000-000000000002",
+            "question": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "containers": [
+              {
+                "application": null,
+                "at": "2026-01-05T08:00:00Z",
+                "consumer": "qits-workspaces",
+                "container": "00000000-0000-4000-8000-000000000002",
+                "cpuMs": 5400,
+                "disk": {
+                  "readBytes": 1048576,
+                  "writeBytes": 2097152
+                },
+                "endedAt": null,
+                "environment": null,
+                "exitCode": null,
+                "id": "5a1f0c0000000000000000000000000000000000000000000000000000000000",
+                "instance": null,
+                "memory": {
+                  "anonBytes": 104857600,
+                  "currentBytes": 209715200,
+                  "fileBytes": 104857600,
+                  "highestAnonBytes": 115343360,
+                  "highestInUseBytes": 136314880,
+                  "inUseBytes": 125829120,
+                  "kills": 0,
+                  "limitBytes": 536870912,
+                  "limitHits": 2,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": 268435456
+                },
+                "name": "nodes-00000000-0000-4000-8000-000000000002",
+                "part": null,
+                "service": null,
+                "startedAt": "2026-01-05T07:59:00Z",
+                "version": null
+              },
+              {
+                "application": "shop",
+                "at": "2026-01-05T07:59:55Z",
+                "consumer": null,
+                "container": null,
+                "cpuMs": null,
+                "disk": null,
+                "endedAt": "2026-01-05T07:59:58Z",
+                "environment": "dev",
+                "exitCode": 137,
+                "id": "6b00000000000000000000000000000000000000000000000000000000000000",
+                "instance": "shop-1",
+                "memory": {
+                  "anonBytes": null,
+                  "currentBytes": null,
+                  "fileBytes": null,
+                  "highestAnonBytes": null,
+                  "highestInUseBytes": null,
+                  "inUseBytes": null,
+                  "kills": 1,
+                  "limitBytes": null,
+                  "limitHits": 0,
+                  "outOfMemoryEvents": 0,
+                  "peakBytes": null
+                },
+                "name": "shop.1.abc",
+                "part": null,
+                "service": "dev-shop",
+                "startedAt": "2026-01-05T07:00:00Z",
+                "version": "2026.105.70000"
+              }
+            ],
+            "node": {
+              "at": "2026-01-05T08:00:00Z",
+              "cores": 4,
+              "cpuMs": 81230400,
+              "memoryBytes": 8331116544,
+              "readBytes": 5120000,
+              "usedBytes": 2962407424,
+              "writeBytes": 10240000
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.containers[0].container": {
+              "expression": "${container}",
+              "type": "ProviderState"
+            },
+            "$.containers[0].name": {
+              "expression": "nodes-${container}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "expression": "${agentToken}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ],
+          "Nodes-Agent-Token": [
+            "contract-agent-of-laptop"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.containers[0].container": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.containers[0].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Nodes-Agent-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/agent/container-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unavailable",
+            "message": "qits-observability did not take the figures; they are to be sent again"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 503
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "putAgentContainers"
           },
           "qits-trigger": {

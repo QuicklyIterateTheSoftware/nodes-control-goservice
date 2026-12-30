@@ -788,6 +788,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Guard(t, contracts.GuardOptions{Pacts: append(ownPacts(t), agentcontracts.Pact(t, os.DirFS("../.."))), Excluded: map[string]string{
 		"internal/agent/surroundings.Ready": "asks the health probe before a join, which is no operation, and reads only whether anything answers",
 		"internal/agent.answers.back":       "asks HEAD / of the control service, which is no operation, and reads only that anything answers",
+		"internal/figures.Exporter.post":    "exports OTLP metrics, as the telemetry of every service does: the protocol of OpenTelemetry. internal/figures tests what is sent and how a refusal is read",
 		"internal/server.Outside.ask":       "asks this service itself through the public ingress: no operation of another service",
 		"internal/agent/engine.Client.exchange": "asks the Docker of the same machine at its unix socket: Docker's own API, and no service of the platform. " +
 			"internal/agent/engine/enginetest holds the client to it",

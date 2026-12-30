@@ -299,6 +299,9 @@ func (p *Process) begin(ctx context.Context, id *agent.Identity) (stop func()) {
 	s.wg.Go(func() { s.follow(ctx) })
 	s.wg.Go(func() { s.report(ctx) })
 	s.wg.Go(func() { s.sendInspects(ctx) })
+	if l, ok := p.loop.(UsageLoop); ok && l.Usage() != nil {
+		s.wg.Go(func() { s.sendUsage(ctx, l.Usage()) })
+	}
 	return func() { cancel(); s.wg.Wait(); c.HTTP.CloseIdleConnections() }
 }
 

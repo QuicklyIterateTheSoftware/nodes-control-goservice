@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/nacl/box"
 
+	"qits.wohlben.eu/nodes-control-goservice/internal/agent"
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/control"
 )
 
@@ -179,7 +181,7 @@ func joinedAll(t *testing.T, subnets *subnetsLoop, cleanup *cleanupLoop) (*machi
 	m := newMachine(t)
 	services := &servicesLoop{run: func(ctx context.Context) error { <-ctx.Done(); return nil }}
 	m.o.Loop = Join(m.o.Loop, func(p *Process) Services { services.p = p; return services }, func(_ *Process, swarmed func()) Subnets { subnets.swarmed = swarmed; return subnets },
-		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup }, func(*Process) Mirrors { return &mirrorsLoop{} }, nil, nil)
+		func(*Process) Relays { return &relaysLoop{} }, func(*Process) Cleanup { return cleanup }, func(*Process) Mirrors { return &mirrorsLoop{} }, nil, nil, nil)
 	m.join(laptop)
 	return m, services
 }
@@ -438,4 +440,58 @@ func TestTheSecretsOfAService(t *testing.T) {
 	if s, err := k.openService(&control.WantedService{SecretNames: []string{"TOKEN"}}); err != nil || len(s.Values) != 0 {
 		t.Errorf("nothing sealed is told by the caller: %v", err)
 	}
+}
+
+// usageLoop has something to send every ten seconds.
+type usageLoop struct {
+	due     chan struct{}
+	arrived []bool
+	runs    int
+}
+
+func (u *usageLoop) Run(ctx context.Context) error {
+	if u.runs++; u.runs == 1 {
+		return errors.New("a fault")
+	}
+	for agent.Wait(ctx, 10*time.Second) {
+		u.due <- struct{}{}
+	}
+	return nil
+}
+func (u *usageLoop) Due() <-chan struct{} { return u.due }
+func (u *usageLoop) Report() (*control.ContainersUsage, func(bool)) {
+	return &control.ContainersUsage{Containers: []control.ContainerUsage{{ID: "a", Name: "box"}}}, func(ok bool) { u.arrived = append(u.arrived, ok) }
+}
+
+// What the containers use is sent beside the report of the containers. A control service that does not know the call ends nothing, and its loop starts
+// again after a fault.
+func TestTheUsageInTheProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := joined(t)
+		u, loop := &usageLoop{due: make(chan struct{})}, m.o.Loop
+		m.o.Loop = func(p *Process) (Loop, error) {
+			l, err := loop(p)
+			l.(*joint).usage = u
+			return l, err
+		}
+		stop := m.start()
+		m.loop.set("running")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		m.service.change(func() { m.service.usageStatus = http.StatusNoContent })
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		_ = stop()
+		if n := len(u.arrived); u.runs != 2 || n < 4 || u.arrived[0] || !u.arrived[n-1] {
+			t.Errorf("%d runs, arrived %v", u.runs, u.arrived)
+		}
+		if n := strings.Count(m.log.String(), "what the containers use did not arrive"); n != 1 {
+			t.Errorf("said %d times", n)
+		}
+		m.service.see(func() {
+			if len(m.service.reports) == 0 {
+				t.Error("no report of the containers")
+			}
+		})
+	})
 }

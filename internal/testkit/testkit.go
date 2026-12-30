@@ -185,6 +185,7 @@ func (e *Env) Public(t testing.TB, limits *server.Limits) string {
 // Reset goes back to an empty network and a qits-system without targets.
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
+	e.Nodes.Usage = nil
 	e.Exec(t, "DELETE FROM service")
 	e.Exec(t, "DELETE FROM swarm")
 	e.Exec(t, "DELETE FROM node")

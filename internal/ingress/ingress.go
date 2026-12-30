@@ -28,6 +28,7 @@ var OpenPaths = []string{
 	"/nodes/api/agent/peers",
 	"/nodes/api/agent/report",
 	"/nodes/api/agent/resources",
+	"/nodes/api/agent/container-usage",
 	"/nodes/api/agent/update",
 }
 

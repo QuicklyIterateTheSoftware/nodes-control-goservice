@@ -109,6 +109,8 @@ type Nodes struct {
 	Changed func(context.Context, []Changes)
 	// DeviceRemoved tells the platform of a removed device. After an error it is told again.
 	DeviceRemoved func(context.Context, apigen.Device) error
+	// Usage passes on what the containers of a node use (nodes-146). nil keeps it to nobody.
+	Usage func(context.Context, UsageOf) error
 	// EndKey tells the public ingress that a download key has ended; nil tells nobody.
 	EndKey func(id string, until time.Time)
 
