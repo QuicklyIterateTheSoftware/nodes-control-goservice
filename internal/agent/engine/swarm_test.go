@@ -246,6 +246,27 @@ func TestUpdateThatReplacesTasks(t *testing.T) {
 	}
 }
 
+// What a test sets up while a rollback is held is for the first new task of the old version too: that one does not go on by itself.
+func TestAHeldRollback(t *testing.T) {
+	d, c, net := cluster(t)
+	v := spec(net)
+	v.Update.Order = engine.StopFirst
+	s := deploy(t, d, c, v)
+	d.Break("V=2")
+	release := d.HoldRollback("web")
+	v.Env = []string{"V=2", "KEY=hush-hush"}
+	update(t, c, s, document(t, v), nil)
+	eventually(t, "rolling back", func() bool {
+		return state(service(t, c, "web")) == engine.UpdateRollbackStarted && d.TasksStarted("web") == 4
+	})
+	time.Sleep(50 * time.Millisecond)
+	if last := d.Tasks("web")[3]; last.State != "new" {
+		t.Errorf("%+v", last)
+	}
+	release()
+	d.WaitService("web")
+}
+
 func TestRollback(t *testing.T) {
 	d, c, net := cluster(t)
 	v := spec(net)

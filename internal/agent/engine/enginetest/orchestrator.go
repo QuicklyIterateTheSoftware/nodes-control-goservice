@@ -361,6 +361,9 @@ func (t *task) samePort(other *task) bool {
 
 // advance brings a task one step further: a node, a container, and that it runs or has failed.
 func (e *Engine) advance(s *service, t *task) (changed bool) {
+	if s.state == "rollback_started" && e.held("rollback", s.spec.Name) {
+		return false
+	}
 	switch t.state {
 	case "new", "pending":
 		node, why := e.place(t)
