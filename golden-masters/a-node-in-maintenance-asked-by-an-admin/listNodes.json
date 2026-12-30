@@ -25,6 +25,7 @@
       "reason": "kernel upgrade",
       "containers": "stop"
     },
+    "health": null,
     "proxy": false,
     "report": {
       "reportedAt": "2026-01-01T00:00:00Z",
@@ -70,6 +71,7 @@
     "usableMemoryMb": null,
     "allotmentsApply": false,
     "maintenance": null,
+    "health": null,
     "proxy": false,
     "report": {
       "reportedAt": "2026-01-01T00:00:00Z",
@@ -110,6 +112,7 @@
     "usableMemoryMb": null,
     "allotmentsApply": false,
     "maintenance": null,
+    "health": null,
     "proxy": false,
     "report": null,
     "capabilities": {
