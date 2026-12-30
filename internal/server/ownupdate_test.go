@@ -717,11 +717,11 @@ func TestTheRolloutTellsWhoUpdatesANodeAndWhenItsUpdaterAsked(t *testing.T) {
 	m.Clock.Add(20 * time.Minute)
 	m.ask("nas")
 	m.own("laptop")
-	want("box agent 20, laptop agent 0, nas runner 21, platform agent 20")
+	want("laptop agent 0, nas runner 21, box agent 20, platform agent 20")
 
 	// It joins as another machine, which has not asked.
 	m.Join(t, "laptop", "laptop")
-	want("laptop - -, box agent 20, nas runner 21, platform agent 20")
+	want("laptop - -, nas runner 21, box agent 20, platform agent 20")
 }
 
 // The runner of a node has stopped, and its updater asks on. The others wait for that node no longer than before nodes-85.
