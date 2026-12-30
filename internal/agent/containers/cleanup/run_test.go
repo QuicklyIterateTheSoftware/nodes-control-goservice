@@ -422,6 +422,7 @@ func TestDockerFailsInARun(t *testing.T) {
 // Only a list that names the run gets it in the report: a control service from before knows none.
 func TestARunIsReportedToWhoNamesIt(t *testing.T) {
 	w := newWorld(t)
+	w.run(0)
 	w.asks(runID, false)
 	w.run(0)
 	w.ran(control.RunDone)

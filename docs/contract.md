@@ -2429,8 +2429,11 @@ list. An agent that cannot reach the control service goes on with its last list,
 **Never:** a volume, a network of the machine or one that somebody else made, Docker's build cache, a container that runs, a container without the label, and any other image: neither one of the machine's owner nor one
 that came through the registry of this platform from elsewhere. The agent has no code to remove volumes with the cleanup, and never forces Docker.
 
-**An image is in use** while any container of the machine has it, running or not and whoever's it is, or a container of the wanted list that is not `ended`, or, on a manager, a
-service of the swarm. **A network is in use** while one of the conditions above is not true. When the agent cannot read one of these, it neither counts nor removes anything in that look.
+**An image is in use** while any container of the machine has it, running or not and whoever's it is, or a container of the wanted list that is not `ended`, or a service of the wanted list that is `running`,
+also before Swarm has it, or, on a manager, a service of the swarm. **A network is in use** while one of the conditions above is not true. When the agent cannot read one of these, it neither counts nor removes anything in that look.
+
+**What a node cannot know:** only the acting manager has the services in its wanted list, and only a manager can ask Swarm for them. So on a worker the image of a service counts as unused when no container there has it: one with 0
+replicas, or one that is about to come. It goes there like any other, and Swarm pulls it again when it needs it. On the acting manager the image of the version before is known from Swarm alone.
 
 ### 20.2 The states, and how time counts
 
@@ -2458,6 +2461,7 @@ The first one that fits counts, from the top.
   Swarm pulls an image by its digest, and then it has no tag here: such images only have the order in which they came.
 - **Only time that the agent watched counts** (`unusedForSeconds` of a found thing): with each look it adds the time since the last one, at most 20 minutes. So a machine that was
   off, or a clock that jumped, makes nothing due. Used once, it begins again at 0.
+  What is seen for the first time at a removal, between two looks, begins with the next look. What an older agent wrote could be up to 20 minutes too much, so 20 minutes are taken off its notes, once.
 
 ### 20.3 A removal, and the space that it frees
 
@@ -2467,8 +2471,9 @@ The first one that fits counts, from the top.
   with each other free more together than the sum says.
 - Nothing is forced. Docker refuses to remove a network that a service or a running container has, also on another machine, and that is a failure.
 - **A failure** has a `problem`, frees nothing, and is tried again with the next look. What is gone without the agent is no removal.
-- The agent keeps its notes in `cleanup.state` in its state directory. When it cannot write them, it removes nothing. When they are damaged, all time counts from 0 again,
+- The agent keeps its notes in `cleanup.state` in its state directory. When it cannot write them, it removes nothing. When they are lost or damaged, all time counts from 0 again,
   and no image is newer than another one without a version.
+- Beside them it keeps `cleanup.reserve`, 1 MiB that has no content, for a run on a full disk (20.5).
 
 ### 20.4 The two calls
 
@@ -2504,6 +2509,7 @@ When a disk fills up, somebody can have a node clean up at once with a shorter t
 
 The body is `{"dryRun": true, "unusedFor": "1h"}`, and these are the defaults: **without a body nothing is removed.** `unusedFor` is a duration (`30m`, `2h`, `1d`, `PT2H`) from 10 minutes to 30 days.
 10 minutes is the pause between two looks: with less, an image would go that was pulled just now and is about to be used.
+Another field, or an empty `unusedFor`, is `400` `invalid-request`: it is not taken for the default.
 
 The answer has `things`, what was due when the agent looked. It comes once the agent has looked, or after 20 seconds with the run as it is then. A real run goes on without the caller. `GET` has the runs of the last 30 days
 without `things`. The names of what was removed and the reasons of failures are in `removals` (20.4).
@@ -2534,6 +2540,10 @@ The regular clean-up goes on counting meanwhile and removes nothing. After the r
 **Each run happens once:**
 
 - The agent writes the id to `cleanup.state` before it removes anything, and keeps the last 100 ids. After a start in the middle of a run it reports `stopped`.
+- **When its notes were lost, damaged or of a version from before**, it cannot know what it has done. Then it does not take up the run that the first confirmed list names, and reports it as `stopped`: ask again. A run that a
+  later list names is a new one.
+- **On a disk that is completely full** the id could not be written. For that the agent removes `cleanup.reserve` and writes once more, and makes the file again after the run or with a later look. Something else on the machine can take that space first, and
+  an agent that began on a full disk has no such file. Then the run is `stopped`, removes nothing, and `problem` says so: free a few MB by hand, for example with `docker image rm` of one image, and ask again.
 - It begins a run and goes on with it only while the control service itself confirmed the list less than 5 minutes ago and the list names the run, never by the saved list alone. It stops when Docker cannot be read completely.
 - The control service names a run for 90 seconds at most when the agent does not take it up, and calls it `stopped` after 2 minutes. Once it was taken up, each report has it: it is `stopped` with the first report
   without it, as of an agent that was put back to a version from before, and after 10 minutes without any report.
