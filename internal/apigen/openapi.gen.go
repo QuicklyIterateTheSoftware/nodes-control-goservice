@@ -602,8 +602,9 @@ type ImagePinTarget struct {
 }
 
 // ImagePinReason: PINNED: the node is to run it, also when it has not pulled it yet. RUNNING:
-// its agent last said that it does. ROLLBACK: a service can go back to it. REMOVED: the
-// machine had it when its node was removed, deleted or joined again, less than 24 hours ago.
+// its agent last said that it does. ROLLBACK: a service can go back to it, also after a
+// rollback that fails. REMOVED: the machine had it when its node was removed, deleted or
+// joined again, less than 24 hours ago.
 type ImagePinReason struct{ isImagePinReason string }
 
 // The values of ImagePinReason. There are no others: the zero ImagePinReason is no value, and is not written.
@@ -5770,9 +5771,9 @@ type NodeConfigList struct {
 // NodeImageList is the document's schema.
 type NodeImageList struct {
 	// When the agent last looked at its Docker with success, by the clock of the machine: the
-	// images are those of then. For an agent that does not say it, when it reported this list
-	// first. Null: there is no list yet, so nobody knows what the node has. With a time and no
-	// images it has none.
+	// images are those of then. For an agent that does not say it, the older of its last report
+	// with the list and the last look of its clean-up. Null: there is no list yet, so nobody
+	// knows what the node has. With a time and no images it has none.
 	LookedAt *time.Time `json:"lookedAt"`
 	// Not null: the node was removed then, and these are the images that its machine had. They
 	// are told for 24 hours.

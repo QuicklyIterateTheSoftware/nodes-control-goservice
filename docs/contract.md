@@ -2725,7 +2725,7 @@ they agree through Docker (section 23.4). Whoever runs it, the agent says how it
 | `PUT /nodes/api/nodes/<node>/mirror` `{"manager": "agent", "version": null}` | `qits nodes mirrors switch --node <node> --manager agent` | the same, after the switch. `version` is another release of the mirror than the one that this service has, only with `agent`. `409` `no-mirror`: the agent there has not said how the mirror is, so it cannot run it |
 | `POST /nodes/api/nodes/<node>/mirror/resets` `{"part": "git"}` | `qits nodes mirrors reset --node <node> --part git` | empties `git`, `packages` or `images` once. `409` `not-managed`: the runner has it, use `qits targets reset-mirror` |
 | `DELETE /nodes/api/nodes/<node>/mirror/resets/git` | `qits nodes mirrors cancel-reset --node <node> --part git` | takes back a reset that waits or failed, whoever has the mirror. Without one it changes nothing. `409` `no-mirror`: the agent there has not said which resets are done |
-| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, those of the versions that a service can go back to (`ROLLBACK`), the agent that a node was told to install, and for 24 hours those of a removed node (`REMOVED`), for the clean-up of the registry. An image named by tag and digest has an entry for each |
+| `GET /nodes/api/pins/images` | | the images that the agents run or are to run, those of the versions that a service can go back to (`ROLLBACK`; after a rollback also the one that was left, until the service is healthy), the agent that a node was told to install, and for 24 hours those of a removed node (`REMOVED`), for the clean-up of the registry. An image named by tag and digest has an entry for each |
 
 Whoever may read nodes may read these. Only the admin roles may switch, reset and take a reset back.
 
@@ -2917,7 +2917,7 @@ Each docker agent collects `managed` (`ReportedManaged`) from the local Docker E
 For the clean-up of the registry (nodes-154):
 
 - `images[].tags` and `images[].digests` are **all** full names of an image; `repository`, `tag` and `digest` are one of each. A list is left out when the image has none. For an agent from before, the control service fills them from that one.
-- `lookedAt` is when the agent began its last good look, by the clock of the machine but never later than its report. A new time alone makes no new report. For an agent that does not say it, it is when the list came first.
+- `lookedAt` is when the agent began its last good look, by the clock of the machine but never later than its report. A new time alone makes no new report. An agent from before does not say it, and repeats its list with every report. For it `lookedAt` is the older of the last report that had the list and the last look of its clean-up (every 10 minutes), which fails when its looks do. Without a clean-up it is the former.
 - `lookedAt: null` is **no list yet**, so nobody knows what the node has. `lookedAt` with `images: []` is a node without images.
 - When a node is removed, deleted or joins again, the images that its machine had count as in use for 24 hours: `GET /nodes/api/pins/images` names them with the reason `REMOVED`. A removed node also still lists them, with `removedAt`. One that joined again does not: its list is empty and without a time until the new agent has looked.
 

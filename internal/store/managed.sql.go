@@ -28,8 +28,27 @@ func (q *Queries) DeleteOldRemovedImages(ctx context.Context, since time.Time) e
 	return err
 }
 
+const getNodeImages = `-- name: GetNodeImages :one
+SELECT m.images, coalesce(m.looked_at, least(coalesce(m.silent_since, d.reported_at, m.reported_at), c.looked_at))::timestamptz AS looked_at
+FROM node_managed m LEFT JOIN docker_agent d ON d.node_id = m.node_id LEFT JOIN node_cleanup c ON c.node_id = m.node_id WHERE m.node_id = $1
+`
+
+type GetNodeImagesRow struct {
+	Images   []byte
+	LookedAt time.Time
+}
+
+// An agent from before nodes-154 does not say when it looked. It repeats its list with every report, also while its looks fail: then its clean-up, which
+// looks by itself, fails too. So the list is as old as the last report that had it, or as the last look of the clean-up.
+func (q *Queries) GetNodeImages(ctx context.Context, nodeID string) (GetNodeImagesRow, error) {
+	row := q.db.QueryRow(ctx, getNodeImages, nodeID)
+	var i GetNodeImagesRow
+	err := row.Scan(&i.Images, &i.LookedAt)
+	return i, err
+}
+
 const getNodeManaged = `-- name: GetNodeManaged :one
-SELECT node_id, images, volumes, configs, secrets, reported_at, looked_at FROM node_managed WHERE node_id = $1
+SELECT node_id, images, volumes, configs, secrets, reported_at, looked_at, silent_since FROM node_managed WHERE node_id = $1
 `
 
 func (q *Queries) GetNodeManaged(ctx context.Context, nodeID string) (NodeManaged, error) {
@@ -43,14 +62,16 @@ func (q *Queries) GetNodeManaged(ctx context.Context, nodeID string) (NodeManage
 		&i.Secrets,
 		&i.ReportedAt,
 		&i.LookedAt,
+		&i.SilentSince,
 	)
 	return i, err
 }
 
 const keepRemovedImages = `-- name: KeepRemovedImages :exec
 INSERT INTO removed_node_images (node_id, target_name, images, looked_at, removed_at)
-SELECT n.id, n.target_name, m.images, coalesce(m.looked_at, m.reported_at), $2::timestamptz
-FROM node_managed m JOIN node n ON n.id = m.node_id WHERE m.node_id = $1
+SELECT n.id, n.target_name, m.images, coalesce(m.looked_at, least(coalesce(m.silent_since, d.reported_at, m.reported_at), c.looked_at)), $2::timestamptz
+FROM node_managed m JOIN node n ON n.id = m.node_id LEFT JOIN docker_agent d ON d.node_id = m.node_id LEFT JOIN node_cleanup c ON c.node_id = m.node_id
+WHERE m.node_id = $1
 ON CONFLICT DO NOTHING
 `
 
@@ -95,7 +116,7 @@ func (q *Queries) ListInspectsOf(ctx context.Context, nodeID string) ([]ListInsp
 }
 
 const listNodeManaged = `-- name: ListNodeManaged :many
-SELECT node_id, images, volumes, configs, secrets, reported_at, looked_at FROM node_managed
+SELECT node_id, images, volumes, configs, secrets, reported_at, looked_at, silent_since FROM node_managed
 `
 
 func (q *Queries) ListNodeManaged(ctx context.Context) ([]NodeManaged, error) {
@@ -115,6 +136,7 @@ func (q *Queries) ListNodeManaged(ctx context.Context) ([]NodeManaged, error) {
 			&i.Secrets,
 			&i.ReportedAt,
 			&i.LookedAt,
+			&i.SilentSince,
 		); err != nil {
 			return nil, err
 		}
@@ -198,12 +220,15 @@ const putNodeManaged = `-- name: PutNodeManaged :exec
 INSERT INTO node_managed (node_id, images, volumes, configs, secrets, reported_at, looked_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (node_id) DO UPDATE SET
-  images      = EXCLUDED.images,
-  volumes     = EXCLUDED.volumes,
-  configs     = EXCLUDED.configs,
-  secrets     = EXCLUDED.secrets,
-  reported_at = EXCLUDED.reported_at,
-  looked_at   = EXCLUDED.looked_at
+  images      = CASE WHEN node_managed.images = EXCLUDED.images THEN node_managed.images ELSE EXCLUDED.images END,
+  volumes     = CASE WHEN node_managed.volumes = EXCLUDED.volumes THEN node_managed.volumes ELSE EXCLUDED.volumes END,
+  configs     = CASE WHEN node_managed.configs = EXCLUDED.configs THEN node_managed.configs ELSE EXCLUDED.configs END,
+  secrets     = CASE WHEN node_managed.secrets = EXCLUDED.secrets THEN node_managed.secrets ELSE EXCLUDED.secrets END,
+  reported_at = CASE WHEN node_managed.images = EXCLUDED.images THEN node_managed.reported_at ELSE EXCLUDED.reported_at END,
+  looked_at   = EXCLUDED.looked_at,
+  silent_since = NULL
+WHERE node_managed.silent_since IS NOT NULL OR (node_managed.images, node_managed.volumes, node_managed.configs, node_managed.secrets, node_managed.looked_at)
+  IS DISTINCT FROM (EXCLUDED.images, EXCLUDED.volumes, EXCLUDED.configs, EXCLUDED.secrets, EXCLUDED.looked_at)
 `
 
 type PutNodeManagedParams struct {
@@ -216,6 +241,8 @@ type PutNodeManagedParams struct {
 	LookedAt   *time.Time
 }
 
+// Every other change of a report comes here too, so only what differs is written: a list that stays as it is keeps its place outside of the row.
+// reported_at is of the images: it stays while they do.
 func (q *Queries) PutNodeManaged(ctx context.Context, arg PutNodeManagedParams) error {
 	_, err := q.db.Exec(ctx, putNodeManaged,
 		arg.NodeID,
@@ -241,5 +268,20 @@ type SetManagedLookedParams struct {
 // The agent looked again, and found the same.
 func (q *Queries) SetManagedLooked(ctx context.Context, arg SetManagedLookedParams) error {
 	_, err := q.db.Exec(ctx, setManagedLooked, arg.NodeID, arg.Looked)
+	return err
+}
+
+const setManagedSilent = `-- name: SetManagedSilent :exec
+UPDATE node_managed SET silent_since = $2::timestamptz WHERE node_id = $1 AND silent_since IS NULL
+`
+
+type SetManagedSilentParams struct {
+	NodeID string
+	Since  time.Time
+}
+
+// A report had no list. That of before stays, and is as old as the report before.
+func (q *Queries) SetManagedSilent(ctx context.Context, arg SetManagedSilentParams) error {
+	_, err := q.db.Exec(ctx, setManagedSilent, arg.NodeID, arg.Since)
 	return err
 }

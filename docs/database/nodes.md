@@ -345,6 +345,7 @@ erDiagram
     timestamptz looked_at
     timestamptz reported_at "not null"
     jsonb secrets "not null"
+    timestamptz silent_since
     jsonb volumes "not null"
   }
   %% node_mirror: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeMirror (service)
@@ -503,6 +504,7 @@ erDiagram
     text consumer "not null"
     text deployment
     bigint generation "not null"
+    text left_image
     text name
     text operation "not null"
     text owner

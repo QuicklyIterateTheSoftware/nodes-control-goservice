@@ -102,6 +102,10 @@ func (t *tx) lockWorkload(ctx context.Context) error {
 // What it said of its subnets, its mirror and of what is unused goes too, and a switch to a swarm or a clean-up that has not ended: that was for the machine from before.
 // What its agent has removed stays, as history, and its images are kept for a day for the clean-up of the registry.
 func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
+	// Its machine may run on with its images. The time of the list needs what goes next.
+	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node, Now: n.now()}); err != nil {
+		return err
+	}
 	if err := t.DockerAway(ctx, node); err != nil {
 		return err
 	}
@@ -112,10 +116,6 @@ func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 		return err
 	}
 	if err := t.ForgetMirrorReport(ctx, node); err != nil {
-		return err
-	}
-	// Its machine may run on with them.
-	if err := t.KeepRemovedImages(ctx, store.KeepRemovedImagesParams{NodeID: node, Now: n.now()}); err != nil {
 		return err
 	}
 	if err := t.DeleteNodeManaged(ctx, node); err != nil {

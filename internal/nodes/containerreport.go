@@ -247,6 +247,9 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 		if err := w.SetSwarmSilent(ctx, node); err != nil {
 			return err
 		}
+		if err := n.takeManaged(ctx, w, node, nil, nil, was.ReportedAt); err != nil { // the list is not of now either
+			return err
+		}
 		if err := n.takeSubnets(ctx, w, was, r); err != nil {
 			return err
 		}
@@ -273,7 +276,7 @@ func (n *Nodes) takeReport(ctx context.Context, w *work, node string, r apigen.A
 	if err := n.takeSwarm(ctx, w, was, r); err != nil {
 		return err
 	}
-	if err := n.takeManaged(ctx, w, node, r.Managed, looked); err != nil {
+	if err := n.takeManaged(ctx, w, node, r.Managed, looked, was.ReportedAt); err != nil {
 		return err
 	}
 	return n.takeSubnets(ctx, w, was, r) // after the swarm, whose range it may have

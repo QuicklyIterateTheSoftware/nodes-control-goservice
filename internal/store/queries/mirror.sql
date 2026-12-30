@@ -37,6 +37,7 @@ SELECT i.image::text AS image, coalesce(n.target_name, 'nodes-control')::text AS
   UNION SELECT s.spec->>'image', w.acting_node, 'PINNED' FROM service s JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running' AND s.spec IS NOT NULL
   UNION SELECT r.image, w.acting_node, 'RUNNING' FROM reported_service r JOIN swarm w ON w.id = r.swarm_id WHERE r.state <> 'gone'
   UNION SELECT v.spec->>'image', w.acting_node, 'ROLLBACK' FROM service_version v JOIN service s ON s.id = v.service_id JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running'
+  UNION SELECT s.left_image, w.acting_node, 'ROLLBACK' FROM service s JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running' AND s.left_image IS NOT NULL
   UNION SELECT 'qits/nodes-control:' || u.offered_version, u.node_id, 'PINNED' FROM agent_update u WHERE u.offered_version <> ''
 ) i LEFT JOIN node n ON n.id = i.node_id WHERE i.image <> '' ORDER BY image, target_name, reason;
 

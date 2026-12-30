@@ -355,7 +355,7 @@ func (q *Queries) GetReportedMemory(ctx context.Context, arg GetReportedMemoryPa
 }
 
 const getService = `-- name: GetService :one
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE id = $1
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner, left_image FROM service WHERE id = $1
 `
 
 func (q *Queries) GetService(ctx context.Context, id string) (Service, error) {
@@ -389,6 +389,7 @@ func (q *Queries) GetService(ctx context.Context, id string) (Service, error) {
 		&i.ChangedAt,
 		&i.ChangedRevision,
 		&i.Owner,
+		&i.LeftImage,
 	)
 	return i, err
 }
@@ -1295,7 +1296,7 @@ func (q *Queries) ListServiceVersions(ctx context.Context, service *string) ([]S
 }
 
 const listServices = `-- name: ListServices :many
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner, left_image FROM service WHERE $1::uuid IS NULL OR id = $1 ORDER BY requested_at, id
 `
 
 func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, error) {
@@ -1335,6 +1336,7 @@ func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, erro
 			&i.ChangedAt,
 			&i.ChangedRevision,
 			&i.Owner,
+			&i.LeftImage,
 		); err != nil {
 			return nil, err
 		}
@@ -1347,7 +1349,7 @@ func (q *Queries) ListServices(ctx context.Context, id *string) ([]Service, erro
 }
 
 const listServicesOf = `-- name: ListServicesOf :many
-SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner FROM service WHERE swarm_id = $1 ORDER BY id
+SELECT id, swarm_id, name, application, consumer, generation, operation, deployment, wanted, replicas, begun, served, spec, spec_generation, spec_healthy, volume_names, secret_names, asked_swarm, asked_node, asked_replicas, salt, request_mac, requested_at, requested_by, changed_at, changed_revision, owner, left_image FROM service WHERE swarm_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service, error) {
@@ -1387,6 +1389,7 @@ func (q *Queries) ListServicesOf(ctx context.Context, swarmID string) ([]Service
 			&i.ChangedAt,
 			&i.ChangedRevision,
 			&i.Owner,
+			&i.LeftImage,
 		); err != nil {
 			return nil, err
 		}
@@ -1839,7 +1842,7 @@ func (q *Queries) PutSwarmNode(ctx context.Context, arg PutSwarmNodeParams) erro
 }
 
 const returnService = `-- name: ReturnService :exec
-UPDATE service SET spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
+UPDATE service SET left_image = service.spec->>'image', spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
   secret_names = v.secret_names, asked_swarm = v.asked_swarm, asked_node = v.asked_node, asked_replicas = v.asked_replicas, salt = v.salt, request_mac = v.request_mac
 FROM service_version v WHERE service.id = $1 AND v.service_id = service.id AND v.generation = $2
 `
@@ -1924,7 +1927,7 @@ func (q *Queries) SetServiceBegun(ctx context.Context, id string) error {
 }
 
 const setServiceHealthy = `-- name: SetServiceHealthy :exec
-UPDATE service SET spec_healthy = true WHERE id = $1
+UPDATE service SET spec_healthy = true, left_image = NULL WHERE id = $1
 `
 
 func (q *Queries) SetServiceHealthy(ctx context.Context, id string) error {

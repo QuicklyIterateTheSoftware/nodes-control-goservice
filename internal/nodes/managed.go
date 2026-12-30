@@ -133,9 +133,13 @@ func (n *Nodes) looked(m *apigen.ReportedManaged) *time.Time {
 	return at
 }
 
-func (n *Nodes) takeManaged(ctx context.Context, w *work, node string, m *apigen.ReportedManaged, looked *time.Time) error {
+// takeManaged takes the lists of a report. before is when the report before it came.
+func (n *Nodes) takeManaged(ctx context.Context, w *work, node string, m *apigen.ReportedManaged, looked, before *time.Time) error {
 	if m == nil { // an agent that has not looked yet, or one from before: what the node had, it mostly still has
-		return nil
+		if before == nil {
+			before = new(n.now())
+		}
+		return w.SetManagedSilent(ctx, store.SetManagedSilentParams{NodeID: node, Since: *before})
 	}
 	images, err := json.Marshal(m.Images)
 	if err != nil {
@@ -172,9 +176,9 @@ func (n *Nodes) NodeImages(ctx context.Context, target string) (apigen.NodeImage
 		if err != nil {
 			return err
 		}
-		row, err := q.GetNodeManaged(ctx, node.ID)
+		row, err := q.GetNodeImages(ctx, node.ID)
 		if err == nil {
-			out.LookedAt = cmp.Or(row.LookedAt, &row.ReportedAt)
+			out.LookedAt = &row.LookedAt
 			out.Images, err = imagesOf(row.Images)
 			return err
 		}

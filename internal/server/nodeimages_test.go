@@ -130,17 +130,83 @@ func TestTheImagesOfANodeHaveAllTheirNamesAndATime(t *testing.T) {
 		t.Errorf("looked at %s", got.LookedAt)
 	}
 
-	// An agent from before names one of each and no time. That of its list then counts, also while it repeats it.
+	// An agent from before names one of each and no time.
 	alpha.managed = listing(nil, map[string]any{}, map[string]any{"repository": "<none>", "tag": "<none>", "digest": nil})
 	alpha.report(t)
-	then := e.Clock.Now()
-	e.Clock.Add(time.Minute)
-	alpha.report(t)
-	got := imagesOn(t, e, "alpha")
-	if got.LookedAt == nil || got.LookedAt.After(then) || len(got.Images) != 2 || len(got.Images[0].Tags)+len(got.Images[0].Digests) != 0 ||
+	if got := imagesOn(t, e, "alpha"); len(got.Images) != 2 || len(got.Images[0].Tags)+len(got.Images[0].Digests) != 0 ||
 		!slices.Equal(got.Images[1].Tags, tags[:1]) || !slices.Equal(got.Images[1].Digests, digests[:1]) {
 		t.Errorf("an agent from before: %+v", got)
 	}
+}
+
+// An agent from before nodes-154 repeats its list and gives no time. The clean-up of the registry takes no list that is older than 20 minutes.
+func TestHowOldTheListOfAnAgentFromBeforeIs(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha")
+	alpha := withDocker(t, e, 1, "alpha", 4000)
+	alpha.managed = listing(nil, map[string]any{})
+	alpha.report(t)
+	at := func(what string, want time.Time) {
+		t.Helper()
+		if got := imagesOn(t, e, "alpha"); got.LookedAt == nil || !got.LookedAt.Equal(want) || len(got.Images) != 1 {
+			t.Errorf("%s: %+v, want the time %s", what, got, want)
+		}
+	}
+	others := 0
+	hours := func(n int, cleanup bool) { // each report differs in something else
+		for range n {
+			e.Clock.Add(time.Hour)
+			others++
+			alpha.memory = map[string]any{"othersBytes": others * mebi}
+			if cleanup {
+				alpha.cleanup = cleaned(e.Clock.Now(), nil)
+			}
+			alpha.report(t)
+		}
+	}
+	place := func() (at string) {
+		if err := e.Pool.QueryRow(t.Context(), "SELECT ctid::text FROM node_managed").Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	written := place()
+	hours(3, false)
+	at("no clean-up", e.Clock.Now())
+	hours(3, true)
+	at("the same images for hours, and it looks", e.Clock.Now())
+	e.Clock.Add(30 * time.Second)
+	alpha.report(t)
+	looked := e.Clock.Now().Add(-30 * time.Second)
+	at("the same report again", looked)
+	hours(3, false)
+	at("its looks fail", looked)
+	if place() != written {
+		t.Error("a list that stays as it is was written again")
+	}
+
+	hours(1, true)
+	last := e.Clock.Now()
+	alpha.managed = nil
+	hours(3, true)
+	at("started again without a look at the images", last)
+	alpha.managed = listing(nil, map[string]any{})
+	hours(1, true)
+	at("looked again", e.Clock.Now())
+	last = e.Clock.Now()
+	docker := alpha.docker
+	alpha.docker = nil
+	hours(2, true)
+	at("Docker is silent", last)
+	alpha.docker = docker
+	hours(1, true)
+	at("Docker answers again", e.Clock.Now())
+
+	alpha.managed = nil
+	last = e.Clock.Now()
+	hours(2, true)
+	e.Must(t, admin, "DELETE", nodesPath+"/alpha", nil, nil)
+	at("removed", last)
 }
 
 func TestTheImagesOfARemovedNodeAreKeptForADay(t *testing.T) {
@@ -216,10 +282,21 @@ func TestThePinsHaveWhatAServiceGoesBackTo(t *testing.T) {
 	// While an update runs, both versions before it can be needed.
 	putService(t, e, id, 200, named("3@"+someDigest))
 	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), "qits/app 1 alpha ROLLBACK", "qits/app 2 alpha ROLLBACK", "qits/app 3 alpha PINNED", "qits/app "+someDigest+" alpha PINNED")
+	// After a rollback, Docker returns to the version that was left when it fails.
+	if s := alpha.decides(t, id, 3, "healthy", nil); versionOf(s) == "" {
+		t.Fatalf("%+v", s)
+	}
+	callService(t, e, "POST", "/"+id+"/rollback", 200, nil)
+	left := []string{"qits/app 2 alpha PINNED", "qits/app 2 alpha ROLLBACK", "qits/app 3 alpha ROLLBACK", "qits/app " + someDigest + " alpha ROLLBACK"}
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
+	alpha.decides(t, id, 4, "failed", map[string]any{"error": "it did not start"})
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
+	putService(t, e, id, 200, named("5"))
+	alpha.decides(t, id, 5, "healthy", nil)
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), "qits/app 2 alpha ROLLBACK", "qits/app 5 alpha PINNED")
 	// So they are while no manager acts for the swarm.
 	e.Exec(t, "UPDATE swarm SET acting_node = NULL")
-	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), "qits/app 1 nodes-control ROLLBACK", "qits/app 2 nodes-control ROLLBACK", "qits/app 3 nodes-control PINNED",
-		"qits/app "+someDigest+" nodes-control PINNED")
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), "qits/app 2 nodes-control ROLLBACK", "qits/app 5 nodes-control PINNED")
 }
 
 func TestThePinsHaveTheAgentThatANodeIsToInstall(t *testing.T) {
