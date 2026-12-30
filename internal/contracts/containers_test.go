@@ -72,7 +72,7 @@ func builderRequest() map[string]any {
 // able has laptop's agent know what the builder needs.
 func (d *docker) able(t *testing.T) {
 	t.Helper()
-	d.member = map[string]any{"abilities": []any{"tmpfs", "swap", "process-sandbox", "keep-on-pull-failure", "terminal"}}
+	d.member = map[string]any{"abilities": []any{"tmpfs", "swap", "process-sandbox", "keep-on-pull-failure", "terminal", "managed-directories"}}
 	d.report(t)
 }
 
@@ -107,7 +107,7 @@ func (d *docker) report(t *testing.T) {
 		"agentVersion": testkit.AgentVersion, "sealingKey": d.key, "revision": d.revision,
 		"docker":     map[string]any{"version": "29.1", "swarm": "worker", "kvm": false, "architecture": "amd64"},
 		"containers": append([]any{}, d.containers...), "volumes": append([]any{}, d.volumes...), "directories": true,
-		"abilities": []any{"keep-on-pull-failure"},
+		"abilities": []any{"keep-on-pull-failure", "managed-directories"},
 	}
 	maps.Copy(body, d.member)
 	d.Must(t, "", "PUT", wantedPath, body, nil, d.headers(t)...)
