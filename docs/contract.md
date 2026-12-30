@@ -1533,6 +1533,7 @@ names what is missing. That holds for `PUT` and for `start`, also while the node
 | `tmpfs`, unless it is empty | `tmpfs` |
 | `swapMb`, unless it is 0 | `swap` |
 | `processSandbox: true` | `process-sandbox` |
+| `keepOnPullFailure: true` | `keep-on-pull-failure` |
 | `directories` | none: `directories` of the report |
 
 - **Without `node`** only a node whose agent knows all of it is chosen. When there are nodes that could take the container but for this, the answer is `node-unfit` too, and not `no-space`: to ask for less would not help. The same holds
@@ -1664,7 +1665,7 @@ the node from the first one's state, and goes through another node as that does 
 checked whose they are. The agent checks again that each source lies in `/srv/<one segment>`. It resolves each source before each create
 and each start of the container, and refuses a symlink in any part of it.
 
-**Tmpfs, swap, process sandbox:** `spec.tmpfs` (each with `path` and `sizeMb`), `spec.swapMb` and `spec.processSandbox` are left out when the request has none of it, so the list of such a container is the same as before
+**Tmpfs, swap, process sandbox, keep on pull failure:** `spec.tmpfs` (each with `path` and `sizeMb`), `spec.swapMb`, `spec.processSandbox` and `spec.keepOnPullFailure` are left out when the request has none of it, so the list of such a container is the same as before
 nodes-70, and so is what the agent sends to Docker. A list only has them for an agent that reported the ability.
 
 **What is not in the list is left alone while it runs.** Only `wanted: ended` and `removals` end something. So an empty list, from a
@@ -1673,7 +1674,9 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 **What it does for a container:**
 
 - `running`: it pulls the image, ends an older generation, makes the container and starts it. Each generation is made **once**. What
-  was made, has failed or has ended by itself is noted on disk, so that a restart of the agent repeats nothing.
+  was made, has failed or has ended by itself is noted on disk, so that a restart of the agent repeats nothing. With `spec.keepOnPullFailure`,
+  if pulling or reading the image fails while an older generation is still running, the old container stays running and is reported under the new
+  generation with `pullFailed: true` and `problem` (and transitions to `failed` if the old container exits).
 - When a container ended together with its machine or its Docker, it starts the same one again.
 - `stopped`: it stops it, also when Docker has started it again by a restart policy.
 - `ended`: it stops and removes it. Its volumes stay.
@@ -1698,7 +1701,7 @@ database that was lost, stops nothing. What is stopped and in no list goes with 
 | `containers`, `volumes` | everything on the machine with the label, also what is in no list. Each id once |
 | `limitMb`, `limitChange` of a container | the limit that Docker has confirmed for a running one, and the `memoryChange` that set it. The control service counts the last one that it knows while this is `null` and the container is there. `null` when the agent does not know: also between a call to Docker whose answer was lost and the next one that is answered, and after a start of the agent until Docker has answered a change again. What Docker's inspect document shows is not enough, and neither is that the kernel has the same: an older change can still be under way. While a lower limit waits, the agent sends the limit that Docker shows once more to find out. It is `null` too while a raise is under way that a newer list has taken back: with the applied revision of that list, `limitMb` is all that counts. An agent from before nodes-68 leaves both out. `limitChange` alone is refused |
 | `directories` | `true`: the agent can mount directories. An agent from before nodes-32 leaves it out, and its node gets no request with directories |
-| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
+| `abilities` | names of what the agent can do with containers beyond its first versions: `tmpfs`, `swap`, `process-sandbox`, `keep-on-pull-failure` (section 14.12), and `cleanup-run` (section 20.5). At most 100, of up to 64 characters; one that the control service does not know means nothing. An agent from before nodes-70 leaves it out |
 | `memory` | `{"usedBytes": 5443047424, "ownBytes": 1073741824}`: what is in use on the machine, and what the containers of the wanted list use of it. `null`: not measured yet, or not for 2 minutes. An agent from before nodes-64 leaves it out |
 | `subnets` | the subnets that the machine uses, see below. An agent from before nodes-12 leaves it out |
 | `cleanup` | what is unused on the machine, and what the agent has removed, see below. An agent from before nodes-16 leaves it out |

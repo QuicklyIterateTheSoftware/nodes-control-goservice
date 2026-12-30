@@ -53,6 +53,7 @@ type plan struct {
 	generation int64
 	state      string // "" when there is nothing to tell
 	problem    string
+	pullFailed bool
 	again      time.Duration // when to look again, 0 for no time of its own
 }
 
@@ -187,6 +188,20 @@ func (s *situation) running() plan {
 	p := plan{generation: g}
 	switch {
 	case s.note.Failed == g:
+		if s.want.Spec.KeepOnPullFailure && s.note.PullFailed {
+			if running := choose(old, isRunning); len(running) > 0 {
+				d := &running[0]
+				p.shown, p.state, p.problem, p.pullFailed = d, natural(d), s.note.Reason, true
+				if rest := choose(old, func(c *engine.Details) bool { return c.ID != d.ID }); len(rest) > 0 {
+					p.act, p.on = removeThem, rest
+				} else if !limited(d, s.want) || !s.held.is(d) {
+					if p.again = s.refused.until.Sub(s.now); p.again <= 0 {
+						p.act, p.on, p.again = resizeIt, []engine.Details{*d}, 0
+					}
+				}
+				return p
+			}
+		}
 		// Failed means that nothing of it runs. The old one stays, stopped, for its logs.
 		p.state, p.problem = control.StateFailed, s.note.Reason
 		if on := choose(old, isRunning); on != nil {

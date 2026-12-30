@@ -111,9 +111,10 @@ func TestAnAgentThatLacksAnAbility(t *testing.T) {
 	alpha := withDocker(t, e, 1, "alpha", 8000)
 	one := containersPath + "/" + cid(1)
 	fields := map[string]map[string]any{
-		"tmpfs":           {"tmpfs": []any{tmpfs("/go-tmp", 10)}},
-		"swap":            {"swapMb": 10},
-		"process-sandbox": {"processSandbox": true, "imageBuilds": true, "dropCapabilities": true, "user": "1001"},
+		"tmpfs":                {"tmpfs": []any{tmpfs("/go-tmp", 10)}},
+		"swap":                 {"swapMb": 10},
+		"process-sandbox":      {"processSandbox": true, "imageBuilds": true, "dropCapabilities": true, "user": "1001"},
+		"keep-on-pull-failure": {"keepOnPullFailure": true},
 	}
 	for ability, more := range fields {
 		for _, node := range []string{"alpha", ""} { // also when the service chooses

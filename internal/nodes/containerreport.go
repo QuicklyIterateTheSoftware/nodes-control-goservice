@@ -302,7 +302,7 @@ func (n *Nodes) takeContainers(ctx context.Context, w *work, node string, report
 		row := store.ReportedContainer{NodeID: node, ID: c.ID, Generation: c.Generation, Consumer: c.Consumer, State: c.State.String(), StateSince: n.now(),
 			Health: c.Health.String(), StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory,
 			ImageDigest: c.ImageDigest, MemoryUsedBytes: c.MemoryUsedBytes, Problem: c.Problem, InspectHash: c.InspectHash, FirstSeenAt: n.now(),
-			LimitMb: c.LimitMb, LimitChange: c.LimitChange}
+			LimitMb: c.LimitMb, LimitChange: c.LimitChange, PullFailed: is(c.PullFailed)}
 		if c.Pull != nil {
 			if row.Pull, err = json.Marshal(c.Pull); err != nil {
 				return err
@@ -340,7 +340,7 @@ func sameContainer(a, b store.ReportedContainer, pull *apigen.ContainerPull) (bo
 			return false, err
 		}
 	}
-	return a.Generation == b.Generation && a.State == b.State && a.Health == b.Health && a.OutOfMemory == b.OutOfMemory && same(a.Consumer, b.Consumer) &&
+	return a.Generation == b.Generation && a.State == b.State && a.Health == b.Health && a.OutOfMemory == b.OutOfMemory && a.PullFailed == b.PullFailed && same(a.Consumer, b.Consumer) &&
 		sameTime(a.StartedAt, b.StartedAt) && sameTime(a.FinishedAt, b.FinishedAt) && same(a.ExitCode, b.ExitCode) && same(a.ImageDigest, b.ImageDigest) &&
 		same(a.MemoryUsedBytes, b.MemoryUsedBytes) && same(a.Problem, b.Problem) && same(a.InspectHash, b.InspectHash) && same(a.LimitMb, b.LimitMb) &&
 		same(a.LimitChange, b.LimitChange) && same(was, pull), nil
