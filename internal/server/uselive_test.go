@@ -69,6 +69,9 @@ func (w *watcher) asks(subjects ...string) *watcher {
 // until reads until is says so, or until ready.
 func (w *watcher) until(what string, is func() bool) *watcher {
 	w.t.Helper()
+	if is() {
+		return w
+	}
 	ctx, cancel := context.WithTimeout(w.t.Context(), 20*time.Second)
 	defer cancel()
 	for {
