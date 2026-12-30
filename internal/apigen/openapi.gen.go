@@ -2082,7 +2082,8 @@ type FileSystemUsage struct {
 }
 
 // DeletedNode: A node that is no more, and what its machine still has of the platform, as far
-// as was known here. What is on a machine that never reported it is not known.
+// as was known here. What is on a machine that has left the network, or never reported it, is
+// not known and not named.
 type DeletedNode struct {
 	ID string `json:"id"`
 	// The name that it had.
@@ -6587,7 +6588,7 @@ type DeleteNodeCall struct{ isDeleteNodeCall apicall.Call }
 func (c DeleteNodeCall) Node() string { return c.isDeleteNodeCall.Text("path", "node") }
 
 // LeaveBehind is the query parameter leaveBehind. Delete it although volumes or ended
-// containers of the platform are still on the machine, as far as is known.
+// containers of the platform are still on the machine, or nobody knows whether.
 func (c DeleteNodeCall) LeaveBehind() (*bool, error) {
 	return apicall.Optional(c.isDeleteNodeCall, "query", "leaveBehind", apicall.Bool)
 }
@@ -6620,8 +6621,8 @@ func DeleteNode404(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apic
 // DeleteNode409 answers 409. has-containers: containers have their place there; has-services:
 // it is the last manager of the swarm of services, or tasks run there; has-allotments:
 // services still have an allotment there; share-in-use: other nodes or the devices use its
-// network; has-leftovers: volumes, or containers that were given up, are still there, and
-// leaveBehind is not set
+// network; has-leftovers: volumes, or containers that were given up, are still there, or it
+// is not known whether, as after removeNode; and leaveBehind is not set
 func DeleteNode409(body Problem) DeleteNodeAnswer { return DeleteNodeAnswer{apicall.JSON(409, body)} }
 
 // OpRevokeJoinToken is the operation revokeJoinToken.

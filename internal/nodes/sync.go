@@ -109,7 +109,19 @@ func (n *Nodes) Sync(ctx context.Context) error {
 				taken[*id] = true
 			}
 		}
+		held := n.heldNames(ctx, targets, nodes, func(target system.Target) (id, before string, ok bool) {
+			node := nodeOf(target)
+			if node == nil {
+				return "", "", false
+			}
+			row, known := seen[target.ID]
+			// Only while the node has the name of its target: one that was renamed here keeps its own.
+			return *node, row.Name, known && target.Name != row.Name && byID[*node].TargetName == row.Name
+		})
 		for _, target := range targets {
+			if held[target.ID] {
+				continue // with its name of before in system_target, so that the next sync tries again
+			}
 			row, known := seen[target.ID]
 			id := nodeOf(target)
 			if id == nil { // the machine can be here already: made here, or with a target that was deleted since
@@ -125,7 +137,6 @@ func (n *Nodes) Sync(ctx context.Context) error {
 				}
 				id = &target.ID
 			case id != nil && known && target.Name != row.Name && byID[*id].TargetName == row.Name:
-				// Only while the node has the name of its target: one that was renamed here keeps its own.
 				if err := t.tell(ctx, changeName, *id); err != nil {
 					return err
 				}
@@ -142,6 +153,41 @@ func (n *Nodes) Sync(ctx context.Context) error {
 		}
 		return n.rename(ctx, t)
 	})
+}
+
+// heldNames are the targets whose new name another node has, or gets now. Their nodes keep the name that they have, as they would have
+// none in the DNS otherwise. follows says of a target which node has its name of before, if one follows it.
+func (n *Nodes) heldNames(ctx context.Context, targets []system.Target, nodes []store.Node, follows func(system.Target) (id, before string, ok bool)) map[string]bool {
+	wanted, count := map[string]string{}, map[string]int{} // the name of each node after this sync, and how many want a name
+	want := func(id, name string) {
+		if was, ok := wanted[id]; ok {
+			count[was]--
+		}
+		wanted[id] = name
+		count[name]++
+	}
+	for _, node := range nodes {
+		want(node.ID, node.TargetName)
+	}
+	for _, target := range targets {
+		if id, _, ok := follows(target); ok {
+			want(id, target.Name)
+		}
+	}
+	held := map[string]bool{}
+	for again := true; again; { // a name that is kept can be what another one was to get
+		again = false
+		for _, target := range targets {
+			id, before, ok := follows(target)
+			if !ok || held[target.ID] || count[target.Name] < 2 {
+				continue
+			}
+			want(id, before)
+			held[target.ID], again = true, true
+			n.Log.WarnContext(ctx, "a node keeps its name, because another node has the new name of its target", "node", id, "name", before, "target", target.Name)
+		}
+	}
+	return held
 }
 
 // rename gives every node the name that it is to have (target_name) as its DNS name, if that is a DNS label and no other node has it. A node

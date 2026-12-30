@@ -3023,9 +3023,9 @@ A name is a DNS label, so 1 to 63 characters of `a-z`, `0-9` and `-`, with none 
 | `has-services` | it is the last manager here of a swarm with services that are wanted, or tasks of a swarm run on it |
 | `has-allotments` | services still have an allotment there (section 14.11). The lists of other services, such as the placement of qits-workspaces, are not known here |
 | `share-in-use` | other nodes use its shared network, or it is the entrance of the devices |
-| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine. With `?leaveBehind=true` it is deleted all the same |
+| `has-leftovers` | volumes, or given-up containers whose end it has not confirmed, are still on the machine; or it is not known whether, because the machine has left the network or its agent has not reported its volumes. With `?leaveBehind=true` it is deleted all the same |
 
-**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known. The agent, the
+**Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known: nothing for a machine that had left the network, so delete a node without removing it first. The agent, the
 images and the directories below `/srv` stay too. The agent is not heard any more; `sudo nodes-agent uninstall` takes it away.
 
 **While qits-system has targets**, both lists agree in one direction:
@@ -3033,4 +3033,5 @@ images and the directories below `/srv` stay too. The agent is not heard any mor
 - A new target gives a node, with the target's id. When a node of its name is there and has no target, that node is the target's, and no second one is made.
 - A deleted target changes nothing here. A deleted node does not come back with its target.
 - A node follows the new name of its target until it is renamed here. From then on its name here counts, and that of the target stays as it was.
+- When another node has the new name of the target, the node keeps its name of before, and a warning is logged. It follows once the name is free.
 - The calls take the id of the target for the node too, also where the two differ.
