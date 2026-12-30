@@ -22,11 +22,21 @@ type ResizeRecord struct {
 	Cols, Rows int
 }
 
+// ExecRecord records a container exec request received by the fake Docker engine.
+type ExecRecord struct {
+	ID, ContainerID                              string
+	Cmd, Env                                     []string
+	AttachStdin, AttachStdout, AttachStderr, Tty bool
+	Started, Detach, StartTty                    bool
+}
+
 type execInstance struct {
-	id, containerID string
-	cmd, env        []string
-	running         bool
-	exitCode        int
+	id, containerID                              string
+	cmd, env                                     []string
+	attachStdin, attachStdout, attachStderr, tty bool
+	started, detach, startTty                    bool
+	running                                      bool
+	exitCode                                     int
 }
 
 type attachInstance struct {
@@ -34,11 +44,18 @@ type attachInstance struct {
 	started     chan struct{}
 }
 
-// OnExec sets a custom handler for container exec sessions in tests.
+// OnExec sets a custom handler for interactive/attached container exec sessions in tests.
 func (e *Engine) OnExec(fn ExecHandler) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.onExec = fn
+}
+
+// OnExecRun sets a custom handler for non-interactive unattached container execs in tests.
+func (e *Engine) OnExecRun(fn ExecHandler) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onExecRun = fn
 }
 
 // OnAttach sets a custom handler for attached container sessions in tests.
@@ -46,6 +63,33 @@ func (e *Engine) OnAttach(fn AttachHandler) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.onAttach = fn
+}
+
+// Execs returns a snapshot of all container exec requests received by the fake engine.
+func (e *Engine) Execs() []ExecRecord {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]ExecRecord, 0, len(e.execOrder))
+	for _, id := range e.execOrder {
+		ex := e.execs[id]
+		if ex == nil {
+			continue
+		}
+		out = append(out, ExecRecord{
+			ID:           ex.id,
+			ContainerID:  ex.containerID,
+			Cmd:          append([]string(nil), ex.cmd...),
+			Env:          append([]string(nil), ex.env...),
+			AttachStdin:  ex.attachStdin,
+			AttachStdout: ex.attachStdout,
+			AttachStderr: ex.attachStderr,
+			Tty:          ex.tty,
+			Started:      ex.started,
+			Detach:       ex.detach,
+			StartTty:     ex.startTty,
+		})
+	}
+	return out
 }
 
 // Resizes returns a snapshot of all PTY resize calls received by the fake engine.
@@ -74,8 +118,18 @@ func (e *Engine) createExec(c call, containerRef string) error {
 	if !ctr.state.Running {
 		return refuse(409, "Container %s is not running", ctr.id)
 	}
-	ex := &execInstance{id: newID(), containerID: ctr.id, cmd: body.Cmd, env: body.Env}
+	ex := &execInstance{
+		id:           newID(),
+		containerID:  ctr.id,
+		cmd:          body.Cmd,
+		env:          body.Env,
+		attachStdin:  body.AttachStdin,
+		attachStdout: body.AttachStdout,
+		attachStderr: body.AttachStderr,
+		tty:          body.Tty,
+	}
 	e.execs[ex.id] = ex
+	e.execOrder = append(e.execOrder, ex.id)
 	answer(c.w, 201, map[string]string{"Id": ex.id})
 	return nil
 }
@@ -93,9 +147,24 @@ func (e *Engine) startExec(c call, execID string) error {
 		e.mu.Unlock()
 		return refuse(404, "No such exec instance: %s", execID)
 	}
+	ex.started = true
+	ex.detach = body.Detach
+	ex.startTty = body.Tty
 	ex.running = true
+	attached := ex.tty || ex.attachStdin || ex.attachStdout || ex.attachStderr
 	handler := e.onExec
+	if !attached {
+		handler = e.onExecRun
+	}
 	e.mu.Unlock()
+
+	if body.Detach {
+		e.mu.Lock()
+		ex.running = false
+		e.mu.Unlock()
+		c.w.WriteHeader(http.StatusOK)
+		return nil
+	}
 
 	conn, br, err := hijackHTTP(c.w)
 	if err != nil {
@@ -107,7 +176,7 @@ func (e *Engine) startExec(c call, execID string) error {
 	code := 0
 	if handler != nil {
 		code = handler(ex.containerID, ex.cmd, ex.env, rw)
-	} else {
+	} else if attached {
 		code = defaultFakePTY(rw)
 	}
 	e.mu.Lock()
