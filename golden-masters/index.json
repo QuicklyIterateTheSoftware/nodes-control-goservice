@@ -6970,6 +6970,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt",
               "$.stoppedBy.since"
             ],
@@ -6994,6 +6995,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
@@ -7028,6 +7030,7 @@
             ],
             "instants": [
               "$.nodes[*].askedAt",
+              "$.nodes[*].behindSince",
               "$.nodes[*].updaterAskedAt"
             ],
             "strings": [],
