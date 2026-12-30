@@ -2920,8 +2920,12 @@ components:
         subnet: { type: string }
         ports:
           type: array
-          description: TCP.
+          description: "Open-to-all TCP ports."
           items: { type: integer, format: int32 }
+        restrictedPorts:
+          type: array
+          description: "TCP ports that only named nodes may reach, by port. Left out when none."
+          items: { $ref: "#/components/schemas/RestrictedPort" }
         dns: { type: [string, "null"] }
         setAt: { type: string, format: date-time }
         setBy: { type: string }
@@ -2963,9 +2967,33 @@ components:
         ports:
           type: array
           maxItems: 16
-          description: "The TCP ports of the services that can be reached. Left out: 443."
+          description: "The TCP ports of the services that every user may reach. Left out: 443."
           items: { type: integer, format: int32, minimum: 1, maximum: 65535 }
+        restrictedPorts:
+          type: array
+          maxItems: 16
+          description: "TCP ports of the services that only named nodes may reach. Port 443 is refused."
+          items: { $ref: "#/components/schemas/RestrictedPortRequest" }
         dns: { type: [string, "null"], description: "The service in the network that answers DNS, with its port, such as dns:53. It answers at port 53 of the first address of the subnet." }
+    RestrictedPortRequest:
+      type: object
+      required: [port, nodes]
+      properties:
+        port: { type: integer, format: int32, minimum: 1, maximum: 65535, description: "The TCP port. Port 443 is refused because devices reach it through the entrance." }
+        nodes:
+          type: array
+          minItems: 1
+          description: "The nodes that may reach this port, by target or id."
+          items: { type: string }
+    RestrictedPort:
+      type: object
+      required: [port, nodes]
+      properties:
+        port: { type: integer, format: int32 }
+        nodes:
+          type: array
+          description: "The nodes that may reach this port, by target."
+          items: { $ref: "#/components/schemas/NodeRef" }
     ShareState:
       type: string
       enum: [waiting, working, failed]
@@ -3520,9 +3548,22 @@ components:
         subnet: { type: string }
         ports:
           type: array
-          description: TCP.
+          description: "Open-to-all TCP ports."
+          items: { type: integer, format: int32 }
+        restrictedPorts:
+          type: array
+          description: "TCP ports that only named nodes may reach. Left out when none."
           items: { type: integer, format: int32 }
         dns: { type: [string, "null"] }
+    OwnRestrictedPort:
+      type: object
+      required: [port, nodes]
+      properties:
+        port: { type: integer, format: int32 }
+        nodes:
+          type: array
+          description: "The VPN addresses of the joined named nodes that may reach this port."
+          items: { type: string }
     OwnShare:
       type: object
       required: [network, subnet, ports, dns, users]
@@ -3531,8 +3572,12 @@ components:
         subnet: { type: string }
         ports:
           type: array
-          description: TCP.
+          description: "Open-to-all TCP ports."
           items: { type: integer, format: int32 }
+        restrictedPorts:
+          type: array
+          description: "TCP ports that only named nodes may reach, with the VPN addresses of joined named nodes. Left out when none."
+          items: { $ref: "#/components/schemas/OwnRestrictedPort" }
         dns: { type: [string, "null"] }
         users:
           type: array

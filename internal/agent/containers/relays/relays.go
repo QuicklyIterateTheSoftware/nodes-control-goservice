@@ -300,7 +300,7 @@ func (l *Loop) writeShare(ctx context.Context, w *control.SharedNetwork, n engin
 	if raw, err := statefile.Read(path, wire.MaxShare); err == nil {
 		before, _ = wire.ParseShare(raw)
 	}
-	now := wire.Share{Subnet: w.Subnet, Ports: w.Ports, DNS: w.DNS, Services: []netip.Addr{}}
+	now := wire.Share{Subnet: w.Subnet, Ports: w.Ports, CheckPorts: w.CheckPorts, DNS: w.DNS, Services: []netip.Addr{}}
 	all, failed := l.docker.Services(ctx)
 	for _, s := range all {
 		for _, v := range s.VirtualIPs {

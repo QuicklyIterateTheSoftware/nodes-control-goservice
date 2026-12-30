@@ -154,9 +154,20 @@ func (n *Nodes) drop(ctx context.Context, t *tx, id string) error {
 	if err := n.loseEntrance(ctx, t, node, lostDeleted); err != nil {
 		return err
 	}
+	sharers, err := t.SharersAllowingNode(ctx, id)
+	if err != nil {
+		return err
+	}
 	deleted, err := t.DeleteNode(ctx, id) // its containers here too
 	if err != nil || deleted == 0 {
 		return err
+	}
+	for _, sharer := range sharers {
+		if sharer != id {
+			if err := n.shareChanged(ctx, t, sharer); err != nil {
+				return err
+			}
+		}
 	}
 	n.Log.InfoContext(ctx, "a node is deleted with its target", "node", id)
 	if err := t.tell(ctx, changeDeleted, id); err != nil {

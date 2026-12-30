@@ -16,15 +16,26 @@ const (
 	appsCheck = "10.231.7.33:443"
 )
 
+type restrictedPort struct {
+	Port  int
+	Nodes []struct{ Target string }
+}
+
+type ownRestrictedPort struct {
+	Port  int
+	Nodes []string
+}
+
 type share struct {
 	Node            struct{ Target string }
 	Network, Subnet string
 	Ports           []int
+	RestrictedPorts []restrictedPort
 	Dns, State      *string
 	UploadLimit     *uploadLimit
 	Services        *int
 	Check, Problem  *string
-	Uses []struct {
+	Uses            []struct {
 		Node           struct{ Target string }
 		Setting, Trial string
 		Seconds        int
@@ -38,13 +49,17 @@ type share struct {
 type wantedShare struct {
 	Network, Subnet string
 	Ports           []int
+	RestrictedPorts []int
 	Dns             *string
 }
 
 type ownShare struct {
-	wantedShare
-	Users       []string
-	UploadLimit *uploadLimit
+	Network, Subnet string
+	Ports           []int
+	RestrictedPorts []ownRestrictedPort
+	Dns             *string
+	Users           []string
+	UploadLimit     *uploadLimit
 }
 
 type uploadLimit struct {
@@ -174,7 +189,7 @@ func TestAShareReachesTheListsAndNobodyUsesIt(t *testing.T) {
 	if len(mine.Self.Shares) != 1 || mine.Self.Shares[0].Users == nil || len(mine.Self.Shares[0].Users) != 0 {
 		t.Fatalf("a share that nobody uses: %+v", mine.Self)
 	}
-	check("the peer list", mine.Self.Shares[0].wantedShare)
+	check("the peer list", wantedShare{Network: mine.Self.Shares[0].Network, Subnet: mine.Self.Shares[0].Subnet, Ports: mine.Self.Shares[0].Ports, Dns: mine.Self.Shares[0].Dns})
 	var wanted struct{ Shares []wantedShare }
 	alpha.Must(t, "", "GET", wantedPath, nil, &wanted, alpha.headers(t)...)
 	check("the wanted list", wanted.Shares...)
@@ -947,5 +962,135 @@ func TestAutoShareUseRejoinKeys(t *testing.T) {
 	beta.tells(t, using(second, "passed", nil))
 	if list, _ := beta.peers(t); len(list.Self.Uses) != 1 || list.Self.Uses[0].State != "on" || list.Self.Uses[0].ID != second {
 		t.Fatalf("new-key auto-trial did not confirm on: %+v", list.Self)
+	}
+}
+
+func TestRestrictedPorts(t *testing.T) {
+	e, alpha, beta, _ := sharing(t)
+	e.Sync(t, "alpha", "beta", "gamma", "unjoined")
+
+	// Validation refusals.
+	refuse := func(wantStatus int, wantCode string, body map[string]any) {
+		t.Helper()
+		status, _, raw := e.Call(t, testkit.Admin, "PUT", sharePath("alpha"), apps(body), nil...)
+		if status != wantStatus || !strings.Contains(string(raw), `"`+wantCode+`"`) {
+			t.Errorf("got %d %s, want %d %s", status, raw, wantStatus, wantCode)
+		}
+	}
+	// Port 443 is refused in restrictedPorts.
+	refuse(400, "invalid-request", map[string]any{"ports": []int{}, "restrictedPorts": []any{map[string]any{"port": 443, "nodes": []string{"beta"}}}})
+	// Empty nodes list is refused.
+	refuse(400, "invalid-request", map[string]any{"restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{}}}})
+	// Duplicate port in restrictedPorts is refused.
+	refuse(400, "invalid-request", map[string]any{"restrictedPorts": []any{
+		map[string]any{"port": 5432, "nodes": []string{"beta"}},
+		map[string]any{"port": 5432, "nodes": []string{"gamma"}},
+	}})
+	// Overlap between ports and restrictedPorts is refused.
+	refuse(400, "invalid-request", map[string]any{"ports": []int{443, 5432}, "restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{"beta"}}}})
+	// Empty ports and empty restrictedPorts is refused.
+	refuse(400, "invalid-request", map[string]any{"ports": []int{}})
+	// Total > 16 is refused.
+	tooMany := make([]int, 16)
+	for i := range tooMany {
+		tooMany[i] = 8000 + i
+	}
+	refuse(400, "invalid-request", map[string]any{"ports": tooMany, "restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{"beta"}}}})
+	// Unknown node returns 404 unknown-node.
+	refuse(404, "unknown-node", map[string]any{"restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{"no-such-node"}}}})
+
+	// Create share with open 443 (default) and restricted 5432 + 6379 (with duplicate node deduplicated and unsorted input).
+	s := putShare(t, e, map[string]any{"restrictedPorts": []any{
+		map[string]any{"port": 6379, "nodes": []string{"unjoined"}},
+		map[string]any{"port": 5432, "nodes": []string{"gamma", "beta", "beta"}},
+	}})
+	if !slices.Equal(s.Ports, []int{443}) || len(s.RestrictedPorts) != 2 ||
+		s.RestrictedPorts[0].Port != 5432 || len(s.RestrictedPorts[0].Nodes) != 2 ||
+		s.RestrictedPorts[0].Nodes[0].Target != "beta" || s.RestrictedPorts[0].Nodes[1].Target != "gamma" ||
+		s.RestrictedPorts[1].Port != 6379 || len(s.RestrictedPorts[1].Nodes) != 1 || s.RestrictedPorts[1].Nodes[0].Target != "unjoined" {
+		t.Fatalf("unexpected share: %+v", s)
+	}
+
+	// WantedShare keeps open ports in ports and restricted ports in restrictedPorts (older-agent fail-closed).
+	var wanted struct{ Shares []wantedShare }
+	alpha.Must(t, "", "GET", wantedPath, nil, &wanted, alpha.headers(t)...)
+	if len(wanted.Shares) != 1 || !slices.Equal(wanted.Shares[0].Ports, []int{443}) || !slices.Equal(wanted.Shares[0].RestrictedPorts, []int{5432, 6379}) {
+		t.Fatalf("wanted shares: %+v", wanted.Shares)
+	}
+
+	// OwnShare in PeerList has VPN IPs of joined named nodes, and empty slice for unjoined-only port.
+	peers, _ := alpha.peers(t)
+	if len(peers.Self.Shares) != 1 || !slices.Equal(peers.Self.Shares[0].Ports, []int{443}) || len(peers.Self.Shares[0].RestrictedPorts) != 2 {
+		t.Fatalf("own share: %+v", peers.Self.Shares)
+	}
+	rp5432, rp6379 := peers.Self.Shares[0].RestrictedPorts[0], peers.Self.Shares[0].RestrictedPorts[1]
+	if rp5432.Port != 5432 || len(rp5432.Nodes) != 2 || rp6379.Port != 6379 || rp6379.Nodes == nil || len(rp6379.Nodes) != 0 {
+		t.Fatalf("own share restrictedPorts: %+v", peers.Self.Shares[0].RestrictedPorts)
+	}
+
+	// Health check ignores restricted port 5432 when open port 443 exists, accepts 443.
+	alpha.tells(t, shared("working", "10.231.7.33:5432", nil))
+	if got := listShares(t, e)[0]; got.Check != nil {
+		t.Fatalf("restricted port hijacked check: %+v", *got.Check)
+	}
+	alpha.tells(t, shared("working", appsCheck, nil))
+	if got := listShares(t, e)[0]; got.Check == nil || *got.Check != appsCheck {
+		t.Fatalf("open port check not accepted: %+v", got.Check)
+	}
+
+	// Put beta on the share so the share is in use.
+	trial := use(t, e, "beta", "trial").Uses[0].Trial
+	beta.tells(t, using(trial, "passed", nil))
+	use(t, e, "beta", "on")
+
+	// While in use: removing open port 443 or moving it is refused (409 share-in-use).
+	refuse(409, "share-in-use", map[string]any{"ports": []int{}, "restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{"beta"}}}})
+	// While in use: adding, changing, removing restricted ports, or moving one to open ports ALL succeed.
+	s = putShare(t, e, map[string]any{"ports": []int{443}, "restrictedPorts": []any{
+		map[string]any{"port": 5432, "nodes": []string{"beta"}},
+		map[string]any{"port": 5433, "nodes": []string{"gamma"}},
+	}})
+	if len(s.RestrictedPorts) != 2 || len(s.RestrictedPorts[0].Nodes) != 1 || s.RestrictedPorts[0].Nodes[0].Target != "beta" {
+		t.Fatalf("live modify failed: %+v", s.RestrictedPorts)
+	}
+	// Move 5433 to open ports and remove 5432 while in use.
+	s = putShare(t, e, map[string]any{"ports": []int{443, 5433}})
+	if !slices.Equal(s.Ports, []int{443, 5433}) || len(s.RestrictedPorts) != 0 {
+		t.Fatalf("live move/remove failed: %+v", s)
+	}
+	// When empty, restrictedPorts is omitted from JSON.
+	_, rawPeers := alpha.peers(t)
+	if strings.Contains(rawPeers, "restrictedPorts") {
+		t.Errorf("empty restrictedPorts not omitted in peers: %s", rawPeers)
+	}
+
+	// Turn beta off so we can test restricted-only share (ports: []) and cascade on node deletion.
+	use(t, e, "beta", "off")
+	s = putShare(t, e, map[string]any{"ports": []int{}, "restrictedPorts": []any{map[string]any{"port": 5432, "nodes": []string{"unjoined"}}}})
+	if len(s.Ports) != 0 || len(s.RestrictedPorts) != 1 {
+		t.Fatalf("restricted-only share: %+v", s)
+	}
+	// WantedShare has empty ports [] so an older agent skips the share (fail-closed).
+	alpha.Must(t, "", "GET", wantedPath, nil, &wanted, alpha.headers(t)...)
+	if len(wanted.Shares) != 1 || len(wanted.Shares[0].Ports) != 0 || !slices.Equal(wanted.Shares[0].RestrictedPorts, []int{5432}) {
+		t.Fatalf("restricted-only wanted: %+v", wanted.Shares)
+	}
+	// Health check accepts restricted port 5432 when no open ports exist.
+	alpha.tells(t, shared("working", "10.231.7.33:5432", nil))
+	if got := listShares(t, e)[0]; got.Check == nil || *got.Check != "10.231.7.33:5432" {
+		t.Fatalf("restricted-only check not accepted: %+v", got.Check)
+	}
+
+	// Deleting the last named node cascades and closes the restricted port automatically.
+	if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(4)); err != nil {
+		t.Fatal(err)
+	}
+	if got := listShares(t, e)[0]; len(got.RestrictedPorts) != 0 {
+		t.Fatalf("deleting last named node did not close port: %+v", got.RestrictedPorts)
+	}
+	var wantedAfter struct{ Shares []wantedShare }
+	alpha.Must(t, "", "GET", wantedPath, nil, &wantedAfter, alpha.headers(t)...)
+	if len(wantedAfter.Shares) != 1 || len(wantedAfter.Shares[0].RestrictedPorts) != 0 {
+		t.Fatalf("wanted still lists closed port after node delete: %+v", wantedAfter.Shares)
 	}
 }
