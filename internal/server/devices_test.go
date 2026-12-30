@@ -628,11 +628,6 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 			e.Join(t, "alpha", "new")
 		}},
 		"joined with new keys": {"alpha joined again with new keys", func(t *testing.T, e *testkit.Env) { e.Join(t, "alpha", "new") }},
-		"its target deleted": {"alpha was deleted", func(t *testing.T, e *testkit.Env) {
-			if err := e.Nodes.TargetDeleted(t.Context(), testkit.ID(1)); err != nil {
-				t.Fatal(err)
-			}
-		}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			e, _, _ := entrance(t)
@@ -654,6 +649,10 @@ func TestTheEntranceEndsWithItsMachine(t *testing.T) {
 			}
 		})
 	}
+	t.Run("it is not deleted meanwhile", func(t *testing.T) {
+		e, _, _ := entrance(t)
+		e.Refused(t, 409, "share-in-use", testkit.Admin, "DELETE", "/nodes/api/nodes/alpha/entry?leaveBehind=true", nil)
+	})
 	t.Run("the same machine joins again", func(t *testing.T) {
 		e, _, _ := entrance(t)
 		e.Join(t, "alpha", "alpha")

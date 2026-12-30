@@ -32,20 +32,3 @@ func TestTargets(t *testing.T) {
 		}
 	}
 }
-
-// Only qits-system's own "no" deletes a node.
-func TestExists(t *testing.T) {
-	if yes, err := client(t, 200, `{"id":"1","name":"a"}`).Exists(t.Context(), "1"); !yes || err != nil {
-		t.Errorf("%v, %v", yes, err)
-	}
-	if yes, err := client(t, 404, `{"message":"No target 1"}`).Exists(t.Context(), "1"); yes || err != nil {
-		t.Errorf("%v, %v", yes, err)
-	}
-	for name, c := range map[string]*Client{
-		"a proxy's 404": client(t, 404, "404 page not found"), "an error": client(t, 503, ""), "another target": client(t, 200, `{"id":"2"}`),
-	} {
-		if _, err := c.Exists(t.Context(), "1"); err == nil {
-			t.Error(name, "is an answer")
-		}
-	}
-}

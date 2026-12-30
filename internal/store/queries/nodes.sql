@@ -16,11 +16,23 @@ SELECT * FROM node WHERE id = $1;
 -- name: GetNodeByTargetName :one
 SELECT * FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1;
 
--- name: PutTarget :exec
+-- name: InsertNode :exec
 -- Once the allotments of any node apply, those of a new one do from the start: it takes no work until somebody says whose.
 INSERT INTO node (id, target_name, name_problem, revision, allotments_apply)
-VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply))
-ON CONFLICT (id) DO UPDATE SET target_name = excluded.target_name;
+VALUES ($1, $2, 'in-use', 0, EXISTS (SELECT FROM node n WHERE n.allotments_apply));
+
+-- name: SetTargetName :exec
+UPDATE node SET target_name = $2 WHERE id = $1;
+
+-- name: ListSystemTargets :many
+SELECT * FROM system_target;
+
+-- name: PutSystemTarget :exec
+INSERT INTO system_target (id, name, node_id) VALUES ($1, $2, $3)
+ON CONFLICT (id) DO UPDATE SET name = excluded.name, node_id = excluded.node_id;
+
+-- name: GetNodeOfSystemTarget :one
+SELECT * FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1);
 
 -- name: SetName :exec
 UPDATE node SET name = $2, name_problem = $3, revision = $4 WHERE id = $1;
@@ -48,6 +60,10 @@ UPDATE node SET proxy = $2 WHERE id = $1;
 -- name: SetLastContact :exec
 UPDATE node SET last_contact_at = sqlc.arg(now)::timestamptz
 WHERE id = $1 AND (last_contact_at IS NULL OR last_contact_at < sqlc.arg(before)::timestamptz);
+
+-- name: AllowDeletingNodes :exec
+-- Until the transaction ends: the trigger node_stays keeps every node else.
+SELECT set_config('nodes.delete', 'on', true);
 
 -- name: DeleteNode :execrows
 DELETE FROM node WHERE id = $1;

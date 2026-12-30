@@ -1143,6 +1143,41 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/putNodeName.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 404,
+          "file": "no-such-target-asked-by-an-admin/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -1718,6 +1753,49 @@
             "instants": [
               "$.generatedAt"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/putNodeName.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.joinedAt",
+              "$.lastContactAt",
+              "$.report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry?leaveBehind=true",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/deleteNode.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -2906,6 +2984,51 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "createNode",
+          "method": "POST",
+          "path": "/nodes/api/nodes",
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/createNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/putNodeName.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "status": 401,
+          "file": "nodes-asked-without-a-sign-in/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3961,6 +4084,60 @@
           "operationId": "endMaintenanceOccurrence",
           "method": "DELETE",
           "path": "/nodes/api/nodes/{node}/maintenance/schedules/00000000-0000-4000-8000-0000000000ff/occurrence",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createNode",
+          "method": "POST",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "buildbox"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
           "headers": {
             "Authorization": "{authorization}"
           },
@@ -5099,6 +5276,60 @@
           },
           "status": 400,
           "file": "nodes-asked-by-an-admin-with-wrong-values/runCleanup.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createNode",
+          "method": "POST",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "Build Box"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/createNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "Build Box"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/putNodeName.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry?leaveBehind=perhaps",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 400,
+          "file": "nodes-asked-by-an-admin-with-wrong-values/deleteNode.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -8074,6 +8305,22 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-running-container-asked-by-an-admin/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -8894,6 +9141,22 @@
               "$.deleteAt",
               "$.since"
             ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-container-that-was-given-up-asked-by-an-admin/deleteNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "listFilteredTo": null
           }
@@ -13341,6 +13604,22 @@
           },
           "status": 409,
           "file": "a-healthy-service-asked-by-an-admin/rollBackService.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-healthy-service-asked-by-an-admin/deleteNode.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -20772,7 +21051,8 @@
                       "error": null,
                       "exitCode": null,
                       "image": "registry.example.org/example:1",
-                      "container": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3"
+                      "container": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3",
+                      "deployment": "deployment-1"
                     }
                   ],
                   "result": {
@@ -21097,7 +21377,8 @@
                       "error": null,
                       "exitCode": null,
                       "image": "registry.example.org/example:1",
-                      "container": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3"
+                      "container": "3f1c0a9be27d4586b1c0f3e2d4a5968778695a4d2e3f0c1b6854d72eb9a0c1f3",
+                      "deployment": "deployment-1"
                     }
                   ],
                   "result": {
@@ -22632,6 +22913,22 @@
           },
           "status": 409,
           "file": "a-shared-network-that-a-node-uses-asked-by-an-admin-about-its-node/deleteShare.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin-about-its-node/deleteNode.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -26688,6 +26985,135 @@
           },
           "status": 204,
           "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node to create or rename whose name another has, asked by an admin",
+      "slug": "a-node-to-create-or-rename-whose-name-another-has-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createNode",
+          "method": "POST",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "{other}"
+          },
+          "status": 409,
+          "file": "a-node-to-create-or-rename-whose-name-another-has-asked-by-an-admin/createNode.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeName",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/name",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "{other}"
+          },
+          "status": 409,
+          "file": "a-node-to-create-or-rename-whose-name-another-has-asked-by-an-admin/putNodeName.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createJoinToken",
+          "method": "POST",
+          "path": "/nodes/api/join-tokens",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "target": "{other}",
+            "create": true
+          },
+          "status": 409,
+          "file": "a-node-to-create-or-rename-whose-name-another-has-asked-by-an-admin/createJoinToken.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "nodes without the one that is to be created, asked by an admin",
+      "slug": "nodes-without-the-one-that-is-to-be-created-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "buildbox"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createNode",
+          "method": "POST",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "name": "{node}"
+          },
+          "status": 201,
+          "file": "nodes-without-the-one-that-is-to-be-created-asked-by-an-admin/createNode.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node that has allotments, asked by an admin who deletes it",
+      "slug": "a-node-that-has-allotments-asked-by-an-admin-who-deletes-it",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deleteNode",
+          "method": "DELETE",
+          "path": "/nodes/api/nodes/{node}/entry",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 409,
+          "file": "a-node-that-has-allotments-asked-by-an-admin-who-deletes-it/deleteNode.json",
           "frozen": {
             "ids": [],
             "instants": [],

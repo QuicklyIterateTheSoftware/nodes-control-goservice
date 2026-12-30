@@ -223,7 +223,7 @@ func (d servicesRead) viewTasks(ctx context.Context, q *store.Queries, s store.S
 	}
 	for _, t := range tasks {
 		v := apigen.ServiceTask{ID: t.ID, Slot: t.Slot, Node: d.taskNode(s.SwarmID, t.NodeID), Wanted: t.Wanted, State: t.State, Since: t.Since, Error: t.Error,
-			Image: t.Image, Container: t.Container, Health: apigen.ContainerHealthNone, ExitCode: t.ExitCode, OutOfMemory: false}
+			Image: t.Image, Container: t.Container, Deployment: t.Deployment, Health: apigen.ContainerHealthNone, ExitCode: t.ExitCode, OutOfMemory: false}
 		if i := slices.IndexFunc(containers, func(c store.TaskContainer) bool { return c.Task == t.ID }); i >= 0 {
 			c := containers[i]
 			if v.Health, err = apigen.ParseContainerHealth(c.Health); err != nil {

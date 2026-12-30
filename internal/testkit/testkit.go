@@ -190,7 +190,8 @@ func (e *Env) Reset(t testing.TB) {
 	e.Nodes.Usage = nil
 	e.Exec(t, "DELETE FROM service")
 	e.Exec(t, "DELETE FROM swarm")
-	e.Exec(t, "DELETE FROM node")
+	e.Exec(t, "DELETE FROM system_target")
+	e.Exec(t, "SELECT set_config('nodes.delete', 'on', true); DELETE FROM node") // without arguments it is one transaction
 	e.Exec(t, "DELETE FROM device")
 	e.Exec(t, "DELETE FROM device_entrance_lost")
 	e.Exec(t, "DELETE FROM deleted_person")
@@ -250,6 +251,12 @@ func (e *Env) Sync(t testing.TB, names ...string) {
 	if err := e.Nodes.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Delete deletes a node from the list, whatever is still on its machine.
+func (e *Env) Delete(t testing.TB, node string) {
+	t.Helper()
+	e.Must(t, Admin, "DELETE", "/nodes/api/nodes/"+node+"/entry?leaveBehind=true", nil, nil)
 }
 
 // Gateway makes target a gateway, once it joins.
@@ -674,7 +681,6 @@ func (s *Told) Take() [][]nodes.Changes {
 type System struct {
 	mu      sync.Mutex
 	targets []system.Target
-	hidden  bool
 	err     error
 }
 
@@ -682,14 +688,7 @@ type System struct {
 func (s *System) Set(targets ...system.Target) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.targets, s.hidden = targets, false
-}
-
-// HideInList leaves the first target out of the list only.
-func (s *System) HideInList() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.hidden = true
+	s.targets = targets
 }
 
 // Fail lets every read fail; nil ends it.
@@ -702,16 +701,7 @@ func (s *System) Fail(err error) {
 func (s *System) Targets(context.Context) ([]system.Target, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.hidden {
-		return slices.Clone(s.targets[1:]), s.err
-	}
 	return slices.Clone(s.targets), s.err
-}
-
-func (s *System) Exists(_ context.Context, id string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.ContainsFunc(s.targets, func(t system.Target) bool { return t.ID == id }), s.err
 }
 
 // Clock stands still.
