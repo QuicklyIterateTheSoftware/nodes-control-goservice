@@ -1805,7 +1805,7 @@ The roles are those of section 14: five may read, and only `qits:admin`, `qits:a
 - **A deployment is decided once.** When the definition of this `deployment` has a result other than `pending`, another request with it changes nothing, whatever else it says: no new generation, the stored definition stays,
   and the answer is `200` with the service as it is. So a caller that lost the result, or that builds its definition from what it finds and says it in other words the next time, never starts a version again that was rolled back.
   - **The result** is `result` of the answer while that generation is the present one, and in any case the newest one with the operation `deploy` and no `returnsTo` in `results?deployment=`. Read it there before you ask again.
-  - `superseded` is a result too. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
+  - `superseded` is a result too, but it counts only when the deployment has no other one: nobody began that request. Those of a takeover, a restart, a change of `replicas` and a rollback (section 16.8) decide nothing about a definition with the same word.
   - **One exception:** the last deployment that was `healthy` is taken again while the newest definition of the service is `failed`. That is how a consumer puts back what ran, by its own name. If it fails then, that is its result.
     An older one that was `healthy` is not taken again: request its definition with another `deployment`.
     After a rollback that got `healthy` (section 16.8) there can be two: the last one that was requested and was `healthy`, and the one whose definition the rollback put back.
@@ -1858,7 +1858,7 @@ no manager had heard of the service yet: it is unknown at once then.
 |---|---|
 | `pending` | not begun, or not decided yet |
 | `healthy` | all tasks run this version, and are healthy where it has a health check. `kept` says that they are the old ones |
-| `rolled-back` | Swarm has put the version before back. That one runs |
+| `rolled-back` | Swarm has put the version before back. That one runs, and has for `update.monitorSeconds` |
 | `failed` | it was not applied, or did not get healthy in time. `problem` says why. What there is of it stays |
 | `superseded` | the next request came before this one was begun |
 
@@ -1870,8 +1870,13 @@ no manager had heard of the service yet: it is unknown at once then.
 - **A version is tried once.** After `rolled-back` or `failed` nothing is tried again until somebody sends another request.
 - It is stored here, so a consumer that was restarted still finds it. `timeoutSeconds` (180) is the time for one task. Each further replica adds the time that its health
   check may take. When Swarm is rolling back at that moment, the agent waits as long once more.
-- **When Swarm pauses its rollback,** as it does at the first task of the old version that fails, the agent goes on watching for the same time, as Swarm still starts tasks again. The result is `rolled-back` once all tasks of the
-  old version have run for `update.monitorSeconds`. When the time is over without that, it is `failed`, and `problem` says that the old version did not come back either. Until then it is `pending`.
+- **What Swarm says of its rollback is not the result.** It pauses it at the first task of the old version that fails, and still starts tasks again. And it can say `rollback_completed` while a task of the old
+  version is only starting, or never starts. So the agent goes on watching for the same time. The result is `rolled-back` once all tasks of the old version have run for `update.monitorSeconds`: at once when they ran
+  all along. When the time is over without that, it is `failed` with the reason `unhealthy`, and `problem` says that the old version did not come back either, with the state and the error of
+  its task. When Swarm itself is not done with its rollback by then, the reason is `timeout`. An old version that runs at the end of that time, but not for long enough yet, gets up to
+  `update.monitorSeconds` more, once, and 10 seconds on top while Swarm still watches it (`rollback_started`). Until then it is `pending`. One that does not run gets no more time.
+  `failedTasks` are those of the new version with their logs, also when Swarm has forgotten them, or a log cannot be read any more, by the time of the result; only an agent that was restarted in
+  between has no more than what Swarm still has.
 
 ### 16.3 What a service shows
 
