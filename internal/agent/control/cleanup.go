@@ -22,7 +22,22 @@ type WantedCleanup struct {
 	Networks []string `json:"networks"`
 	// KeepNetworks is true when another node of the swarm cannot be asked what its containers use: the agent stops counting unused time for networks and removes none.
 	KeepNetworks bool `json:"keepNetworks,omitempty"`
+	// Run is a clean-up that somebody asked for, nil for none. It happens once.
+	Run *WantedCleanupRun `json:"run,omitempty"`
 }
+
+// WantedCleanupRun is one more look with a shorter time. With Remove what is due by that time goes; without it, it is only reported.
+type WantedCleanupRun struct {
+	ID               string `json:"id"`
+	Remove           bool   `json:"remove"`
+	UnusedForSeconds int64  `json:"unusedForSeconds"`
+}
+
+// The bounds of UnusedForSeconds of a run. The least is the pause between two looks: with less, an image would go that was pulled just now and is about to be used.
+const (
+	minRunUnused = 10 * 60
+	maxRunUnused = 30 * 24 * 3600
+)
 
 // maxUnused is a hundred years, in seconds: more is a mistake.
 const maxUnused = 100 * 365 * 24 * 3600
@@ -41,6 +56,9 @@ func parseCleanup(raw json.RawMessage) *WantedCleanup {
 	if bad(c.RegistryPrefix) {
 		c.RegistryPrefix = ""
 	}
+	if r := c.Run; r != nil && (!uuidForm.MatchString(r.ID) || r.UnusedForSeconds < minRunUnused || r.UnusedForSeconds > maxRunUnused) {
+		c.Run = nil
+	}
 	return c
 }
 
@@ -54,6 +72,37 @@ type ReportedCleanup struct {
 	Others *OtherImages `json:"others"`
 	// Removals are of the last 30 days, the newest first.
 	Removals []CleanupRemoval `json:"removals"`
+	// Run is the run that the wanted list names, nil for none and until the agent has begun it. A control service that names none may be from before them.
+	Run *ReportedCleanupRun `json:"run,omitempty"`
+}
+
+// The states of a run.
+const (
+	RunRunning = "running"
+	RunDone    = "done"
+	RunStopped = "stopped" // before it was through: Problem says why
+)
+
+// ReportedCleanupRun is how a run does. Nobody changes one that is reported: each change makes another one.
+type ReportedCleanupRun struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	// LookedAt is nil until it has looked. Things are what was due then, in the order in which they go.
+	LookedAt   *time.Time        `json:"lookedAt"`
+	Things     []CleanupDueThing `json:"things"`
+	Removed    int64             `json:"removed"`
+	FreedBytes int64             `json:"freedBytes"`
+	Failed     int64             `json:"failed"`
+	Problem    *string           `json:"problem"`
+}
+
+// CleanupDueThing is an image or a container that was due at the look of a run.
+type CleanupDueThing struct {
+	Kind             string `json:"kind"`
+	ID               string `json:"id"` // Docker's
+	Name             string `json:"name"`
+	OwnBytes         *int64 `json:"ownBytes"`
+	UnusedForSeconds int64  `json:"unusedForSeconds"`
 }
 
 // What a FoundThing and a CleanupRemoval are of.

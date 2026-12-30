@@ -95,7 +95,7 @@ func cleanCleanup(c *apigen.ReportedCleanup) error {
 			r.Problem = &none
 		}
 	}
-	return nil
+	return cleanCleanupRun(c.Run)
 }
 
 // takeCleanup takes over what a report says of the unused things. The removals add to those that are known: the agent forgets, and may

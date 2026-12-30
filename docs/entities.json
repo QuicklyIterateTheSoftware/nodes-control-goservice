@@ -188,6 +188,33 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.CleanupRun",
+      "table": "cleanup_run",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listCleanupRuns",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup/runs",
+          "dto": "CleanupRuns",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runCleanup",
+          "method": "POST",
+          "path": "/nodes/api/nodes/{node}/cleanup/runs",
+          "dto": "CleanupRunDetails",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.Container",
       "table": "container",
       "marking": "domain",
@@ -730,6 +757,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "listCleanupRuns",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup/runs",
+          "dto": "CleanupRuns",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listCleanups",
           "method": "GET",
           "path": "/nodes/api/cleanups",
@@ -790,6 +825,14 @@
           "method": "GET",
           "path": "/nodes/api/subnets",
           "dto": "SubnetOverview",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runCleanup",
+          "method": "POST",
+          "path": "/nodes/api/nodes/{node}/cleanup/runs",
+          "dto": "CleanupRunDetails",
           "kind": "schema",
           "cardinality": "single"
         }

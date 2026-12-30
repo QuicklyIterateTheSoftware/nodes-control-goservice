@@ -47,7 +47,8 @@ x-qits-action-groups:
   nodes cleanups:
     summary: "What the agents find unused on their nodes, images of this platform and stopped containers, and what they have removed of it."
     notes:
-    - "Reading is open to qits:agent and qits:desk. Nothing here removes anything: the service says with its settings whether the agents remove, or only report."
+    - "Reading is open to qits:agent and qits:desk. run needs qits:admin, qits:admin-agent or qits:desk-admin, for a dry run too."
+    - "The agents remove by themselves what is unused for a day, when the settings of the service say so. `qits nodes cleanups run` does it once with a shorter time."
   nodes mirrors:
     summary: "The mirror of each node, from which releases and image builds there read git, packages and images: who runs it, how it does, and to switch or empty it."
     notes:
@@ -123,7 +124,7 @@ components:
         abilities:
           type: array
           maxItems: 100
-          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
+          description: "What the agent can do with containers beyond its first versions: tmpfs, swap, process-sandbox (docs/contract.md, section 14.12), and cleanup-run (section 20.5). Others are kept and mean nothing here. Left out by an agent from before nodes-70, which gets no container that needs one."
           items: { type: string, maxLength: 64 }
         volumeNames:
           type: array
@@ -438,6 +439,16 @@ components:
           maxItems: 64
           description: The whole list. Empty is ping only.
           items: { $ref: "#/components/schemas/AllowedPort" }
+    CleanupDueThing:
+      type: object
+      required: [kind, id, name, ownBytes, unusedForSeconds]
+      description: "An image of this platform, or a stopped container that nobody knows, that was due at the look of a run."
+      properties:
+        kind: { $ref: "#/components/schemas/CleanupKind" }
+        id: { type: string, minLength: 1, maxLength: 128, description: "Docker's." }
+        name: { type: string, maxLength: 512, description: "The first name of the image, or its Docker id when it has none. The name of the container." }
+        ownBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What its removal alone would free: without the layers that other images share. Null: not known." }
+        unusedForSeconds: { type: integer, format: int64, minimum: 0, description: "How long the agent has watched it unused." }
     CleanupKind:
       type: string
       enum: [image, container, network]
@@ -474,6 +485,67 @@ components:
         at: { type: string, format: date-time, description: "When it was removed, or when the last try failed, by the clock of the machine." }
         freedBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "How much space that freed. Null: not known, of a network, and of a failure." }
         problem: { type: [string, "null"], maxLength: 1000, description: "Why it could not be removed. The agent tries again with each look. Null: it is removed." }
+    CleanupRun:
+      type: object
+      required: [id, node, dryRun, unusedForSeconds, askedBy, askedAt, lookedAt, endedAt, state, dueCount, dueBytes, removed, freedBytes, failed, problem]
+      description: "A clean-up of a node that somebody asked for."
+      properties:
+        id: { type: string }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        dryRun: { type: boolean, description: "It removes nothing." }
+        unusedForSeconds: { type: integer, format: int64, description: "How long something had to be unused. The newest image of a repository: seven times as long." }
+        askedBy: { type: string, description: "The subject of the caller." }
+        askedAt: { type: string, format: date-time }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is due." }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null: it goes on." }
+        state: { $ref: "#/components/schemas/CleanupRunState" }
+        dueCount: { type: integer, format: int64, description: "How many things were due at the look." }
+        dueBytes: { type: integer, format: int64, description: "The sum of their ownBytes. Images that share layers only with each other free more." }
+        removed: { type: integer, format: int64, description: "How many of them it has removed." }
+        freedBytes: { type: integer, format: int64, description: "The sum of what each of them freed, as far as Docker says it." }
+        failed: { type: integer, format: int64, description: "How many could not be removed. removals of getNodeCleanup has the reasons." }
+        problem: { type: [string, "null"], description: "Why it was stopped, for people. Null: it was not." }
+    CleanupRunDetails:
+      type: object
+      required: [id, node, dryRun, unusedForSeconds, askedBy, askedAt, lookedAt, endedAt, state, dueCount, dueBytes, removed, freedBytes, failed, problem, things]
+      description: "CleanupRun with the things."
+      properties:
+        id: { type: string }
+        node: { $ref: "#/components/schemas/NodeRef" }
+        dryRun: { type: boolean, description: "It removes nothing." }
+        unusedForSeconds: { type: integer, format: int64, description: "How long something had to be unused. The newest image of a repository: seven times as long." }
+        askedBy: { type: string, description: "The subject of the caller." }
+        askedAt: { type: string, format: date-time }
+        lookedAt: { type: [string, "null"], format: date-time, description: "When the agent looked, by the clock of the machine. Null: not yet, so nobody knows what is due." }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null: it goes on." }
+        state: { $ref: "#/components/schemas/CleanupRunState" }
+        dueCount: { type: integer, format: int64, description: "How many things were due at the look." }
+        dueBytes: { type: integer, format: int64, description: "The sum of their ownBytes. Images that share layers only with each other free more." }
+        removed: { type: integer, format: int64, description: "How many of them it has removed." }
+        freedBytes: { type: integer, format: int64, description: "The sum of what each of them freed, as far as Docker says it." }
+        failed: { type: integer, format: int64, description: "How many could not be removed. removals of getNodeCleanup has the reasons." }
+        problem: { type: [string, "null"], description: "Why it was stopped, for people. Null: it was not." }
+        things:
+          type: array
+          description: "What was due when the agent looked, in the order in which it goes: containers first, then the largest images. At most 1000. [] until it has looked. A run leaves what something has begun to use since."
+          items: { $ref: "#/components/schemas/CleanupDueThing" }
+    CleanupRunRequest:
+      type: object
+      properties:
+        dryRun: { type: boolean, default: true, description: "Only list what is due by this time, and remove nothing. false (--no-dry-run) removes it for ever." }
+        unusedFor: { type: string, default: "1h", description: "How long something has to be unused: a duration such as 30m, 2h, 1d or PT2H, from 10 minutes to 30 days. The newest image of a repository stays seven times as long." }
+    CleanupRunState:
+      type: string
+      enum: [asked, running, done, stopped]
+      description: "asked: the agent has not taken it up yet. running: it looks, or removes. done: it is through. stopped: it ended before that, and problem says why. It does not go on."
+    CleanupRuns:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          description: "The newest first."
+          items: { $ref: "#/components/schemas/CleanupRun" }
     CleanupState:
       type: string
       enum: [in-use, previous, newest, waiting, due]
@@ -1883,6 +1955,25 @@ components:
           maxItems: 200
           description: "The newest first, each id once, from the notes of the agent. One that is older than 30 days, or more than 5 minutes ahead of the clock of the service, is not taken over."
           items: { $ref: "#/components/schemas/CleanupRemoval" }
+        run:
+          description: "The run that the wanted list names. Left out when it names none, and until the agent has taken it up. A run that was taken up and is not here any more counts as stopped: the agent does not know it."
+          $ref: "#/components/schemas/ReportedCleanupRun"
+    ReportedCleanupRun:
+      type: object
+      required: [id, state, lookedAt, things, removed, freedBytes, failed, problem]
+      properties:
+        id: { type: string }
+        state: { $ref: "#/components/schemas/CleanupRunState", description: "Not asked: the agent has it." }
+        lookedAt: { type: [string, "null"], format: date-time, description: "Null: it has not looked yet." }
+        things:
+          type: array
+          maxItems: 1000
+          description: "What was due at the look. It stays the same after that."
+          items: { $ref: "#/components/schemas/CleanupDueThing" }
+        removed: { type: integer, format: int64, minimum: 0 }
+        freedBytes: { type: integer, format: int64, minimum: 0 }
+        failed: { type: integer, format: int64, minimum: 0 }
+        problem: { type: [string, "null"], maxLength: 1000, description: "Why it was stopped." }
     ReportedContainer:
       type: object
       required: [id, generation, consumer, state, health, startedAt, finishedAt, exitCode, outOfMemory, image, imageDigest, memoryUsedBytes, problem, pull, inspectHash]
@@ -3316,6 +3407,17 @@ components:
         keepNetworks:
           type: boolean
           description: "True when another node of the swarm cannot be asked what its containers use: the acting manager stops counting unused time for networks and removes none until all other nodes can be asked. Left out when false."
+        run:
+          description: "A clean-up that somebody asked for. Left out without one. Only for an agent that has the ability cleanup-run."
+          $ref: "#/components/schemas/WantedCleanupRun"
+    WantedCleanupRun:
+      type: object
+      required: [id, remove, unusedForSeconds]
+      description: "The agent looks at once with this time, and does so only once for each id, also after a restart."
+      properties:
+        id: { type: string }
+        remove: { type: boolean, description: "What is due goes. Else it is only reported." }
+        unusedForSeconds: { type: integer, format: int64, minimum: 600, maximum: 2592000 }
     WantedDirectory:
       type: object
       required: [source, path, readOnly, create]
@@ -5434,6 +5536,118 @@ paths:
         "403": { description: The caller has none of the roles }
         "404":
           description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/cleanup/runs:
+    get:
+      summary: The clean-ups of a node that somebody asked for
+      description: >-
+        Those of the last 30 days, the newest first. What each of them removed is among removals of getNodeCleanup.
+      operationId: listCleanupRuns
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups runs
+        summary: "List the clean-ups of a node that somebody asked for in the last 30 days: who, when, and what they freed."
+        notes:
+        - "`qits nodes cleanups show --node <node> -o json` has the names of what was removed, and the reasons of failures, in removals."
+        examples:
+        - qits nodes cleanups runs --node buildbox
+        args:
+          node: { option: --node, completes: nodes list }
+        output:
+          rows: runs
+          columns: [askedAt, askedBy, dryRun, unusedForSeconds, state, dueCount, dueBytes, removed, freedBytes, failed, endedAt, problem]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      responses:
+        "200":
+          description: The runs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CleanupRuns" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    post:
+      summary: Have the agent of a node clean up once, with a shorter time
+      description: >-
+        The agent looks at once, and removes what is unused for unusedFor, by the rules of the regular clean-up: docs/contract.md, section 20.5. Without a body it is a
+        dry run, which removes nothing. The answer comes when a dry run has ended, or when the agent has looked and begins to remove; after 20 seconds it is the run as it
+        is then. A run goes on without the caller. When it is refused nothing is kept, so nothing happens later.
+      operationId: runCleanup
+      tags: [Nodes]
+      x-qits-action:
+        version: 1
+        command: nodes cleanups run
+        summary: "Have a node clean up now what is unused for --unused-for, 1h by default. A dry run unless given --no-dry-run."
+        notes:
+        - "**With --no-dry-run the listed images of this platform and the stopped containers that nobody knows are removed for ever.** An image that is needed again is pulled again."
+        - "It never removes an image that anything uses or that is kept for a way back, another image, a volume, a network or the build cache."
+        - "--unused-for takes 30m, 2h, 1d or PT2H, from 10 minutes to 30 days. The newest image of a repository stays seven times as long."
+        - "ownBytes leaves out the layers that images share, so a run often frees more than the sum."
+        - "A real run removes one thing every 2 seconds and goes on by itself: `qits nodes cleanups runs --node <node>` shows how it does."
+        - "The table is empty when nothing is due, and also while state is asked or lookedAt is null: -o json has them."
+        examples:
+        - qits nodes cleanups run --node buildbox
+        - qits nodes cleanups run --node buildbox --unused-for 2h --no-dry-run
+        args:
+          node: { option: --node, completes: nodes list }
+          body.unusedFor: { option: --unused-for }
+          body.dryRun: { negate: true, default: true }
+        output:
+          rows: things
+          columns: [kind, name, ownBytes, unusedForSeconds, id]
+          text: problem
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CleanupRunRequest" }
+      responses:
+        "200":
+          description: The run as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CleanupRunDetails" }
+        "400":
+          description: "invalid-request: unusedFor is no duration from 10 minutes to 30 days"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no such target"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "agent-too-old: the agent of the node cannot do it yet, and updates itself; cleanup-running: another run is going on there; cleanup-off: the settings of the service let the agents only report, so only a dry run works"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "node-away: the agent of the node was not heard for a minute, or its Docker does not answer"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

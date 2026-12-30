@@ -201,6 +201,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 		if err := n.takeCleanup(ctx, w, agent.id, r.Cleanup); err != nil { // also while Docker is silent
 			return err
 		}
+		if err := n.takeCleanupRun(ctx, w, agent.id, r.Cleanup); err != nil {
+			return err
+		}
 		if err := n.takeMirror(ctx, w, agent.id, r.Mirror); err != nil {
 			return err
 		}

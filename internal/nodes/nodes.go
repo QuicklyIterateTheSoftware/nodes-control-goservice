@@ -124,7 +124,7 @@ type Nodes struct {
 	Core CoreServices
 	// Personal says that a node is the computer of a person (qits-5485). nil is of a network without any.
 	Personal func(store.Node) bool
-	// LogWait is how long a question about logs waits for its answer. 0 is 20 s.
+	// LogWait is how long a question about logs waits for its answer, and the call for a clean-up for the look of the agent. 0 is 20 s.
 	LogWait time.Duration
 
 	// MirrorVersion is the release of the mirror that agents run, and MirrorClients makes what they read with. Without the latter no agent gets a mirror to run.
