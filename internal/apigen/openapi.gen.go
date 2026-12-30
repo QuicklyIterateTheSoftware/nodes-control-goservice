@@ -673,6 +673,86 @@ type AgentReport struct {
 	Proxy *ReportedProxy `json:"proxy,omitempty"`
 }
 
+// AgentContainersUsage: What the containers of a node use, whoever made them (nodes-146).
+// Amounts only. A total only grows while a container runs, and null is not known, never 0.
+type AgentContainersUsage struct {
+	// The whole machine at the moment of the readings. Null in between the reports of all
+	// containers.
+	Node       *AgentMachineUsage    `json:"node"`
+	Containers []AgentContainerUsage `json:"containers"`
+}
+
+// AgentMachineUsage is the document's schema.
+type AgentMachineUsage struct {
+	At    time.Time `json:"at"`
+	Cores *int32    `json:"cores"`
+	// How long its processors worked since its start, all added up.
+	CpuMs       *int64 `json:"cpuMs"`
+	MemoryBytes *int64 `json:"memoryBytes"`
+	UsedBytes   *int64 `json:"usedBytes"`
+	// Of its whole disks since its start. Null on ZFS.
+	ReadBytes  *int64 `json:"readBytes"`
+	WriteBytes *int64 `json:"writeBytes"`
+}
+
+// AgentContainerUsage: One container: its last reading, and the labels that say whose it is.
+type AgentContainerUsage struct {
+	// Docker's.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Its id here, when this service gave it to the node.
+	Container *string `json:"container"`
+	Consumer  *string `json:"consumer"`
+	// The deployment: the label qits.platform.deployments.app-name.
+	Application *string `json:"application"`
+	// The service of a swarm.
+	Service *string `json:"service"`
+	// mirror, relay or terminal: the node's own.
+	Part        *string   `json:"part"`
+	Version     *string   `json:"version"`
+	Environment *string   `json:"environment"`
+	Instance    *string   `json:"instance"`
+	StartedAt   time.Time `json:"startedAt"`
+	// When it was read.
+	At time.Time `json:"at"`
+	// Null while it runs. With it, this is the closing record.
+	EndedAt  *time.Time     `json:"endedAt"`
+	ExitCode *int32         `json:"exitCode"`
+	Memory   AgentMemoryUse `json:"memory"`
+	CpuMs    *int64         `json:"cpuMs"`
+	// Null where the kernel does not count it for a container, as on ZFS.
+	Disk *AgentDiskUse `json:"disk"`
+}
+
+// AgentDiskUse is the document's schema.
+type AgentDiskUse struct {
+	ReadBytes  int64 `json:"readBytes"`
+	WriteBytes int64 `json:"writeBytes"`
+}
+
+// AgentMemoryUse: Out of the files of its cgroup (v2).
+type AgentMemoryUse struct {
+	// memory.current, with the files that Linux only keeps.
+	CurrentBytes *int64 `json:"currentBytes"`
+	// What a limit is judged by.
+	AnonBytes *int64 `json:"anonBytes"`
+	FileBytes *int64 `json:"fileBytes"`
+	// currentBytes less active_file and inactive_file, as releases count it.
+	InUseBytes *int64 `json:"inUseBytes"`
+	// The highest of the readings, one every 5 s, since the last report that arrived.
+	HighestAnonBytes  *int64 `json:"highestAnonBytes"`
+	HighestInUseBytes *int64 `json:"highestInUseBytes"`
+	// memory.peak: the kernel's, with files, since the start.
+	PeakBytes *int64 `json:"peakBytes"`
+	// Null also without a limit.
+	LimitBytes *int64 `json:"limitBytes"`
+	// Processes that the kernel killed for memory (oom_kill). The counters go on over a restart
+	// of the same container.
+	Kills             int64 `json:"kills"`
+	LimitHits         int64 `json:"limitHits"`
+	OutOfMemoryEvents int64 `json:"outOfMemoryEvents"`
+}
+
 // AgentResources: What an agent measured of its machine, whole each time: the newest values
 // only.
 type AgentResources struct {
@@ -10619,6 +10699,64 @@ func PutAgentResources429(body Problem) PutAgentResourcesAnswer {
 	return PutAgentResourcesAnswer{apicall.JSON(429, body)}
 }
 
+// OpPutAgentContainerUsage is the operation putAgentContainerUsage.
+var OpPutAgentContainerUsage = apicall.Operation{ID: "putAgentContainerUsage", Pattern: "PUT /nodes/api/agent/container-usage"}
+
+// PutAgentContainerUsageCall is a call of putAgentContainerUsage.
+type PutAgentContainerUsageCall struct{ isPutAgentContainerUsageCall apicall.Call }
+
+// NodesAgentToken is the header parameter Nodes-Agent-Token. The agent's signed token, a JWT
+// with EdDSA (docs/contract.md). It works once.
+func (c PutAgentContainerUsageCall) NodesAgentToken() string {
+	return c.isPutAgentContainerUsageCall.Text("header", "Nodes-Agent-Token")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutAgentContainerUsageCall) Body(limit int64) (AgentContainersUsage, error) {
+	return apicall.Body[AgentContainersUsage](c.isPutAgentContainerUsageCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutAgentContainerUsageCall) ContentType() string {
+	return c.isPutAgentContainerUsageCall.ContentType()
+}
+
+// PutAgentContainerUsageAnswer is an answer of putAgentContainerUsage. Only the functions below make one.
+type PutAgentContainerUsageAnswer struct{ isPutAgentContainerUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutAgentContainerUsageAnswer) With(name, value string) PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{a.isPutAgentContainerUsageAnswer.With(name, value)}
+}
+
+// PutAgentContainerUsage204 answers 204. It was passed on to qits-observability
+func PutAgentContainerUsage204() PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{apicall.Empty(204)}
+}
+
+// PutAgentContainerUsage400 answers 400. invalid-request: the message says what is wrong
+func PutAgentContainerUsage400(body Problem) PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{apicall.JSON(400, body)}
+}
+
+// PutAgentContainerUsage401 answers 401. agent-refused: no such node, or not its signature;
+// clock-skew, with serverTime; or token-replayed
+func PutAgentContainerUsage401(body Problem) PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{apicall.JSON(401, body)}
+}
+
+// PutAgentContainerUsage429 answers 429. rate-limited: too many calls, try again after
+// Retry-After
+func PutAgentContainerUsage429(body Problem) PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{apicall.JSON(429, body)}
+}
+
+// PutAgentContainerUsage503 answers 503. unavailable: qits-observability did not take it. The
+// agent sends it again
+func PutAgentContainerUsage503(body Problem) PutAgentContainerUsageAnswer {
+	return PutAgentContainerUsageAnswer{apicall.JSON(503, body)}
+}
+
 // OpGetAgentContainers is the operation getAgentContainers.
 var OpGetAgentContainers = apicall.Operation{ID: "getAgentContainers", Pattern: "GET /nodes/api/agent/containers"}
 
@@ -11879,6 +12017,9 @@ type AgentsEndpoints interface {
 	// PutAgentResources answers PUT /nodes/api/agent/resources.
 	// What an agent measured of its machine
 	PutAgentResources(ctx context.Context, call PutAgentResourcesCall) (PutAgentResourcesAnswer, error)
+	// PutAgentContainerUsage answers PUT /nodes/api/agent/container-usage.
+	// What the containers of a node use
+	PutAgentContainerUsage(ctx context.Context, call PutAgentContainerUsageCall) (PutAgentContainerUsageAnswer, error)
 	// GetAgentContainers answers GET /nodes/api/agent/containers.
 	// What the Docker of a node is to run
 	GetAgentContainers(ctx context.Context, call GetAgentContainersCall) (GetAgentContainersAnswer, error)
@@ -11924,6 +12065,10 @@ func RegisterAgents(mux apicall.Mux, h AgentsEndpoints, gate apicall.Gate, fail 
 	mux.Handle(OpPutAgentResources.Pattern, gate(OpPutAgentResources, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAgentResources(ctx, PutAgentResourcesCall{c})
 		return a.isPutAgentResourcesAnswer, err
+	}, options...)))
+	mux.Handle(OpPutAgentContainerUsage.Pattern, gate(OpPutAgentContainerUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutAgentContainerUsage(ctx, PutAgentContainerUsageCall{c})
+		return a.isPutAgentContainerUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpGetAgentContainers.Pattern, gate(OpGetAgentContainers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgentContainers(ctx, GetAgentContainersCall{c})

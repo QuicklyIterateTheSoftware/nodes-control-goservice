@@ -23,7 +23,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | joining machine | control service | `POST /join` | a join token |
 | new machine | control service | `GET /join/sh`, the script that joins it, and `GET /join/nodes-agent/<platform>`, the agent that the script downloads (`linux-amd64`, `linux-arm64`) | nothing in the private network. At the public address of section 1 the public ingress asks for the download key of a join token (section 5). Both are public artifacts of qits-artifacts too |
 | agent | control service | `/nodes/api/agent/...` | a token that the agent signs (section 4) |
-| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
+| second process of the agent, which has the containers and the swarm services | control service | `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` (section 15), `/nodes/api/agent/service-comparisons/...` and `/nodes/api/agent/services/...` (section 17) | the same |
 | consumer of containers, for example qits-workspaces | control service | `/nodes/api/containers...` and `/nodes/api/orphans...` (section 14) | a token with one of the platform's roles |
 | consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
 | person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
@@ -244,7 +244,7 @@ starts with its stored list, before it asks anybody.
 | `GET /join/nodes-agent/<platform>` (private address only), all callers together | 1 a second, 10 at once |
 | `POST /join` at the public address, everything of one client | the ingress's own: 50 a second, 100 at once, and 4 that run at the same time, of 16 of all clients. A body up to 8 KiB has to arrive within 10 s (`408`), and takes none of these places before. Beyond it `429` or `503`, without a `code` |
 | `/nodes/api/agent`, each node: all calls with its signature, also those refused as `clock-skew` or `token-replayed`. Without those of the next row | 1 a second, 10 at once |
-| `/nodes/api/agent/containers...`, `/nodes/api/agent/container-logs/...` and `/nodes/api/agent/service-comparisons/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
+| `/nodes/api/agent/containers...`, `/nodes/api/agent/container-usage`, `/nodes/api/agent/container-logs/...` and `/nodes/api/agent/service-comparisons/...`, each node, counted in the same way | 20 a second, 60 at once: each change of a container is up to three of them, and is told at once (section 15.2). So neither process of a node takes calls from the other |
 | `/nodes/api/agent`, all calls together that are refused as `agent-refused` | 50 a second, 300 at once. Beyond it they get `429`. Calls with a good signature are not counted here, so strangers cannot hide from an agent what is wrong with its token |
 
 ### 4.5 `PUT /nodes/api/agent/report`
@@ -1622,9 +1622,35 @@ the node from the first one's state, and goes through another node as that does 
 | `GET /nodes/api/agent/containers` | the agent refuses an answer of more than 16 MiB, one from before nodes-14 of more than 4 MiB |
 | `PUT /nodes/api/agent/containers` | 16 MiB, and 10000 each of containers, volumes, services, volume names and containers of tasks |
 | `PUT /nodes/api/agent/containers/<id>/inspect` | 256 KiB |
+| `PUT /nodes/api/agent/container-usage` | 16 MiB, 10000 containers |
 | `PUT /nodes/api/agent/services/<id>/inspect` | 512 KiB |
 | `PUT /nodes/api/agent/container-logs/<question>` | 1 MiB, 1000 lines |
 | `PUT /nodes/api/agent/service-comparisons/<question>` | 1 MiB, 10000 changes |
+
+**`PUT /nodes/api/agent/container-usage`** (nodes-146) is what every container of the machine uses, whoever made it: memory, processor and disk, as
+amounts only. Schema: `AgentContainersUsage` in `openapi.yml`.
+
+- The agent reads the cgroup v2 files of each running container every 5 s. It sends all of them once a minute: the last reading, the highest one since the last
+  report that arrived, and the kernel's own peak. A container that ended is sent at once, with `endedAt` and its last reading, and again until that arrives.
+- Totals (`cpuMs`, `disk`, `kills`, `limitHits`, `outOfMemoryEvents`) only grow while a container runs. So a lost report costs detail and no amount. The
+  counters of memory go on when the same container starts again; `peakBytes` begins anew.
+- `null` is not known, and never 0. `disk` is `null` on ZFS, which does its work outside of the containers' cgroups. Only whole disks are counted, as for
+  the machine: the kernel counts what goes through LVM, dm-crypt or md for that device and for the disk below it.
+- The times are by the service's clock: the agent adds the difference that a `clock-skew` told it.
+- One entry that cannot be (a label over 255 bytes, a figure below 0, a time more than 5 minutes ahead) is left out, and the service's log says so. The
+  others are passed on, and the answer is `204`. Only a body that cannot be read, or one over the limits, is a `400`, and the agent drops that report.
+- The service keeps none of it. It adds whose each container is, as one pair of kind and id, and passes it on to qits-observability:
+
+| Kind | Id | From |
+|---|---|---|
+| `deployment` | the application | the label `qits.platform.deployments.app-name` |
+| `workspace` | `ws-<number>` | the `reference` of qits-workspaces, also with a word behind it. An agent has no container of its own: it is in that of its workspace, maybe with others |
+| `release` | the request's part of the reference `<request>-c<number>` | the `reference` of qits-release. One container serves many steps |
+| `other` | consumer and reference, the part of the node (`nodes mirror`), or the swarm service | |
+| `unknown` | the container's name | no label says whose it is |
+
+- `503` `unavailable`: qits-observability did not take it, and the agent sends it with the next report. One from before nodes-146 refuses the names; that is no
+  error for the agent, and the service tries again after 10 minutes. A control service from before nodes-146 answers `404`: the agent goes on trying once a minute.
 
 ### 15.1 The wanted list
 

@@ -65,6 +65,18 @@ type Managed interface {
 	Add(r *control.ContainersReport)
 }
 
+// Usage measures what all containers of the machine use. It is called as a Loop is, and its reports are calls of their own (nodes-146).
+type Usage interface {
+	Run(ctx context.Context) error
+	// Due tells when there is something to send.
+	Due() <-chan struct{}
+	// Report is what to send now, nil for nothing. arrived is called with whether it did, before the next Report.
+	Report() (u *control.ContainersUsage, arrived func(bool))
+}
+
+// UsageLoop is optionally implemented by a Loop that measures. Its Usage is nil when it does not.
+type UsageLoop interface{ Usage() Usage }
+
 // Terminals executes interactive terminal sessions (EXEC and GLANCES) over outbound agent streams.
 type Terminals interface {
 	BootSweep(ctx context.Context)
@@ -98,8 +110,8 @@ const (
 	partAgain = 10 * time.Second
 )
 
-// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup, the one for the mirror, the one for managed inventory and the terminal runner.
-func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors, managed func(*Process) Managed, terminals func(*Process) Terminals) func(*Process) (Loop, error) {
+// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup, the one for the mirror, the one for managed inventory, the terminal runner and the one that measures what containers use.
+func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors, managed func(*Process) Managed, terminals func(*Process) Terminals, usage func(*Process) Usage) func(*Process) (Loop, error) {
 	return func(p *Process) (Loop, error) {
 		l, err := containers(p)
 		if err != nil {
@@ -114,7 +126,11 @@ func Join(containers func(*Process) (Loop, error), services func(*Process) Servi
 		if terminals != nil {
 			tm = terminals(p)
 		}
-		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), managed: m, terminals: tm, log: p.Log(), now: p.Now, changed: p.Changed}, nil
+		var u Usage
+		if usage != nil {
+			u = usage(p)
+		}
+		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), managed: m, terminals: tm, usage: u, log: p.Log(), now: p.Now, changed: p.Changed}, nil
 	}
 }
 
@@ -127,6 +143,7 @@ type joint struct {
 	mirror    Mirrors
 	managed   Managed
 	terminals Terminals
+	usage     Usage
 	log       *slog.Logger
 	now       func() time.Time
 	changed   func()
@@ -158,6 +175,9 @@ func (j *joint) Run(ctx context.Context) error {
 	wg.Go(func() { j.keep(ctx, "the loop for the mirror", j.mirror.Run) })
 	if j.managed != nil {
 		wg.Go(func() { j.keep(ctx, "the loop for the managed inventory", j.managed.Run) })
+	}
+	if j.usage != nil {
+		wg.Go(func() { j.keep(ctx, "the loop that measures the containers", j.usage.Run) })
 	}
 	wg.Go(func() {
 		if agent.Wait(ctx, servicesFirst) {
@@ -203,6 +223,9 @@ func (j *joint) Take(l *control.WantedList) {
 		j.managed.Take(l)
 	}
 }
+
+// Usage is for the calls about what containers use.
+func (j *joint) Usage() Usage { return j.usage }
 
 // Relay is for the status of the process.
 func (j *joint) Relay() string { return j.relays.Line() }

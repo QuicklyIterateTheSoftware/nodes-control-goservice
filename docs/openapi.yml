@@ -393,6 +393,79 @@ components:
           description: "When the entrance last heard of each device. One that is not known, and those of a node that is not the entrance, are ignored."
           items: { $ref: "#/components/schemas/ReportedDevice" }
         proxy: { $ref: "#/components/schemas/ReportedProxy", description: "How the proxy for the programs of its machine does. Left out while that is off." }
+    AgentContainersUsage:
+      type: object
+      required: [node, containers]
+      description: "What the containers of a node use, whoever made them (nodes-146). Amounts only. A total only grows while a container runs, and null is not known, never 0."
+      properties:
+        node:
+          description: "The whole machine at the moment of the readings. Null in between the reports of all containers."
+          oneOf:
+          - $ref: "#/components/schemas/AgentMachineUsage"
+          - type: "null"
+        containers:
+          type: array
+          maxItems: 10000
+          items: { $ref: "#/components/schemas/AgentContainerUsage" }
+    AgentMachineUsage:
+      type: object
+      required: [at, cores, cpuMs, memoryBytes, usedBytes, readBytes, writeBytes]
+      properties:
+        at: { type: string, format: date-time }
+        cores: { type: [integer, "null"], format: int32, minimum: 1 }
+        cpuMs: { type: [integer, "null"], format: int64, minimum: 0, description: "How long its processors worked since its start, all added up." }
+        memoryBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        usedBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        readBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Of its whole disks since its start. Null on ZFS." }
+        writeBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+    AgentContainerUsage:
+      type: object
+      required: [id, name, container, consumer, application, service, part, version, environment, instance, startedAt, at, endedAt, exitCode, memory, cpuMs, disk]
+      description: "One container: its last reading, and the labels that say whose it is."
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{12,64}$", description: "Docker's." }
+        name: { type: string }
+        container: { type: [string, "null"], description: "Its id here, when this service gave it to the node." }
+        consumer: { type: [string, "null"] }
+        application: { type: [string, "null"], description: "The deployment: the label qits.platform.deployments.app-name." }
+        service: { type: [string, "null"], description: "The service of a swarm." }
+        part: { type: [string, "null"], description: "mirror, relay or terminal: the node's own." }
+        version: { type: [string, "null"] }
+        environment: { type: [string, "null"] }
+        instance: { type: [string, "null"] }
+        startedAt: { type: string, format: date-time }
+        at: { type: string, format: date-time, description: "When it was read." }
+        endedAt: { type: [string, "null"], format: date-time, description: "Null while it runs. With it, this is the closing record." }
+        exitCode: { type: [integer, "null"], format: int32 }
+        memory: { $ref: "#/components/schemas/AgentMemoryUse" }
+        cpuMs: { type: [integer, "null"], format: int64, minimum: 0 }
+        disk:
+          description: "Null where the kernel does not count it for a container, as on ZFS."
+          oneOf:
+          - $ref: "#/components/schemas/AgentDiskUse"
+          - type: "null"
+    AgentDiskUse:
+      type: object
+      required: [readBytes, writeBytes]
+      properties:
+        readBytes: { type: integer, format: int64, minimum: 0 }
+        writeBytes: { type: integer, format: int64, minimum: 0 }
+    AgentMemoryUse:
+      type: object
+      required: [currentBytes, anonBytes, fileBytes, inUseBytes, highestAnonBytes, highestInUseBytes, peakBytes, limitBytes, kills, limitHits, outOfMemoryEvents]
+      description: "Out of the files of its cgroup (v2)."
+      properties:
+        currentBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "memory.current, with the files that Linux only keeps." }
+        anonBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "What a limit is judged by." }
+        fileBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        inUseBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "currentBytes less active_file and inactive_file, as releases count it." }
+        highestAnonBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "The highest of the readings, one every 5 s, since the last report that arrived." }
+        highestInUseBytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        peakBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "memory.peak: the kernel's, with files, since the start." }
+        limitBytes: { type: [integer, "null"], format: int64, minimum: 0, description: "Null also without a limit." }
+        kills: { type: integer, format: int64, minimum: 0, description: "Processes that the kernel killed for memory (oom_kill). The counters go on over a restart of the same container." }
+        limitHits: { type: integer, format: int64, minimum: 0 }
+        outOfMemoryEvents: { type: integer, format: int64, minimum: 0 }
     AgentResources:
       type: object
       required: [memory, cpu, fileSystems, unmeasurableMountPoints]
@@ -8307,6 +8380,45 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "429":
           description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/agent/container-usage:
+    put:
+      summary: What the containers of a node use
+      operationId: putAgentContainerUsage
+      tags: [Agents]
+      x-qits-open: The agent of a node has no sign-in. It signs a short-lived token with the key of its join, which is checked here.
+      parameters:
+      - name: Nodes-Agent-Token
+        in: header
+        required: true
+        description: "The agent's signed token, a JWT with EdDSA (docs/contract.md). It works once."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentContainersUsage" }
+      responses:
+        "204": { description: It was passed on to qits-observability, which keeps it }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "agent-refused: no such node, or not its signature; clock-skew, with serverTime; or token-replayed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: "rate-limited: too many calls, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: "unavailable: qits-observability did not take it. The agent sends it again"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
