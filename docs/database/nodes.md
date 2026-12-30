@@ -217,6 +217,7 @@ erDiagram
     timestamptz key_expires_at
     text key_id
     integer memory_limit_mb
+    boolean outside
     bytea token_hash UK "not null"
     timestamptz used_at
   }
