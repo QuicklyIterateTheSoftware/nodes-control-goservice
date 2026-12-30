@@ -86,7 +86,7 @@ func (g gateways) addresses() *control.MirrorAddresses {
 		return nil
 	}
 	at := "http://" + netip.AddrPortFrom(g.main, port).String()
-	return &control.MirrorAddresses{Git: at + "/git/", Packages: at + "/artifacts/registry/", Images: "http://" + netip.AddrPortFrom(g.images, imagesPort).String()}
+	return &control.MirrorAddresses{Packages: at + "/artifacts/registry/", Images: "http://" + netip.AddrPortFrom(g.images, imagesPort).String()}
 }
 
 func (l *Loop) gateways(ctx context.Context, o objects) (g gateways, err error) {

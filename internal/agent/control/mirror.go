@@ -112,7 +112,6 @@ type ReportedMirror struct {
 
 // MirrorAddresses are for containers of the node, on every network of it.
 type MirrorAddresses struct {
-	Git      string `json:"git"`
 	Packages string `json:"packages"`
 	Images   string `json:"images"`
 }

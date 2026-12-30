@@ -2,6 +2,9 @@ package mirror
 
 import (
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,9 +15,8 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine/enginetest"
 )
 
-// throughMirror is what the runner of qits-system writes for this node, byte for byte (Routing and ArtifactsEnvText in internal/nodemirror/routing.go there).
+// throughMirror is what the runner of qits-system writes for this node, byte for byte (ArtifactsEnvText in internal/nodemirror/routing.go there).
 var throughMirror = routes{
-	git: "[url \"http://172.30.0.1:47380/git/\"]\n\tinsteadOf = https://githost.example/git/\n[url \"https://githost.example/\"]\n\tpushInsteadOf = https://githost.example/\n",
 	artifacts: `QITS_NODE_MAVEN_REPOSITORY_URL=http://172.30.0.1:47380/artifacts/registry/artifacts/maven/maven
 QITS_NODE_MAVEN_CENTRAL_URL=http://172.30.0.1:47380/artifacts/registry/artifacts/maven/central
 QITS_NODE_MAVEN_GOOGLE_URL=http://172.30.0.1:47380/artifacts/registry/artifacts/maven/google
@@ -74,7 +76,7 @@ func TestAMachineThatNeverHadTheRunner(t *testing.T) {
 	w.start()
 	w.want(wanted(control.MirrorAgent, two))
 	w.eventually("the mirror", w.runsAs(control.MirrorAgent, two))
-	if a := w.report().Addresses; a == nil || a.Git != "http://172.18.0.1:47380/git/" || a.Images != "http://172.19.0.1:47381" {
+	if a := w.report().Addresses; a == nil || a.Packages != "http://172.18.0.1:47380/artifacts/registry/" || a.Images != "http://172.19.0.1:47381" {
 		t.Errorf("%+v", a)
 	}
 	leases, build := w.network(leasesOf), w.network(buildOf)
@@ -82,7 +84,7 @@ func TestAMachineThatNeverHadTheRunner(t *testing.T) {
 		t.Errorf("%+v\n%+v", leases, build)
 	}
 	w.eventually("workspaces read through it", func() bool {
-		return w.reads() == routes{strings.ReplaceAll(throughMirror.git, "172.30", "172.18"), strings.ReplaceAll(throughMirror.artifacts, "172.30", "172.18")}
+		return w.reads() == routes{artifacts: strings.ReplaceAll(throughMirror.artifacts, "172.30", "172.18")}
 	})
 	w.nobodyLost()
 }
@@ -151,13 +153,46 @@ func TestAResetLeadsWorkspacesPastTheMirror(t *testing.T) {
 		return w.report().ResetWaits != nil && strings.Contains(*w.report().ResetWaits, "39 of 79")
 	})
 	if w.reads() != (routes{}) {
-		t.Error("git would be told that a repository does not exist")
+		t.Error("workspaces would read packages through a mirror that is refilling")
 	}
 	w.within(2*stallMax, "the reset ends without all", w.problem("ended although"))
-	w.eventually("packages come through the mirror, git does not", func() bool { return w.reads() == routes{artifacts: throughMirror.artifacts} })
+	w.eventually("packages come through the mirror again", func() bool { return w.reads() == throughMirror })
 	w.lacking(0)
-	w.eventually("both", func() bool { return w.reads() == throughMirror })
+	w.eventually("no problem once all repositories are held", func() bool { return w.report().Problem == nil })
 	w.nobodyLost()
+}
+
+func TestRouteScriptRemovesStaleGitconfig(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "gitconfig")
+	staleTmp := filepath.Join(dir, "gitconfig.agent.tmp")
+	artifactsPath := filepath.Join(dir, "artifacts.env")
+	for _, p := range []string{stale, staleTmp} {
+		if err := os.WriteFile(p, []byte("[url \"http://172.30.0.1:47380/git/\"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.ReplaceAll(routeScript, toldTarget, dir)
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "ARTIFACTS="+throughMirror.artifacts)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("routeScript failed: %v\n%s", err, out)
+	}
+	for _, p := range []string{stale, staleTmp} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s should have been deleted, stat err = %v", filepath.Base(p), err)
+		}
+	}
+	got, err := os.ReadFile(artifactsPath)
+	if err != nil {
+		t.Fatalf("read artifacts.env: %v", err)
+	}
+	if string(got) != throughMirror.artifacts {
+		t.Errorf("artifacts.env = %q, want %q", got, throughMirror.artifacts)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CACHEDIR.TAG")); err != nil {
+		t.Errorf("CACHEDIR.TAG missing: %v", err)
+	}
 }
 
 func TestAMirrorThatIsDownIsNotReadThrough(t *testing.T) {

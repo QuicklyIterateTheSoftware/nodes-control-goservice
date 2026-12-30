@@ -103,7 +103,7 @@ func cleanMirror(m *apigen.ReportedMirror) error {
 	m.Image, m.Client, m.StartedAt = oneLine(m.Image, 512), oneLine(m.Client, 255), moment(m.StartedAt)
 	m.ResetWaits, m.Problem = oneLine(m.ResetWaits, maxMirrorText), oneLine(m.Problem, maxMirrorText)
 	if a := m.Addresses; a != nil {
-		a.Git, a.Packages, a.Images = shortened(a.Git, 255), shortened(a.Packages, 255), shortened(a.Images, 255)
+		a.Packages, a.Images = shortened(a.Packages, 255), shortened(a.Images, 255)
 	}
 	if r := m.Replacement; r != nil {
 		r.Image, r.Waits = shortened(r.Image, 512), shortened(r.Waits, maxMirrorText)
