@@ -32,6 +32,12 @@ erDiagram
     timestamptz wanted_at "not null"
     text wanted_build "not null"
   }
+  %% agent_update_behind: qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateBehind (service)
+  agent_update_behind {
+    uuid node_id PK, FK "not null"
+    timestamptz deferred_at
+    timestamptz since "not null"
+  }
   %% agent_update_wait: qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateWait (service)
   agent_update_wait {
     uuid node_id PK, FK "not null"
@@ -738,6 +744,7 @@ erDiagram
   }
   agent_token }o--|| node : "node_id"
   agent_update }o--|| node : "node_id"
+  agent_update_behind }o--|| node : "node_id"
   agent_update_wait }o--|| node : "node_id"
   agent_updater_question }o--|| node : "node_id"
   allotment }o--|| node : "node_id"

@@ -32,6 +32,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateBehind",
+      "table": "agent_update_behind",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentRollout",
+          "method": "GET",
+          "path": "/nodes/api/agent-rollout",
+          "dto": "AgentRollout",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/nodes-control-goservice/internal/store.AgentUpdateWait",
       "table": "agent_update_wait",
       "marking": "domain",

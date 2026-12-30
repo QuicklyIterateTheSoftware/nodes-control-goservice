@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const clearAgentUpdateBehind = `-- name: ClearAgentUpdateBehind :exec
+DELETE FROM agent_update_behind WHERE node_id = $1
+`
+
+func (q *Queries) ClearAgentUpdateBehind(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, clearAgentUpdateBehind, nodeID)
+	return err
+}
+
+const clearAgentUpdateDeferred = `-- name: ClearAgentUpdateDeferred :exec
+UPDATE agent_update_behind SET deferred_at = NULL WHERE node_id = $1
+`
+
+func (q *Queries) ClearAgentUpdateDeferred(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, clearAgentUpdateDeferred, nodeID)
+	return err
+}
+
 const clearAgentUpdateWait = `-- name: ClearAgentUpdateWait :exec
 DELETE FROM agent_update_wait WHERE node_id = $1
 `
@@ -17,6 +35,46 @@ DELETE FROM agent_update_wait WHERE node_id = $1
 func (q *Queries) ClearAgentUpdateWait(ctx context.Context, nodeID string) error {
 	_, err := q.db.Exec(ctx, clearAgentUpdateWait, nodeID)
 	return err
+}
+
+const deferAgentUpdate = `-- name: DeferAgentUpdate :exec
+INSERT INTO agent_update_behind (node_id, since, deferred_at) VALUES ($1, $2, $3)
+ON CONFLICT (node_id) DO UPDATE SET deferred_at = excluded.deferred_at
+`
+
+type DeferAgentUpdateParams struct {
+	NodeID     string
+	Since      time.Time
+	DeferredAt *time.Time
+}
+
+func (q *Queries) DeferAgentUpdate(ctx context.Context, arg DeferAgentUpdateParams) error {
+	_, err := q.db.Exec(ctx, deferAgentUpdate, arg.NodeID, arg.Since, arg.DeferredAt)
+	return err
+}
+
+const listAgentUpdateBehind = `-- name: ListAgentUpdateBehind :many
+SELECT node_id, since, deferred_at FROM agent_update_behind
+`
+
+func (q *Queries) ListAgentUpdateBehind(ctx context.Context) ([]AgentUpdateBehind, error) {
+	rows, err := q.db.Query(ctx, listAgentUpdateBehind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentUpdateBehind
+	for rows.Next() {
+		var i AgentUpdateBehind
+		if err := rows.Scan(&i.NodeID, &i.Since, &i.DeferredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAgentUpdateWaits = `-- name: ListAgentUpdateWaits :many
@@ -41,6 +99,21 @@ func (q *Queries) ListAgentUpdateWaits(ctx context.Context) ([]AgentUpdateWait, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAgentUpdateBehind = `-- name: MarkAgentUpdateBehind :exec
+INSERT INTO agent_update_behind (node_id, since) VALUES ($1, $2)
+ON CONFLICT (node_id) DO NOTHING
+`
+
+type MarkAgentUpdateBehindParams struct {
+	NodeID string
+	Since  time.Time
+}
+
+func (q *Queries) MarkAgentUpdateBehind(ctx context.Context, arg MarkAgentUpdateBehindParams) error {
+	_, err := q.db.Exec(ctx, markAgentUpdateBehind, arg.NodeID, arg.Since)
+	return err
 }
 
 const setAgentUpdateWait = `-- name: SetAgentUpdateWait :exec
