@@ -1463,13 +1463,44 @@ exec %s 60
 	}
 }
 
+// expiring is a context whose deadline passes when the test calls expire, not when a clock says so. context.WithTimeout asks a parent for its Deadline once,
+// so budgets is the number of time budgets that were made from it.
+type expiring struct {
+	context.Context
+	done    chan struct{}
+	budgets atomic.Int32
+}
+
+func newExpiring(ctx context.Context) *expiring {
+	return &expiring{Context: ctx, done: make(chan struct{})}
+}
+
+func (e *expiring) expire() { close(e.done) }
+
+func (e *expiring) Done() <-chan struct{} { return e.done }
+
+func (e *expiring) Err() error {
+	select {
+	case <-e.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (e *expiring) Deadline() (time.Time, bool) {
+	e.budgets.Add(1)
+	return time.Time{}, false
+}
+
+// The deadline passes while systemctl stop hangs: the launch ends there and does nothing more. The check for an old helper (is-active and show) and its
+// replacement (stop, reset-failed and systemd-run) share one budget. No clock decides here: the deadline passes once stop is in the log.
 func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldHash := strings.Repeat("c", 64)
-	oldDesc := updaterInstallDescription(oldHash)
+	oldDesc := updaterInstallDescription(strings.Repeat("c", 64))
 
 	for _, holdLock := range []bool{false, true} {
 		name := "lock_free"
@@ -1477,10 +1508,6 @@ func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 			name = "lock_held"
 		}
 		t.Run(name, func(t *testing.T) {
-			origTimeout := installLaunchTimeout
-			installLaunchTimeout = 300 * time.Millisecond
-			t.Cleanup(func() { installLaunchTimeout = origTimeout })
-
 			p := newPlace(t)
 			s := service.Service{Root: p.Root}
 			if holdLock {
@@ -1492,11 +1519,12 @@ func TestInstallUpdaterSlowStopDoesNotDelayNetwork(t *testing.T) {
 			}
 
 			bin, state := t.TempDir(), t.TempDir()
-			ctlLog := filepath.Join(state, "systemctl.log")
+			callLog := filepath.Join(state, "calls.log")
 			runScript := fmt.Sprintf(`#!/bin/sh
+echo systemd-run >> %q
 echo "Failed to start transient service unit: Unit %s was already loaded." >&2
 exit 1
-`, service.UpdateInstallUnit)
+`, callLog, service.UpdateInstallUnit)
 			ctlScript := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> %q
 if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
@@ -1511,7 +1539,7 @@ if [ "$1" = "stop" ] && [ "$2" = %q ]; then
 	exec %s 60
 fi
 exit 1
-`, ctlLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, sleepBin)
+`, callLog, service.UpdateInstallUnit, service.UpdateInstallUnit, oldDesc, service.UpdateInstallUnit, sleepBin)
 			if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -1520,85 +1548,37 @@ exit 1
 			}
 			t.Setenv("PATH", bin)
 
-			begin := time.Now()
-			err := installUpdater(t.Context(), s, 10*time.Second)
-			took := time.Since(begin)
-			if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("expected deadline error from slow systemctl stop, got %v", err)
+			ctx := newExpiring(t.Context())
+			ended := make(chan error, 1)
+			go func() { ended <- installUpdaterOnce(ctx, time.Now().Add(time.Hour), time.Hour, s, nil) }()
+			calls := func() string {
+				raw, _ := os.ReadFile(callLog)
+				return string(raw)
 			}
-			if took > 2*time.Second {
-				t.Errorf("slow systemctl stop delayed network startup: took %s (budget %s)", took, installLaunchTimeout)
+			stop := "stop " + service.UpdateInstallUnit + "\n"
+			for !strings.Contains(calls(), stop) {
+				select {
+				case err := <-ended:
+					t.Fatalf("the launch ended before systemctl stop: %v\n%s", err, calls())
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			ctx.expire()
+
+			if err := <-ended; !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("expected deadline error from slow systemctl stop, got %v", err)
+			}
+			if n := ctx.budgets.Load(); n != 1 {
+				t.Errorf("the launch made %d time budgets, want one for all its calls", n)
 			}
 			if s.UpdaterInstalled() {
 				t.Error("unexpected inline fallback installation on slow stop")
 			}
-			ctls, _ := os.ReadFile(ctlLog)
-			if !strings.Contains(string(ctls), "stop "+service.UpdateInstallUnit) {
-				t.Errorf("expected systemctl stop call in log:\n%s", ctls)
-			}
-			if strings.Contains(string(ctls), "reset-failed "+service.UpdateInstallUnit) {
-				t.Errorf("unexpected reset-failed after stop timed out:\n%s", ctls)
+			if !strings.HasSuffix(calls(), stop) {
+				t.Errorf("the launch went on after its deadline:\n%s", calls())
 			}
 		})
 	}
-
-	// Verify ErrBusy stale-check (is-active + show) and replacement (stop + reset-failed + systemd-run)
-	// share a single installLaunchTimeout deadline rather than getting separate budgets.
-	t.Run("errbusy_shares_single_launch_deadline", func(t *testing.T) {
-		origTimeout := installLaunchTimeout
-		installLaunchTimeout = 400 * time.Millisecond
-		t.Cleanup(func() { installLaunchTimeout = origTimeout })
-
-		p := newPlace(t)
-		s := service.Service{Root: p.Root}
-		unlock, err := s.Lock(t.Context(), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer unlock()
-
-		bin, state := t.TempDir(), t.TempDir()
-		ctlLog := filepath.Join(state, "systemctl.log")
-		runScript := "#!/bin/sh\nexit 0\n"
-		ctlScript := fmt.Sprintf(`#!/bin/sh
-printf '%%s\n' "$*" >> %q
-if [ "$1" = "is-active" ] && [ "$2" = %q ]; then
-	%s 0.15
-	echo "active"
-	exit 0
-fi
-if [ "$1" = "show" ] && [ "$2" = "-p" ] && [ "$3" = "Description" ] && [ "$4" = "--value" ] && [ "$5" = %q ]; then
-	%s 0.15
-	printf '%%s\n' %q
-	exit 0
-fi
-if [ "$1" = "stop" ] && [ "$2" = %q ]; then
-	exec %s 0.3
-fi
-exit 0
-`, ctlLog, service.UpdateInstallUnit, sleepBin, service.UpdateInstallUnit, sleepBin, oldDesc, service.UpdateInstallUnit, sleepBin)
-		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte(runScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte(ctlScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin)
-
-		begin := time.Now()
-		err = installUpdater(t.Context(), s, 10*time.Second)
-		took := time.Since(begin)
-		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected deadline error from shared 400ms budget, got %v (after %s)", err, took)
-		}
-		if took > 2*time.Second {
-			t.Errorf("shared deadline exceeded expected bound: took %s", took)
-		}
-		ctls, _ := os.ReadFile(ctlLog)
-		if strings.Contains(string(ctls), "reset-failed "+service.UpdateInstallUnit) {
-			t.Errorf("reset-failed should not have run after shared deadline expired:\n%s", ctls)
-		}
-	})
 }
 
 // With a slow systemctl/systemd-run (~1.1s per call) and a stale helper active, the raised 15s installLaunchTimeout
