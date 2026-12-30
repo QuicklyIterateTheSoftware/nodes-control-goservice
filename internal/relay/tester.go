@@ -100,9 +100,13 @@ func (r *Relay) look(ctx context.Context, share wire.Share, last netip.AddrPort)
 	if len(share.Services) == 0 {
 		return netip.AddrPort{}, "there is no service in the network"
 	}
+	ports := share.CheckPorts
+	if len(ports) == 0 {
+		ports = share.Ports
+	}
 	var all []netip.AddrPort
 	for _, a := range slices.SortedFunc(slices.Values(share.Services), netip.Addr.Compare) {
-		for _, p := range share.Ports {
+		for _, p := range ports {
 			all = append(all, netip.AddrPortFrom(a, p))
 		}
 	}

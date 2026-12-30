@@ -5261,11 +5261,13 @@ type Share struct {
 	Node    NodeRef `json:"node"`
 	Network string  `json:"network"`
 	Subnet  string  `json:"subnet"`
-	// TCP.
-	Ports []int32   `json:"ports"`
-	Dns   *string   `json:"dns"`
-	SetAt time.Time `json:"setAt"`
-	SetBy string    `json:"setBy"`
+	// Open-to-all TCP ports.
+	Ports []int32 `json:"ports"`
+	// TCP ports that only named nodes may reach, by port. Left out when none.
+	RestrictedPorts []RestrictedPort `json:"restrictedPorts,omitempty"`
+	Dns             *string          `json:"dns"`
+	SetAt           time.Time        `json:"setAt"`
+	SetBy           string           `json:"setBy"`
 	// What the nodes behind one internet address may send into it together. Null: there is no
 	// limit now.
 	UploadLimit *UploadLimit `json:"uploadLimit"`
@@ -5296,11 +5298,28 @@ type ShareRequest struct {
 	Network string `json:"network"`
 	// The subnet of that network, to confirm it: private, and from /16 to /28.
 	Subnet string `json:"subnet"`
-	// The TCP ports of the services that can be reached. Left out: 443.
+	// The TCP ports of the services that every user may reach. Left out: 443.
 	Ports []int32 `json:"ports,omitempty"`
+	// TCP ports of the services that only named nodes may reach. Port 443 is refused.
+	RestrictedPorts []RestrictedPortRequest `json:"restrictedPorts,omitempty"`
 	// The service in the network that answers DNS, with its port, such as dns:53. It answers at
 	// port 53 of the first address of the subnet.
 	Dns *string `json:"dns"`
+}
+
+// RestrictedPortRequest is the document's schema.
+type RestrictedPortRequest struct {
+	// The TCP port. Port 443 is refused because devices reach it through the entrance.
+	Port int32 `json:"port"`
+	// The nodes that may reach this port, by target or id.
+	Nodes []string `json:"nodes"`
+}
+
+// RestrictedPort is the document's schema.
+type RestrictedPort struct {
+	Port int32 `json:"port"`
+	// The nodes that may reach this port, by target.
+	Nodes []NodeRef `json:"nodes"`
 }
 
 // ShareState: waiting: it is not ready yet. working: other nodes can reach the services.
@@ -6250,18 +6269,30 @@ type WantedService struct {
 type WantedShare struct {
 	Network string `json:"network"`
 	Subnet  string `json:"subnet"`
-	// TCP.
+	// Open-to-all TCP ports.
 	Ports []int32 `json:"ports"`
-	Dns   *string `json:"dns"`
+	// TCP ports that only named nodes may reach. Left out when none.
+	RestrictedPorts []int32 `json:"restrictedPorts,omitempty"`
+	Dns             *string `json:"dns"`
+}
+
+// OwnRestrictedPort is the document's schema.
+type OwnRestrictedPort struct {
+	Port int32 `json:"port"`
+	// The VPN addresses of the joined named nodes that may reach this port.
+	Nodes []string `json:"nodes"`
 }
 
 // OwnShare is the document's schema.
 type OwnShare struct {
 	Network string `json:"network"`
 	Subnet  string `json:"subnet"`
-	// TCP.
+	// Open-to-all TCP ports.
 	Ports []int32 `json:"ports"`
-	Dns   *string `json:"dns"`
+	// TCP ports that only named nodes may reach, with the VPN addresses of joined named nodes.
+	// Left out when none.
+	RestrictedPorts []OwnRestrictedPort `json:"restrictedPorts,omitempty"`
+	Dns             *string             `json:"dns"`
 	// The addresses of the nodes that are to use it. The agent lets no other node in.
 	Users []string `json:"users"`
 	// What the nodes behind one internet address may send into it together. Left out: there is no

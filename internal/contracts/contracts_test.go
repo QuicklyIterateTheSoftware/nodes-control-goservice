@@ -921,6 +921,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"mirror_client":           entitydocs.Domain("getAgentContainers"),
 			"swarm_switch":            entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":              entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
+			"node_share_port":         entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
 			"device":                  entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "getAgentPeers"),
 			"device_entrance":         entitydocs.Domain("getDeviceEntrance", "getAgentPeers"),
 			"device_entrance_lost":    entitydocs.Domain("getDeviceEntrance"),

@@ -53,6 +53,8 @@ var Devices = netip.MustParsePrefix("100.99.0.0/24")
 type Share struct {
 	Subnet netip.Prefix `json:"subnet"`
 	Ports  []uint16     `json:"ports"`
+	// CheckPorts are the open-to-all ports to probe for health check; empty probes Ports.
+	CheckPorts []uint16 `json:"checkPorts,omitempty"`
 	// DNS is the name of a service with its port, or "".
 	DNS string `json:"dns"`
 	// Services are the addresses of the services in the network.

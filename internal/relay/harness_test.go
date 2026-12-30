@@ -96,7 +96,11 @@ type relayed struct {
 
 func (g *relayed) write(t *testing.T, s wire.Share) {
 	t.Helper()
-	raw := []byte(fmt.Sprintf(`{"subnet":%q,"ports":%s,"dns":%q,"services":%s}`, s.Subnet, strings.ReplaceAll(fmt.Sprint(s.Ports), " ", ","), s.DNS, list(s.Services)))
+	check := ""
+	if len(s.CheckPorts) > 0 {
+		check = fmt.Sprintf(`,"checkPorts":%s`, strings.ReplaceAll(fmt.Sprint(s.CheckPorts), " ", ","))
+	}
+	raw := []byte(fmt.Sprintf(`{"subnet":%q,"ports":%s%s,"dns":%q,"services":%s}`, s.Subnet, strings.ReplaceAll(fmt.Sprint(s.Ports), " ", ","), check, s.DNS, list(s.Services)))
 	path := filepath.Join(g.dir, wire.ShareFile)
 	if err := errors.Join(os.WriteFile(path+".new", raw, 0o600), os.Rename(path+".new", path)); err != nil {
 		t.Fatal(err)

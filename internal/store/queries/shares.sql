@@ -10,6 +10,21 @@ ON CONFLICT (node_id) DO UPDATE SET network = excluded.network, subnet = exclude
 -- name: DeleteShare :exec
 DELETE FROM node_share WHERE node_id = $1;
 
+-- name: ListSharePorts :many
+SELECT * FROM node_share_port;
+
+-- name: ListSharePortsOf :many
+SELECT * FROM node_share_port WHERE node_id = $1;
+
+-- name: SharersAllowingNode :many
+SELECT DISTINCT node_id FROM node_share_port WHERE allowed_node_id = $1;
+
+-- name: DeleteSharePorts :exec
+DELETE FROM node_share_port WHERE node_id = $1;
+
+-- name: PutSharePort :exec
+INSERT INTO node_share_port (node_id, port, allowed_node_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
 -- name: SetShareReport :exec
 UPDATE node_share SET state = $2, services = $3, check_at = $4, problem = $5, reported_at = $6 WHERE node_id = $1;
 

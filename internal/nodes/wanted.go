@@ -119,7 +119,11 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 		return out, err
 	}
 	if s := shareOf(shares, node); s != nil {
-		list.Shares = wantedShares(*s)
+		sharePorts, err := q.ListSharePortsOf(ctx, node)
+		if err != nil {
+			return out, err
+		}
+		list.Shares = wantedShares(*s, restrictedPortNumsOf(sharePorts, node))
 	}
 	if list.Mirror, err = n.wantedMirror(ctx, q, node); err != nil {
 		return out, err
