@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"strings"
@@ -287,6 +288,8 @@ func TestWhoSeesWhichUse(t *testing.T) {
 	for caller, origin := range map[string]string{"qits:desk": "https://qits." + testkit.Domain, testkit.Admin: "https://evil.example.com"} {
 		if _, res, err := dialUse(t, e, e.URL, caller, origin); err == nil || res == nil || res.StatusCode != 403 {
 			t.Errorf("%s of %s: %v %v", caller, origin, res, err)
+		} else if body, _ := io.ReadAll(res.Body); caller == testkit.Admin && string(body) != "origin not allowed\n" {
+			t.Errorf("the answer to another origin: %q", body)
 		}
 	}
 	e.Refused(t, 426, "invalid-request", testkit.Admin, "GET", useLivePath, nil)

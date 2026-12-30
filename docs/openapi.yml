@@ -7130,14 +7130,14 @@ paths:
       responses:
         "101": { description: The WebSocket }
         "401": { description: Not signed in }
-        "403": { description: "The caller has none of the roles, or the page is of another origin" }
+        "403": { description: "The caller has none of the roles (no body), or the page is of another origin (one line of plain text)" }
         "426":
           description: "invalid-request: this is only a WebSocket"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: "unavailable: too many are open, or the service ends. Try again"
+          description: "unavailable: 256 connections are open, or 16 of the caller. Try again"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -357,6 +357,24 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Must(t, testkit.Admin, "POST", "/nodes/api/suggestions/"+id+"/accept", nil, nil)
 			return params(admin, "suggestion", id)
 		},
+		"the stream of use, asked by a page of another origin": func() map[string]any { return params(admin) },
+		// Counted as the handler does it, without connections: those would be closed after 10 s in which they ask for nothing.
+		"as many streams of use as one caller can have, asked by an admin": func() map[string]any {
+			var left []func()
+			for range nodes.MaxUseStreamsPerCaller {
+				leave, err := e.Nodes.OpenUse(testkit.Admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				left = append(left, leave)
+			}
+			e.leave = func() {
+				for _, leave := range left {
+					leave()
+				}
+			}
+			return params(admin)
+		},
 		"no such suggestion, asked by an admin": func() map[string]any { return params(admin, "suggestion", noSuggestion) },
 
 		// The agent.
