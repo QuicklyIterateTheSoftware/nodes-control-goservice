@@ -365,6 +365,13 @@ erDiagram
     jsonb networks
     jsonb others
   }
+  %% node_disk_history: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeDiskHistory (service)
+  node_disk_history {
+    uuid node_id PK, FK "not null"
+    timestamptz at PK "not null"
+    bigint lowest_free_bytes "not null"
+    bigint total_bytes "not null"
+  }
   %% node_lost: qits.wohlben.eu/nodes-control-goservice/internal/store.NodeLost (service)
   node_lost {
     uuid node_id PK, FK "not null"
@@ -787,6 +794,7 @@ erDiagram
   maintenance_window }o--|| node : "node_id"
   memory_turn }o--|| node : "node_id"
   node_cleanup }o--|| node : "node_id"
+  node_disk_history }o--|| node : "node_id"
   node_lost }o--|| node : "node_id"
   node_managed }o--|| node : "node_id"
   node_mirror }o--|| node : "node_id"

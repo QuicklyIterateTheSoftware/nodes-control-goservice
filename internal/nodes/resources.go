@@ -131,20 +131,27 @@ func (n *Nodes) PutResources(ctx context.Context, agent Agent, r apigen.AgentRes
 			return err
 		}
 	}
+	now := n.now()
 	if err := n.contact(ctx, agent); err != nil {
+		n.rememberResources(agent.id, agent.targetName, now, r)
+		n.recordDisk(ctx, agent.id, r.FileSystems, now)
 		return err
 	}
 	stored, err := store.New(n.Pool).PutNodeResources(ctx, store.PutNodeResourcesParams{
-		NodeID: agent.id, SigningKey: agent.keys.Signing, ReceivedAt: n.now(),
+		NodeID: agent.id, SigningKey: agent.keys.Signing, ReceivedAt: now,
 		MemoryTotalBytes: r.Memory.TotalBytes, MemoryAvailableBytes: r.Memory.AvailableBytes, MemoryUsedBytes: r.Memory.UsedBytes,
 		CpuCores: r.Cpu.Cores, CpuBusyPercent: r.Cpu.BusyPercent, FileSystems: fileSystems, UnmeasurableMountPoints: r.UnmeasurableMountPoints, Load: load,
 	})
 	if err != nil {
+		n.rememberResources(agent.id, agent.targetName, now, r)
+		n.recordDisk(ctx, agent.id, r.FileSystems, now)
 		return err
 	}
 	if stored == 0 {
 		return ErrAgentRefused // removed or joined again since the token was checked
 	}
+	n.rememberResources(agent.id, agent.targetName, now, r)
+	n.recordDisk(ctx, agent.id, r.FileSystems, now)
 	n.tellLive() // the free memory
 	return nil
 }

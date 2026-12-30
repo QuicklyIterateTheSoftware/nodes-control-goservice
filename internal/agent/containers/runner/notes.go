@@ -57,6 +57,7 @@ type note struct {
 type notes struct {
 	file string
 	log  *slog.Logger
+	save func(path string, parts ...[]byte) error
 
 	mu sync.Mutex // also of the file
 	of map[string]note
@@ -70,8 +71,11 @@ type notesFile struct {
 }
 
 // loadNotes reads the file. One that cannot be read now is an error: without it containers would be run twice.
-func loadNotes(dir string, log *slog.Logger) (*notes, error) {
-	n := &notes{file: filepath.Join(dir, "containers.state"), log: log, of: map[string]note{}}
+func loadNotes(dir string, log *slog.Logger, save func(path string, parts ...[]byte) error) (*notes, error) {
+	if save == nil {
+		save = statefile.Write
+	}
+	n := &notes{file: filepath.Join(dir, "containers.state"), log: log, save: save, of: map[string]note{}}
 	raw, err := statefile.Read(n.file, maxNotes)
 	var broken *fs.PathError
 	switch {
@@ -90,7 +94,7 @@ func loadNotes(dir string, log *slog.Logger) (*notes, error) {
 		log.Error("the notes about the containers are damaged: nothing is started or made again because of that, and what is not there counts as gone", "file", n.file)
 		n.lost = true
 		if len(raw) > 0 {
-			if err := statefile.Write(n.file+".damaged", raw); err != nil {
+			if err := n.save(n.file+".damaged", raw); err != nil {
 				log.Warn("the damaged notes cannot be kept", "error", err)
 			}
 		}
@@ -135,7 +139,7 @@ func (n *notes) write(next map[string]note) error {
 	if err != nil {
 		return err
 	}
-	if err := statefile.Write(n.file, raw); err != nil {
+	if err := n.save(n.file, raw); err != nil {
 		return err
 	}
 	n.of = next

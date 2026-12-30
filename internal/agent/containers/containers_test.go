@@ -49,6 +49,7 @@ type service struct {
 	services        []control.WantedService
 	newSwarm        *control.WantedSwarm
 	inspectServices []string
+	watchUntil      *time.Time
 	usageStatus     int // of the use of containers, 0 for a service that does not know the call
 
 	lists     []time.Time
@@ -76,7 +77,10 @@ func (s *service) see(f func()) { s.mu.Lock(); defer s.mu.Unlock(); f() }
 func (s *service) list() []byte {
 	l := control.WantedList{Version: 1, Revision: int64(s.revision), Network: control.ContainerNetwork{ID: s.node, Name: "nodes-containers"}, Removals: []control.Removal{}, Logs: append([]control.LogQuestion{}, s.logs...), Services: s.services, NewSwarm: s.newSwarm,
 		Containers: []control.WantedContainer{{ID: container, Generation: 1, Wanted: control.WantedRunning, Consumer: "test", MemoryMb: 64, Spec: control.ContainerSpec{Image: "a"}}}}
-	raw, _ := json.Marshal(l)
+	raw, _ := json.Marshal(struct {
+		control.WantedList
+		WatchUntil *time.Time `json:"watchUntil,omitempty"`
+	}{l, s.watchUntil})
 	return raw
 }
 
