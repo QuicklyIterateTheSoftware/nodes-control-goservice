@@ -282,6 +282,7 @@ func (l *Loop) look(ctx context.Context) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
+	seen := l.host.Now() // what is new began at any time until now, so the next look counts from here
 	list, confirmed := l.wanted(), l.confirmed()
 	if list == nil {
 		return nil, nil
@@ -302,7 +303,7 @@ func (l *Loop) look(ctx context.Context) (*view, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	l.last, n.LookedAt = at, at
+	l.last, n.LookedAt = seen, seen
 	n.Found, n.Others, n.Removals = found(things), others(v.images, n.Ours, list.Cleanup.RegistryPrefix), young(n.Removals, at)
 	err = l.write()
 	l.show()
@@ -310,6 +311,7 @@ func (l *Loop) look(ctx context.Context) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
+	l.reserve()
 	if list.Cleanup.Remove {
 		l.queue = l.order(things, confirmed, list.Cleanup.KeepNetworks)
 	}
@@ -380,7 +382,7 @@ func (l *Loop) remove(ctx context.Context, k string, ofRun bool) error {
 		l.queue = nil
 		return nil
 	}
-	l.notes.counters = l.notes.after(v, list, 0, confirmed) // what is used by now begins anew
+	l.notes.counters = l.notes.between(v, list, confirmed) // what is used by now begins anew
 	things := judge(v, list, l.notes.counters)
 	i := slices.IndexFunc(things, func(t thing) bool { return t.key() == k })
 	if i < 0 || !removable(things[i], confirmed, list.Cleanup.KeepNetworks) || ofRun && things[i].Kind == control.CleanupNetwork {

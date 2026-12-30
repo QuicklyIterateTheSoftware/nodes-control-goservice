@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type world struct {
 	// real writes the notes as the agent does. Without it they do not wait for the disk.
 	real bool
 	full bool // the disk is
+	// space says whether there is some for a file. nil: always.
+	space func(path string) bool
 }
 
 func (w *world) Log() *slog.Logger { return slog.New(slog.NewTextHandler(&w.log, nil)) }
@@ -63,6 +66,9 @@ func (w *world) start() {
 		o.Write = func(path string, parts ...[]byte) error {
 			if w.full {
 				return errors.New("the disk is full")
+			}
+			if w.space != nil && !w.space(path) {
+				return &os.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
 			}
 			return os.WriteFile(path, bytes.Join(parts, nil), 0o600)
 		}
@@ -702,7 +708,8 @@ func TestTheNotesOfTheFirstRelease(t *testing.T) {
 		}
 		return -1
 	}
-	if seconds(own+"web:old") != hour+600 || seconds(own+"web:other") != 2*hour+600 || strings.Contains(w.log.String(), "level=ERROR") {
+	// 20 minutes less, as that agent could count so much too many.
+	if seconds(own+"web:old") != hour-1200+600 || seconds(own+"web:other") != 2*hour-1200+600 || strings.Contains(w.log.String(), "level=ERROR") {
 		t.Errorf("%+v\n%s", w.report().Found, w.log.String())
 	}
 	if n := w.l.notes.Seen; len(n) != 2 || n[old] != 1 || n[other] != 1 {
