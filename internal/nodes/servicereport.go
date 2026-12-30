@@ -133,6 +133,7 @@ func cleanService(v *apigen.ReportedService) error {
 		t := &v.Tasks[i]
 		t.ID, t.NodeID, t.Wanted, t.State = shortened(t.ID, maxSwarmWord), oneLine(t.NodeID, maxSwarmWord), shortened(t.Wanted, 32), shortened(t.State, 32)
 		t.Since, t.Error, t.Image, t.Container = moment(t.Since), oneLine(t.Error, maxContainerProblem), shortened(t.Image, 512), oneLine(t.Container, 128)
+		t.Deployment = oneLine(t.Deployment, maxDeployment)
 	}
 	r := v.Result
 	if r == nil {

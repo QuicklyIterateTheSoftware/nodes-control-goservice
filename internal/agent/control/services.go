@@ -529,16 +529,17 @@ type ServiceStatus struct {
 
 // ReportedTask is a task, in Docker's words.
 type ReportedTask struct {
-	ID        string     `json:"id"`
-	Slot      int        `json:"slot"`
-	NodeID    *string    `json:"nodeId"`
-	Wanted    string     `json:"wanted"`
-	State     string     `json:"state"`
-	Since     *time.Time `json:"since"`
-	Error     *string    `json:"error"`
-	ExitCode  *int       `json:"exitCode"`
-	Image     string     `json:"image"`
-	Container *string    `json:"container"`
+	ID         string     `json:"id"`
+	Slot       int        `json:"slot"`
+	NodeID     *string    `json:"nodeId"`
+	Wanted     string     `json:"wanted"`
+	State      string     `json:"state"`
+	Since      *time.Time `json:"since"`
+	Error      *string    `json:"error"`
+	ExitCode   *int       `json:"exitCode"`
+	Image      string     `json:"image"`
+	Container  *string    `json:"container"`
+	Deployment *string    `json:"deployment"`
 }
 
 // What became of a generation. That one was superseded is said by the control service alone.
