@@ -28,6 +28,7 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 	case label > n.Generation:
 		return l.fails(ctx, s, control.ReasonRefused, "somebody else has put a newer generation into Docker")
 	case label < n.Generation: // the old specification is back, with its labels
+		l.keep(ctx, s)
 		if state == engine.UpdateRollbackStarted {
 			if n.Message == "" && message != "" {
 				next := n
@@ -39,8 +40,12 @@ func (l *Loop) judge(ctx context.Context, s *situation) result {
 		// Whatever Swarm says of its rollback, the tasks tell whether the old version runs. It gives up at the first one that fails, and the restart policy goes on. And it is done at once
 		// when the restart policy has made the tasks already, whether they ever run or not.
 		if !l.cameBack(s, l.host.Now()) {
-			if !n.Longer || l.host.Now().Before(n.Until) {
+			now := l.host.Now()
+			if !n.Longer || now.Before(n.Until) {
 				return l.waits(ctx, s, true)
+			}
+			if end := n.Until.Add(n.Monitor); l.runsAgain(s) && now.Before(end) { // it only has to run on
+				return result{pause: min(l.o.Poll, end.Sub(now))}
 			}
 			return l.broken(ctx, s, control.OutcomeFailed, control.ReasonUnhealthy, staysDown(s), false)
 		}
@@ -85,11 +90,16 @@ func healthySince(s *situation) *time.Time {
 	return &since
 }
 
-// cameBack reports whether all tasks are of the version that the service has again, and have run for as long as Swarm would watch them. When Swarm says that its rollback is completed there are
-// no others, and as in done the templates need not be written alike.
-func (l *Loop) cameBack(s *situation, now time.Time) bool {
+// runsAgain reports whether all tasks are of the version that the service has again, and run. When Swarm says that its rollback is completed there are no others, and as in done the templates
+// need not be written alike.
+func (l *Loop) runsAgain(s *situation) bool {
 	u := s.live.Update
-	return (converged(s) || u != nil && u.State == engine.UpdateRollbackCompleted && l.allRun(s)) && !slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && now.Sub(t.At) < s.note.Monitor })
+	return converged(s) || u != nil && u.State == engine.UpdateRollbackCompleted && l.allRun(s)
+}
+
+// cameBack reports whether they have also run for as long as Swarm would watch them.
+func (l *Loop) cameBack(s *situation, now time.Time) bool {
+	return l.runsAgain(s) && !slices.ContainsFunc(s.tasks, func(t engine.Task) bool { return wanted(t) && now.Sub(t.At) < s.note.Monitor })
 }
 
 // staysDown says why Swarm rolled back, and what is wrong with the version that it put back.
@@ -139,7 +149,7 @@ func (l *Loop) broken(ctx context.Context, s *situation, outcome, reason, proble
 	if len(bad) > 0 && (timeout || problem == "") {
 		problem = strings.TrimPrefix(problem+"; "+describe(bad[0]), "; ")
 	}
-	return l.settle(ctx, s, outcome, reason, problem, l.evidence(ctx, s, bad))
+	return l.settle(ctx, s, outcome, reason, problem, l.remains(ctx, s, bad))
 }
 
 // wanted says that Swarm wants a task to run.

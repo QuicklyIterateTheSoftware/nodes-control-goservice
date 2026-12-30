@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,6 +31,34 @@ func (l *Loop) evidence(ctx context.Context, s *situation, tasks []engine.Task) 
 		out = append(out, one)
 	}
 	return out
+}
+
+// keep reads what is left of the tasks of a version that Swarm rolled back, as soon as they are seen. It is not in the notes: after a restart of the agent there is what Swarm still has.
+func (l *Loop) keep(ctx context.Context, s *situation) {
+	if s.it.leftOf != s.note.Generation {
+		s.it.left, s.it.leftOf = nil, s.note.Generation
+	}
+	bad := suspects(s, false)
+	if slices.ContainsFunc(bad, func(t engine.Task) bool { return !has(s.it.left, t.ID) }) {
+		s.it.left = l.remains(ctx, s, bad)
+	}
+}
+
+// remains is the evidence of these tasks, and after it what was kept of those that Swarm has forgotten since: it forgets the oldest first.
+func (l *Loop) remains(ctx context.Context, s *situation, tasks []engine.Task) []control.FailedTask {
+	out := l.evidence(ctx, s, tasks)
+	if s.it.leftOf == s.note.Generation {
+		for _, one := range s.it.left {
+			if !has(out, one.ID) {
+				out = append(out, one)
+			}
+		}
+	}
+	return out[:min(len(out), control.MaxFailedTasks)]
+}
+
+func has(all []control.FailedTask, id string) bool {
+	return slices.ContainsFunc(all, func(t control.FailedTask) bool { return t.ID == id })
 }
 
 func (l *Loop) logOf(ctx context.Context, task string, hide *redact.Redactor) string {
