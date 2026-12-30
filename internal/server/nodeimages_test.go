@@ -279,8 +279,16 @@ func TestAListOfBeforeDoesNotSayThatNoVolumeIsLeft(t *testing.T) {
 	alpha.managed = nil
 	alpha.report(t)
 	e.Refused(t, 409, "has-leftovers", admin, "DELETE", entry("alpha"), nil)
+	// The looks fail while Docker answers the rest: the agent repeats its last list.
 	alpha.managed = listing(e.Clock.Now())
 	alpha.report(t)
+	e.Clock.Add(20 * time.Minute)
+	alpha.report(t)
+	e.Refused(t, 409, "has-leftovers", admin, "DELETE", entry("alpha"), nil)
+	// Of a machine that is away the last list counts, however old.
+	alpha.managed = listing(e.Clock.Now())
+	alpha.report(t)
+	e.Clock.Add(72 * time.Hour)
 	e.Must(t, admin, "DELETE", entry("alpha"), nil, nil)
 }
 
@@ -306,8 +314,13 @@ func TestThePinsHaveWhatAServiceGoesBackTo(t *testing.T) {
 	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
 	alpha.decides(t, id, 4, "failed", map[string]any{"error": "it did not start"})
 	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
+	// Another try leaves the same one: Docker still runs it.
+	callService(t, e, "POST", "/"+id+"/rollback", 200, map[string]any{"deployment": "another try"})
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
+	alpha.decides(t, id, 5, "failed", nil)
+	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), left...)
 	putService(t, e, id, 200, named("5"))
-	alpha.decides(t, id, 5, "healthy", nil)
+	alpha.decides(t, id, 6, "healthy", nil)
 	wantLines(t, pinned(t, e, "ROLLBACK", "PINNED"), "qits/app 2 alpha ROLLBACK", "qits/app 5 alpha PINNED")
 	// So they are while no manager acts for the swarm.
 	e.Exec(t, "UPDATE swarm SET acting_node = NULL")

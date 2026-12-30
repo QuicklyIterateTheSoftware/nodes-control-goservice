@@ -183,7 +183,8 @@ SELECT * FROM service_version WHERE sqlc.narg(service)::uuid IS NULL OR service_
 
 -- name: ReturnService :exec
 -- The present generation has the definition of an earlier one again.
-UPDATE service SET left_image = service.spec->>'image', spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
+-- What runs is the definition that was healthy last: after a rollback that failed it is still the one that the first rollback left.
+UPDATE service SET left_image = CASE WHEN service.spec_healthy THEN service.spec->>'image' ELSE coalesce(service.left_image, service.spec->>'image') END, spec = v.spec, spec_generation = service.generation, spec_healthy = false, consumer = v.consumer, replicas = v.replicas, volume_names = v.volume_names,
   secret_names = v.secret_names, asked_swarm = v.asked_swarm, asked_node = v.asked_node, asked_replicas = v.asked_replicas, salt = v.salt, request_mac = v.request_mac
 FROM service_version v WHERE service.id = $1 AND v.service_id = service.id AND v.generation = $2;
 

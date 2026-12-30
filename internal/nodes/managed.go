@@ -18,6 +18,8 @@ import (
 const (
 	maxManagedItems = 10000
 	maxManagedUsers = 1000
+	// managedLooksWithin: an agent looks every minute. When its last look is that much older than its report, the looks fail.
+	managedLooksWithin = 20 * time.Minute
 	// removedImagesFor is how long the images of a machine count as in use after its node was removed. The machine mostly runs on.
 	removedImagesFor = 24 * time.Hour
 )
