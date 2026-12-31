@@ -277,7 +277,7 @@ func TestANodeIsDeleted(t *testing.T) {
 	token := e.Token(t, "beta")
 
 	// A container.
-	put(t, e, cid(1), request(1000, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}}))
+	put(t, e, cid(1), request(1000, nil))
 	refused := func(code string) string {
 		t.Helper()
 		_, _, body := e.Call(t, admin, "DELETE", entry("alpha"), nil)

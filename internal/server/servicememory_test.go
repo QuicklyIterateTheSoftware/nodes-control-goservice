@@ -331,7 +331,7 @@ func TestAServiceThatIsTakenOver(t *testing.T) {
 
 // Where the tasks are, and where new ones can come.
 func TestTheNodesOfAService(t *testing.T) {
-	e, alpha, beta := twoManagers(t) // and m3, which is no node here
+	e, alpha, _ := twoManagers(t) // and m3, which is no node here
 	alpha.swarm.nodes = []any{inSwarm("m1", "manager"), inSwarm("m2", "manager")}
 	alpha.report(t)
 	allot(t, e, "alpha", theDeployer, 50)
@@ -348,10 +348,10 @@ func TestTheNodesOfAService(t *testing.T) {
 	tooMuch(t, e, theDeployer, "PUT", cid(2), of("two", 1001, 4, nil), "2002 MiB", "for 2 of the tasks")
 	asked(t, e, theDeployer, "PUT", cid(1), 200, of("one", 1000, 1, map[string]any{"deployment": "d2"})) // which could come to alpha: never refused
 
-	// One with a volume stays where that is, and beta's allotments decide nothing.
-	beta.swarm.names = []any{"data"}
-	beta.report(t)
-	data := map[string]any{"volumes": []any{map[string]any{"name": "data", "path": "/data"}}}
+	// One pinned to beta with a managed directory stays there, and beta's allotments decide nothing.
+	alpha.swarm.abilities = []any{"service-directories"}
+	alpha.report(t)
+	data := map[string]any{"node": "beta", "project": "qits", "component": "comp", "directories": []any{map[string]any{"name": "data", "path": "/data"}}}
 	asked(t, e, theDeployer, "PUT", cid(3), 201, of("three", 3000, 1, data))
 	hasServices(t, e, "alpha", theDeployer, 0, 0, 0)
 	hasServices(t, e, "beta", theDeployer, 4000, 4000, 0)

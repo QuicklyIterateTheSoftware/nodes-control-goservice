@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
@@ -51,8 +53,6 @@ func containerRequest() map[string]any {
 		"environment": map[string]any{"LOG_LEVEL": "info"}, "secrets": map[string]any{"TOKEN": secretValue},
 		"network": "workspaces", "devices": []any{"/dev/fuse"}, "restart": map[string]any{"policy": "on-failure", "maximumRetries": 3},
 		"init": true, "sharedMemoryMb": 256, "stopTimeoutSeconds": 30, "dropCapabilities": true, "noNewPrivileges": true,
-		"volumes":       []any{map[string]any{"name": "work", "path": "/workspace", "subpath": "tree"}},
-		"sharedVolumes": []any{map[string]any{"name": "maven", "path": "/maven", "readOnly": true, "subpath": "repository"}},
 	}
 }
 
@@ -140,6 +140,29 @@ func (d *docker) requestAs(t *testing.T, caller string, change func(map[string]a
 		change(body)
 	}
 	d.Must(t, caller, "PUT", containersPath+"/"+containerID, body, nil)
+}
+
+// seedLegacyVolumes attaches pre-existing legacy Docker volumes directly in PostgreSQL so contract states for
+// existing containers, volume/orphan removal, and agent wanted-list pacts remain covered while PUT refuses new volumes.
+func (d *docker) seedLegacyVolumes(t *testing.T, id string, withShared bool) {
+	t.Helper()
+	if withShared {
+		sharedID, err := uuid.NewRandomFromReader(d.Random)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Exec(t, `INSERT INTO shared_volume (id, node_id, name) VALUES ($1, $2, 'maven') ON CONFLICT (node_id, name) DO NOTHING`, sharedID.String(), testkit.ID(2))
+		d.Exec(t, `UPDATE container SET spec = jsonb_set(spec, '{sharedVolumes}', '[{"name":"maven","path":"/maven","readOnly":true,"subpath":"repository"}]'::jsonb) WHERE id = $1`, id)
+	}
+	volID, err := uuid.NewRandomFromReader(d.Random)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerName := "nodes-" + id + "-work"
+	d.Exec(t, `INSERT INTO container_volume (id, node_id, container_id, name, docker_name, consumer, changed_revision)
+		VALUES ($1, $2, $3, 'work', $4, 'qits-workspaces', (SELECT revision FROM workload))`,
+		volID.String(), testkit.ID(2), id, dockerName)
+	d.Exec(t, `UPDATE container SET spec = jsonb_set(spec, '{volumes}', '[{"name":"work","path":"/workspace","subpath":"tree"}]'::jsonb) WHERE id = $1`, id)
 }
 
 // says has laptop take the wanted list and report its container in a state.
@@ -242,6 +265,7 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 	running := func() *docker {
 		d := laptop()
 		d.request(t, nil)
+		d.seedLegacyVolumes(t, containerID, true)
 		d.runs(t)
 		return d
 	}
@@ -405,7 +429,7 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 			return params(admin)
 		},
 		"a container without volumes" + byAdmin: func() map[string]any {
-			laptop().request(t, func(r map[string]any) { delete(r, "volumes") })
+			laptop().request(t, nil)
 			return params(admin, "volume", "work")
 		},
 		"a container that was given up" + byAdmin: func() map[string]any {
@@ -465,6 +489,7 @@ func containerStates(t *testing.T, e *platform, laptop func() *docker) map[strin
 		byAgent: func() map[string]any {
 			d := laptop()
 			d.requestAs(t, serviceOfQits, withDirectory)
+			d.seedLegacyVolumes(t, containerID, true)
 			d.runs(t)
 			d.volumes = append(d.volumes, map[string]any{"id": otherID, "name": "work", "dockerName": "nodes-" + otherID + "-work", "consumer": "qits-workspaces",
 				"shared": false, "sizeBytes": nil})

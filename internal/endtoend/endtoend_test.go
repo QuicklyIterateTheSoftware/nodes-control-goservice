@@ -20,12 +20,11 @@ func TestTheLifeOfAContainer(t *testing.T) {
 		beta.d.Publish(image, enginetest.Image{Login: &enginetest.Login{Username: "somebody", Password: password}})
 	}
 	release := beta.d.HoldPull("registry.example.org/app:1")
-	body := request("registry.example.org/app:1", 2000, withVolume, withSecrets)
+	body := request("registry.example.org/app:1", 2000, withSecrets)
 	c := w.put(201, one, body)
-	if c.Node.Target != "beta" || c.Generation != 1 || !slices.Equal(c.SecretNames, []string{"TOKEN"}) || len(c.Volumes) != 1 || !c.Volumes[0].Mounted {
+	if c.Node.Target != "beta" || c.Generation != 1 || !slices.Equal(c.SecretNames, []string{"TOKEN"}) {
 		t.Fatalf("%+v", c)
 	}
-	volume := c.Volumes[0]
 	w.until("the pull is shown", func() bool { c = w.view(one); return c.State == "pulling" && c.Pull != nil && c.Pull.Layers == 2 })
 	if beta.of(one).ID != "" {
 		t.Error("there is a container before its image")
@@ -42,27 +41,13 @@ func TestTheLifeOfAContainer(t *testing.T) {
 	if !slices.Contains(env, "TOKEN="+token) || !slices.Contains(env, "LEVEL=info") || first.Config.HostConfig.Memory != 2000*mebi || first.Config.HostConfig.MemorySwap != 2000*mebi {
 		t.Errorf("%+v", first.Config)
 	}
-	if v, ok := beta.volume(volume.DockerName); !ok || v.Labels["qits.nodes.id"] != volume.ID || v.Containers != 1 {
-		t.Errorf("%+v", v)
-	}
 	if len(alpha.d.Containers()) != 0 {
 		t.Error("alpha has it too")
-	}
-	beta.d.SetVolume(volume.DockerName, 4711)
-	kept := func() {
-		t.Helper()
-		if v, _ := beta.volume(volume.DockerName); v.Bytes != 4711 || v.Labels["qits.nodes.id"] != volume.ID {
-			t.Errorf("it is another volume: %+v", v)
-		}
-		if now := w.view(one).Volumes; !slices.Equal(now, c.Volumes) {
-			t.Errorf("%+v", now)
-		}
 	}
 
 	// The inspect document is there, without the secret.
 	w.until("the inspect document is there", func() bool { c = w.view(one); return c.Inspect != nil })
-	if i := c.Inspect; i.ID != first.ID || !slices.Contains(i.Config.Env, "TOKEN=***") || !slices.Contains(i.Config.Env, "LEVEL=info") ||
-		len(i.Mounts) != 1 || i.Mounts[0].Name != volume.DockerName || i.Mounts[0].Destination != "/work" {
+	if i := c.Inspect; i.ID != first.ID || !slices.Contains(i.Config.Env, "TOKEN=***") || !slices.Contains(i.Config.Env, "LEVEL=info") {
 		t.Errorf("%+v", i)
 	}
 
@@ -88,7 +73,6 @@ func TestTheLifeOfAContainer(t *testing.T) {
 	if now := beta.of(one); now.ID != first.ID || now.State.Running || c.FinishedAt == nil {
 		t.Errorf("%+v %+v", now, c)
 	}
-	kept()
 
 	if c = w.post(one, "start"); c.Wanted != "running" || c.Generation != 2 {
 		t.Errorf("%+v", c)
@@ -98,11 +82,10 @@ func TestTheLifeOfAContainer(t *testing.T) {
 	if second.ID == first.ID || !slices.Contains(second.Config.Env, "TOKEN="+token) || second.Config.HostConfig.Memory != 3000*mebi {
 		t.Errorf("%+v", second)
 	}
-	kept()
 
 	// A new generation: the old one runs on during the pull.
 	release = beta.d.HoldPull("registry.example.org/app:2")
-	if c = w.put(200, one, request("registry.example.org/app:2", 2000, withVolume, withSecrets)); c.Generation != 3 {
+	if c = w.put(200, one, request("registry.example.org/app:2", 2000, withSecrets)); c.Generation != 3 {
 		t.Errorf("%+v", c)
 	}
 	w.reaches(one, "pulling", 3)
@@ -114,7 +97,6 @@ func TestTheLifeOfAContainer(t *testing.T) {
 		t.Errorf("%+v", third)
 	}
 	w.until("the inspect document is of the new one", func() bool { i := w.view(one).Inspect; return i != nil && i.ID == third.ID })
-	kept()
 	if len(w.orphans()) != 0 {
 		t.Errorf("%+v", w.orphans())
 	}
@@ -168,7 +150,7 @@ func TestNoSpace(t *testing.T) {
 	alpha.d.Load("app:1", enginetest.Image{})
 	w.put(201, one, request("app:1", 700))
 	w.reaches(one, "running", 1)
-	body := request("app:1", 600, withVolume, withSecrets)
+	body := request("app:1", 600, withSecrets)
 	asked := time.Now()
 	w.refused(409, "no-space", "PUT", containersPath+"/"+two, body)
 	if took := time.Since(asked); took > 5*time.Second {
@@ -198,9 +180,13 @@ func TestGivingUp(t *testing.T) {
 	w := newWorld(t, "alpha")
 	alpha := w.join("alpha", 4000)
 	alpha.d.Load("app:1", enginetest.Image{})
-	body := request("app:1", 500, withVolume)
-	volume := w.put(201, one, body).Volumes[0]
-	other := w.put(201, two, body).Volumes[0]
+	body := request("app:1", 500)
+	w.put(201, one, body)
+	w.put(201, two, body)
+	w.seedLegacyVolume(alpha, one, "0c000000-0000-4000-8000-000000000091", "work", "/work")
+	w.seedLegacyVolume(alpha, two, "0c000000-0000-4000-8000-000000000092", "work", "/work")
+	volume := w.view(one).Volumes[0]
+	other := w.view(two).Volumes[0]
 	w.reaches(one, "running", 1)
 	w.reaches(two, "running", 1)
 	stranger := alpha.foreign("stranger", nil)
@@ -262,7 +248,7 @@ func TestGivingUp(t *testing.T) {
 	}
 
 	// The id is free again, and nothing of before comes back.
-	if c := w.put(201, one, body); c.Generation != 1 || c.Volumes[0].ID == volume.ID {
+	if c := w.put(201, one, body); c.Generation != 1 || len(c.Volumes) != 0 {
 		t.Errorf("%+v", c)
 	}
 	w.reaches(one, "running", 1)
@@ -273,7 +259,7 @@ func TestTheServiceIsAway(t *testing.T) {
 	alpha := w.join("alpha", 4000)
 	alpha.d.Load("app:1", enginetest.Image{})
 	for _, id := range []string{one, two, three} {
-		w.put(201, id, request("app:1", 500, withSecrets, withVolume))
+		w.put(201, id, request("app:1", 500, withSecrets))
 		w.reaches(id, "running", 1)
 	}
 	before := []enginetest.Container{alpha.of(one), alpha.of(two), alpha.of(three)}
@@ -327,7 +313,7 @@ func TestTheAgentIsUpdated(t *testing.T) {
 	alpha := w.join("alpha", 8000)
 	alpha.d.Load("app:1", enginetest.Image{})
 	alpha.d.Publish("app:2", enginetest.Image{})
-	w.put(201, one, request("app:1", 500, withVolume, withSecrets))
+	w.put(201, one, request("app:1", 500, withSecrets))
 	w.put(201, two, request("app:1", 500, policy("always")))
 	w.put(201, three, request("app:1", 500))
 	w.put(201, four, request("nobody/has-it:1", 500))
@@ -340,7 +326,7 @@ func TestTheAgentIsUpdated(t *testing.T) {
 	alpha.d.Exit(alpha.of(three).Name, 3)
 	w.reaches(three, "exited", 1)
 	release := alpha.d.HoldPull("app:2")
-	w.put(201, five, request("app:2", 500, withVolume))
+	w.put(201, five, request("app:2", 500))
 	w.reaches(five, "pulling", 1)
 	w.until("the inspect document is there", func() bool { return w.view(one).Inspect != nil })
 	before := []enginetest.Container{alpha.of(one), alpha.of(two), alpha.of(three)}
@@ -371,7 +357,7 @@ func TestTheAgentIsUpdated(t *testing.T) {
 	}
 	made := "POST /containers/" + alpha.of(five).ID + "/start"
 	limit := "POST /containers/" + alpha.of(one).ID + "/update" // the limit of what runs is sent again: only the answer tells that it is in force
-	want := []string{made, limit, "POST /containers/create", "POST /images/create", "POST /volumes/create"}
+	want := []string{made, limit, "POST /containers/create", "POST /images/create"}
 	slices.Sort(want)
 	if got := alpha.writes(calls); !slices.Equal(got, want) {
 		t.Errorf("the new process did\n%q, want\n%q", got, want)
@@ -392,7 +378,7 @@ func TestTheMachineBootsWithoutTheService(t *testing.T) {
 	alpha.d.Load("app:1", enginetest.Image{})
 	policies := map[string]string{one: "no", two: "always", three: "no", four: "unless-stopped", five: "always"}
 	for id, name := range policies {
-		w.put(201, id, request("app:1", 500, policy(name), withVolume, withSecrets))
+		w.put(201, id, request("app:1", 500, policy(name), withSecrets))
 	}
 	for id := range policies {
 		w.reaches(id, "running", 1)
@@ -453,15 +439,17 @@ func TestTheDatabaseIsLost(t *testing.T) {
 	w := newWorld(t, "alpha", "beta")
 	alpha, beta := w.join("alpha", 4000), w.join("beta", 2000)
 	alpha.d.Load("app:1", enginetest.Image{})
-	body := request("app:1", 500, withVolume, withSecrets)
+	body := request("app:1", 500, withSecrets)
 	first := w.put(201, one, body)
 	if first.Node.Target != "alpha" {
 		t.Fatalf("%+v", first)
 	}
 	w.put(201, two, body)
+	w.seedLegacyVolume(alpha, one, "0c000000-0000-4000-8000-000000000091", "work", "/work")
+	w.seedLegacyVolume(alpha, two, "0c000000-0000-4000-8000-000000000092", "work", "/work")
 	w.reaches(one, "running", 1)
 	w.reaches(two, "running", 1)
-	volume := first.Volumes[0]
+	volume := w.view(one).Volumes[0]
 	alpha.d.SetVolume(volume.DockerName, 4711)
 	before := []enginetest.Container{alpha.of(one), alpha.of(two)}
 	beta.has(16000) // now a new container would get beta
@@ -510,29 +498,32 @@ func TestTheDatabaseIsLost(t *testing.T) {
 	}
 
 	c := w.put(201, one, body)
-	if c.Node.Target != "alpha" || c.Generation != 2 || len(c.Volumes) != 1 || c.Volumes[0].ID != volume.ID || c.Volumes[0].DockerName != volume.DockerName {
+	if c.Node.Target != "alpha" || c.Generation != 2 {
 		t.Fatalf("%+v", c)
 	}
 	w.reaches(one, "running", 2)
-	if v, _ := alpha.volume(volume.DockerName); v.Bytes != 4711 || v.Containers != 1 {
+	if v, _ := alpha.volume(volume.DockerName); v.Bytes != 4711 {
 		t.Errorf("%+v", v)
 	}
 	w.later(100 * week)
 	w.cleanUp()
-	orphans(2) // those of the other container, for ever
+	orphans(3) // the other container and both legacy volumes stay untouched
 	alpha.same(before[1])
 	if len(beta.d.Containers()) != 0 {
 		t.Error("beta has got something")
 	}
 }
 
-// A volume is removed and the container started, before its node does either. With away, the node hears of both at once; without,
+// A legacy volume is removed and the container started, before its node does either. With away, the node hears of both at once; without,
 // it may be anywhere in between, also before the stop.
 func TestAVolumeIsRemovedAndTheContainerStarted(t *testing.T) {
 	w := newWorld(t, "alpha")
 	alpha := w.join("alpha", 4000)
 	alpha.d.Load("app:1", enginetest.Image{})
-	c := w.put(201, one, request("app:1", 500, withVolume, withSecrets))
+	w.refused(400, "invalid-request", "PUT", containersPath+"/"+one, request("app:1", 500, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}}))
+	c := w.put(201, one, request("app:1", 500, withSecrets))
+	w.seedLegacyVolume(alpha, one, "0c000000-0000-4000-8000-000000000091", "work", "/work")
+	c = w.view(one)
 	for generation, away := range []bool{true, false, false, false, true} {
 		generation := int64(generation) + 1
 		w.reaches(one, "running", generation)

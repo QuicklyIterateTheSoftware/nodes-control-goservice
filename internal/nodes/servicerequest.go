@@ -222,23 +222,13 @@ func protocolOf(p apigen.ServicePort) apigen.ServiceProtocol {
 }
 
 func validServiceMounts(r apigen.ServiceRequest) error {
-	if len(r.Volumes) > maxMounts || len(r.Binds) > maxMounts || len(r.Directories) > maxMounts {
-		return Invalid("volumes, binds or directories has more than %d entries", maxMounts)
+	if len(r.Volumes) > 0 {
+		return Invalid("volumes are not allowed: services must use managed directories under /srv/<project>/<component>/<name>")
+	}
+	if len(r.Binds) > maxMounts || len(r.Directories) > maxMounts {
+		return Invalid("binds or directories has more than %d entries", maxMounts)
 	}
 	seen := map[string]bool{}
-	for _, v := range r.Volumes {
-		switch {
-		case !dockerName.MatchString(v.Name):
-			return Invalid("the name of a volume is not of the form %s", dockerName)
-		case strings.HasPrefix(v.Name, ownVolumes):
-			return Invalid("the volume %s has a name that begins with %s: that is a container's own", v.Name, ownVolumes)
-		case !mountable(v.Path):
-			return Invalid("the path of the volume %s is not absolute and in its shortest form, or it is /", v.Name)
-		case seen[v.Path]:
-			return Invalid("two things are mounted at the path of the volume %s", v.Name)
-		}
-		seen[v.Path] = true
-	}
 	for i, b := range r.Binds {
 		switch {
 		case !absolute(b.Source) || path.Clean(b.Source) != b.Source:

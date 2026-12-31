@@ -99,7 +99,7 @@ func TestServiceDirectoriesAuthorizationAndResolution(t *testing.T) {
 		"component":   "comp",
 		"directories": []any{map[string]any{"name": "data", "path": "/data"}},
 	}))
-	// Invalid directory name (.. or /) and duplicate mount target across volumes/directories.
+	// Invalid directory name (.. or /), refused Docker volumes, and duplicate mount target across binds/directories.
 	e.Refused(t, 400, "invalid-request", testkit.Deployer, "PUT", servicesPath+"/"+cid(3), definition("d1", map[string]any{
 		"name":        "bad-name",
 		"project":     "qits",
@@ -107,10 +107,14 @@ func TestServiceDirectoriesAuthorizationAndResolution(t *testing.T) {
 		"directories": []any{map[string]any{"name": "..", "path": "/data"}},
 	}))
 	e.Refused(t, 400, "invalid-request", testkit.Deployer, "PUT", servicesPath+"/"+cid(3), definition("d1", map[string]any{
+		"name":    "refused-vol",
+		"volumes": []any{map[string]any{"name": "v1", "path": "/data"}},
+	}))
+	e.Refused(t, 400, "invalid-request", testkit.Deployer, "PUT", servicesPath+"/"+cid(3), definition("d1", map[string]any{
 		"name":        "dup-target",
 		"project":     "qits",
 		"component":   "comp",
-		"volumes":     []any{map[string]any{"name": "v1", "path": "/data"}},
+		"binds":       []any{map[string]any{"source": "/etc/ssl/certs", "path": "/data"}},
 		"directories": []any{map[string]any{"name": "d1", "path": "/data"}},
 	}))
 }

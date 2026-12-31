@@ -131,6 +131,7 @@ func managedAndTerminalStates(t *testing.T, e *platform, laptop func() *docker) 
 	withRunningContainer := func(id string) *docker {
 		d := readyNode()
 		d.Must(t, serviceOfQits, "PUT", containersPath+"/"+id, containerRequest(), nil)
+		d.seedLegacyVolumes(t, id, true)
 		d.containers = []any{map[string]any{
 			"id": id, "generation": 1, "consumer": "qits-workspaces", "state": "running", "health": "none",
 			"image": "registry.example.org/workspace:1",

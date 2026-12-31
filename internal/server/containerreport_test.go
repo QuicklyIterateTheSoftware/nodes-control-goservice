@@ -26,7 +26,9 @@ func TestWhatIsGoneIsForgottenByTheRule(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha")
 	alpha := withDocker(t, e, 1, "alpha", 4000)
-	volume := put(t, e, cid(1), request(100, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}})).Volumes[0]
+	put(t, e, cid(1), request(100, nil))
+	seedLegacyContainerVolume(t, e, testkit.ID(1), cid(1), cid(91), "work", "/work", "tests")
+	volume := view(t, e, cid(1)).Volumes[0]
 	alpha.take(t)
 	alpha.containers = []any{reported(cid(1), 1, "running", nil)}
 	alpha.volumes = []any{reportedVolume(volume.ID, volume.DockerName)}

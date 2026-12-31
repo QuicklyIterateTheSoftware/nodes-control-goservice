@@ -245,7 +245,8 @@ func TestWhatADefinitionWouldChange(t *testing.T) {
 	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)
 	path := servicesPath + "/comparison"
 	body := definition("d2", withSecrets("sesame"))
-	body["volumes"] = []any{map[string]any{"name": "data", "path": "/data"}}
+	withVol := definition("d2", map[string]any{"volumes": []any{map[string]any{"name": "data", "path": "/data"}}})
+	e.Refused(t, 400, "invalid-request", testkit.Admin, "POST", path, withVol)
 	e.Refused(t, 409, "agent-too-old", testkit.Admin, "POST", path, body)
 	alpha.swarm.abilities, alpha.swarm.names = []any{"compare", "compare", "x\n"}, []any{"data"}
 	alpha.report(t)
@@ -261,7 +262,7 @@ func TestWhatADefinitionWouldChange(t *testing.T) {
 	c := alpha.asks(t, body, func(q serviceQuestion) map[string]any {
 		stranger = q.Service.ID
 		if o := alpha.open(t, q.Service); o.Secrets["TOKEN"] != "sesame" || o.Files["key-sesame"] == "" || q.Service.Definition["swarm"] != theSwarm ||
-			!slices.Equal(q.Service.DataNodes, []string{"m1"}) || q.Service.Operation != "deploy" {
+			len(q.Service.DataNodes) != 0 || q.Service.Operation != "deploy" {
 			t.Errorf("%+v", q.Service)
 		}
 		return nothing

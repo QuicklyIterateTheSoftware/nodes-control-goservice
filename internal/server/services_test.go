@@ -675,13 +675,16 @@ func TestWhereTheDataOfAServiceIs(t *testing.T) {
 	refusedService(t, e, 400, "invalid-request", "PUT", "/"+cid(1), definition("d1", map[string]any{"node": "gamma"}))
 	refusedService(t, e, 404, "unknown-swarm", "PUT", "/"+cid(1), definition("d1", map[string]any{"swarm": "beta"})) // no manager
 	refusedService(t, e, 404, "unknown-swarm", "PUT", "/"+cid(1), definition("d1", map[string]any{"swarm": "nobody"}))
-	body := definition("d1", map[string]any{"node": "beta", "volumes": []any{mount("a"), mount("b")}})
+	refusedService(t, e, 400, "invalid-request", "PUT", "/"+cid(1), definition("d1", map[string]any{"node": "beta", "volumes": []any{mount("a"), mount("b")}}))
+	body := definition("d1", map[string]any{"node": "beta"})
 	putService(t, e, cid(1), 201, body)
 	putService(t, e, cid(2), 201, definition("d1", map[string]any{"name": "without"}))
 	body["node"] = testkit.ID(2)
 	if s := putService(t, e, cid(1), 200, body); s.Generation != 1 {
 		t.Errorf("%+v", s)
 	}
+	// Seed legacy volumes on cid(1) to verify DataNodes reporting for pre-existing services alongside GET /swarms/{swarm}/volumes.
+	e.Exec(t, `UPDATE service SET spec = jsonb_set(spec, '{volumes}', '[{"name":"a","path":"/a","readOnly":false},{"name":"b","path":"/b","readOnly":false}]'::jsonb), volume_names = ARRAY['a','b'] WHERE id = $1`, cid(1))
 	list := alpha.take(t)
 	if w := list.Services[0]; w.Definition["node"] != "m2" || len(w.DataNodes) != 0 {
 		t.Errorf("%+v", w)

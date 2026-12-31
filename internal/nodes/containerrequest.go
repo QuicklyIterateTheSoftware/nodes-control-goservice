@@ -27,7 +27,6 @@ const (
 const ownVolumes = "nodes-"
 
 var (
-	volumeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 	dockerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
 	userName   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 )
@@ -184,8 +183,11 @@ func validSwap(r apigen.ContainerRequest) error {
 }
 
 func validMounts(r apigen.ContainerRequest) error {
-	if len(r.Volumes) > maxMounts || len(r.SharedVolumes) > maxMounts || len(r.Directories) > maxMounts || len(r.Tmpfs) > maxMounts {
-		return Invalid("volumes, sharedVolumes, directories or tmpfs has more than %d entries", maxMounts)
+	if len(r.Volumes) > 0 || len(r.SharedVolumes) > 0 {
+		return Invalid("volumes and sharedVolumes are not allowed: containers must use managed directories under /srv/<project>/<component>/<name>")
+	}
+	if len(r.Directories) > maxMounts || len(r.Tmpfs) > maxMounts {
+		return Invalid("directories or tmpfs has more than %d entries", maxMounts)
 	}
 	seen := map[string]bool{}
 	at := func(what, p string) error {
@@ -197,31 +199,6 @@ func validMounts(r apigen.ContainerRequest) error {
 		}
 		seen[p] = true
 		return nil
-	}
-	mount := func(m apigen.ContainerMount) error {
-		if m.Subpath != "" && !within(m.Subpath) {
-			return Invalid("the subpath of the volume %s is not relative and in its shortest form", m.Name)
-		}
-		return at("the volume "+m.Name, m.Path)
-	}
-	for _, m := range r.Volumes {
-		if !volumeName.MatchString(m.Name) {
-			return Invalid("the name of a volume is not of the form %s", volumeName)
-		}
-		if err := mount(m); err != nil {
-			return err
-		}
-	}
-	for _, m := range r.SharedVolumes {
-		if !dockerName.MatchString(m.Name) {
-			return Invalid("the name of a shared volume is not of the form %s", dockerName)
-		}
-		if strings.HasPrefix(m.Name, ownVolumes) {
-			return Invalid("the shared volume %s has a name that begins with %s: that is another container's own", m.Name, ownVolumes)
-		}
-		if err := mount(m); err != nil {
-			return err
-		}
 	}
 	for i, d := range r.Directories {
 		what := fmt.Sprintf("directories[%d]", i)
