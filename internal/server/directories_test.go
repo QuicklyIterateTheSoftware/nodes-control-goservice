@@ -41,13 +41,14 @@ func TestWhoMayMountADirectory(t *testing.T) {
 		"another project":     {ofQits, "/srv/other/data", `"/srv/other/data"`},
 		"the same beginning":  {ofQits, "/srv/qits-other", "/srv/qits"},
 		"all projects":        {ofQits, "/srv", "/srv/qits"},
-		"no project":          {ofNone, "/srv/qits", "names no project"},
-		"an admin":            {testkit.Admin, "/srv/qits", "names no project"},
-		"the project .":       {"a of .", "/srv/qits", "no name of a directory"},
+		"project root":        {ofQits, "/srv/qits", "mount a subdirectory below /srv/qits/"},
+		"no project":          {ofNone, "/srv/qits/workspaces/17", "names no project"},
+		"an admin":            {testkit.Admin, "/srv/qits/workspaces/17", "names no project"},
+		"the project .":       {"a of .", "/srv/qits/workspaces/17", "no name of a directory"},
 		"the project ..":      {"a of ..", "/etc", "no name of a directory"},
 		"a project with /":    {"a of qits/x", "/srv/qits/x", "no name of a directory"},
-		"a project with NUL":  {"a of qits\x00", "/srv/qits", "no name of a directory"},
-		"a node that is none": {ofNone, "/srv/qits", "names no project"},
+		"a project with NUL":  {"a of qits\x00", "/srv/qits/workspaces/17", "no name of a directory"},
+		"a node that is none": {ofNone, "/srv/qits/workspaces/17", "names no project"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := request(100, mounting(directory("/srv/qits/good", "/good"), directory(c.source, "/data")))
@@ -66,7 +67,7 @@ func TestWhoMayMountADirectory(t *testing.T) {
 		t.Fatalf("%d are kept", n)
 	}
 
-	body := request(100, mounting(directory("/srv/qits", "/all"), directory("/srv/qits/workspaces/17", "/workspace")))
+	body := request(100, mounting(directory("/srv/qits/qits-workspaces/node-work", "/all"), directory("/srv/qits/workspaces/17", "/workspace")))
 	putAs(t, e, ofQits, cid(1), body)
 	revision := alpha.take(t).Revision
 	if c := putAs(t, e, ofQits, cid(1), body); c.Generation != 1 {
@@ -75,7 +76,7 @@ func TestWhoMayMountADirectory(t *testing.T) {
 	// Each request is checked, whoever made the first one.
 	for _, caller := range []string{ofNone, testkit.Admin, "qits-workspaces of other"} {
 		e.Refused(t, 403, "directory-refused", caller, "PUT", one, body)
-		e.Refused(t, 403, "directory-refused", caller, "PUT", one, request(200, mounting(directory("/srv/qits", "/all"))))
+		e.Refused(t, 403, "directory-refused", caller, "PUT", one, request(200, mounting(directory("/srv/qits/qits-workspaces/node-work", "/all"))))
 	}
 	if now := alpha.take(t).Revision; now != revision {
 		t.Errorf("a refused request took the revision from %d to %d", revision, now)
