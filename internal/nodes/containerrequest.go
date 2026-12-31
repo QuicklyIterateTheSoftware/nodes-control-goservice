@@ -263,8 +263,9 @@ func validMounts(r apigen.ContainerRequest) error {
 }
 
 // containerDirectoryAccess enforces project ownership and /srv layout rules for containers.
-// Source-based entries stay locked to the calling service's project (with optional bare /srv/<project> refusal),
-// except for qits-orchestrator-goservice which may mount /srv/<project>/<component>/<name> across all projects for backup and restore.
+// Source-based entries stay locked to subdirectories below /srv/<project>/ of the calling service's project
+// (never bare /srv/<project>), except for qits-orchestrator-goservice which may mount
+// /srv/<project>/<component>/<name> across all projects for backup and restore.
 // Name-based managed entries match Swarm service directory rules: ordinary project callers are locked to their
 // own project (defaulting to callerProject), while cross-project callers (qits-deployments, qits-orchestrator, or admins) must name project.
 func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProject, callerService string) error {
@@ -290,7 +291,7 @@ func (n *Nodes) containerDirectoryAccess(r *apigen.ContainerRequest, callerProje
 			if err := mayMountOrchestrator(*r); err != nil {
 				return err
 			}
-		} else if err := mayMount(callerProject, n.RefuseProjectRootMount, *r); err != nil {
+		} else if err := mayMount(callerProject, *r); err != nil {
 			return err
 		}
 	}
@@ -333,9 +334,9 @@ func mayMountOrchestrator(r apigen.ContainerRequest) error {
 	return nil
 }
 
-// mayMount refuses source-based directories that are not of the caller's project. project is what its token says, "" for none: only a
-// service has one. When refuseProjectRoot is true, mounting bare /srv/<project> itself is also refused (nodes-158).
-func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest) error {
+// mayMount refuses source-based directories that are not subdirectories below /srv/<project>/ of the caller's project.
+// project is what its token says, "" for none: only a service has one. Bare /srv/<project> itself is always refused (qits-5999).
+func mayMount(project string, r apigen.ContainerRequest) error {
 	if project == "" {
 		return refusal("directory-refused", "the caller's token names no project, and a directory has to be in /srv/<project>")
 	}
@@ -347,11 +348,11 @@ func mayMount(project string, refuseProjectRoot bool, r apigen.ContainerRequest)
 		if d.Source == "" {
 			continue
 		}
-		if refuseProjectRoot && d.Source == root {
+		if d.Source == root {
 			return refusal("directory-refused", "the directory %q is not allowed: mount a subdirectory below %s/", d.Source, root)
 		}
-		if d.Source != root && !strings.HasPrefix(d.Source, root+"/") {
-			return refusal("directory-refused", "the directory %q is not allowed: a service of the project %s may mount %s and what is below it", d.Source, project, root)
+		if !strings.HasPrefix(d.Source, root+"/") {
+			return refusal("directory-refused", "the directory %q is not allowed: a service of the project %s may only mount subdirectories below %s/", d.Source, project, root)
 		}
 	}
 	return nil

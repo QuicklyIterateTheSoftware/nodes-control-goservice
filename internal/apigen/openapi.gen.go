@@ -1531,9 +1531,9 @@ type ContainerDirectory struct {
 	// initial ownership.
 	Name string `json:"name,omitempty"`
 	// The directory of the node: absolute and in its shortest form. Ordinary service callers may
-	// mount /srv/<project> (of their token's service_project) or below it;
-	// qits-orchestrator-goservice may mount /srv/<project>/<component>/<name> or below it across
-	// all projects for backup and restore. Mutually exclusive with name.
+	// mount subdirectories below /srv/<project>/ (of their token's service_project), never bare
+	// /srv/<project>; qits-orchestrator-goservice may mount /srv/<project>/<component>/<name> or
+	// below it across all projects for backup and restore. Mutually exclusive with name.
 	Source string `json:"source,omitempty"`
 	// Where it is in the container: absolute, not /, and each path once, over volumes and
 	// sharedVolumes too.

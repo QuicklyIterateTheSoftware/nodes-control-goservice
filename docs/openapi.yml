@@ -879,7 +879,7 @@ components:
       required: [path]
       properties:
         name: { type: string, minLength: 1, maxLength: 128, description: "Single safe path segment under /srv/<project>/<component>/: starts with a letter or digit, followed by letters, digits, ., _, or - (never . or .., no /). Mutually exclusive with source; requires component on the request. Created safely on the node with O_NOFOLLOW and initial ownership." }
-        source: { type: string, minLength: 2, maxLength: 4096, description: "The directory of the node: absolute and in its shortest form. Ordinary service callers may mount /srv/<project> (of their token's service_project) or below it; qits-orchestrator-goservice may mount /srv/<project>/<component>/<name> or below it across all projects for backup and restore. Mutually exclusive with name." }
+        source: { type: string, minLength: 2, maxLength: 4096, description: "The directory of the node: absolute and in its shortest form. Ordinary service callers may mount subdirectories below /srv/<project>/ (of their token's service_project), never bare /srv/<project>; qits-orchestrator-goservice may mount /srv/<project>/<component>/<name> or below it across all projects for backup and restore. Mutually exclusive with name." }
         path: { type: string, minLength: 2, maxLength: 4096, description: "Where it is in the container: absolute, not /, and each path once, over volumes and sharedVolumes too." }
         readOnly: { type: boolean }
         create: { type: boolean, description: "Docker makes the source when it is missing, owned by root with mode 0755. Without it a missing source fails the container. Managed directories (with name) are always created safely by the agent." }

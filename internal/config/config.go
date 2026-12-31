@@ -38,8 +38,6 @@ type Config struct {
 	CoreServices string
 	// GlancesImage is the image that an agent runs for a machine's load view: QITS_NODES_GLANCES_IMAGE.
 	GlancesImage string
-	// RefuseProjectRootMount refuses container directory mounts of bare /srv/<project> once qits-workspaces migrates (nodes-158): QITS_NODES_REFUSE_PROJECT_ROOT_MOUNT.
-	RefuseProjectRootMount bool
 }
 
 // core are the applications that everything else needs to be repaired: the way in, sign-in, names, databases, deployments and this service.
@@ -137,9 +135,6 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("QITS_NODES_CORE_SERVICES: want the names of swarm services with commas between them, and no spaces")
 	}
 	c.GlancesImage = text("QITS_NODES_GLANCES_IMAGE", GlancesImage(c.Domain))
-	if c.RefuseProjectRootMount, err = strconv.ParseBool(text("QITS_NODES_REFUSE_PROJECT_ROOT_MOUNT", "false")); err != nil {
-		return Config{}, fmt.Errorf("QITS_NODES_REFUSE_PROJECT_ROOT_MOUNT: %w", err)
-	}
 	return c, nil
 }
 

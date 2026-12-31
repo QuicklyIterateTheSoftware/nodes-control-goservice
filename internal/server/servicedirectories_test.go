@@ -168,7 +168,7 @@ func TestServiceDirectoriesExclusivityAndAgentAbility(t *testing.T) {
 	putService(t, e, cid(2), 201, reqB)
 }
 
-func TestServiceSrvBindsAndContainerRootMountFlag(t *testing.T) {
+func TestServiceSrvBindsAndContainerRootMountRefusal(t *testing.T) {
 	e, _ := swarmWithDirAbility(t)
 
 	// Swarm service binds refuse /srv, /srv/<project>, and /srv/<project>/<component> for all callers.
@@ -192,13 +192,10 @@ func TestServiceSrvBindsAndContainerRootMountFlag(t *testing.T) {
 		"binds": []any{map[string]any{"source": "/srv/alpha/comp/data", "path": "/data"}},
 	}), nil)
 
-	// Container /srv/<project> rollout safety: allowed by default (for live qits-workspaces), refused when RefuseProjectRootMount=true.
+	// Container mounts of /srv and bare /srv/<project> are unconditionally refused (qits-5999 AC 8).
 	withDocker(t, e, 2, "beta", 4000)
-	rootDirReq := request(100, mounting(directory("/srv/qits", "/all")))
-	putAs(t, e, ofQits, cid(10), rootDirReq)
-
-	e.Nodes.RefuseProjectRootMount = true
-	e.Refused(t, 403, "directory-refused", ofQits, "PUT", containersPath+"/"+cid(11), rootDirReq)
+	e.Refused(t, 403, "directory-refused", ofQits, "PUT", containersPath+"/"+cid(10), request(100, mounting(directory("/srv", "/all"))))
+	e.Refused(t, 403, "directory-refused", ofQits, "PUT", containersPath+"/"+cid(11), request(100, mounting(directory("/srv/qits", "/all"))))
 	// Subdirectory below /srv/qits/ is still allowed.
 	putAs(t, e, ofQits, cid(11), request(100, mounting(directory("/srv/qits/qits-workspaces/node-work", "/work"))))
 }
