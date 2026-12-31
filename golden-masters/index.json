@@ -28214,6 +28214,44 @@
             "Authorization": "{authorization}"
           },
           "file": "an-unpinned-public-endpoint-asked-by-an-admin/removeMaintenanceSchedule.json"
+        },
+        {
+          "operationId": "putNodeBackupStore",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/backup-store",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "enabled": true
+          },
+          "status": 409,
+          "file": "an-unpinned-public-endpoint-asked-by-an-admin/putNodeBackupStore.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putNodeRestoreTest",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/restore-test",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "enabled": true
+          },
+          "status": 409,
+          "file": "an-unpinned-public-endpoint-asked-by-an-admin/putNodeRestoreTest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -28720,6 +28758,25 @@
       "dependsOn": [],
       "operations": [
         {
+          "operationId": "putNodeBackupStore",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/backup-store",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "enabled": true
+          },
+          "status": 409,
+          "file": "a-node-without-docker-for-backup-roles-asked-by-an-admin/putNodeBackupStore.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "putNodeRestoreTest",
           "method": "PUT",
           "path": "/nodes/api/nodes/{node}/restore-test",
@@ -28731,6 +28788,36 @@
           },
           "status": 409,
           "file": "a-node-without-docker-for-backup-roles-asked-by-an-admin/putNodeRestoreTest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a Docker node with port 443 in use for backup roles, asked by an admin",
+      "slug": "a-docker-node-with-port-443-in-use-for-backup-roles-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putNodeBackupStore",
+          "method": "PUT",
+          "path": "/nodes/api/nodes/{node}/backup-store",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "enabled": true
+          },
+          "status": 409,
+          "file": "a-docker-node-with-port-443-in-use-for-backup-roles-asked-by-an-admin/putNodeBackupStore.json",
           "frozen": {
             "ids": [],
             "instants": [],

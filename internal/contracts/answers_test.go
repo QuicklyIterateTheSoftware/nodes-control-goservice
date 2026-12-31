@@ -18,7 +18,7 @@ import (
 )
 
 // code is a word of a refusal, as the document spells it.
-var code = regexp.MustCompile(`\b(?:[a-z]+(?:-[a-z]+)+|unavailable|ended)\b`)
+var code = regexp.MustCompile(`\b(?:[a-z]+(?:-[a-z0-9]+)+|unavailable|ended)\b`)
 
 // Consumers build their pacts from the golden masters alone. So each answer the document has is recorded:
 // every status of every operation, and every code of a refusal.

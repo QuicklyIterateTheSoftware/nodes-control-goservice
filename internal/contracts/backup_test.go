@@ -40,5 +40,25 @@ func backupStates(t *testing.T, e *platform, laptop func() *docker) map[string]f
 			laptop()
 			return map[string]any{"authorization": admin, "node": "nowhere"}
 		},
+		"a Docker node with port 443 in use for backup roles, asked by an admin": func() map[string]any {
+			m := newManager(t, laptop())
+			m.swarm["unmanaged"] = []any{
+				map[string]any{
+					"name":  "prod-public-ingress",
+					"image": firstImage,
+					"live": map[string]any{
+						"replicas": 1,
+						"labels":   map[string]string{},
+						"networks": []string{},
+						"dns":      []string{},
+						"ports": []any{
+							map[string]any{"target": 443, "published": 443, "protocol": "tcp", "mode": "host"},
+						},
+					},
+				},
+			}
+			m.report(t)
+			return map[string]any{"authorization": admin, "node": "laptop"}
+		},
 	}
 }
