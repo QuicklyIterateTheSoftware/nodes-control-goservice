@@ -30,10 +30,17 @@ INSERT INTO mirror_client (client_id, node_id, current, sealed, sealed_for, crea
 DELETE FROM mirror_client WHERE client_id = $1;
 
 -- name: ListAgentImages :many
--- What the agents are to run, what they last said that runs, what a service can go back to and the agent that a node was told to install, each with the node
--- that needs it: nodes-control while no manager acts for the swarm. A stopped container can be started again. Without the mirrors.
+-- What the agents are to pull or run, what they last said that runs, what a service can go back to and the agent that a node was told to install, each with the node
+-- that needs it: nodes-control while no manager acts for the swarm. Containers are pinned only while wanted = 'running' and the current generation is not yet
+-- running (no report at that generation, or pulling/starting), so already-running, stopped, exited and failed containers do not keep old images pinned in the registry;
+-- renewing or starting bumps generation and re-pins until the new generation runs. Without the mirrors.
 SELECT i.image::text AS image, coalesce(n.target_name, 'nodes-control')::text AS target_name, i.reason::text AS reason FROM (
-  SELECT c.spec->>'image' AS image, c.node_id, 'PINNED' AS reason FROM container c WHERE c.wanted <> 'ended'
+  SELECT c.spec->>'image' AS image, c.node_id, 'PINNED' AS reason
+  FROM container c
+  LEFT JOIN reported_container r
+    ON r.node_id = c.node_id AND r.id = c.id AND r.generation = c.generation
+  WHERE c.wanted = 'running'
+    AND (r.id IS NULL OR r.state IN ('pulling', 'starting'))
   UNION SELECT s.spec->>'image', w.acting_node, 'PINNED' FROM service s JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running' AND s.spec IS NOT NULL
   UNION SELECT r.image, w.acting_node, 'RUNNING' FROM reported_service r JOIN swarm w ON w.id = r.swarm_id WHERE r.state <> 'gone'
   UNION SELECT v.spec->>'image', w.acting_node, 'ROLLBACK' FROM service_version v JOIN service s ON s.id = v.service_id JOIN swarm w ON w.id = s.swarm_id WHERE s.wanted = 'running'

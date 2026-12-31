@@ -610,8 +610,10 @@ type ImagePinTarget struct {
 	Reason ImagePinReason `json:"reason"`
 }
 
-// ImagePinReason: PINNED: the node is to run it, also when it has not pulled it yet. RUNNING:
-// its agent last said that it does. ROLLBACK: a service can go back to it, also after a
+// ImagePinReason: PINNED: the node is to run it, also when it has not pulled it yet; for
+// containers, only while wanted running and waiting, pulling or starting at the current
+// generation (excluded once running, stopped, exited or failed). RUNNING: its agent last said
+// that it does (mirrors and services). ROLLBACK: a service can go back to it, also after a
 // rollback that fails. REMOVED: the machine had it when its node was removed, deleted or
 // joined again, less than 24 hours ago.
 type ImagePinReason struct{ isImagePinReason string }

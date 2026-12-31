@@ -309,3 +309,116 @@ func TestTheImagesOfTheAgents(t *testing.T) {
 	want("docker.io/library/alpine sha256:8f43 alpha PINNED, qits/example 7 alpha PINNED, qits/qits-mirror-node-go 1 alpha RUNNING, " +
 		"qits/qits-mirror-node-go " + testkit.MirrorVersion + " alpha PINNED")
 }
+
+// Containers only pin their image while waiting, pulling or starting at their current generation (nodes-169).
+func TestContainerImagePinsFollowContainerState(t *testing.T) {
+	e, alpha := oneManager(t)
+	allPins := func() string {
+		t.Helper()
+		var got struct {
+			Pins []struct {
+				Image, Version string
+				Targets        []struct{ Name, Reason string }
+			}
+		}
+		e.Must(t, "qits:agent", "GET", "/nodes/api/pins/images", nil, &got)
+		var all []string
+		for _, p := range got.Pins {
+			for _, target := range p.Targets {
+				all = append(all, strings.Join([]string{p.Image, p.Version, target.Name, target.Reason}, " "))
+			}
+		}
+		return strings.Join(all, ", ")
+	}
+	wantPins := func(what, want string) {
+		t.Helper()
+		if got := allPins(); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", what, got, want)
+		}
+	}
+
+	// Newly requested container (wanted=running, no reported_container yet) is pinned.
+	put(t, e, cid(1), request(100, map[string]any{"image": "registry.qits.example.org/qits/workspace:1"}))
+	wantPins("waiting container", "qits/workspace 1 alpha PINNED")
+
+	// Pulling and starting at current generation keep it pinned.
+	alpha.take(t)
+	for _, state := range []string{"pulling", "starting"} {
+		alpha.containers = []any{reported(cid(1), 1, state, nil)}
+		alpha.report(t)
+		wantPins(state+" container", "qits/workspace 1 alpha PINNED")
+	}
+
+	// Once running at the current generation, its image is no longer pinned.
+	alpha.containers = []any{reported(cid(1), 1, "running", nil)}
+	alpha.report(t)
+	wantPins("running container", "")
+
+	// Exited and failed containers at current generation are not pinned.
+	for _, state := range []string{"exited", "failed"} {
+		alpha.containers = []any{reported(cid(1), 1, state, nil)}
+		alpha.report(t)
+		wantPins(state+" container", "")
+	}
+
+	// Stopped container (wanted=stopped, whether still reporting starting or stopped) is not pinned.
+	alpha.containers = []any{reported(cid(1), 1, "starting", nil)}
+	alpha.report(t)
+	wantPins("starting before stop", "qits/workspace 1 alpha PINNED")
+	e.Must(t, testkit.Admin, "POST", containersPath+"/"+cid(1)+"/stop", nil, nil)
+	wantPins("wanted=stopped while still reporting starting", "")
+	alpha.take(t)
+	alpha.containers = []any{reported(cid(1), 1, "stopped", nil)}
+	alpha.report(t)
+	wantPins("stopped container", "")
+
+	// Starting a stopped container bumps generation and re-pins until the new generation runs.
+	var c container
+	e.Must(t, testkit.Admin, "POST", containersPath+"/"+cid(1)+"/start", nil, &c)
+	if c.Generation != 2 {
+		t.Fatalf("expected generation 2 after start, got %d", c.Generation)
+	}
+	wantPins("restarted container before agent reports gen 2", "qits/workspace 1 alpha PINNED")
+	alpha.take(t)
+	alpha.containers = []any{reported(cid(1), 2, "pulling", nil)}
+	alpha.report(t)
+	wantPins("restarted container pulling gen 2", "qits/workspace 1 alpha PINNED")
+	alpha.containers = []any{reported(cid(1), 2, "running", nil)}
+	alpha.report(t)
+	wantPins("restarted container running gen 2", "")
+
+	// Renewing a running container in place with a new image bumps generation and re-pins the new image.
+	c = put(t, e, cid(1), request(100, map[string]any{"image": "registry.qits.example.org/qits/workspace:2"}))
+	if c.Generation != 3 {
+		t.Fatalf("expected generation 3 after renew, got %d", c.Generation)
+	}
+	// Agent still reports gen 2 running: gen 3 has no report yet, so the new image is pinned.
+	wantPins("renewed container while gen 2 still reported running", "qits/workspace 2 alpha PINNED")
+	alpha.take(t)
+	alpha.containers = []any{reported(cid(1), 3, "starting", nil)}
+	alpha.report(t)
+	wantPins("renewed container starting gen 3", "qits/workspace 2 alpha PINNED")
+	alpha.containers = []any{reported(cid(1), 3, "running", nil)}
+	alpha.report(t)
+	wantPins("renewed container running gen 3", "")
+
+	// Services (PINNED/RUNNING), rollbacks (ROLLBACK), node agents (PINNED), and node mirrors (PINNED/RUNNING) remain pinned.
+	svcID := cid(2)
+	alpha.becomes(t, svcID, "healthy", nil, definition("d1", map[string]any{"image": ourRegistry + "qits/app:1"}))
+	alpha.becomes(t, svcID, "healthy", nil, definition("d2", map[string]any{"image": ourRegistry + "qits/app:2"}))
+	alpha.mirrors(t, "runner", "serves", nil)
+	e.Must(t, testkit.Admin, "PUT", mirrorPath("alpha"), map[string]any{"manager": "agent"}, nil)
+	alpha.mirrors(t, "agent", "serves", nil)
+	const nextAgent = "2026.1231.9"
+	e.Report(t, testkit.ID(1), "alpha", 27812, nil)
+	e.Store.Release(nextAgent)
+	e.Must(t, "runner "+testkit.ID(1), "POST", nodesPath+"/"+testkit.ID(1)+"/agent-update",
+		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "platformHost": false, "failed": nil}, nil)
+	wantPins("running container excluded while service, rollback, agent update and mirror remain pinned",
+		"example 1 alpha RUNNING, "+
+			"qits/app 1 alpha ROLLBACK, "+
+			"qits/app 2 alpha PINNED, "+
+			"qits/nodes-control "+nextAgent+" alpha PINNED, "+
+			"qits/qits-mirror-node-go 1 alpha RUNNING, "+
+			"qits/qits-mirror-node-go "+testkit.MirrorVersion+" alpha PINNED")
+}

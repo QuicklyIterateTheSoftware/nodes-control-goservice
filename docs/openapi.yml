@@ -360,7 +360,7 @@ components:
       type: string
       enum: [PINNED, RUNNING, ROLLBACK, REMOVED]
       description: >-
-        PINNED: the node is to run it, also when it has not pulled it yet. RUNNING: its agent last said that it does. ROLLBACK: a service can go back to it, also after a rollback that fails.
+        PINNED: the node is to run it, also when it has not pulled it yet; for containers, only while wanted running and waiting, pulling or starting at the current generation (excluded once running, stopped, exited or failed). RUNNING: its agent last said that it does (mirrors and services). ROLLBACK: a service can go back to it, also after a rollback that fails.
         REMOVED: the machine had it when its node was removed, deleted or joined again, less than 24 hours ago.
     AgentReport:
       type: object
@@ -4549,7 +4549,7 @@ paths:
     get:
       summary: The images that the agents run
       description: >-
-        For the clean-up of the registry, which must keep them: the images of the mirrors, containers and services that the agents run or are to run,
+        For the clean-up of the registry, which must keep them: the images of the mirrors and services that the agents run or are to run, containers that are wanted running and still waiting, pulling or starting at their current generation (already-running, stopped, exited and failed containers are excluded),
         also while a node is away, those that a service can go back to, the agent that a node was told to install, and for 24 hours what a machine had whose node was removed. The runners of qits-system have others, in GET /system/api/pins.
       operationId: listImagePins
       tags: [Nodes]
