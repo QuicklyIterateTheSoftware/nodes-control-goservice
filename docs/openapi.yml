@@ -1772,10 +1772,9 @@ components:
         architecture: { type: string, maxLength: 64, description: "The architecture of its Docker, as the second process of the agent last reported, for example amd64. Empty until it reported." }
     MirrorAddresses:
       type: object
-      required: [git, packages, images]
+      required: [packages, images]
       description: "For containers of the node, on every network of it."
       properties:
-        git: { type: string, description: "The base of the repositories: http://<address>:47380/git/." }
         packages: { type: string, description: "The registry of packages: http://<address>:47380/artifacts/registry/." }
         images: { type: string, description: "The registry of images: http://<address>:47381." }
     MirrorFailure:
@@ -6611,7 +6610,7 @@ paths:
         command: nodes mirrors list
         summary: "List the mirror of each node: who is to run it and who does, and whether it serves."
         notes:
-        - "-o json has the addresses for git, packages and images in reported.addresses, and in reported.serves which part is ready."
+        - "-o json has the addresses for packages and images in reported.addresses, and in reported.serves which part is ready."
         examples:
         - qits nodes mirrors list
         - qits nodes mirrors list -o json
@@ -6644,7 +6643,7 @@ paths:
         args:
           node: { option: --node, completes: nodes list }
         output:
-          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem, reported.addresses.git, reported.addresses.packages, reported.addresses.images]
+          columns: &mirror [node.target, manager, serves, reported.manager, reported.state, reported.image, switchedAt, reported.replacement.waits, reported.resetWaits, reported.problem, reported.addresses.packages, reported.addresses.images]
       security:
       - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
       parameters:

@@ -2855,7 +2855,7 @@ they agree through Docker (section 23.4). Whoever runs it, the agent says how it
 
 Whoever may read nodes may read these. Only the admin roles may switch, reset and take a reset back.
 
-**For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has reported so within the last minute (it repeats its report every 30 seconds), and `reported.addresses` has `git`,
+**For a service that needs the mirror of a node:** `serves` is true while all three parts are ready and the agent has reported so within the last minute (it repeats its report every 30 seconds), and `reported.addresses` has
 `packages` and `images`. Containers on the node reach them from every Docker network: they are the gateways of two networks of that machine. `reported.statusVolume` is the volume of
 section 23.3, `reported.directory` the bare repositories. `manager` is who is to run the mirror, and `reported.manager` who does: `runner`, `agent`, `foreign` or `none`.
 The stream of section 11 names the node when the addresses, who runs it, or what it serves change.
@@ -3001,30 +3001,29 @@ The mirror listens on the gateways of two bridges, and containers have these add
 
 ### 23.7 How workspaces are led to the mirror, and past it
 
-A workspace mounts the volume `qits-system-runner-node-git-<id8>` at `/run/qits-node`. Two files in it lead its reads to the mirror. Empty or missing, they lead to the platform:
+A workspace mounts the volume `qits-system-runner-node-git-<id8>` at `/run/qits-node`. One file in it leads package reads to the mirror. Empty or missing, they lead to the platform (git does not route over HTTP: workspaces hard-link bare repositories from disk and fetch/push directly against githost, and the agent removes any stale `gitconfig` file on convergence):
 
 | File | Read by | When |
 |---|---|---|
-| `gitconfig` | git | each command. Only reads: a push always goes to the platform |
 | `artifacts.env` | npm, npx, pnpm | each command |
 | `artifacts.env` | Maven, Go | **the start of a login shell**, which puts the addresses into its environment |
 
-**Who writes them:** the agent, from the moment at which the runner has answered its claim until its last container is gone; else the runner. The contents are the same to the byte. The containers of the agent
+**Who writes it:** the agent, from the moment at which the runner has answered its claim until its last container is gone; else the runner. The contents are the same to the byte. The containers of the agent
 have the label `qits.nodes.mirror.routes` for that. A runner from before nodes-80 does not know the label and goes on writing: the same contents, and nothing while the hold is there. So the two do not
 fight, and neither has to be updated first.
 
 **Before the agent stops the mirror**, in a switch, a swap, a reset and on the way back:
 
 1. The hold is there, and no step begins.
-2. It empties both files. New commands read from the platform from here on.
+2. It empties `artifacts.env` (and removes any stale `gitconfig`). New commands read from the platform from here on.
 3. It waits until nobody has been connected to the mirror for 2 seconds, for 5 seconds at least and a minute at most, so that commands that have begun come to their end. When a runner from before has written the
-   files meanwhile, it empties them once more.
-4. It stops the mirror. When the new one serves with all its parts, or the old one again, it fills the files.
+   files meanwhile, it empties `artifacts.env` once more.
+4. It stops the mirror. When the new one serves with all its parts, or the old one again, it fills `artifacts.env`.
 
-- **They are empty too** while the mirror does not serve or Docker calls it unhealthy, and while it fills after a reset. When a reset has ended without all repositories, only git goes past it until they are there.
+- **It is empty too** while the mirror does not serve or Docker calls it unhealthy, and while it fills after a reset.
 - **A mirror that ends by itself** is noticed within 5 seconds. Reads fail until then.
-- **On the way back** the files are empty until the runner has a mirror that serves.
-- **When the agent ends between 2 and 4,** its next start goes on. The notes say that the files are empty, so a mirror of the runner that was not stopped after all gets its readers back.
+- **On the way back** `artifacts.env` is empty until the runner has a mirror that serves.
+- **When the agent ends between 2 and 4,** its next start goes on. The notes say that `artifacts.env` is empty, so a mirror of the runner that was not stopped after all gets its readers back.
 - **A shell that was open before keeps its addresses for Maven and Go,** as programs do that it has started. Its reads by these two fail from the stop until the new mirror listens ("connection refused",
   at once). In a trial with a real Docker in a slow emulated machine that took 7 seconds at a switch to the agent, 17 at a swap of the image, and 88 on the way back, where the runner has to make its mirror
   first. The address stays the same, so the same command works again once a mirror listens. An open shell only needs patience; a new login shell reads from the platform at once. When Maven says that it

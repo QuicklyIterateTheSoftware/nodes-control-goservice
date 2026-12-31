@@ -27029,7 +27029,6 @@
               "startedAt": "2026-01-05T07:50:00Z",
               "client": "dyn-node-mirror-1",
               "addresses": {
-                "git": "http://172.20.0.1:47380/git/",
                 "packages": "http://172.20.0.1:47380/artifacts/registry/",
                 "images": "http://172.21.0.1:47381"
               },

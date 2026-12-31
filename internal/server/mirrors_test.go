@@ -28,7 +28,7 @@ type nodeMirror struct {
 	LastCallAt *time.Time
 	Reported   *struct {
 		Manager, State, StatusVolume string
-		Addresses                    *struct{ Git, Packages, Images string }
+		Addresses                    *struct{ Packages, Images string }
 		Client                       *string
 	}
 }
@@ -57,7 +57,7 @@ func (m *machine) mirrors(t *testing.T, manager, state string, more map[string]a
 	t.Helper()
 	serves := state == "serves"
 	out := map[string]any{"manager": manager, "state": state, "container": "mirror", "image": mirrorImage + "1", "startedAt": m.Clock.Now(), "client": nil,
-		"addresses": map[string]any{"git": "http://172.20.0.1:47380/git/", "packages": "http://172.20.0.1:47380/artifacts/registry/", "images": "http://172.21.0.1:47381"},
+		"addresses": map[string]any{"packages": "http://172.20.0.1:47380/artifacts/registry/", "images": "http://172.21.0.1:47381"},
 		"serves":    map[string]any{"git": serves, "packages": serves, "images": serves}, "statusVolume": "told", "directory": "/srv/qits/mirror/githost",
 		"replacement": nil, "failed": nil, "resets": map[string]any{"git": 0, "packages": 0, "images": 0}, "resetWaits": nil, "problem": nil}
 	maps.Copy(out, more)
@@ -86,8 +86,18 @@ func TestEveryNodeStartsWithTheMirrorOfTheRunner(t *testing.T) {
 		e.Refused(t, 409, "no-mirror", testkit.Admin, "PUT", mirrorPath(target), map[string]any{"manager": "agent"})
 	}
 	alpha.mirrors(t, "runner", "serves", nil)
-	if m := mirrorOf(t, e, "alpha"); !m.Serves || m.Reported.Addresses.Images != "http://172.21.0.1:47381" || m.Manager != "runner" {
+	if m := mirrorOf(t, e, "alpha"); !m.Serves || m.Reported.Addresses.Packages != "http://172.20.0.1:47380/artifacts/registry/" || m.Reported.Addresses.Images != "http://172.21.0.1:47381" || m.Manager != "runner" {
 		t.Errorf("%+v", m)
+	}
+	// Wire compatibility: an older agent that still sends addresses.git is accepted and the response omits git.
+	alpha.mirrors(t, "runner", "serves", map[string]any{
+		"addresses": map[string]any{"git": "http://172.20.0.1:47380/git/", "packages": "http://172.20.0.1:47380/artifacts/registry/", "images": "http://172.21.0.1:47381"},
+	})
+	var raw map[string]any
+	e.Must(t, "qits:agent", "GET", mirrorPath("alpha"), nil, &raw)
+	addrs := raw["reported"].(map[string]any)["addresses"].(map[string]any)
+	if _, hasGit := addrs["git"]; hasGit || addrs["packages"] != "http://172.20.0.1:47380/artifacts/registry/" || addrs["images"] != "http://172.21.0.1:47381" {
+		t.Errorf("unexpected addresses from legacy report: %v", addrs)
 	}
 	if list := alpha.take(t); list.Mirror != nil {
 		t.Errorf("the agent is told %+v, although nobody switched its node", list.Mirror)

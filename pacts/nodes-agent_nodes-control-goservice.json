@@ -12005,7 +12005,6 @@
             "memory": null,
             "mirror": {
               "addresses": {
-                "git": "http://172.20.0.1:47380/git/",
                 "images": "http://172.21.0.1:47381",
                 "packages": "http://172.20.0.1:47380/artifacts/registry/"
               },

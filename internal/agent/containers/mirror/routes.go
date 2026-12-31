@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -17,32 +16,32 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/agent/engine"
 )
 
-// What leads the reads of a workspace to the mirror: two files beside those of tell.go, in the volume that every workspace mounts at /run/qits-node. Git includes gitconfig in each
-// command, and npm, Maven and Go get their addresses from artifacts.env (qits-workspace-oci). Empty files lead to the platform. Whoever has the mirror writes them: the agent from the
-// moment at which the runner of qits-system has answered its claim, until its last container is gone. The contents are, byte for byte, those of the runner (internal/nodemirror/routing.go
-// there), so one from before this agreement, which writes them as a guest too, writes nothing else.
+// What leads the package reads of a workspace to the mirror: artifacts.env beside the files of tell.go, in the volume that every workspace mounts at /run/qits-node.
+// npm, Maven and Go get their addresses from artifacts.env (qits-workspace-oci). An empty file leads to the platform. Git no longer routes through the mirror over HTTP;
+// routeScript deletes any stale gitconfig left by an earlier agent. Whoever has the mirror writes artifacts.env: the agent from the moment at which the runner of qits-system
+// has answered its claim, until its last container is gone.
 const (
 	routeScript = `set -e
 umask 022
 chmod 0755 ` + toldTarget + `
 ` + writeTag + `write_tag ` + toldTarget + `
+rm -f ` + toldTarget + `/gitconfig ` + toldTarget + `/gitconfig.agent.tmp
 put() {
   printf '%s' "$2" > ` + toldTarget + `/$1.agent.tmp
   chmod 0644 ` + toldTarget + `/$1.agent.tmp
   mv -f ` + toldTarget + `/$1.agent.tmp ` + toldTarget + `/$1
 }
-put gitconfig "$GITCONFIG"
 put artifacts.env "$ARTIFACTS"
 `
-	// A command that has read the files goes to the mirror for a moment yet. So the mirror stays for at least leaveLeast after they were emptied, until nobody was connected for
+	// A command that has read the file goes to the mirror for a moment yet. So the mirror stays for at least leaveLeast after it was emptied, until nobody was connected for
 	// leaveQuiet, and for leaveMost at most.
 	leaveLeast = 5 * time.Second
 	leaveQuiet = 2 * time.Second
 	leaveMost  = time.Minute
 )
 
-// routes are the contents of the two files. The zero value leads to the platform.
-type routes struct{ git, artifacts string }
+// routes is the content of artifacts.env. The zero value leads to the platform.
+type routes struct{ artifacts string }
 
 // environment is that of a container. It has secrets.
 func (l *Loop) environment(ctx context.Context, c *engine.Container) (map[string]string, error) {
@@ -77,10 +76,6 @@ func (l *Loop) routesTo(ctx context.Context, c *engine.Container) (r routes, err
 		return r, errors.New("the mirror does not say where it listens")
 	}
 	base := "http://" + netip.AddrPortFrom(at, port).String()
-	if githost, err := url.Parse(env["QITS_MIRROR_NODE_GITHOST_URL"]); err == nil && githost.Host != "" && env["QITS_MIRROR_NODE_GIT"] != "false" {
-		root := githost.Scheme + "://" + githost.Host + "/"
-		r.git = "[url \"" + base + "/git/\"]\n\tinsteadOf = " + strings.TrimRight(githost.String(), "/") + "/\n[url \"" + root + "\"]\n\tpushInsteadOf = " + root + "\n"
-	}
 	if env["QITS_MIRROR_NODE_ARTIFACTS"] == "true" {
 		at := base + "/artifacts/registry/artifacts/"
 		r.artifacts = "QITS_NODE_MAVEN_REPOSITORY_URL=" + at + "maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=" + at + "maven/central\nQITS_NODE_MAVEN_GOOGLE_URL=" + at + "maven/google\n" +
@@ -89,7 +84,7 @@ func (l *Loop) routesTo(ctx context.Context, c *engine.Container) (r routes, err
 	return r, nil
 }
 
-// keepRouted has workspaces read through a mirror while it serves, and past it else. After a reset that has ended without all repositories, git goes past it until they are there.
+// keepRouted has workspaces read packages through a mirror while it serves, and past it else.
 func (l *Loop) keepRouted(ctx context.Context, o objects, c *engine.Container, serves bool) error {
 	want := routes{}
 	if serves && l.notes.Emptied == nil {
@@ -97,9 +92,7 @@ func (l *Loop) keepRouted(ctx context.Context, o objects, c *engine.Container, s
 		if err != nil {
 			return err
 		}
-		if want = r; l.notes.Short != "" {
-			want.git = ""
-		}
+		want = r
 	}
 	if l.routed != nil && *l.routed == want {
 		return nil
@@ -107,7 +100,7 @@ func (l *Loop) keepRouted(ctx context.Context, o objects, c *engine.Container, s
 	return l.route(ctx, o, c.ImageID, want)
 }
 
-// route writes the files.
+// route writes artifacts.env and removes any stale gitconfig.
 func (l *Loop) route(ctx context.Context, o objects, image string, r routes) error {
 	l.routed = nil
 	if past := r == (routes{}); past != l.notes.Past {
@@ -123,7 +116,7 @@ func (l *Loop) route(ctx context.Context, o objects, image string, r routes) err
 			}()
 		}
 	}
-	if err := l.helper(ctx, image, helper{script: routeScript, dir: toldDirectory, env: []string{"GITCONFIG=" + r.git, "ARTIFACTS=" + r.artifacts}, within: tellMax}, o); err != nil {
+	if err := l.helper(ctx, image, helper{script: routeScript, dir: toldDirectory, env: []string{"ARTIFACTS=" + r.artifacts}, within: tellMax}, o); err != nil {
 		return fmt.Errorf("the workspaces could not be told where to read: %w", err)
 	}
 	l.routed = &r

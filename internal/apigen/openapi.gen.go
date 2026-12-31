@@ -3095,8 +3095,6 @@ type NodeCapabilities struct {
 
 // MirrorAddresses: For containers of the node, on every network of it.
 type MirrorAddresses struct {
-	// The base of the repositories: http://<address>:47380/git/.
-	Git string `json:"git"`
 	// The registry of packages: http://<address>:47380/artifacts/registry/.
 	Packages string `json:"packages"`
 	// The registry of images: http://<address>:47381.

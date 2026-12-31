@@ -192,9 +192,6 @@ func (w *world) lives(ctx context.Context) {
 				}
 				w.scripts = append(w.scripts, c.Config.Entrypoint[2])
 				for _, e := range c.Config.Env {
-					if text, ok := strings.CutPrefix(e, "GITCONFIG="); ok && code == 0 {
-						w.files.git = text
-					}
 					if text, ok := strings.CutPrefix(e, "ARTIFACTS="); ok && code == 0 {
 						w.files.artifacts = text
 					}
@@ -429,7 +426,7 @@ func TestANodeThatWasNeverSwitchedIsOnlyLookedAt(t *testing.T) {
 	w.eventually("the report", w.runsAs(control.MirrorRunner, one))
 	w.goesOn(time.Minute)
 	r := w.report()
-	if r.Addresses == nil || *r.Addresses != (control.MirrorAddresses{Git: "http://172.30.0.1:47380/git/", Packages: "http://172.30.0.1:47380/artifacts/registry/", Images: "http://172.31.0.1:47381"}) ||
+	if r.Addresses == nil || *r.Addresses != (control.MirrorAddresses{Packages: "http://172.30.0.1:47380/artifacts/registry/", Images: "http://172.31.0.1:47381"}) ||
 		!r.Serves.All() || r.StatusVolume != "qits-system-runner-node-git-a1b2c3d4" || r.Directory != directory || r.Problem != nil {
 		t.Errorf("%+v", r)
 	}
