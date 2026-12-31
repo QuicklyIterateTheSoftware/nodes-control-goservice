@@ -145,6 +145,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 	if err := cleanManaged(r.Managed); err != nil {
 		return missing, err
 	}
+	if err := cleanBackupStore(r.BackupStore); err != nil {
+		return missing, err
+	}
 	looked := n.looked(r.Managed)
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -216,6 +219,9 @@ func (n *Nodes) ReportContainers(ctx context.Context, agent Agent, r apigen.Agen
 			return err
 		}
 		if err := n.takeMirror(ctx, w, agent.id, r.Mirror); err != nil {
+			return err
+		}
+		if err := n.takeBackupStore(ctx, w, agent.id, r.BackupStore); err != nil {
 			return err
 		}
 		return inspects(w.Queries)

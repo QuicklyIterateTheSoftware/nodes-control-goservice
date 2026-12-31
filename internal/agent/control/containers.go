@@ -62,6 +62,8 @@ type ContainersReport struct {
 	Health []HealthProblem `json:"health,omitempty"`
 	// Managed is nil until somebody has looked, and from an agent of before nodes-20.
 	Managed *ReportedManaged `json:"managed,omitempty"`
+	// BackupStore is nil when this node does not run the managed backup store.
+	BackupStore *ReportedBackupStore `json:"backupStore,omitempty"`
 }
 
 // HealthProblem is a check that fails.

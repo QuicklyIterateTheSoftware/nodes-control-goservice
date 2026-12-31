@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
@@ -48,6 +51,11 @@ func (n *Nodes) peerList(ctx context.Context, q *store.Queries, id string, keys 
 	}
 	own, err := portsOf(slices.DeleteFunc(ports, func(p store.AllowedPort) bool { return p.NodeID != id }))
 	if err != nil {
+		return none, err
+	}
+	if bs, err := q.GetBackupStore(ctx); err == nil && bs.NodeID == id {
+		own = withBackupPort(own, true)
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return none, err
 	}
 	directs, err := directPeers(ctx, q, id, joined)

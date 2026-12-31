@@ -123,6 +123,9 @@ func (n *Nodes) dockerAway(ctx context.Context, t *tx, node string) error {
 	if err := t.ForgetMirrorReport(ctx, node); err != nil {
 		return err
 	}
+	if err := t.ClearBackupStoreReport(ctx, node); err != nil {
+		return err
+	}
 	if err := t.DeleteNodeManaged(ctx, node); err != nil {
 		return err
 	}

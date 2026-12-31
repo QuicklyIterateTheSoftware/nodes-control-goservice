@@ -28,6 +28,7 @@ const (
 	labelMirrorClaim  = "qits.nodes.mirror.claim"
 	labelRunnerMirror = "qits.system.runner.mirror"
 	labelRelay        = "qits.nodes.relay"
+	labelBackupStore  = "qits.nodes.backup-store"
 	labelTerminal     = "qits.nodes.terminal"
 	labelApplication  = "qits.platform.deployments.application"
 
@@ -584,7 +585,7 @@ func isPlatformService(s engine.Service) bool {
 }
 
 func isPlatformContainer(c engine.Container, isManager bool, svcByID, svcByName map[string]engine.Service, prefixes []string) bool {
-	if c.Labels[labelID] != "" || c.Labels[labelMirror] != "" || c.Labels[labelRunnerMirror] != "" || c.Labels[labelRelay] != "" {
+	if c.Labels[labelID] != "" || c.Labels[labelMirror] != "" || c.Labels[labelRunnerMirror] != "" || c.Labels[labelRelay] != "" || c.Labels[labelBackupStore] != "" {
 		return true
 	}
 	if c.Labels[engine.LabelTaskID] != "" {

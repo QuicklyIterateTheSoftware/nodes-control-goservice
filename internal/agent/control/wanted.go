@@ -60,6 +60,8 @@ type WantedList struct {
 	Cleanup *WantedCleanup `json:"cleanup,omitempty"`
 	// Mirror is nil for a node that was never switched, and from a service of before.
 	Mirror *WantedMirror `json:"mirror,omitempty"`
+	// BackupStore is non-nil only when this node is configured as the backup store host.
+	BackupStore *WantedBackupStore `json:"backupStore,omitempty"`
 	// Terminals are the interactive sessions waiting for the agent stream. Left out when none.
 	Terminals []WantedTerminal `json:"-"`
 	// WatchUntil is until when somebody looks at what containers use, by the service's clock. Zero: nobody does.
@@ -206,6 +208,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 		Compare     json.RawMessage    `json:"comparisons"`
 		Cleanup     json.RawMessage    `json:"cleanup"`
 		Mirror      json.RawMessage    `json:"mirror"`
+		BackupStore json.RawMessage    `json:"backupStore"`
 		Terminals   json.RawMessage    `json:"terminals"`
 		WatchUntil  json.RawMessage    `json:"watchUntil"`
 	}
@@ -218,7 +221,7 @@ func parseWanted(raw []byte, node string) (*WantedList, error) {
 	if doc.Revision == nil || doc.Network == nil || doc.Containers == nil || doc.Removals == nil || doc.Logs == nil {
 		return nil, errors.New("its revision, network, containers, removals or logs are missing")
 	}
-	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, ServiceLogs: serviceLogQuestions(doc.ServiceLogs), NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror),
+	l := &WantedList{Version: 1, Revision: *doc.Revision, Network: *doc.Network, Containers: *doc.Containers, Services: doc.Services, Removals: *doc.Removals, Logs: *doc.Logs, ServiceLogs: serviceLogQuestions(doc.ServiceLogs), NewSwarm: doc.NewSwarm, Shares: sharedNetworks(doc.Shares), Cleanup: parseCleanup(doc.Cleanup), Mirror: parseMirror(doc.Mirror), BackupStore: parseBackupStore(doc.BackupStore),
 		Comparisons: serviceQuestions(doc.Compare), Terminals: parseTerminals(doc.Terminals)}
 	_ = json.Unmarshal(doc.WatchUntil, &l.WatchUntil) // one that cannot be read keeps nothing back
 	if l.Revision < 0 || l.Revision > maxRevision {

@@ -4,6 +4,7 @@ package contracts_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -566,6 +567,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	maps.Copy(out, cleanupStates(t, laptop))
 	maps.Copy(out, publicEndpointStates(t, e, network))
 	maps.Copy(out, mirrorStates(t, laptop))
+	maps.Copy(out, backupStates(t, e, laptop))
 	maps.Copy(out, managedAndTerminalStates(t, e, laptop))
 	return out
 }
@@ -872,6 +874,30 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Event: bus.UserDeleted, State: "an admin signed in to the CLI", OperationID: "deleteUser", Listener: bus.UserConsumerID,
 			Consumes: []string{"userId"}, Handle: userDeleted,
 		}),
+		contracts.MustReadGoldenMasters(t, certificatesgoldenmasters.FS, "qits-certificates-service").Pact(t, "nodes-control-goservice", nil,
+			contracts.GoldenRow{
+				Trigger:     contracts.OnSchedule("every 10 seconds"),
+				State:       "leaf issued",
+				OperationID: "issueLeaf",
+				Client:      "internal/certificate.LeafClient.IssueLeaf",
+				BodyType:    "application/json",
+				Consumes:    []string{"certificate", "chain", "serial", "notAfter"},
+				Call: func(ctx context.Context, base string, op contracts.Operation) error {
+					var body struct {
+						CSR string `json:"csr"`
+					}
+					if err := json.Unmarshal(op.Body, &body); err != nil {
+						return err
+					}
+					c := &certificate.LeafClient{Base: base + "/certificates", HTTP: http.DefaultClient}
+					leaf, err := c.IssueLeaf(ctx, body.CSR)
+					if err == nil && (leaf.Certificate == "" || leaf.Chain == "" || leaf.Serial == "" || leaf.NotAfter.IsZero()) {
+						err = fmt.Errorf("leaf %+v", leaf)
+					}
+					return err
+				},
+			},
+		),
 		contracts.MustReadGoldenMasters(t, certificatesgoldenmasters.FS, "qits-certificates-service").EventPact(t, "nodes-control-goservice",
 			contracts.GoldenEvent{
 				Event: tlscert.EventIssued, Scenario: "a-public-certificate-is-renewed", Listener: certificate.ListenerID,
@@ -980,6 +1006,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"cleanup_removal":         entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"cleanup_network_removal": entitydocs.Domain("listCleanups", "getNodeCleanup"),
 			"node_mirror":             entitydocs.Domain("listMirrors", "getNodeMirror", "listImagePins", "getAgentContainers"),
+			"backup_store":            entitydocs.Domain("getBackup", "getNode", "listNodes", "getAgentContainers", "getAgentPeers"),
 			"node_managed":            entitydocs.Domain("listNodeImages", "listNodeVolumes", "listNodeConfigs", "listNodeSecrets"),
 			"removed_node_images":     entitydocs.Domain("listNodeImages", "listImagePins"),
 			"mirror_client":           entitydocs.Domain("getAgentContainers"),

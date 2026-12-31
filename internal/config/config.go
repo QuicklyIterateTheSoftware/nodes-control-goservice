@@ -13,19 +13,20 @@ import (
 
 // Config is everything a deployment can set.
 type Config struct {
-	Domain      string        // QITS_DOMAIN
-	Environment string        // QITS_ENVIRONMENT
-	Addr        string        // QITS_HTTP_ADDR
-	TLSAddr     string        // QITS_TLS_ADDR
-	TLS         bool          // QITS_INGRESS_TLS_ENABLED
-	Gate        bool          // QITS_INGRESS_AUTH_ENABLED
-	CORS        bool          // QITS_INGRESS_CORS_ENABLED
-	SystemURL   string        // QITS_NODES_SYSTEM_URL
-	IdpURL      string        // QITS_RESOURCE_IDP_URL
-	StoreURL    string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
-	ReleaseURL  string        // QITS_NODES_RELEASE_URL: qits-release-service, for daemon release-signing public keys
-	MgmtCAPEM   string        // QITS_TRUST_ANCHORS: platform CA bundle PEM for public-endpoint management mTLS
-	SyncEvery   time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
+	Domain          string        // QITS_DOMAIN
+	Environment     string        // QITS_ENVIRONMENT
+	Addr            string        // QITS_HTTP_ADDR
+	TLSAddr         string        // QITS_TLS_ADDR
+	TLS             bool          // QITS_INGRESS_TLS_ENABLED
+	Gate            bool          // QITS_INGRESS_AUTH_ENABLED
+	CORS            bool          // QITS_INGRESS_CORS_ENABLED
+	SystemURL       string        // QITS_NODES_SYSTEM_URL
+	IdpURL          string        // QITS_RESOURCE_IDP_URL
+	StoreURL        string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
+	ReleaseURL      string        // QITS_NODES_RELEASE_URL: qits-release-service, for daemon release-signing public keys
+	CertificatesURL string        // QITS_NODES_CERTIFICATES_URL: qits-certificates-service, for node backup-store leaf certificates
+	MgmtCAPEM       string        // QITS_TRUST_ANCHORS: platform CA bundle PEM for public-endpoint management mTLS and backup store mTLS
+	SyncEvery       time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
 	OrphanVolumesFor time.Duration
 	// RemoveUnused has the agents remove what is unused, and not only report it: QITS_NODES_CLEANUP is remove, the default, and not report
@@ -93,6 +94,7 @@ func Load() (Config, error) {
 	c.IdpURL = strings.TrimRight(text("QITS_RESOURCE_IDP_URL", "https://idp.qits."+c.Domain+"/idp"), "/")
 	c.StoreURL = strings.TrimRight(text("QITS_NODES_ARTIFACTS_URL", "https://registry.qits."+c.Domain+"/artifacts"), "/")
 	c.ReleaseURL = strings.TrimRight(text("QITS_NODES_RELEASE_URL", "https://release.qits."+c.Domain+"/release"), "/")
+	c.CertificatesURL = strings.TrimRight(text("QITS_NODES_CERTIFICATES_URL", "https://certificates.qits."+c.Domain+"/certificates"), "/")
 	c.MgmtCAPEM = strings.TrimSpace(os.Getenv("QITS_TRUST_ANCHORS"))
 	for key, into := range map[string]*bool{
 		"QITS_INGRESS_TLS_ENABLED": &c.TLS, "QITS_INGRESS_AUTH_ENABLED": &c.Gate, "QITS_INGRESS_CORS_ENABLED": &c.CORS,

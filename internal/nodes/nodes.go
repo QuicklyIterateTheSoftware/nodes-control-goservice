@@ -135,6 +135,10 @@ type Nodes struct {
 	// MirrorVersion is the release of the mirror that agents run, and MirrorClients makes what they read with. Without the latter no agent gets a mirror to run.
 	MirrorVersion string
 	MirrorClients MirrorClients
+	// LeafIssuer requests signed leaf certificates for the managed backup store host from qits-certificates. Optional.
+	LeafIssuer LeafIssuer
+	// TrustAnchorsPEM is the platform CA bundle (QITS_TRUST_ANCHORS) delivered to the backup store for mTLS client verification.
+	TrustAnchorsPEM string
 	// GlancesImage is the pinned image for GLANCES terminals; empty uses config.GlancesImage(Domain).
 	GlancesImage string
 	// ImagePullTokens commissions and revokes short-lived zero-role registry pull tokens for GLANCES. Optional.
@@ -280,6 +284,7 @@ type details struct {
 	docker          map[string]store.DockerAgent
 	publicEndpoints map[string]store.PublicEndpoint
 	windows         map[string]windows
+	backupHostID    string
 }
 
 func readDetails(ctx context.Context, q *store.Queries) (details, error) {
@@ -332,6 +337,11 @@ func readDetails(ctx context.Context, q *store.Queries) (details, error) {
 	}
 	for _, pe := range pes {
 		d.publicEndpoints[pe.NodeID] = pe
+	}
+	if bs, err := q.GetBackupStore(ctx); err == nil {
+		d.backupHostID = bs.NodeID
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return d, err
 	}
 	d.windows, err = readWindows(ctx, q)
 	return d, err
@@ -399,6 +409,7 @@ func (n *Nodes) view(node store.Node, d details) (apigen.Node, error) {
 		Health: healthOf(d.docker[node.ID].Health, d.docker[node.ID].HealthSince),
 		Proxy:  node.Proxy, Report: nil,
 		Capabilities: apigen.NodeCapabilities{Gateway: false, Docker: false, DockerSwarm: apigen.DockerSwarmNone, DockerReportedAt: nil, Kvm: false, Architecture: ""},
+		Backup:       apigen.NodeBackup{Store: d.backupHostID == node.ID, RestoreTest: node.RestoreTest},
 	}
 	if isPublicEndpoint(node) {
 		if pe, ok := d.publicEndpoints[node.ID]; ok {

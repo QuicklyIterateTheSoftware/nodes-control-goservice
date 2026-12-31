@@ -128,6 +128,9 @@ func (n *Nodes) wantedList(ctx context.Context, q *store.Queries, node string) (
 	if list.Mirror, err = n.wantedMirror(ctx, q, node); err != nil {
 		return out, err
 	}
+	if list.BackupStore, err = n.wantedBackupStore(ctx, q, node); err != nil {
+		return out, err
+	}
 	if n.Terminals != nil && slices.Contains(agent.Abilities, "terminal") {
 		if terms := n.Terminals.WantedFor(node); len(terms) > 0 {
 			list.Terminals = terms

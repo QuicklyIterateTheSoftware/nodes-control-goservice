@@ -9,17 +9,20 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "mergesbom <program.json> <inner.json>")
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "mergesbom <program.json> <inner.json> [<inner2.json>...]")
 		os.Exit(2)
 	}
-	outer, err := os.ReadFile(os.Args[1])
-	var inner, out []byte
-	if err == nil {
-		inner, err = os.ReadFile(os.Args[2])
-	}
-	if err == nil {
-		out, err = merge(outer, inner)
+	out, err := os.ReadFile(os.Args[1])
+	for _, path := range os.Args[2:] {
+		if err != nil {
+			break
+		}
+		var inner []byte
+		inner, err = os.ReadFile(path)
+		if err == nil {
+			out, err = merge(out, inner)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -72,6 +72,22 @@ type Announcement struct {
 	AnnouncedAt time.Time
 }
 
+type BackupStore struct {
+	Singleton    bool
+	NodeID       string
+	LeafCertPem  *string
+	LeafChainPem *string
+	LeafSerial   *string
+	CertNotAfter *time.Time
+	SealedKey    []byte
+	SealedFor    *string
+	State        string
+	Problem      *string
+	ReportedAt   *time.Time
+	ConfiguredAt time.Time
+	ConfiguredBy string
+}
+
 type CleanupNetworkRemoval struct {
 	NodeID  string
 	ID      string
@@ -374,6 +390,7 @@ type Node struct {
 	UsableMemoryMb   *int32
 	AllotmentsApply  bool
 	Kind             string
+	RestoreTest      bool
 }
 
 type NodeCleanup struct {

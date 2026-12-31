@@ -6,3 +6,4 @@
 /out/
 /version
 /internal/agent/containers/relays/program/*.gz
+/internal/agent/containers/backupstore/program/*.gz

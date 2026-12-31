@@ -153,6 +153,9 @@ type AgentContainerReport struct {
 	// What this node's agent manages of the platform in Docker: images, volumes, configs and
 	// secrets. Null or left out until the agent has looked, and by one from before nodes-20.
 	Managed *ReportedManaged `json:"managed"`
+	// Live state of the managed backup store container on this node. Null or left out when this
+	// node is not configured as the backup host.
+	BackupStore *ReportedBackupStore `json:"backupStore"`
 }
 
 // AgentContainerReportAnswer is the document's schema.
@@ -3014,6 +3017,106 @@ type Node struct {
 	// Null until its agent has reported.
 	Report       *NodeReport      `json:"report"`
 	Capabilities NodeCapabilities `json:"capabilities"`
+	Backup       NodeBackup       `json:"backup"`
+}
+
+// NodeBackup: Backup store and restore-test roles of this node.
+type NodeBackup struct {
+	// True when this node is the configured backup store host.
+	Store bool `json:"store"`
+	// True when this node is eligible to run off-host restore tests.
+	RestoreTest bool `json:"restoreTest"`
+}
+
+// BackupConfig: Active backup store host and restore-test eligible Docker nodes.
+type BackupConfig struct {
+	// The configured backup store host, or null if none is configured.
+	BackupHost *BackupHost `json:"backupHost"`
+	// Ordinary nodes eligible for off-host restore tests.
+	RestoreTestNodes []RestoreTestNode `json:"restoreTestNodes"`
+}
+
+// BackupHost is the document's schema.
+type BackupHost struct {
+	NodeID string `json:"nodeId"`
+	Target string `json:"target"`
+	// Canonical backup store URL, https://<target>.nodes.<domain>/.
+	URL string `json:"url"`
+	// Host storage directory on the backup host (/srv/qits/orchestrator/backup).
+	Path  string           `json:"path"`
+	State BackupStoreState `json:"state"`
+	// Expiry of the current leaf certificate, or null until issued.
+	CertNotAfter *time.Time `json:"certNotAfter"`
+	// Last problem reported by the backup host agent, or null.
+	Problem *string `json:"problem"`
+	// When the backup host agent last reported backup store state.
+	ReportedAt *time.Time `json:"reportedAt"`
+}
+
+// BackupStoreState is the document's schema.
+type BackupStoreState struct{ isBackupStoreState string }
+
+// The values of BackupStoreState. There are no others: the zero BackupStoreState is no value, and is not written.
+var (
+	BackupStoreStatePending = BackupStoreState{"pending"}
+	BackupStoreStateRunning = BackupStoreState{"running"}
+	BackupStoreStateStopped = BackupStoreState{"stopped"}
+	BackupStoreStateError   = BackupStoreState{"error"}
+)
+
+// ParseBackupStoreState is the BackupStoreState that s names, or an *apicall.EnumError.
+func ParseBackupStoreState(s string) (BackupStoreState, error) {
+	switch s {
+	case "pending":
+		return BackupStoreStatePending, nil
+	case "running":
+		return BackupStoreStateRunning, nil
+	case "stopped":
+		return BackupStoreStateStopped, nil
+	case "error":
+		return BackupStoreStateError, nil
+	}
+	return BackupStoreState{}, &apicall.EnumError{Enum: "BackupStoreState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero BackupStoreState.
+func (e BackupStoreState) String() string { return e.isBackupStoreState }
+
+// IsZero reports whether e is no value.
+func (e BackupStoreState) IsZero() bool { return e == BackupStoreState{} }
+
+// MarshalText refuses the zero BackupStoreState.
+func (e BackupStoreState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "BackupStoreState"}
+	}
+	return []byte(e.isBackupStoreState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *BackupStoreState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseBackupStoreState(string(text))
+	return err
+}
+
+// BackupRoleSetting is the document's schema.
+type BackupRoleSetting struct {
+	Enabled bool `json:"enabled"`
+}
+
+// RestoreTestNode is the document's schema.
+type RestoreTestNode struct {
+	NodeID      string `json:"nodeId"`
+	Target      string `json:"target"`
+	Online      bool   `json:"online"`
+	DockerReady bool   `json:"dockerReady"`
+}
+
+// ReportedBackupStore: Live state of the managed backup store container as reported by the
+// node agent.
+type ReportedBackupStore struct {
+	State   BackupStoreState `json:"state"`
+	Problem *string          `json:"problem"`
 }
 
 // NameProblem: Only of a node that has its name from a target of qits-system.
@@ -6513,6 +6616,8 @@ type WantedList struct {
 	// Left out for a node that was never switched, and by a control service from before nodes-18:
 	// the agent changes nothing of the mirror then.
 	Mirror *WantedMirror `json:"mirror,omitempty"`
+	// Present when this node is the configured backup store host. Left out otherwise.
+	BackupStore *WantedBackupStore `json:"backupStore,omitempty"`
 	// Terminals that a person opened and whose agent stream is waiting to connect. Only for an
 	// agent that has the ability terminal. Left out: none.
 	Terminals []WantedTerminal `json:"terminals,omitempty"`
@@ -6585,6 +6690,22 @@ type WantedMirror struct {
 	// The sealingKey that it is sealed with.
 	SealedFor *string      `json:"sealedFor"`
 	Resets    MirrorResets `json:"resets"`
+}
+
+// WantedBackupStore: Configuration of the node-managed :443 mTLS backup store container.
+type WantedBackupStore struct {
+	// The node's WireGuard IPv4 address to bind exclusively on port 443.
+	BindAddress string `json:"bindAddress"`
+	// Host storage directory on the backup host (/srv/qits/orchestrator/backup).
+	Path string `json:"path"`
+	// Leaf certificate chain PEM; null until issued by qits-certificates.
+	CertificatePem *string `json:"certificatePem"`
+	// Platform CA trust anchors PEM for mTLS client verification.
+	TrustAnchorsPem string `json:"trustAnchorsPem"`
+	// NaCl anonymous box carrying the leaf private key PEM, sealed for sealedFor.
+	Sealed *string `json:"sealed"`
+	// The node's X25519 sealingKey that sealed was encrypted for.
+	SealedFor *string `json:"sealedFor"`
 }
 
 // WantedMount is the document's schema.
@@ -9051,6 +9172,140 @@ func RunCleanup409(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apic
 // RunCleanup503 answers 503. node-away: the agent of the node was not heard for a minute, or
 // its Docker does not answer
 func RunCleanup503(body Problem) RunCleanupAnswer { return RunCleanupAnswer{apicall.JSON(503, body)} }
+
+// OpGetBackup is the operation getBackup.
+var OpGetBackup = apicall.Operation{ID: "getBackup", Pattern: "GET /nodes/api/backup"}
+
+// GetBackupCall is a call of getBackup.
+type GetBackupCall struct{ isGetBackupCall apicall.Call }
+
+// GetBackupAnswer is an answer of getBackup. Only the functions below make one.
+type GetBackupAnswer struct{ isGetBackupAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetBackupAnswer) With(name, value string) GetBackupAnswer {
+	return GetBackupAnswer{a.isGetBackupAnswer.With(name, value)}
+}
+
+// GetBackup200 answers 200. Backup store host and restore-test eligible nodes
+func GetBackup200(body BackupConfig) GetBackupAnswer { return GetBackupAnswer{apicall.JSON(200, body)} }
+
+// GetBackup401 answers 401. Not signed in
+func GetBackup401() GetBackupAnswer { return GetBackupAnswer{apicall.Empty(401)} }
+
+// GetBackup403 answers 403. The caller has none of the roles
+func GetBackup403() GetBackupAnswer { return GetBackupAnswer{apicall.Empty(403)} }
+
+// OpPutNodeBackupStore is the operation putNodeBackupStore.
+var OpPutNodeBackupStore = apicall.Operation{ID: "putNodeBackupStore", Pattern: "PUT /nodes/api/nodes/{node}/backup-store"}
+
+// PutNodeBackupStoreCall is a call of putNodeBackupStore.
+type PutNodeBackupStoreCall struct{ isPutNodeBackupStoreCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutNodeBackupStoreCall) Node() string { return c.isPutNodeBackupStoreCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutNodeBackupStoreCall) Body(limit int64) (BackupRoleSetting, error) {
+	return apicall.Body[BackupRoleSetting](c.isPutNodeBackupStoreCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutNodeBackupStoreCall) ContentType() string { return c.isPutNodeBackupStoreCall.ContentType() }
+
+// PutNodeBackupStoreAnswer is an answer of putNodeBackupStore. Only the functions below make one.
+type PutNodeBackupStoreAnswer struct{ isPutNodeBackupStoreAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutNodeBackupStoreAnswer) With(name, value string) PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{a.isPutNodeBackupStoreAnswer.With(name, value)}
+}
+
+// PutNodeBackupStore200 answers 200. The node with its updated backup store role
+func PutNodeBackupStore200(body Node) PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.JSON(200, body)}
+}
+
+// PutNodeBackupStore400 answers 400. invalid-request: the message says what is wrong
+func PutNodeBackupStore400(body Problem) PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.JSON(400, body)}
+}
+
+// PutNodeBackupStore401 answers 401. Not signed in
+func PutNodeBackupStore401() PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.Empty(401)}
+}
+
+// PutNodeBackupStore403 answers 403. The caller has none of the roles
+func PutNodeBackupStore403() PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.Empty(403)}
+}
+
+// PutNodeBackupStore404 answers 404. unknown-node: no target of that name or id is known
+func PutNodeBackupStore404(body Problem) PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.JSON(404, body)}
+}
+
+// PutNodeBackupStore409 answers 409. no-docker, public-endpoint-unsupported,
+// backup-host-conflict, or port-443-in-use
+func PutNodeBackupStore409(body Problem) PutNodeBackupStoreAnswer {
+	return PutNodeBackupStoreAnswer{apicall.JSON(409, body)}
+}
+
+// OpPutNodeRestoreTest is the operation putNodeRestoreTest.
+var OpPutNodeRestoreTest = apicall.Operation{ID: "putNodeRestoreTest", Pattern: "PUT /nodes/api/nodes/{node}/restore-test"}
+
+// PutNodeRestoreTestCall is a call of putNodeRestoreTest.
+type PutNodeRestoreTestCall struct{ isPutNodeRestoreTestCall apicall.Call }
+
+// Node is the path parameter node. The node's target, by its name in qits-system or its id.
+func (c PutNodeRestoreTestCall) Node() string { return c.isPutNodeRestoreTestCall.Text("path", "node") }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutNodeRestoreTestCall) Body(limit int64) (BackupRoleSetting, error) {
+	return apicall.Body[BackupRoleSetting](c.isPutNodeRestoreTestCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutNodeRestoreTestCall) ContentType() string { return c.isPutNodeRestoreTestCall.ContentType() }
+
+// PutNodeRestoreTestAnswer is an answer of putNodeRestoreTest. Only the functions below make one.
+type PutNodeRestoreTestAnswer struct{ isPutNodeRestoreTestAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutNodeRestoreTestAnswer) With(name, value string) PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{a.isPutNodeRestoreTestAnswer.With(name, value)}
+}
+
+// PutNodeRestoreTest200 answers 200. The node with its updated restore-test eligibility
+func PutNodeRestoreTest200(body Node) PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.JSON(200, body)}
+}
+
+// PutNodeRestoreTest400 answers 400. invalid-request: the message says what is wrong
+func PutNodeRestoreTest400(body Problem) PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.JSON(400, body)}
+}
+
+// PutNodeRestoreTest401 answers 401. Not signed in
+func PutNodeRestoreTest401() PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.Empty(401)}
+}
+
+// PutNodeRestoreTest403 answers 403. The caller has none of the roles
+func PutNodeRestoreTest403() PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.Empty(403)}
+}
+
+// PutNodeRestoreTest404 answers 404. unknown-node: no target of that name or id is known
+func PutNodeRestoreTest404(body Problem) PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.JSON(404, body)}
+}
+
+// PutNodeRestoreTest409 answers 409. no-docker or public-endpoint-unsupported
+func PutNodeRestoreTest409(body Problem) PutNodeRestoreTestAnswer {
+	return PutNodeRestoreTestAnswer{apicall.JSON(409, body)}
+}
 
 // OpListMirrors is the operation listMirrors.
 var OpListMirrors = apicall.Operation{ID: "listMirrors", Pattern: "GET /nodes/api/mirrors"}
@@ -12162,6 +12417,15 @@ type NodesEndpoints interface {
 	// RunCleanup answers POST /nodes/api/nodes/{node}/cleanup/runs.
 	// Have the agent of a node clean up once, with a shorter time
 	RunCleanup(ctx context.Context, call RunCleanupCall) (RunCleanupAnswer, error)
+	// GetBackup answers GET /nodes/api/backup.
+	// Backup store host and restore-test eligible nodes
+	GetBackup(ctx context.Context, call GetBackupCall) (GetBackupAnswer, error)
+	// PutNodeBackupStore answers PUT /nodes/api/nodes/{node}/backup-store.
+	// Enable or disable this node as the backup store host
+	PutNodeBackupStore(ctx context.Context, call PutNodeBackupStoreCall) (PutNodeBackupStoreAnswer, error)
+	// PutNodeRestoreTest answers PUT /nodes/api/nodes/{node}/restore-test.
+	// Enable or disable this node for off-host restore tests
+	PutNodeRestoreTest(ctx context.Context, call PutNodeRestoreTestCall) (PutNodeRestoreTestAnswer, error)
 	// ListMirrors answers GET /nodes/api/mirrors.
 	// The mirrors of all nodes
 	ListMirrors(ctx context.Context, call ListMirrorsCall) (ListMirrorsAnswer, error)
@@ -12341,6 +12605,18 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpRunCleanup.Pattern, gate(OpRunCleanup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RunCleanup(ctx, RunCleanupCall{c})
 		return a.isRunCleanupAnswer, err
+	}, options...)))
+	mux.Handle(OpGetBackup.Pattern, gate(OpGetBackup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetBackup(ctx, GetBackupCall{c})
+		return a.isGetBackupAnswer, err
+	}, options...)))
+	mux.Handle(OpPutNodeBackupStore.Pattern, gate(OpPutNodeBackupStore, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutNodeBackupStore(ctx, PutNodeBackupStoreCall{c})
+		return a.isPutNodeBackupStoreAnswer, err
+	}, options...)))
+	mux.Handle(OpPutNodeRestoreTest.Pattern, gate(OpPutNodeRestoreTest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutNodeRestoreTest(ctx, PutNodeRestoreTestCall{c})
+		return a.isPutNodeRestoreTestAnswer, err
 	}, options...)))
 	mux.Handle(OpListMirrors.Pattern, gate(OpListMirrors, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListMirrors(ctx, ListMirrorsCall{c})

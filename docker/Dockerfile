@@ -48,11 +48,14 @@ RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/nodes-control-goserv
 # No version goes in here.
 FROM build AS agent-build
 RUN set -eu; \
-    program=internal/agent/containers/relays/program/nodes-relay.gz; \
-    mkdir -p /relay; \
+    relay_program=internal/agent/containers/relays/program/nodes-relay.gz; \
+    backup_program=internal/agent/containers/backupstore/program/nodes-backup-store.gz; \
+    mkdir -p /relay /backup-store; \
     for arch in amd64 arm64; do \
       GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags '-s -w' -o "/relay/$arch" ./cmd/nodes-relay; \
-      gzip -n9 < "/relay/$arch" > "$program"; \
+      gzip -n9 < "/relay/$arch" > "$relay_program"; \
+      GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags '-s -w' -o "/backup-store/$arch" ./cmd/nodes-backup-store; \
+      gzip -n9 < "/backup-store/$arch" > "$backup_program"; \
       GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags '-s -w' -o "/plain/$arch" ./cmd/nodes-agent; \
     done; \
     cat /plain/amd64 /plain/arm64 | sha256sum | cut -d' ' -f1 > /agent-build; \
@@ -64,10 +67,12 @@ FROM agent-build AS agent
 ARG QITS_VERSION
 RUN set -eu; \
     version="${QITS_VERSION:-$(cat version 2>/dev/null || echo dev)}"; \
-    program=internal/agent/containers/relays/program/nodes-relay.gz; \
+    relay_program=internal/agent/containers/relays/program/nodes-relay.gz; \
+    backup_program=internal/agent/containers/backupstore/program/nodes-backup-store.gz; \
     build="$(cat /agent-build)"; \
     for arch in amd64 arm64; do \
-      gzip -n9 < "/relay/$arch" > "$program"; \
+      gzip -n9 < "/relay/$arch" > "$relay_program"; \
+      gzip -n9 < "/backup-store/$arch" > "$backup_program"; \
       GOPROXY=off GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
         -ldflags "-s -w -X main.version=$version -X main.build=nodes-agent-build:$build" \
         -o "/agent/$arch/out/nodes-agent" ./cmd/nodes-agent; \

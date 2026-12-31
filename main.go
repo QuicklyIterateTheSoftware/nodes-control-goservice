@@ -143,6 +143,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 		MirrorVersion:   config.MirrorVersion(),
 		MirrorClients:   idpClient,
+		LeafIssuer:      &certificate.LeafClient{Base: cfg.CertificatesURL, HTTP: systemHTTP(tokens)},
+		TrustAnchorsPEM: cfg.MgmtCAPEM,
 		GlancesImage:    cfg.GlancesImage,
 		ImagePullTokens: idpClient,
 	})
@@ -198,6 +200,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	go network.KeepUsageSeriesPruned(ctx, time.Hour)
 	go network.KeepMaintenance(ctx, time.Second)
 	go network.KeepMirrorClients(ctx, 10*time.Second)
+	go network.KeepBackupStoreCert(ctx, 10*time.Second)
 	go network.Terminals.RunReaper(ctx)
 	defer network.Terminals.CloseAll()
 

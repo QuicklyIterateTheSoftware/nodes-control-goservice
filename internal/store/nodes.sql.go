@@ -360,7 +360,7 @@ func (q *Queries) GetNetwork(ctx context.Context) (Network, error) {
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE id = $1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind, restore_test FROM node WHERE id = $1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -389,12 +389,13 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
 		&i.Kind,
+		&i.RestoreTest,
 	)
 	return i, err
 }
 
 const getNodeByTargetName = `-- name: GetNodeByTargetName :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind, restore_test FROM node WHERE target_name = $1 ORDER BY name IS NULL, id LIMIT 1
 `
 
 func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (Node, error) {
@@ -423,12 +424,13 @@ func (q *Queries) GetNodeByTargetName(ctx context.Context, targetName string) (N
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
 		&i.Kind,
+		&i.RestoreTest,
 	)
 	return i, err
 }
 
 const getNodeOfSystemTarget = `-- name: GetNodeOfSystemTarget :one
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1)
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind, restore_test FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1)
 `
 
 func (q *Queries) GetNodeOfSystemTarget(ctx context.Context, id string) (Node, error) {
@@ -457,6 +459,7 @@ func (q *Queries) GetNodeOfSystemTarget(ctx context.Context, id string) (Node, e
 		&i.UsableMemoryMb,
 		&i.AllotmentsApply,
 		&i.Kind,
+		&i.RestoreTest,
 	)
 	return i, err
 }
@@ -1046,7 +1049,7 @@ func (q *Queries) ListNodeResources(ctx context.Context) ([]NodeResource, error)
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind FROM node ORDER BY target_name, id
+SELECT id, target_name, name, name_problem, address, public_key, signing_key, joined_at, last_contact_at, memory_limit_mb, revision, reported_at, agent_version, listen_port, wsl2_nat, swarm_subnet, swarm_network_size, proxy, proxy_problem, usable_memory_mb, allotments_apply, kind, restore_test FROM node ORDER BY target_name, id
 `
 
 func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
@@ -1081,6 +1084,7 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.UsableMemoryMb,
 			&i.AllotmentsApply,
 			&i.Kind,
+			&i.RestoreTest,
 		); err != nil {
 			return nil, err
 		}

@@ -94,6 +94,14 @@ type wanted struct {
 		Sealed, SealedFor *string
 		Resets            struct{ Git, Packages, Images int }
 	}
+	BackupStore *struct {
+		BindAddress     string
+		Path            string
+		CertificatePem  *string
+		TrustAnchorsPem string
+		Sealed          *string
+		SealedFor       *string
+	}
 }
 
 type wantedTmpfs struct {
@@ -118,22 +126,23 @@ type orphan struct {
 // machine is one with Docker: the n-th target, whose agent signs as name.
 type machine struct {
 	*testkit.Env
-	n          int
-	name       string
-	public     *[32]byte
-	private    *[32]byte
-	revision   int64
-	containers []any
-	volumes    []any
-	docker     any
-	swarm      *member  // nil for an agent from before nodes-14
-	old        bool     // its agent is from before directories
-	abilities  []string // none for an agent from before nodes-70
-	subnets    any      // nil for an agent from before nodes-12
-	cleanup    any      // nil for an agent from before nodes-16
-	mirror     any      // nil for an agent from before nodes-18
-	memory     any      // nil for an agent from before nodes-64
-	managed    any      // nil for an agent from before nodes-20, or one that has not looked yet
+	n           int
+	name        string
+	public      *[32]byte
+	private     *[32]byte
+	revision    int64
+	containers  []any
+	volumes     []any
+	docker      any
+	swarm       *member  // nil for an agent from before nodes-14
+	old         bool     // its agent is from before directories
+	abilities   []string // none for an agent from before nodes-70
+	subnets     any      // nil for an agent from before nodes-12
+	cleanup     any      // nil for an agent from before nodes-16
+	mirror      any      // nil for an agent from before nodes-18
+	memory      any      // nil for an agent from before nodes-64
+	managed     any      // nil for an agent from before nodes-20, or one that has not looked yet
+	backupStore any      // nil when not reporting backup store state
 }
 
 // withDocker joins the n-th target and has both processes of its agent report. free is its free memory in MiB.
@@ -197,6 +206,9 @@ func (m *machine) body() map[string]any {
 	}
 	if m.managed != nil {
 		out["managed"] = m.managed
+	}
+	if m.backupStore != nil {
+		out["backupStore"] = m.backupStore
 	}
 	return out
 }

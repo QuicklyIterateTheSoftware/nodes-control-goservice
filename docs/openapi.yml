@@ -171,6 +171,11 @@ components:
           oneOf:
           - $ref: "#/components/schemas/ReportedManaged"
           - type: "null"
+        backupStore:
+          description: "Live state of the managed backup store container on this node. Null or left out when this node is not configured as the backup host."
+          oneOf:
+          - $ref: "#/components/schemas/ReportedBackupStore"
+          - type: "null"
     AgentContainerReportAnswer:
       type: object
       required: [inspect, inspectServices]
@@ -1697,7 +1702,7 @@ components:
         hmac: { type: string, pattern: "^[0-9a-f]{64}$", description: "64 lowercase hex characters of HMAC-SHA256(SHA-256(enrollToken), certDer)." }
     Node:
       type: object
-      required: [id, kind, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, health, proxy, report, capabilities]
+      required: [id, kind, target, name, nameProblem, address, publicKey, joinedAt, lastContactAt, joinTokenExpiresAt, publicAddresses, allowedPorts, memoryLimitMb, usableMemoryMb, allotmentsApply, maintenance, health, proxy, report, capabilities, backup]
       description: A node of the network, joined or not.
       properties:
         id: { type: string, description: "It never changes. A node that came with a target of qits-system has the target's id." }
@@ -1740,6 +1745,63 @@ components:
           - $ref: "#/components/schemas/NodeReport"
           - type: "null"
         capabilities: { $ref: "#/components/schemas/NodeCapabilities" }
+        backup: { $ref: "#/components/schemas/NodeBackup" }
+    NodeBackup:
+      type: object
+      required: [store, restoreTest]
+      description: "Backup store and restore-test roles of this node."
+      properties:
+        store: { type: boolean, description: "True when this node is the configured backup store host." }
+        restoreTest: { type: boolean, description: "True when this node is eligible to run off-host restore tests." }
+    BackupConfig:
+      type: object
+      required: [backupHost, restoreTestNodes]
+      description: "Active backup store host and restore-test eligible Docker nodes."
+      properties:
+        backupHost:
+          description: "The configured backup store host, or null if none is configured."
+          oneOf:
+          - $ref: "#/components/schemas/BackupHost"
+          - type: "null"
+        restoreTestNodes:
+          type: array
+          description: "Ordinary nodes eligible for off-host restore tests."
+          items: { $ref: "#/components/schemas/RestoreTestNode" }
+    BackupHost:
+      type: object
+      required: [nodeId, target, url, path, state, certNotAfter, problem, reportedAt]
+      properties:
+        nodeId: { type: string }
+        target: { type: string }
+        url: { type: string, description: "Canonical backup store URL, https://<target>.nodes.<domain>/." }
+        path: { type: string, description: "Host storage directory on the backup host (/srv/qits/orchestrator/backup)." }
+        state: { $ref: "#/components/schemas/BackupStoreState" }
+        certNotAfter: { type: [string, "null"], format: date-time, description: "Expiry of the current leaf certificate, or null until issued." }
+        problem: { type: [string, "null"], description: "Last problem reported by the backup host agent, or null." }
+        reportedAt: { type: [string, "null"], format: date-time, description: "When the backup host agent last reported backup store state." }
+    BackupStoreState:
+      type: string
+      enum: [pending, running, stopped, error]
+    BackupRoleSetting:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    RestoreTestNode:
+      type: object
+      required: [nodeId, target, online, dockerReady]
+      properties:
+        nodeId: { type: string }
+        target: { type: string }
+        online: { type: boolean }
+        dockerReady: { type: boolean }
+    ReportedBackupStore:
+      type: object
+      required: [state]
+      description: "Live state of the managed backup store container as reported by the node agent."
+      properties:
+        state: { $ref: "#/components/schemas/BackupStoreState" }
+        problem: { type: [string, "null"] }
     NameProblem:
       type: string
       enum: [not-a-dns-label, in-use]
@@ -3826,6 +3888,9 @@ components:
         mirror:
           description: "Left out for a node that was never switched, and by a control service from before nodes-18: the agent changes nothing of the mirror then."
           $ref: "#/components/schemas/WantedMirror"
+        backupStore:
+          description: "Present when this node is the configured backup store host. Left out otherwise."
+          $ref: "#/components/schemas/WantedBackupStore"
         terminals:
           type: array
           description: "Terminals that a person opened and whose agent stream is waiting to connect. Only for an agent that has the ability terminal. Left out: none."
@@ -3887,6 +3952,17 @@ components:
         sealed: { type: [string, "null"], description: "As in WantedContainer. Null until the service has a client for the mirror and knows the sealingKey of the node." }
         sealedFor: { type: [string, "null"], description: "The sealingKey that it is sealed with." }
         resets: { $ref: "#/components/schemas/MirrorResets" }
+    WantedBackupStore:
+      type: object
+      required: [bindAddress, path, certificatePem, trustAnchorsPem, sealed, sealedFor]
+      description: "Configuration of the node-managed :443 mTLS backup store container."
+      properties:
+        bindAddress: { type: string, description: "The node's WireGuard IPv4 address to bind exclusively on port 443." }
+        path: { type: string, description: "Host storage directory on the backup host (/srv/qits/orchestrator/backup)." }
+        certificatePem: { type: [string, "null"], description: "Leaf certificate chain PEM; null until issued by qits-certificates." }
+        trustAnchorsPem: { type: string, description: "Platform CA trust anchors PEM for mTLS client verification." }
+        sealed: { type: [string, "null"], description: "NaCl anonymous box carrying the leaf private key PEM, sealed for sealedFor." }
+        sealedFor: { type: [string, "null"], description: "The node's X25519 sealingKey that sealed was encrypted for." }
     WantedMount:
       type: object
       required: [id, name, dockerName, path, readOnly, subpath]
@@ -6595,6 +6671,112 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
           description: "node-away: the agent of the node was not heard for a minute, or its Docker does not answer"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/backup:
+    get:
+      summary: Backup store host and restore-test eligible nodes
+      description: >-
+        Returns the configured backup store host (with canonical HTTPS URL, host path, certificate expiry, and live agent state)
+        and all ordinary nodes enabled for off-host restore tests.
+      operationId: getBackup
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:agent"]
+      responses:
+        "200":
+          description: Backup store host and restore-test eligible nodes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupConfig" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+  /nodes/api/nodes/{node}/backup-store:
+    put:
+      summary: Enable or disable this node as the backup store host
+      description: >-
+        Configures at most one ordinary Docker node as the managed :443 mTLS backup store host.
+        Refuses 409 if another node is already the backup host, if the node lacks Docker, if it is a public-endpoint, or if port 443 is already in use on the node.
+      operationId: putNodeBackupStore
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupRoleSetting" }
+      responses:
+        "200":
+          description: The node with its updated backup store role
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-docker, public-endpoint-unsupported, backup-host-conflict, or port-443-in-use"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/nodes/{node}/restore-test:
+    put:
+      summary: Enable or disable this node for off-host restore tests
+      description: >-
+        Toggles restore-test eligibility on an ordinary node with Docker (Swarm is not required).
+        Refuses 409 on public-endpoint nodes or when enabling on a node without Docker.
+      operationId: putNodeRestoreTest
+      tags: [Nodes]
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin"]
+      parameters:
+      - name: node
+        in: path
+        required: true
+        description: "The node's target, by its name in qits-system or its id."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupRoleSetting" }
+      responses:
+        "200":
+          description: The node with its updated restore-test eligibility
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
+        "404":
+          description: "unknown-node: no target of that name or id is known"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "no-docker or public-endpoint-unsupported"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

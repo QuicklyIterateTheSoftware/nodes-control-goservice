@@ -25,6 +25,7 @@ const (
 	labelMirror       = "qits.nodes.mirror"
 	labelRunnerMirror = "qits.system.runner.mirror"
 	labelRelay        = "qits.nodes.relay"
+	labelBackupStore  = "qits.nodes.backup-store"
 	labelApplication  = "qits.platform.deployments.application"
 
 	glancesMemory        = 256 << 20
@@ -547,7 +548,7 @@ func (r *Runner) startExec(ctx context.Context, w control.WantedTerminal) (*engi
 }
 
 func (r *Runner) isPlatformContainer(ctx context.Context, c engine.Container) bool {
-	if c.Labels[labelID] != "" || c.Labels[labelMirror] != "" || c.Labels[labelRunnerMirror] != "" || c.Labels[labelRelay] != "" {
+	if c.Labels[labelID] != "" || c.Labels[labelMirror] != "" || c.Labels[labelRunnerMirror] != "" || c.Labels[labelRelay] != "" || c.Labels[labelBackupStore] != "" {
 		return true
 	}
 	if c.Labels[engine.LabelTaskID] != "" {

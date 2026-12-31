@@ -116,6 +116,11 @@ func (p *Process) OpenLogin(sealed, sealedFor *string) (*Login, error) {
 	return p.key.openLogin(sealed, sealedFor)
 }
 
+// OpenBackupStoreKey unseals the backup store leaf private key PEM sealed for this node.
+func (p *Process) OpenBackupStoreKey(sealed, sealedFor *string) (string, error) {
+	return p.key.openBackupStoreKey(sealed, sealedFor)
+}
+
 // Listed is when the control service last said what is wanted, or that nothing has changed: the loop has that list. It is zero before the first time since the start.
 func (p *Process) Listed() time.Time {
 	p.mu.Lock()

@@ -105,6 +105,24 @@ func (n *Nodes) Rename(ctx context.Context, node, name, by string) (apigen.Node,
 		if err := t.SetTargetName(ctx, store.SetTargetNameParams{ID: node.ID, TargetName: name}); err != nil {
 			return err
 		}
+		if bs, err := t.GetBackupStore(ctx); err == nil && bs.NodeID == node.ID {
+			if err := t.lockWorkload(ctx); err != nil {
+				return err
+			}
+			if err := t.ClearBackupStoreCert(ctx, node.ID); err != nil {
+				return err
+			}
+			rev, err := t.BumpWorkload(ctx)
+			if err != nil {
+				return err
+			}
+			if err := t.SetWantedRevision(ctx, store.SetWantedRevisionParams{NodeID: node.ID, WantedRevision: rev}); err != nil {
+				return err
+			}
+			t.workload = true
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		return n.rename(ctx, t)
 	})
 }
@@ -197,6 +215,11 @@ func (n *Nodes) unused(ctx context.Context, t *tx, node store.Node) error {
 		return err
 	} else if used {
 		return ErrShareInUse
+	}
+	if bs, err := t.GetBackupStore(ctx); err == nil && bs.NodeID == node.ID {
+		return ErrIsBackupHost
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
 	return nil
 }

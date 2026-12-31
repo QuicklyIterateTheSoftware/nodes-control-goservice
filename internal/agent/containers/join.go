@@ -65,6 +65,14 @@ type Managed interface {
 	Add(r *control.ContainersReport)
 }
 
+// BackupStore runs the embedded :443 mTLS backup store container on the configured backup host.
+type BackupStore interface {
+	Run(ctx context.Context) error
+	Take(l *control.WantedList)
+	// Add puts the live backup store state into a report. It never waits, and no report waits for it.
+	Add(r *control.ContainersReport)
+}
+
 // Usage measures what all containers of the machine use. It is called as a Loop is, and its reports are calls of their own (nodes-146).
 type Usage interface {
 	Run(ctx context.Context) error
@@ -112,8 +120,8 @@ const (
 	partAgain = 10 * time.Second
 )
 
-// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup, the one for the mirror, the one for managed inventory, the terminal runner and the one that measures what containers use.
-func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors, managed func(*Process) Managed, terminals func(*Process) Terminals, usage func(*Process) Usage) func(*Process) (Loop, error) {
+// Join makes one Loop of the one for the containers, the one for the services, the one for the subnets, the one for the relay, the one for the cleanup, the one for the mirror, the one for managed inventory, the terminal runner, the one that measures what containers use, and the backup store.
+func Join(containers func(*Process) (Loop, error), services func(*Process) Services, subnets func(p *Process, swarmed func()) Subnets, relays func(*Process) Relays, cleanup func(*Process) Cleanup, mirror func(*Process) Mirrors, managed func(*Process) Managed, terminals func(*Process) Terminals, usage func(*Process) Usage, backupStore ...func(*Process) BackupStore) func(*Process) (Loop, error) {
 	return func(p *Process) (Loop, error) {
 		l, err := containers(p)
 		if err != nil {
@@ -132,23 +140,28 @@ func Join(containers func(*Process) (Loop, error), services func(*Process) Servi
 		if usage != nil {
 			u = usage(p)
 		}
-		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), managed: m, terminals: tm, usage: u, log: p.Log(), now: p.Now, changed: p.Changed}, nil
+		var bs BackupStore
+		if len(backupStore) > 0 && backupStore[0] != nil {
+			bs = backupStore[0](p)
+		}
+		return &joint{Loop: l, services: s, subnets: subnets(p, s.Look), relays: relays(p), cleanup: cleanup(p), mirror: mirror(p), managed: m, terminals: tm, usage: u, backupStore: bs, log: p.Log(), now: p.Now, changed: p.Changed}, nil
 	}
 }
 
 type joint struct {
-	Loop      // for the containers
-	services  Services
-	subnets   Subnets
-	relays    Relays
-	cleanup   Cleanup
-	mirror    Mirrors
-	managed   Managed
-	terminals Terminals
-	usage     Usage
-	log       *slog.Logger
-	now       func() time.Time
-	changed   func()
+	Loop        // for the containers
+	services    Services
+	subnets     Subnets
+	relays      Relays
+	cleanup     Cleanup
+	mirror      Mirrors
+	managed     Managed
+	terminals   Terminals
+	usage       Usage
+	backupStore BackupStore
+	log         *slog.Logger
+	now         func() time.Time
+	changed     func()
 
 	mu    sync.Mutex
 	begun time.Time
@@ -180,6 +193,9 @@ func (j *joint) Run(ctx context.Context) error {
 	}
 	if j.usage != nil {
 		wg.Go(func() { j.keep(ctx, "the loop that measures the containers", j.usage.Run) })
+	}
+	if j.backupStore != nil {
+		wg.Go(func() { j.keep(ctx, "the loop for the backup store", j.backupStore.Run) })
 	}
 	wg.Go(func() {
 		if agent.Wait(ctx, servicesFirst) {
@@ -224,6 +240,9 @@ func (j *joint) Take(l *control.WantedList) {
 	if j.managed != nil {
 		j.managed.Take(l)
 	}
+	if j.backupStore != nil {
+		j.backupStore.Take(l)
+	}
 }
 
 // Usage is for the calls about what containers use.
@@ -239,6 +258,9 @@ func (j *joint) Report() (control.ContainersReport, bool) {
 	j.mirror.Add(&r)
 	if j.managed != nil {
 		j.managed.Add(&r)
+	}
+	if j.backupStore != nil {
+		j.backupStore.Add(&r)
 	}
 	if !j.services.Add(&r) {
 		j.mu.Lock()

@@ -121,6 +121,20 @@ func (k *sealing) openLogin(sealed, sealedFor *string) (*Login, error) {
 	return boxContent.RegistryLogin, nil
 }
 
+// openBackupStoreKey opens a box containing the backup store leaf private key PEM.
+func (k *sealing) openBackupStoreKey(sealed, sealedFor *string) (string, error) {
+	var boxContent struct {
+		PrivateKeyPEM string `json:"privateKeyPem"`
+	}
+	if err := k.read(sealed, sealedFor, &boxContent); err != nil || sealed == nil {
+		return "", err
+	}
+	if boxContent.PrivateKeyPEM == "" {
+		return "", errors.New("the backup store private key is missing")
+	}
+	return boxContent.PrivateKeyPEM, nil
+}
+
 // read opens a box into out. Without one it does nothing.
 func (k *sealing) read(sealed, sealedFor *string, out any) error {
 	if sealed == nil || sealedFor == nil {
