@@ -981,12 +981,12 @@ components:
         volumes:
           type: array
           maxItems: 64
-          description: "Its own volumes. They stay for every later generation, and are orphans once the container is given up. The same name may be mounted several times."
+          description: "Deprecated and refused on new requests (400 invalid-request): containers must use managed directories under /srv/<project>/<component>/<name>. Kept in the schema for wire compatibility."
           items: { $ref: "#/components/schemas/ContainerMount" }
         sharedVolumes:
           type: array
           maxItems: 64
-          description: "Volumes of the node by their Docker name, which others may use too. One that is there is used as it is, another one is made. They are never orphans and never deleted. Names that begin with nodes- are refused."
+          description: "Deprecated and refused on new requests (400 invalid-request): containers must use managed directories under /srv/<project>/<component>/<name>. Kept in the schema for wire compatibility."
           items: { $ref: "#/components/schemas/ContainerMount" }
         directories:
           type: array
@@ -3143,6 +3143,7 @@ components:
         volumes:
           type: array
           maxItems: 64
+          description: "Deprecated and refused on new requests (400 invalid-request): services must use managed directories under /srv/<project>/<component>/<name>. Kept in the schema for wire compatibility."
           items: { $ref: "#/components/schemas/ServiceVolume" }
         binds:
           type: array

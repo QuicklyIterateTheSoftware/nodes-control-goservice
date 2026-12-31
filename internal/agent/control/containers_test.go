@@ -205,7 +205,7 @@ func TestTheContainersOfTheService(t *testing.T) {
 	e.Join(t, "laptop", "laptop")
 	c := client(e, testkit.ID(1), "laptop")
 	ctx := t.Context()
-	report := control.ContainersReport{AgentVersion: "dev", SealingKey: testkit.Key("sealing"), Docker: &control.Docker{Version: "29.1", Swarm: "none", KVM: true, Architecture: "amd64"}}
+	report := control.ContainersReport{AgentVersion: "dev", SealingKey: testkit.Key("sealing"), Docker: &control.Docker{Version: "29.1", Swarm: "none", KVM: true, Architecture: "amd64"}, Directories: true, Abilities: control.ContainerAbilities()}
 	if ids, err := c.PutContainers(ctx, report); err != nil || len(ids) != 0 {
 		t.Fatalf("%q %v", ids, err)
 	}
@@ -215,8 +215,8 @@ func TestTheContainersOfTheService(t *testing.T) {
 	}
 	const id = "11111111-0000-4000-8000-000000000001"
 	e.Must(t, testkit.Admin, "PUT", "/nodes/api/containers/"+id, map[string]any{
-		"consumer": "test", "memoryMb": 64, "image": "registry.example.org/a:1", "environment": map[string]string{"A": "b"}, "secrets": map[string]string{"TOKEN": "hush"},
-		"devices": []string{"/dev/kvm"}, "volumes": []any{map[string]any{"name": "work", "path": "/work"}}, "sharedVolumes": []any{map[string]any{"name": "qits_m2", "path": "/m2", "subpath": "a"}},
+		"consumer": "test", "project": "qits", "component": "test", "memoryMb": 64, "image": "registry.example.org/a:1", "environment": map[string]string{"A": "b"}, "secrets": map[string]string{"TOKEN": "hush"},
+		"devices": []string{"/dev/kvm"}, "directories": []any{map[string]any{"name": "work", "path": "/work"}},
 	}, nil)
 	raw, etag, err := c.Containers(ctx, "", 0)
 	if err != nil {
@@ -227,8 +227,8 @@ func TestTheContainersOfTheService(t *testing.T) {
 		t.Fatalf("%v\n%s", err, raw)
 	}
 	w := l.Containers[0]
-	if w.ID != id || w.Wanted != control.WantedRunning || w.Sealed == nil || *w.SealedFor != report.SealingKey || w.SecretNames[0] != "TOKEN" || w.Spec.Volumes[0].DockerName != "nodes-"+id+"-work" ||
-		*w.Spec.SharedVolumes[0].Subpath != "a" || w.Spec.Environment["A"] != "b" || strings.Contains(string(raw), "hush") {
+	if w.ID != id || w.Wanted != control.WantedRunning || w.Sealed == nil || *w.SealedFor != report.SealingKey || w.SecretNames[0] != "TOKEN" ||
+		!slices.Equal(w.Spec.Directories, []control.Directory{{Source: "/srv/qits/test/work", Path: "/work", Create: true, Managed: true}}) || w.Spec.Environment["A"] != "b" || strings.Contains(string(raw), "hush") {
 		t.Errorf("%s", raw)
 	}
 	if raw, same, err := c.Containers(ctx, etag, time.Second); raw != nil || same != etag || err != nil {

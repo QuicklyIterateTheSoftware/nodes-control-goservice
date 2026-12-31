@@ -119,6 +119,9 @@ func TestARefusalShowsNoSecret(t *testing.T) {
 		"volume": func(r *apigen.ContainerRequest) {
 			r.Volumes = []apigen.ContainerMount{{Name: secret + "/", Path: "/x"}}
 		},
+		"sharedVolume": func(r *apigen.ContainerRequest) {
+			r.SharedVolumes = []apigen.ContainerMount{{Name: secret, Path: "/x"}}
+		},
 		"source": func(r *apigen.ContainerRequest) {
 			r.Directories = []apigen.ContainerDirectory{{Source: secret, Path: "/x"}}
 		},
@@ -140,9 +143,10 @@ func TestARefusalOfAServiceShowsNoSecret(t *testing.T) {
 	const secret = "s3cr3t"
 	one, five := int32(1), int32(5)
 	good := apigen.ServiceRequest{Consumer: "tests", Swarm: "alpha", Name: "example", Deployment: "d1", Replicas: &one, Image: "alpine",
+		Project: "qits", Component: "example",
 		Networks: []apigen.ServiceNetwork{{Name: "net", Aliases: []string{"a"}, Create: &apigen.ServiceNetworkCreate{Subnet: "10.231.0.0/20"}}},
 		Dns:      &apigen.ServiceDns{Resolver: &apigen.ServiceResolver{Service: "dns", Network: "net"}}, Ports: []apigen.ServicePort{{Target: 80, Published: &five}},
-		Volumes: []apigen.ServiceVolume{{Name: "data", Path: "/data"}}, Binds: []apigen.ServiceBind{{Source: "/", Path: "/host"}},
+		Directories: []apigen.ServiceDirectory{{Name: "data", Path: "/data"}}, Binds: []apigen.ServiceBind{{Source: "/", Path: "/host"}},
 		SecretFiles: []apigen.ServiceSecretFile{{Secret: "key-1", Path: "tls.key", Content: secret, Labels: map[string]string{"app": "x"}}}, Health: &apigen.ServiceHealth{Command: "true"},
 		Capabilities: []string{"NET_ADMIN"}, Sysctls: map[string]string{"net.ipv4.ip_forward": "1"}}
 	if err := nodes.ValidService(good); err != nil {
@@ -215,5 +219,33 @@ func TestDirectoriesLeaveOldMarksAlone(t *testing.T) {
 		if raw, err := json.Marshal(r); err != nil || string(raw) != `{"consumer":"tests","memoryMb":100,"image":"alpine"}` {
 			t.Errorf("%v %s", err, raw)
 		}
+	}
+}
+
+func TestDockerVolumesAreRefused(t *testing.T) {
+	baseContainer := apigen.ContainerRequest{Consumer: "tests", Image: "alpine", MemoryMb: 100}
+	if err := nodes.ValidRequest(baseContainer); err != nil {
+		t.Fatalf("clean container request refused: %v", err)
+	}
+	withVol := baseContainer
+	withVol.Volumes = []apigen.ContainerMount{{Name: "work", Path: "/work"}}
+	if err := nodes.ValidRequest(withVol); err == nil || !strings.Contains(err.Error(), "/srv/<project>/<component>/<name>") {
+		t.Errorf("container volumes = %v, want managed directories refusal", err)
+	}
+	withShared := baseContainer
+	withShared.SharedVolumes = []apigen.ContainerMount{{Name: "qits_m2", Path: "/m2"}}
+	if err := nodes.ValidRequest(withShared); err == nil || !strings.Contains(err.Error(), "/srv/<project>/<component>/<name>") {
+		t.Errorf("container sharedVolumes = %v, want managed directories refusal", err)
+	}
+
+	one := int32(1)
+	baseService := apigen.ServiceRequest{Consumer: "tests", Swarm: "alpha", Name: "example", Deployment: "d1", Replicas: &one, Image: "alpine"}
+	if err := nodes.ValidService(baseService); err != nil {
+		t.Fatalf("clean service request refused: %v", err)
+	}
+	svcWithVol := baseService
+	svcWithVol.Volumes = []apigen.ServiceVolume{{Name: "data", Path: "/data"}}
+	if err := nodes.ValidService(svcWithVol); err == nil || !strings.Contains(err.Error(), "/srv/<project>/<component>/<name>") {
+		t.Errorf("service volumes = %v, want managed directories refusal", err)
 	}
 }

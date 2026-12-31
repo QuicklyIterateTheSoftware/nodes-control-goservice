@@ -51,10 +51,9 @@ func serviceRequest(version int) map[string]any {
 		"capabilities": []any{"NET_ADMIN"}, "sysctls": map[string]any{"net.core.somaxconn": "1024"},
 		"networks": []any{map[string]any{"name": "example-net", "aliases": []any{"example"},
 			"create": map[string]any{"encrypted": true, "subnet": "10.231.0.0/20", "labels": map[string]any{"app": "example"}}}},
-		"dns":     map[string]any{"resolver": map[string]any{"service": "dev-dns", "network": "example-net"}},
-		"ports":   []any{map[string]any{"target": 8080, "published": 18080, "protocol": "tcp", "mode": "host"}},
-		"volumes": []any{map[string]any{"name": "example-data", "path": "/data", "readOnly": false}},
-		"binds":   []any{map[string]any{"source": "/etc/ssl/certs", "path": "/etc/ssl/certs", "readOnly": true}},
+		"dns":   map[string]any{"resolver": map[string]any{"service": "dev-dns", "network": "example-net"}},
+		"ports": []any{map[string]any{"target": 8080, "published": 18080, "protocol": "tcp", "mode": "host"}},
+		"binds": []any{map[string]any{"source": "/etc/ssl/certs", "path": "/etc/ssl/certs", "readOnly": true}},
 		"secretFiles": []any{map[string]any{"secret": "example-tls-1-key", "path": "tls.key", "content": secretContent, "mode": 288, "uid": "1000", "gid": "1000",
 			"labels": map[string]any{"app": "example"}}},
 		"health": map[string]any{"command": "curl -fsS http://localhost:8080/ready || exit 1", "intervalSeconds": 3, "timeoutSeconds": 5, "retries": 3,
@@ -96,6 +95,11 @@ func newManager(t *testing.T, d *docker) *manager {
 func (m *manager) request(t *testing.T, version int) {
 	t.Helper()
 	m.Must(t, testkit.Admin, "PUT", servicesPath+"/"+serviceID, serviceRequest(version), nil)
+}
+
+func (m *manager) seedLegacyServiceVolume(t *testing.T, id string) {
+	t.Helper()
+	m.Exec(t, `UPDATE service SET spec = jsonb_set(spec, '{volumes}', '[{"name":"example-data","path":"/data","readOnly":false}]'::jsonb), volume_names = ARRAY['example-data'] WHERE id = $1`, id)
 }
 
 func (m *manager) takeOver(t *testing.T) {
@@ -519,6 +523,7 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		byAgent: func() map[string]any {
 			m := swarm()
 			m.request(t, 1)
+			m.seedLegacyServiceVolume(t, serviceID)
 			m.says(t, "updating", map[string]any{"running": 0, "result": m.result("pending", nil)})
 			m.lost(t, otherServiceID, "dev-lost")
 			m.Must(t, testkit.Admin, "DELETE", "/nodes/api/orphans/laptop/service/"+otherServiceID, nil, nil)
@@ -527,6 +532,7 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		"a question about a definition, asked by the agent of the manager": func() map[string]any {
 			m := swarm()
 			m.request(t, 1)
+			m.seedLegacyServiceVolume(t, serviceID)
 			m.take(t)
 			// The question is the definition that the service has, with the box of its secrets: that is what a list has of both.
 			e.Exec(t, `INSERT INTO service_question (id, node_id, service, asked_at) SELECT $1, x.node_id, jsonb_build_object('id', s.id, 'generation', 1, 'operation', 'deploy',
@@ -541,6 +547,7 @@ func serviceStates(t *testing.T, e *platform, laptop func() *docker) map[string]
 		},
 		"a question about service logs, asked by the agent of the manager": func() map[string]any {
 			m := healthy()
+			m.seedLegacyServiceVolume(t, serviceID)
 			m.take(t)
 			e.Exec(t, `INSERT INTO service_log_question (id, service_id, node_id, task_id, lines, asked_at) VALUES ($1, $2, $3, $4, 200, $5)`,
 				questionID, serviceID, testkit.ID(2), firstTask, e.Clock.Now())

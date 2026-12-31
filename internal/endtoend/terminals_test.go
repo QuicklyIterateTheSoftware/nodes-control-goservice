@@ -64,14 +64,14 @@ func (f *fakeImagePullTokens) RevokeToken(_ context.Context, id string) error {
 }
 
 // TestTerminalsAndManagedListsEndToEnd proves ACs #1, #2, #3, #4, #5 end to end:
-// - AC #1: EXEC terminal into a container on a node with NO public address, behind a 2-connection
-//   relay (matching forward.go's forwardsPerNode=2) over multiplexed HTTP/2 TLS — zero listening
-//   ports on the node, zero extra TCP connections!
-// - AC #2: GLANCES load view pulls image with sealed image-pull token (username "token") and revokes
-//   it right after OpenTerminal finishes, runs with host pid/net and docker.sock:ro, enforces
-//   per-node singleton (200 on second POST), and cleans up on DELETE!
-// - AC #3 & #4: Managed images, volumes, configs and secrets include ONLY platform objects, zero
-//   foreign objects leak, and secrets return ONLY {"name": "..."} with zero secret values anywhere!
+//   - AC #1: EXEC terminal into a container on a node with NO public address, behind a 2-connection
+//     relay (matching forward.go's forwardsPerNode=2) over multiplexed HTTP/2 TLS — zero listening
+//     ports on the node, zero extra TCP connections!
+//   - AC #2: GLANCES load view pulls image with sealed image-pull token (username "token") and revokes
+//     it right after OpenTerminal finishes, runs with host pid/net and docker.sock:ro, enforces
+//     per-node singleton (200 on second POST), and cleans up on DELETE!
+//   - AC #3 & #4: Managed images, volumes, configs and secrets include ONLY platform objects, zero
+//     foreign objects leak, and secrets return ONLY {"name": "..."} with zero secret values anywhere!
 func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 	w := newWorld(t, "relayed")
 	w.Nodes.GlancesImage = config.GlancesImage(testkit.Domain)
@@ -278,12 +278,18 @@ func TestTerminalsAndManagedListsEndToEnd(t *testing.T) {
 		return c == 200 && strings.Contains(string(r), `"docker":true`)
 	})
 
-	// Place a managed container with a secret and a volume on the relayed node.
+	// Pre-create a legacy platform volume in Docker (and a foreign one already seeded above) so managed inventory reporting stays covered.
+	if _, err := engine.New(d.Socket).CreateVolume(t.Context(), "nodes-"+one+"-data", map[string]string{
+		"qits.nodes.id": "0c000000-0000-4000-8000-000000000091", "qits.nodes.name": "data", "qits.nodes.consumer": "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Place a managed container with a secret on the relayed node.
 	code, raw := callTLS(testkit.Admin, "PUT", "/nodes/api/containers/"+one, map[string]any{
 		"consumer": "test", "node": "relayed", "memoryMb": 128,
 		"image":   "registry.qits.example.org/qits/app:1",
 		"secrets": map[string]string{"APP_TOKEN": token},
-		"volumes": []map[string]any{{"name": "data", "path": "/data"}},
 	})
 	if code != 201 {
 		t.Fatalf("PUT container = %d %s", code, raw)

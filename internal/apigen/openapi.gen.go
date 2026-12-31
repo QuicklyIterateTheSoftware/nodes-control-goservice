@@ -1657,12 +1657,13 @@ type ContainerRequest struct {
 	// previous generation running and report pullFailed with problem instead of stopping it. Left
 	// out or false: stop it and report failed.
 	KeepOnPullFailure *bool `json:"keepOnPullFailure,omitempty"`
-	// Its own volumes. They stay for every later generation, and are orphans once the container
-	// is given up. The same name may be mounted several times.
+	// Deprecated and refused on new requests (400 invalid-request): containers must use managed
+	// directories under /srv/<project>/<component>/<name>. Kept in the schema for wire
+	// compatibility.
 	Volumes []ContainerMount `json:"volumes,omitempty"`
-	// Volumes of the node by their Docker name, which others may use too. One that is there is
-	// used as it is, another one is made. They are never orphans and never deleted. Names that
-	// begin with nodes- are refused.
+	// Deprecated and refused on new requests (400 invalid-request): containers must use managed
+	// directories under /srv/<project>/<component>/<name>. Kept in the schema for wire
+	// compatibility.
 	SharedVolumes []ContainerMount `json:"sharedVolumes,omitempty"`
 	// Directories of the node below /srv/<project>, with the project of the calling service.
 	// Several containers can mount one. They are never orphans and never deleted.
@@ -5330,7 +5331,10 @@ type ServiceRequest struct {
 	Networks []ServiceNetwork  `json:"networks,omitempty"`
 	Dns      *ServiceDns       `json:"dns,omitempty"`
 	// What is published on the machines.
-	Ports   []ServicePort   `json:"ports,omitempty"`
+	Ports []ServicePort `json:"ports,omitempty"`
+	// Deprecated and refused on new requests (400 invalid-request): services must use managed
+	// directories under /srv/<project>/<component>/<name>. Kept in the schema for wire
+	// compatibility.
 	Volumes []ServiceVolume `json:"volumes,omitempty"`
 	Binds   []ServiceBind   `json:"binds,omitempty"`
 	// Project slug for managed directories under /srv/<project>/<component>/<name>. Cross-project

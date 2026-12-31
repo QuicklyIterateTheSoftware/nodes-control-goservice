@@ -758,7 +758,7 @@ func TestTheAgentEndsDuringAnUpdate(t *testing.T) {
 
 func TestAContainerBesideAService(t *testing.T) {
 	w, alpha := swarm(t)
-	w.put(201, one, request("app:1", 500, withVolume, withSecrets))
+	w.put(201, one, request("app:1", 500, withSecrets))
 	w.runs(two, definition(web, "app:1", "d1", guarded))
 	w.reaches(one, "running", 1)
 	container, tasks := alpha.of(one), alpha.running(web)
@@ -776,7 +776,7 @@ func TestAContainerBesideAService(t *testing.T) {
 	// Nor the other way round.
 	tasks = alpha.running(web)
 	service := alpha.docker(web)
-	w.put(200, one, request("app:2", 500, withVolume, withSecrets))
+	w.put(200, one, request("app:2", 500, withSecrets))
 	w.reaches(one, "running", 2)
 	w.post(one, "stop")
 	w.reaches(one, "stopped", 2)

@@ -124,8 +124,8 @@ func TestUnusedImagesAreReportedAndThenRemoved(t *testing.T) {
 	if _, err := docker.CreateVolume(t.Context(), own, nil); err != nil {
 		t.Fatal(err)
 	}
-	w.put(201, one, request(used, 500, withVolume))
-	volume := w.reaches(one, "running", 1).Volumes[0].DockerName
+	w.put(201, one, request(used, 500))
+	w.reaches(one, "running", 1)
 	running := alpha.of(one)
 
 	// This service only wants to know, as with QITS_NODES_CLEANUP=report.
@@ -182,10 +182,8 @@ func TestUnusedImagesAreReportedAndThenRemoved(t *testing.T) {
 			t.Errorf("%s is gone", name)
 		}
 	}
-	for _, name := range []string{volume, own} {
-		if _, ok := alpha.volume(name); !ok {
-			t.Errorf("the volume %s is gone", name)
-		}
+	if _, ok := alpha.volume(own); !ok {
+		t.Errorf("the volume %s is gone", own)
 	}
 	alpha.same(running)
 
@@ -227,8 +225,8 @@ func TestSomebodyAsksForACleanup(t *testing.T) {
 	})
 	w.redeploy(func(n *nodes.Nodes) { n.RemoveUnused = true })
 	alpha.listed(true, 24*time.Hour)
-	w.put(201, one, request(used, 500, withVolume))
-	volume := w.reaches(one, "running", 1).Volumes[0].DockerName
+	w.put(201, one, request(used, 500))
+	w.reaches(one, "running", 1)
 	running := alpha.of(one)
 	for range 4 { // each counts 20 minutes at most, and the first ones may have come before the images were unused
 		alpha.looks()
@@ -261,9 +259,6 @@ func TestSomebodyAsksForACleanup(t *testing.T) {
 		t.Errorf("%q", d)
 	}
 	alpha.same(running)
-	if _, ok := alpha.volume(volume); !ok {
-		t.Error("its volume is gone")
-	}
 
 	// A new start of the agent repeats nothing, and the day counts again for the rest.
 	alpha.stop()

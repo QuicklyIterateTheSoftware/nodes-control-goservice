@@ -383,13 +383,25 @@ func TestWhichNodesFit(t *testing.T) {
 	refusedContainer(t, e, "no-space", cid(6), request(100, nil))
 }
 
+// seedLegacyContainerVolume attaches a pre-existing legacy Docker volume directly in the database so tests can cover
+// inspection, orphan lifecycle, and removal of volumes that predate the qits-5999 refusal of new Docker volumes.
+func seedLegacyContainerVolume(t *testing.T, e *testkit.Env, nodeID, containerID, volumeID, name, path, consumer string) {
+	t.Helper()
+	dockerName := "nodes-" + containerID + "-" + name
+	e.Exec(t, `INSERT INTO container_volume (id, node_id, container_id, name, docker_name, consumer, changed_revision)
+		VALUES ($1, $2, $3, $4, $5, $6, (SELECT revision FROM workload))`,
+		volumeID, nodeID, containerID, name, dockerName, consumer)
+	e.Exec(t, `UPDATE container SET spec = jsonb_set(spec, '{volumes}',
+		COALESCE(spec->'volumes', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('name', $2::text, 'path', $3::text)))
+		WHERE id = $1`, containerID, name, path)
+}
+
 // The same request changes nothing, also when both come at once; another one is a new generation in the same place.
 func TestARequestIsRepeated(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha", "beta")
 	alpha := withDocker(t, e, 1, "alpha", 8000)
-	body := request(1000, map[string]any{"environment": map[string]string{"B": "2", "A": "1"}, "secrets": map[string]string{"TOKEN": "a-secret-value"},
-		"volumes": []any{map[string]any{"name": "work", "path": "/work"}}})
+	body := request(1000, map[string]any{"environment": map[string]string{"B": "2", "A": "1"}, "secrets": map[string]string{"TOKEN": "a-secret-value"}})
 
 	var statuses sync.Map
 	var all sync.WaitGroup
@@ -407,7 +419,7 @@ func TestARequestIsRepeated(t *testing.T) {
 	}
 	first := view(t, e, cid(1))
 	list := alpha.take(t)
-	if len(list.Containers) != 1 || first.Generation != 1 || count(t, e, "container_volume") != 1 {
+	if len(list.Containers) != 1 || first.Generation != 1 {
 		t.Fatalf("%+v %+v", first, list)
 	}
 	withDocker(t, e, 2, "beta", 20000)
@@ -419,9 +431,8 @@ func TestARequestIsRepeated(t *testing.T) {
 	}
 
 	alpha.containers = []any{reported(cid(1), 1, "running", nil)}
-	alpha.volumes = []any{reportedVolume(first.Volumes[0].ID, first.Volumes[0].DockerName)}
 	alpha.report(t)
-	if c := view(t, e, cid(1)); c.State != "running" || *c.Volumes[0].SizeBytes != 4096 {
+	if c := view(t, e, cid(1)); c.State != "running" {
 		t.Fatalf("%+v", c)
 	}
 	body["registryLogin"] = map[string]string{"username": "somebody", "password": "a-new-token"}
@@ -430,7 +441,7 @@ func TestARequestIsRepeated(t *testing.T) {
 	}
 	body["secrets"] = map[string]string{"TOKEN": "another-value"}
 	c := put(t, e, cid(1), body)
-	if c.Generation != 2 || c.Node.Target != "alpha" || c.State != "waiting" || len(c.Volumes) != 1 || c.Volumes[0].ID != first.Volumes[0].ID || c.StartedAt != nil {
+	if c.Generation != 2 || c.Node.Target != "alpha" || c.State != "waiting" || c.StartedAt != nil {
 		t.Errorf("the new generation: %+v", c)
 	}
 	// What the node says of the older one says nothing of this.
@@ -454,8 +465,9 @@ func TestStartStopMemoryAndTheEnd(t *testing.T) {
 	e.Sync(t, "alpha")
 	alpha := withDocker(t, e, 1, "alpha", 4000)
 	at := func(action string) string { return containersPath + "/" + cid(1) + action }
-	first := put(t, e, cid(1), request(3000, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}}))
-	volume := first.Volumes[0]
+	put(t, e, cid(1), request(3000, nil))
+	seedLegacyContainerVolume(t, e, testkit.ID(1), cid(1), cid(99), "work", "/work", "tests")
+	volume := view(t, e, cid(1)).Volumes[0]
 	alpha.take(t)
 	alpha.volumes = []any{reportedVolume(volume.ID, volume.DockerName)}
 	alpha.containers = []any{reported(cid(1), 1, "running", map[string]any{"memoryUsedBytes": 1000 * mebi})}
@@ -533,7 +545,7 @@ func TestStartStopMemoryAndTheEnd(t *testing.T) {
 	e.Refused(t, 404, "unknown-container", testkit.Admin, "GET", at(""), nil)
 
 	// Nobody ever heard of this one.
-	put(t, e, cid(3), request(100, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}}))
+	put(t, e, cid(3), request(100, nil))
 	if status, _, _ := e.Call(t, testkit.Admin, "DELETE", containersPath+"/"+cid(3), nil); status != 204 {
 		t.Errorf("give up what was never on a node: %d", status)
 	}
@@ -759,6 +771,8 @@ func TestRequestsThatAreWrong(t *testing.T) {
 		"device":                 {"devices": []string{"/dev/sda"}},
 		"network host":           {"network": "host"},
 		"network of a container": {"network": "container:x"},
+		"volumes refused":        {"volumes": mount("work", "/work", "")},
+		"sharedVolumes refused":  {"sharedVolumes": mount("qits_m2", "/m2", "")},
 		"volume name":            {"volumes": mount("Work", "/work", "")},
 		"volume path":            {"volumes": mount("work", "work", "")},
 		"volume at the root":     {"volumes": mount("work", "/", "")},
@@ -784,14 +798,11 @@ func TestRequestsThatAreWrong(t *testing.T) {
 	if n := count(t, e, "container"); n != 0 {
 		t.Errorf("%d are kept", n)
 	}
-	put(t, e, cid(1), request(100, map[string]any{"imageBuilds": true, "dropCapabilities": true, "user": "1000", "devices": []string{"/dev/fuse", "/dev/net/tun"},
-		"volumes":       []any{map[string]any{"name": "work", "path": "/a"}, map[string]any{"name": "work", "path": "/b", "subpath": "b/c", "readOnly": true}},
-		"sharedVolumes": mount("qits_m2", "/m2", "")}))
+	put(t, e, cid(1), request(100, map[string]any{"imageBuilds": true, "dropCapabilities": true, "user": "1000", "devices": []string{"/dev/fuse", "/dev/net/tun"}}))
 	var list wanted
 	e.Must(t, "", "GET", wantedPath, nil, &list, e.Agent(t, testkit.ID(1), "alpha")...)
 	spec := list.Containers[0].Spec
-	if len(spec.Volumes) != 2 || spec.Volumes[0].ID != spec.Volumes[1].ID || !spec.Volumes[1].ReadOnly || str(spec.Volumes[1].Subpath) != "b/c" ||
-		spec.Volumes[0].DockerName != "nodes-"+cid(1)+"-work" || spec.SharedVolumes[0].DockerName != "qits_m2" || spec.StopTimeoutSeconds != 10 || spec.Restart.Policy != "no" ||
+	if len(spec.Volumes) != 0 || len(spec.SharedVolumes) != 0 || spec.StopTimeoutSeconds != 10 || spec.Restart.Policy != "no" ||
 		list.Network.ID != testkit.ID(1) || list.Network.Name != "nodes-containers" || list.Version != 1 {
 		t.Errorf("%+v", list)
 	}
@@ -801,7 +812,7 @@ func TestWhoMayDoWhatWithContainers(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha")
 	alpha := withDocker(t, e, 1, "alpha", 4000)
-	put(t, e, cid(1), request(100, map[string]any{"volumes": []any{map[string]any{"name": "work", "path": "/work"}}}))
+	put(t, e, cid(1), request(100, nil))
 	alpha.take(t)
 	one := containersPath + "/" + cid(1)
 	for _, call := range []struct {
