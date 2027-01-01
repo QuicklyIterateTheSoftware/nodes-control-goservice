@@ -330,6 +330,8 @@ func (c *crowd) direct(on bool) {
 
 func (c *crowd) settle(way string) {
 	c.t.Helper()
+	// Settle at the paused rate so the loopback UDP receive buffer does not tail-drop probes and handshakes.
+	c.pause(true)
 	eventually(c.t, "every node is reached: "+way, 40*time.Second, func() bool {
 		w := c.ways()
 		return w["nas"] == way && w["desk"] == way && w["platform"] == "gateway"
@@ -365,10 +367,18 @@ func TestAnAgentStaysBelowItsLimit(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	c.settle("gateway")
+	c.pause(false)
+	time.Sleep(2 * time.Second)
+	c.pause(true)
 	c.direct(true)
 	c.settle("direct")
+	c.pause(false)
+	time.Sleep(2 * time.Second)
+	c.pause(true)
 	c.direct(false)
 	c.settle("gateway")
+	c.pause(false)
+	time.Sleep(time.Second)
 	t.Logf("at work:      %+v", c.ask("go"))
 	after := rest()
 	t.Logf("at rest:      %+v", after)
