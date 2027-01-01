@@ -2,11 +2,7 @@
 archetype: go-service
 
 artifacts:
-  - type: docker
-    name: qits/nodes-control
-    sbom: .sbom/sbom.json
-    build:
-      dockerfile: docker/Dockerfile
+  - { type: docker, name: qits/nodes-control, sbom: .sbom/sbom.json, build: { dockerfile: docker/Dockerfile } }
   # The nodes' agent: a file per architecture, from the target `binary` of docker/Dockerfile. The service
   # serves the one that was built with it under /join/, so a machine needs no credential.
   - { type: daemon, name: nodes-agent-linux-amd64, path: out/amd64, sbom: .sbom/agent/sbom.json }
