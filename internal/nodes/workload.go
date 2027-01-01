@@ -67,6 +67,9 @@ func (n *Nodes) work(ctx context.Context, do func(*work) error) error {
 	return refused
 }
 
+// WakeWorkload wakes waiting Wanted long-polls so agents fetch the latest wanted list.
+func (n *Nodes) WakeWorkload() { n.workload.tell() }
+
 // signedBy runs do in a transaction in which the node keeps the signer's key: a call of a signer from before a removal or a
 // new join stores nothing.
 func (n *Nodes) signedBy(ctx context.Context, agent Agent, do func(*store.Queries) error) error {

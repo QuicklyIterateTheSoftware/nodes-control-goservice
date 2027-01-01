@@ -288,18 +288,41 @@ func (w *world) seedLegacyVolume(n *node, containerID, volumeID, name, path stri
 	if err := w.Pool.QueryRow(w.t.Context(), `SELECT node_id FROM container WHERE id = $1`, containerID).Scan(&nodeID); err != nil {
 		w.t.Fatal(err)
 	}
-	w.Exec(w.t, `UPDATE workload SET revision = revision + 1`)
-	w.Exec(w.t, `INSERT INTO container_volume (id, node_id, container_id, name, docker_name, consumer, changed_revision)
-		VALUES ($1, $2, $3, $4, $5, 'tests', (SELECT revision FROM workload))`,
-		volumeID, nodeID, containerID, name, dockerName)
-	w.Exec(w.t, `UPDATE container SET spec = jsonb_set(spec, '{volumes}',
-		COALESCE(spec->'volumes', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('name', $2::text, 'path', $3::text)))
-		WHERE id = $1`, containerID, name, path)
 	if _, err := engine.New(n.d.Socket).CreateVolume(w.t.Context(), dockerName, map[string]string{
 		"qits.nodes.id": volumeID, "qits.nodes.name": name, "qits.nodes.consumer": "tests",
 	}); err != nil {
 		w.t.Fatal(err)
 	}
+	tx, err := w.Pool.Begin(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(w.t.Context())) //nolint:errcheck
+	if _, err := tx.Exec(w.t.Context(), `UPDATE workload SET revision = revision + 1`); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := tx.Exec(w.t.Context(), `UPDATE docker_agent SET wanted_revision = (SELECT revision FROM workload) WHERE node_id = $1`, nodeID); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := tx.Exec(w.t.Context(), `INSERT INTO container_volume (id, node_id, container_id, name, docker_name, consumer, changed_revision)
+		VALUES ($1, $2, $3, $4, $5, 'tests', (SELECT revision FROM workload))`,
+		volumeID, nodeID, containerID, name, dockerName); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := tx.Exec(w.t.Context(), `UPDATE container SET spec = jsonb_set(spec, '{volumes}',
+		COALESCE(spec->'volumes', '[]'::jsonb) || jsonb_build_array(jsonb_build_object('name', $2::text, 'path', $3::text)))
+		WHERE id = $1`, containerID, name, path); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := tx.Commit(w.t.Context()); err != nil {
+		w.t.Fatal(err)
+	}
+	w.Nodes.WakeWorkload()
+	w.until("legacy volume "+volumeID+" is reported", func() bool {
+		var reported bool
+		err := w.Pool.QueryRow(w.t.Context(), `SELECT EXISTS (SELECT 1 FROM reported_volume WHERE node_id = $1 AND id = $2)`, nodeID, volumeID).Scan(&reported)
+		return err == nil && reported
+	})
 	return dockerName
 }
 

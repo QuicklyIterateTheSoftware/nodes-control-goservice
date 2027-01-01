@@ -154,24 +154,35 @@ func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // loop writes down what it is told.
 type loop struct {
-	p     *Process
-	mu    sync.Mutex
-	taken []*control.WantedList
-	state string
-	ready bool
-	asked int // for logs
+	p          *Process
+	mu         sync.Mutex
+	taken      []*control.WantedList
+	beforeTake func(*control.WantedList)
+	state      string
+	ready      bool
+	asked      int // for logs
 }
 
 func (l *loop) Run(ctx context.Context) error { <-ctx.Done(); return nil }
 func (l *loop) Take(w *control.WantedList) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	beforeTake := l.beforeTake
+	l.mu.Unlock()
+	if beforeTake != nil {
+		beforeTake(w)
+	}
+	l.mu.Lock()
 	l.taken = append(l.taken, w)
+	l.mu.Unlock()
 }
 func (l *loop) Report() (control.ContainersReport, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return control.ContainersReport{Docker: &control.Docker{Version: "29.1", Swarm: "worker"}, Containers: []control.ReportedContainer{{ID: container, State: l.state}, {ID: "an orphan", State: "running"}}}, l.ready
+	var rev int64
+	if len(l.taken) > 0 {
+		rev = l.taken[len(l.taken)-1].Revision
+	}
+	return control.ContainersReport{Revision: rev, Docker: &control.Docker{Version: "29.1", Swarm: "worker"}, Containers: []control.ReportedContainer{{ID: container, State: l.state}, {ID: "an orphan", State: "running"}}}, l.ready
 }
 func (l *loop) Inspect(context.Context, string) ([]byte, string, error) {
 	return []byte(`{}`), "hash", nil
@@ -458,10 +469,17 @@ func TestTheServiceHasLostItsDatabase(t *testing.T) {
 		if n := len(m.service.reports); n != 1 {
 			t.Fatalf("%d reports after a newer list", n)
 		}
+		m.loop.mu.Lock()
+		m.loop.beforeTake = func(w *control.WantedList) {
+			if w.Revision == 1 {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		m.loop.mu.Unlock()
 		m.service.change(func() { m.service.revision = 0 })
-		m.after(0) // a report leaves at once
-		if n := len(m.service.reports); n != 2 {
-			t.Errorf("%d reports after an older list", n)
+		m.after(time.Millisecond) // a report leaves at once, after Take
+		if r := m.service.reports; len(r) != 2 || r[1].Revision != 1 {
+			t.Errorf("%d reports after an older list: %+v", len(r), r)
 		}
 	})
 }

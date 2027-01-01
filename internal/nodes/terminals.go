@@ -48,7 +48,7 @@ func (n *Nodes) glancesImage() string {
 }
 
 // WakeTerminals wakes all waiting WantedList long-polls so agents immediately pick up or drop WantedTerminals.
-func (n *Nodes) WakeTerminals() { n.workload.tell() }
+func (n *Nodes) WakeTerminals() { n.WakeWorkload() }
 
 // OpenTerminal validates the request, resolves the target node (and container for EXEC),
 // and opens an interactive terminal session through the node's docker agent.
