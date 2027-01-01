@@ -16,9 +16,13 @@ func (w *world) hasDocker() bool {
 // asks lets the loop look so many times, one after the other, and returns when all have ended.
 func (w *world) asks(how bool, times int) {
 	w.t.Helper()
-	for range times + 1 { // a look begins when the one before has ended
+	for range times {
 		w.r.ask(how)
-		w.until("the look begins", func() bool { w.r.mu.Lock(); defer w.r.mu.Unlock(); return w.r.asked == 0 })
+		w.until("the look ends", func() bool {
+			w.r.mu.Lock()
+			defer w.r.mu.Unlock()
+			return w.r.asked == 0 && !w.r.looking
+		})
 	}
 }
 
@@ -28,7 +32,7 @@ func (w *world) allSawIt() {
 	w.until("the workers and the events saw the outage", func() bool {
 		w.r.mu.Lock()
 		defer w.r.mu.Unlock()
-		busy := w.r.asked > 0 || w.r.listening
+		busy := w.r.asked > 0 || w.r.looking || w.r.listening
 		for _, it := range w.r.items {
 			busy = busy || it.busy
 		}

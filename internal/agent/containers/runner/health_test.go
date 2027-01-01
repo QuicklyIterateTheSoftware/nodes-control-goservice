@@ -170,6 +170,7 @@ func TestDockerIsSlow(t *testing.T) {
 	w.d.Resume()
 	w.asks(true, 1)
 	w.until("it answers again", func() bool { w.r.mu.Lock(); defer w.r.mu.Unlock(); return !w.r.silent })
+	w.rests()
 	w.d.Hang()
 	w.later(patience + time.Second)
 	w.asks(true, 1)
