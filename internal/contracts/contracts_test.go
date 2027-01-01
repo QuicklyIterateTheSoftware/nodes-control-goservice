@@ -283,6 +283,33 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 				"busy":    map[string]any{"percent": 17.3, "cpus": 4, "of": "host"},
 				"waiting": map[string]any{"cpuPercent": 1.2, "ioPercent": 93.4, "allIoPercent": 71.5, "of": "container"},
 			}, "/home")
+			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/laptop/allotments/dev-qits-release", `{"percent":40}`, nil)
+			d := &docker{platform: e, key: testkit.Key("a sealing key")}
+			d.report(t)
+			d.Must(t, "dev-qits-release", "PUT", containersPath+"/"+containerID, map[string]any{
+				"consumer": "qits-release", "reference": "release 17", "memoryMb": 2048, "image": "registry.example.org/tools:1",
+			}, nil)
+			d.Must(t, serviceOfQits, "PUT", containersPath+"/"+otherID, map[string]any{
+				"consumer": "qits-workspaces", "reference": "workspace 17", "memoryMb": 1024, "image": "registry.example.org/workspace:1",
+			}, nil)
+			d.take(t)
+			started := e.Clock.Now()
+			d.containers = []any{
+				map[string]any{
+					"id": containerID, "generation": int64(1), "consumer": "qits-release", "state": "running", "health": "none",
+					"startedAt": started, "finishedAt": nil, "exitCode": nil, "outOfMemory": false,
+					"image": "registry.example.org/tools:1", "imageDigest": nil, "memoryUsedBytes": int64(1024) << 20,
+					"limitMb": 2048, "limitChange": int64(1), "problem": nil, "pull": nil, "inspectHash": nil,
+				},
+				map[string]any{
+					"id": otherID, "generation": int64(1), "consumer": "qits-workspaces", "state": "running", "health": "none",
+					"startedAt": started, "finishedAt": nil, "exitCode": nil, "outOfMemory": false,
+					"image": "registry.example.org/workspace:1", "imageDigest": nil, "memoryUsedBytes": int64(512) << 20,
+					"limitMb": 1024, "limitChange": int64(1), "problem": nil, "pull": nil, "inspectHash": nil,
+				},
+			}
+			d.member = map[string]any{"memory": map[string]any{"usedBytes": int64(2962407424), "ownBytes": int64(1536) << 20}}
+			d.report(t)
 			e.Clock.Set(now)
 			return params(robot)
 		},

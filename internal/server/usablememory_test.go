@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -169,4 +170,167 @@ func TestNothingIsCountedTwice(t *testing.T) {
 
 	alpha.memory = map[string]any{"usedBytes": -1, "ownBytes": 0}
 	e.Refused(t, 400, "invalid-request", "", "PUT", wantedPath, alpha.body(), alpha.headers(t)...)
+}
+
+func TestResourcesContainerMemoryConsumers(t *testing.T) {
+	e := testkit.Start(t)
+	e.Sync(t, "alpha", "beta", "gamma")
+	alpha := withDocker(t, e, 1, "alpha", 10000) // 10000 MiB usable
+	withDocker(t, e, 3, "gamma", 4000)           // measured, no containers
+	// beta is unmeasured -> containerMemory must be null
+
+	allot(t, e, "alpha", "dev-qits-release", 40) // 4000 MiB allotted on alpha
+
+	// 1) qits-release (allotted owner "dev-qits-release"): 2 taking containers
+	//    c1 (2000 MiB running, 800 MiB used) + c2 (1000 MiB not started yet -> 0 used)
+	e.Must(t, "dev-qits-release", "PUT", containersPath+"/"+cid(1),
+		request(2000, map[string]any{"consumer": "qits-release", "node": "alpha"}), nil)
+	e.Must(t, "dev-qits-release", "PUT", containersPath+"/"+cid(2),
+		request(1000, map[string]any{"consumer": "qits-release", "node": "alpha"}), nil)
+
+	// 2) qits-workspaces (unallotted owner "qits-workspaces"): 1 running (1500 MiB, 600 MiB used) + 1 exited (excluded)
+	e.Must(t, "qits-workspaces", "PUT", containersPath+"/"+cid(3),
+		request(1500, map[string]any{"consumer": "qits-workspaces", "node": "alpha"}), nil)
+	e.Must(t, "qits-workspaces", "PUT", containersPath+"/"+cid(4),
+		request(500, map[string]any{"consumer": "qits-workspaces", "node": "alpha"}), nil)
+
+	// 3) mixed-consumer: one allotted owner + one admin (owner=nil) -> allottedBytes must be null
+	e.Must(t, "dev-qits-release", "PUT", containersPath+"/"+cid(5),
+		request(500, map[string]any{"consumer": "mixed-consumer", "node": "alpha"}), nil)
+	e.Must(t, testkit.Admin, "PUT", containersPath+"/"+cid(6),
+		request(500, map[string]any{"consumer": "mixed-consumer", "node": "alpha"}), nil)
+
+	// 4) alpha-tie: 1000 MiB total, ties mixed-consumer -> alpha-tie must sort before mixed-consumer
+	e.Must(t, testkit.Admin, "PUT", containersPath+"/"+cid(7),
+		request(1000, map[string]any{"consumer": "alpha-tie", "node": "alpha"}), nil)
+
+	alpha.take(t)
+	alpha.containers = []any{
+		reported(cid(1), 1, "running", map[string]any{"consumer": "qits-release", "memoryUsedBytes": int64(800) * mebi, "limitMb": 2000, "limitChange": 1}),
+		reported(cid(3), 1, "running", map[string]any{"consumer": "qits-workspaces", "memoryUsedBytes": int64(600) * mebi, "limitMb": 1500, "limitChange": 1}),
+		reported(cid(4), 1, "exited", map[string]any{"consumer": "qits-workspaces", "memoryUsedBytes": int64(200) * mebi}),
+		reported(cid(5), 1, "running", map[string]any{"consumer": "mixed-consumer", "memoryUsedBytes": int64(150) * mebi, "limitMb": 500, "limitChange": 1}),
+		reported(cid(6), 1, "running", map[string]any{"consumer": "mixed-consumer", "memoryUsedBytes": int64(250) * mebi, "limitMb": 500, "limitChange": 1}),
+		reported(cid(7), 1, "running", map[string]any{"consumer": "alpha-tie", "memoryUsedBytes": int64(300) * mebi, "limitMb": 1000, "limitChange": 1}),
+	}
+	// Host + Swarm usage = 2500 - 2100 = 400 MiB (stays exclusively in othersBytes)
+	alpha.memory = machineMemory(2500, 2100)
+	alpha.report(t)
+
+	// Shrink c1 from 2000 -> 1200 MiB without agent confirming the lower limit: held 2000 MiB still counts!
+	e.Must(t, "dev-qits-release", "PUT", containersPath+"/"+cid(1)+"/memory", map[string]any{"memoryMb": 1200}, nil)
+
+	type consumerView struct {
+		Consumer      string `json:"consumer"`
+		LimitsBytes   int64  `json:"limitsBytes"`
+		UsedBytes     int64  `json:"usedBytes"`
+		AllottedBytes *int64 `json:"allottedBytes"`
+	}
+	type containerMemView struct {
+		UsableBytes int64          `json:"usableBytes"`
+		LimitsBytes int64          `json:"limitsBytes"`
+		OthersBytes int64          `json:"othersBytes"`
+		FreeBytes   int64          `json:"freeBytes"`
+		Consumers   []consumerView `json:"consumers"`
+	}
+	type resView struct {
+		Target          string            `json:"target"`
+		ContainerMemory *containerMemView `json:"containerMemory"`
+	}
+
+	status, _, raw := e.Call(t, "qits:agent", "GET", "/nodes/api/resources", nil)
+	if status != 200 {
+		t.Fatalf("GET /nodes/api/resources: %d %s", status, raw)
+	}
+	var list []resView
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	byTarget := map[string]resView{}
+	for _, item := range list {
+		byTarget[item.Target] = item
+	}
+
+	// Unmeasured node -> containerMemory is null.
+	if byTarget["beta"].ContainerMemory != nil {
+		t.Errorf("beta containerMemory = %+v, want nil", byTarget["beta"].ContainerMemory)
+	}
+
+	// Container-free node -> consumers is [] (never null).
+	gamma := byTarget["gamma"].ContainerMemory
+	if gamma == nil || gamma.Consumers == nil || len(gamma.Consumers) != 0 || gamma.LimitsBytes != 0 {
+		t.Errorf("gamma containerMemory = %+v, want empty consumers", gamma)
+	}
+	if !strings.Contains(string(raw), `"consumers":[]`) {
+		t.Errorf("expected raw JSON to contain empty consumers array []: %s", raw)
+	}
+
+	// Alpha: exact reconciliation, usedBytes, allottedBytes, held shrinking limit, deterministic order.
+	a := byTarget["alpha"].ContainerMemory
+	if a == nil {
+		t.Fatal("alpha containerMemory is nil")
+	}
+	wantAllotted := a.UsableBytes * 40 / 100
+	want := []consumerView{
+		{Consumer: "qits-release", LimitsBytes: 3000 * mebi, UsedBytes: 800 * mebi, AllottedBytes: &wantAllotted},
+		{Consumer: "qits-workspaces", LimitsBytes: 1500 * mebi, UsedBytes: 600 * mebi, AllottedBytes: nil},
+		{Consumer: "alpha-tie", LimitsBytes: 1000 * mebi, UsedBytes: 300 * mebi, AllottedBytes: nil},
+		{Consumer: "mixed-consumer", LimitsBytes: 1000 * mebi, UsedBytes: 400 * mebi, AllottedBytes: nil},
+	}
+	if len(a.Consumers) != len(want) {
+		t.Fatalf("alpha consumers = %+v, want %+v", a.Consumers, want)
+	}
+	var sumLimits int64
+	for i, w := range want {
+		got := a.Consumers[i]
+		sumLimits += got.LimitsBytes
+		if got.Consumer != w.Consumer || got.LimitsBytes != w.LimitsBytes || got.UsedBytes != w.UsedBytes {
+			t.Errorf("alpha consumer[%d] = %+v, want %+v", i, got, w)
+		}
+		if (got.AllottedBytes == nil) != (w.AllottedBytes == nil) ||
+			(got.AllottedBytes != nil && *got.AllottedBytes != *w.AllottedBytes) {
+			t.Errorf("alpha consumer[%d] (%s) allottedBytes = %v, want %v", i, got.Consumer, got.AllottedBytes, w.AllottedBytes)
+		}
+	}
+	if sumLimits != a.LimitsBytes {
+		t.Errorf("sum(consumers[].limitsBytes) = %d != limitsBytes = %d", sumLimits, a.LimitsBytes)
+	}
+	if a.OthersBytes != 400*mebi {
+		t.Errorf("othersBytes = %d, want %d", a.OthersBytes, 400*mebi)
+	}
+	if a.LimitsBytes+a.OthersBytes+a.FreeBytes != a.UsableBytes {
+		t.Errorf("limits(%d) + others(%d) + free(%d) != usable(%d)", a.LimitsBytes, a.OthersBytes, a.FreeBytes, a.UsableBytes)
+	}
+
+	// Start a maintenance window that stops containers on alpha -> maintenance-stopped containers keep limitsBytes and report 0 usedBytes.
+	e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/alpha/maintenance",
+		map[string]any{"until": "1h", "reason": "upgrade", "containers": "stop"}, nil)
+	alpha.take(t)
+	alpha.containers = []any{
+		reported(cid(1), 1, "stopped", map[string]any{"consumer": "qits-release"}),
+		reported(cid(3), 1, "stopped", map[string]any{"consumer": "qits-workspaces"}),
+		reported(cid(5), 1, "stopped", map[string]any{"consumer": "mixed-consumer"}),
+		reported(cid(6), 1, "stopped", map[string]any{"consumer": "mixed-consumer"}),
+		reported(cid(7), 1, "stopped", map[string]any{"consumer": "alpha-tie"}),
+	}
+	alpha.memory = machineMemory(400, 0)
+	alpha.report(t)
+
+	var afterMaint []resView
+	e.Must(t, "qits:agent", "GET", "/nodes/api/resources", nil, &afterMaint)
+	for _, item := range afterMaint {
+		if item.Target != "alpha" {
+			continue
+		}
+		var sum int64
+		for _, c := range item.ContainerMemory.Consumers {
+			sum += c.LimitsBytes
+			if c.UsedBytes != 0 {
+				t.Errorf("after maintenance stop, consumer %s usedBytes = %d, want 0", c.Consumer, c.UsedBytes)
+			}
+		}
+		if sum != item.ContainerMemory.LimitsBytes || sum == 0 {
+			t.Errorf("after maintenance stop, sum=%d limitsBytes=%d", sum, item.ContainerMemory.LimitsBytes)
+		}
+	}
 }

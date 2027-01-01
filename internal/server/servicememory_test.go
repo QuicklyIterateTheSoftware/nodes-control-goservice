@@ -161,9 +161,14 @@ func TestNothingIsRefusedWhileNoAllotmentApplies(t *testing.T) {
 	asked(t, e, releases, "PUT", cid(3), 201, of("three", 9000, 1, nil))
 	shows(t, e, theDeployer, "1% of alpha: 40, used 18000, permanent 4000, job 4000, applies false, waits false")
 	hasServices(t, e, "alpha", theDeployer, 18000, 18000, 1)
-	var r []struct{ ContainerMemory map[string]int64 }
+	var r []struct {
+		ContainerMemory struct {
+			LimitsBytes, FreeBytes int64
+			Consumers              []any
+		}
+	}
 	e.Must(t, testkit.Admin, "GET", "/nodes/api/resources", nil, &r)
-	if m := r[0].ContainerMemory; m["limitsBytes"] != 0 || m["freeBytes"] != 4000*mebi {
+	if m := r[0].ContainerMemory; m.LimitsBytes != 0 || m.FreeBytes != 4000*mebi || len(m.Consumers) != 0 {
 		t.Errorf("the memory for containers: %+v", m)
 	}
 	has(e, t, workspaces, cid(4), request(4000, nil))

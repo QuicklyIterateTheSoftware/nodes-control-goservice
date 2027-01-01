@@ -180,6 +180,14 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 		if err != nil {
 			return err
 		}
+		allotmentRows, err := q.ListAllotments(ctx)
+		if err != nil {
+			return err
+		}
+		percents := make(map[nodeService]int32, len(allotmentRows))
+		for _, a := range allotmentRows {
+			percents[nodeService{a.NodeID, a.Service}] = a.Percent
+		}
 		now := n.now()
 		for _, node := range nodes {
 			if isPublicEndpoint(node) {
@@ -189,7 +197,7 @@ func (n *Nodes) Resources(ctx context.Context) ([]apigen.NodeResources, error) {
 			if err != nil {
 				return err
 			}
-			v.ContainerMemory = loads(all).containerMemory(roomOf(rooms, node.ID))
+			v.ContainerMemory = loads(all).containerMemory(roomOf(rooms, node.ID), percents)
 			out = append(out, v)
 		}
 		return nil

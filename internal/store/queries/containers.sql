@@ -71,7 +71,7 @@ ORDER BY node.id;
 
 -- name: ListLoads :many
 -- What decides how much memory each container still takes.
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
+SELECT c.id, c.node_id, c.consumer, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
   coalesce(r.pull_failed, false)::boolean AS pull_failed, c.owner,
   (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id

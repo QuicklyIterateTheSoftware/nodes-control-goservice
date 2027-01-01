@@ -1548,6 +1548,22 @@ type ContainerMemory struct {
 	MemoryMb int32 `json:"memoryMb"`
 }
 
+// ContainerMemoryConsumer: How much memory one consumer's containers reserve and currently
+// use on a node.
+type ContainerMemoryConsumer struct {
+	// Who requested the containers (the container request's consumer, for example qits-release or
+	// qits-workspaces).
+	Consumer string `json:"consumer"`
+	// Sum of the counted memory limits of this consumer's containers taking memory on the node.
+	LimitsBytes int64 `json:"limitsBytes"`
+	// Sum of the last reported memoryUsedBytes of this consumer's busy containers on the node; 0
+	// when none are running or measured yet.
+	UsedBytes int64 `json:"usedBytes"`
+	// Allotted share in bytes when all taking containers of this consumer share one service owner
+	// that has an allotment on this node; null otherwise.
+	AllottedBytes *int64 `json:"allottedBytes"`
+}
+
 // ContainerMount is the document's schema.
 type ContainerMount struct {
 	// An own volume: [a-z0-9][a-z0-9_.-]{0,62}. A shared one: its name in Docker.
@@ -2732,6 +2748,9 @@ type MemoryForContainers struct {
 	OthersBytes int64 `json:"othersBytes"`
 	// The largest limit that a new container can have there, if the node can take one at all.
 	FreeBytes int64 `json:"freeBytes"`
+	// Per-consumer breakdown of limitsBytes, sorted by limitsBytes descending then consumer
+	// ascending. Empty when no containers take memory on the node.
+	Consumers []ContainerMemoryConsumer `json:"consumers"`
 }
 
 // MemoryLimit is the document's schema.

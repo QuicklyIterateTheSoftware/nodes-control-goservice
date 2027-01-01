@@ -884,6 +884,29 @@ components:
       required: [memoryMb]
       properties:
         memoryMb: { type: integer, format: int32, minimum: 16, maximum: 1048576, description: "In MiB." }
+    ContainerMemoryConsumer:
+      type: object
+      required: [consumer, limitsBytes, usedBytes, allottedBytes]
+      description: "How much memory one consumer's containers reserve and currently use on a node."
+      properties:
+        consumer:
+          type: string
+          description: "Who requested the containers (the container request's consumer, for example qits-release or qits-workspaces)."
+        limitsBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Sum of the counted memory limits of this consumer's containers taking memory on the node."
+        usedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Sum of the last reported memoryUsedBytes of this consumer's busy containers on the node; 0 when none are running or measured yet."
+        allottedBytes:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+          description: "Allotted share in bytes when all taking containers of this consumer share one service owner that has an allotment on this node; null otherwise."
     ContainerMount:
       type: object
       required: [name, path]
@@ -1574,13 +1597,17 @@ components:
         change: { type: [integer, "null"], format: int64, minimum: 1, description: "The memoryChange that it belongs to. The change of a call is in force once this is not lower than the memoryChange of its answer. Null: not known which." }
     MemoryForContainers:
       type: object
-      required: [usableBytes, limitsBytes, othersBytes, freeBytes]
+      required: [usableBytes, limitsBytes, othersBytes, freeBytes, consumers]
       description: "free = usable - limits - others, and never below 0. A new container gets free memory only (docs/contract.md, section 14.3)."
       properties:
         usableBytes: { type: integer, format: int64, minimum: 0, description: "What containers may use: the setting of the node, or without one what was measured less 2 GiB." }
         limitsBytes: { type: integer, format: int64, minimum: 0, description: "The limits of the containers that run there or are on their way, whatever they use." }
         othersBytes: { type: integer, format: int64, minimum: 0, description: "What everything else on the machine uses, without the files that Linux only keeps in memory." }
         freeBytes: { type: integer, format: int64, minimum: 0, description: "The largest limit that a new container can have there, if the node can take one at all." }
+        consumers:
+          type: array
+          items: { $ref: "#/components/schemas/ContainerMemoryConsumer" }
+          description: "Per-consumer breakdown of limitsBytes, sorted by limitsBytes descending then consumer ascending. Empty when no containers take memory on the node."
     MemoryLimit:
       type: object
       required: [memoryLimitMb]

@@ -1,8 +1,10 @@
 package nodes
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
@@ -69,12 +71,70 @@ func setBelow(room store.ListRoomsRow, free, wanted int64) string {
 }
 
 // containerMemory is how the memory of a node is given to containers, nil while nothing was measured there.
-func (l loads) containerMemory(room store.ListRoomsRow) *apigen.MemoryForContainers {
+func (l loads) containerMemory(room store.ListRoomsRow, percents map[nodeService]int32) *apigen.MemoryForContainers {
 	if room.MemoryTotalBytes == nil {
 		return nil
 	}
-	return &apigen.MemoryForContainers{UsableBytes: usable(*room.MemoryTotalBytes, room.UsableMemoryMb), LimitsBytes: l.limits(room.ID, ""),
-		OthersBytes: l.others(room), FreeBytes: max(l.free(room, ""), 0)}
+	usableBytes := usable(*room.MemoryTotalBytes, room.UsableMemoryMb)
+	type consumerAccum struct {
+		limitsBytes int64
+		usedBytes   int64
+		owner       string
+		ownerSet    bool
+		ownerMixed  bool
+	}
+	byConsumer := map[string]*consumerAccum{}
+	for _, c := range l {
+		if c.NodeID != room.ID || !takes(c) {
+			continue
+		}
+		acc := byConsumer[c.Consumer]
+		if acc == nil {
+			acc = &consumerAccum{}
+			byConsumer[c.Consumer] = acc
+		}
+		acc.limitsBytes += counted(c)
+		if c.State != nil && busy(*c.State) && c.MemoryUsedBytes != nil {
+			acc.usedBytes += *c.MemoryUsedBytes
+		}
+		if c.Owner == nil || *c.Owner == "" {
+			acc.ownerMixed = true
+		} else if !acc.ownerSet {
+			acc.owner = *c.Owner
+			acc.ownerSet = true
+		} else if acc.owner != *c.Owner {
+			acc.ownerMixed = true
+		}
+	}
+	consumers := make([]apigen.ContainerMemoryConsumer, 0, len(byConsumer))
+	for consumer, acc := range byConsumer {
+		var allottedBytes *int64
+		if !acc.ownerMixed && acc.ownerSet {
+			if percent, ok := percents[nodeService{room.ID, acc.owner}]; ok {
+				b := usableBytes * int64(percent) / 100
+				allottedBytes = &b
+			}
+		}
+		consumers = append(consumers, apigen.ContainerMemoryConsumer{
+			Consumer:      consumer,
+			LimitsBytes:   acc.limitsBytes,
+			UsedBytes:     acc.usedBytes,
+			AllottedBytes: allottedBytes,
+		})
+	}
+	slices.SortFunc(consumers, func(a, b apigen.ContainerMemoryConsumer) int {
+		if c := cmp.Compare(b.LimitsBytes, a.LimitsBytes); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Consumer, b.Consumer)
+	})
+	return &apigen.MemoryForContainers{
+		UsableBytes: usableBytes,
+		LimitsBytes: l.limits(room.ID, ""),
+		OthersBytes: l.others(room),
+		FreeBytes:   max(l.free(room, ""), 0),
+		Consumers:   consumers,
+	}
 }
 
 // PutUsableMemory says how much memory of a node containers may use, nil for what was measured less what the machine keeps.

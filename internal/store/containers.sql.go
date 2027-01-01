@@ -764,7 +764,7 @@ func (q *Queries) ListDueVolumes(ctx context.Context, now time.Time) ([]ListDueV
 }
 
 const listLoads = `-- name: ListLoads :many
-SELECT c.id, c.node_id, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
+SELECT c.id, c.node_id, c.consumer, c.memory_mb, c.generation, c.wanted, r.state, r.generation AS reported_generation, r.memory_used_bytes, r.limit_mb,
   coalesce(r.pull_failed, false)::boolean AS pull_failed, c.owner,
   (m.container_id IS NOT NULL)::boolean AS starts_again -- a maintenance has stopped it
 FROM container c LEFT JOIN reported_container r ON r.node_id = c.node_id AND r.id = c.id
@@ -774,6 +774,7 @@ LEFT JOIN maintenance_stop m ON m.container_id = c.id AND m.revision = c.changed
 type ListLoadsRow struct {
 	ID                 string
 	NodeID             string
+	Consumer           string
 	MemoryMb           int32
 	Generation         int64
 	Wanted             string
@@ -799,6 +800,7 @@ func (q *Queries) ListLoads(ctx context.Context) ([]ListLoadsRow, error) {
 		if err := rows.Scan(
 			&i.ID,
 			&i.NodeID,
+			&i.Consumer,
 			&i.MemoryMb,
 			&i.Generation,
 			&i.Wanted,
