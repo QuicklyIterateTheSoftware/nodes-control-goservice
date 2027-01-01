@@ -50,7 +50,7 @@ func (m *machine) tag(t *testing.T) string {
 func TestAPageOfLogs(t *testing.T) {
 	e := testkit.Start(t)
 	alpha := running(t, e)
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
 		Announce: e.Nodes.Announce, Changed: e.Nodes.Changed})
 	url := e.Serve(t, other, nil)
 	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)

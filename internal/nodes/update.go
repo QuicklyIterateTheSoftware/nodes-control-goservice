@@ -43,25 +43,15 @@ var ErrNotStopped = refusal("not-stopped", "no node has stopped the update of th
 // service (internal/programs). Its build is the same in every release that does not change the agent.
 type Release struct{ Version, Build string }
 
-// UpdateAsk is what the runner of a node says of its machine: the build that is installed there, whether it is the
-// platform's own machine, and the offer that it could not carry out. Whoever asks is at no update, or waits for the new agent to report.
+// UpdateAsk is what the updater of a node says of its machine: the build that is installed there,
+// whether it has proven itself, and any offer that it could not carry out or is waiting to install.
 type UpdateAsk struct {
-	Installed    string
-	PlatformHost bool // only the runner knows
-	Failed       *apigen.AgentUpdateFailure
+	Installed string
+	Failed    *apigen.AgentUpdateFailure
 	// Waiting is what the agent's own updater waits for before installing an offered build, and since when.
 	Waiting *apigen.AgentUpdateWait
 	// Proven is false for a question of the agent's own updater, or of a new program, in the middle of an update.
 	Proven bool
-
-	own bool // it is the agent's own updater
-}
-
-func (a UpdateAsk) by() string {
-	if a.own {
-		return byAgent
-	}
-	return byRunner
 }
 
 // rollout is the update of all nodes to the build that this service offers, which is called the newest here. They update one
@@ -82,8 +72,7 @@ type rollout struct {
 	behind  map[string]store.AgentUpdateBehind
 	gateway map[string]bool
 
-	ownUpdates bool
-	personal   func(store.Node) bool
+	personal func(store.Node) bool
 }
 
 func (n *Nodes) personal(m store.Node) bool { return n.Personal != nil && n.Personal(m) }
@@ -107,13 +96,12 @@ func (n *Nodes) readRollout(ctx context.Context, q *store.Queries, newest Releas
 		return nil, err
 	}
 	r := &rollout{
-		newest:     newest,
-		now:        now,
-		rows:       map[string]store.AgentUpdate{},
-		behind:     map[string]store.AgentUpdateBehind{},
-		gateway:    map[string]bool{},
-		ownUpdates: n.OwnUpdates,
-		personal:   n.personal,
+		newest:   newest,
+		now:      now,
+		rows:     map[string]store.AgentUpdate{},
+		behind:   map[string]store.AgentUpdateBehind{},
+		gateway:  map[string]bool{},
+		personal: n.personal,
 	}
 	for _, row := range rows {
 		r.rows[row.NodeID] = row
@@ -312,7 +300,7 @@ func (r *rollout) busy(m store.Node) bool {
 		heard = *row.AloneSince
 	}
 	gone := row.SkippedAt != nil && !heard.After(*row.SkippedAt) // the others were to go on without it, and it has not been back since
-	return r.ownUpdates && pending(row, m) && *row.OfferedBuild != r.newest.Build && !gone && r.now.Sub(heard) < lately
+	return pending(row, m) && *row.OfferedBuild != r.newest.Build && !gone && r.now.Sub(heard) < lately
 }
 
 // rests reports whether the newest build has failed on the computer of a person within a day. Another build may have been offered there since.
@@ -325,15 +313,15 @@ func (r *rollout) rests(m store.Node) bool {
 // skipped reports whether the others go on without a node that was told to install the newest build.
 func (r *rollout) skipped(m store.Node) bool { return r.under(m) && r.rows[m.ID].SkippedAt != nil }
 
-// asks reports whether the updater of a node has asked lately, and can get an offer: a node without a runner gets none while only the runners do.
+// asks reports whether the updater of a node has asked lately.
 func (r *rollout) asks(m store.Node) bool {
 	row, ok := r.rows[m.ID]
-	return ok && r.now.Sub(row.AskedAt) < lately && (r.ownUpdates || row.Updater == byRunner)
+	return ok && r.now.Sub(row.AskedAt) < lately
 }
 
 // patience is how long the others wait for the first question about a build from a node whose agent is there.
 func (r *rollout) patience(m store.Node) time.Duration {
-	if r.ownUpdates && r.rows[m.ID].Updater == byAgent {
+	if r.rows[m.ID].Updater == byAgent {
 		return refusedFor
 	}
 	return lately
@@ -376,27 +364,9 @@ func (r *rollout) fault(m store.Node) string {
 	return "its runner has not installed the new agent"
 }
 
-// AgentUpdate says to the runner of a node what to do about the agent there.
-func (n *Nodes) AgentUpdate(ctx context.Context, target string, ask UpdateAsk, newest Release) (out apigen.AgentUpdate, err error) {
-	ask.own, ask.Proven = false, true
-	return n.update(ctx, ask, newest, func(t *tx) (store.Node, error) {
-		self, err := find(ctx, t.Queries, target)
-		if err == nil {
-			if err = requireOrdinaryNode(self); err != nil {
-				return self, err
-			}
-			if self.Address == nil {
-				err = ErrUnknownNode
-			}
-		}
-		return self, err
-	})
-}
-
 // OwnAgentUpdate says to the updater of an agent what to do about the program that it was installed with. Without a release to offer, nil, it waits like for
 // anything else: a refusal would make it ask less often.
 func (n *Nodes) OwnAgentUpdate(ctx context.Context, agent Agent, ask UpdateAsk, newest *Release) (apigen.AgentUpdate, error) {
-	ask.own, ask.PlatformHost = true, false
 	who := func(t *tx) (store.Node, error) {
 		self, err := find(ctx, t.Queries, agent.id)
 		if errors.Is(err, ErrUnknownNode) || err == nil && (self.Address == nil || keysOf(self) != agent.keys) {
@@ -467,16 +437,14 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			return err
 		}
 		setWait := func() error {
-			if ask.own && ask.Proven && ask.Waiting != nil && out.State == apigen.AgentUpdateStateInstall {
+			if ask.Proven && ask.Waiting != nil && out.State == apigen.AgentUpdateStateInstall {
 				return t.SetAgentUpdateWait(ctx, store.SetAgentUpdateWaitParams{NodeID: self.ID, Reason: ask.Waiting.Reason, Since: ask.Waiting.Since.UTC()})
 			}
 			return t.ClearAgentUpdateWait(ctx, self.ID)
 		}
 		if other != "" {
-			if out = toWait("%s", other); !ask.own && ask.Installed == newest.Build {
-				out = isCurrent(true) // the runner has nothing to wait for
-			}
-			if ask.own && ask.Proven {
+			out = toWait("%s", other)
+			if ask.Proven {
 				return setWait()
 			}
 			return nil
@@ -502,11 +470,6 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			out = toWait(why, args...)
 			return setWait()
 		}
-		if !ask.own && r.later(self) && watched(row, self) {
-			// The service was put back in the middle of this update: the runner goes on to watch, and puts an agent back that does not report (nodes-78).
-			out = isCurrent(false)
-			return setWait()
-		}
 		if r.later(self) {
 			return wait("this node has the agent of a later release than %s, the one of this service, and keeps it", newest.Version)
 		}
@@ -518,7 +481,7 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 			stopped, failed = holder, why
 			return wait("%s was told to install %s and has not come back with it", holder.TargetName, newest.Version)
 		}
-		if ask.own && ask.Proven && ask.Waiting != nil && holder != nil && holder.ID == self.ID && owner(row) == byAgent && row.Problem == nil {
+		if ask.Proven && ask.Waiting != nil && holder != nil && holder.ID == self.ID && owner(row) == byAgent && row.Problem == nil {
 			if next := r.otherEligible(self.ID); next != nil {
 				withdraw(&row)
 				if err := t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row)); err != nil {
@@ -548,13 +511,13 @@ func (n *Nodes) update(ctx context.Context, ask UpdateAsk, newest Release, who f
 				}
 			case m.LastContactAt != nil && now.Sub(*m.LastContactAt) < lately && older(deref(m.AgentVersion), newest.Version) &&
 				now.Sub(row.WantedAt) < r.patience(m):
-				return wait("the %s of %s has not asked yet", map[bool]string{true: "updater", false: "runner"}[r.ownUpdates && r.rows[m.ID].Updater == byAgent], m.TargetName) // it may have none
+				return wait("the updater of %s has not asked yet", m.TargetName) // it may have none
 			}
 		}
 		switch told := r.under(self); {
 		case r.rests(self):
 			return wait("%s has failed here, and is tried again after %s", newest.Version, row.FailedAt.Add(personalAgain).UTC().Format(time.RFC3339))
-		case told && !r.skipped(self) && owner(row) != ask.by(): // the other one had it, and it has not come to a good end
+		case told && !r.skipped(self) && owner(row) != byAgent: // a legacy runner offer did not come to a good end
 			return wait("the last update of this node has not worked. `qits nodes update retry` tries again")
 		}
 		if row.OfferedBuild == nil || *row.OfferedBuild != newest.Build || row.SkippedAt != nil {
@@ -599,7 +562,7 @@ func withdraw(row *store.AgentUpdate) {
 	row.OfferedBuild, row.OfferedVersion, row.OfferedAt, row.OwnOfferedAt, row.Problem, row.SkippedAt, row.Silent = nil, nil, nil, nil, nil, nil, false
 }
 
-// asked notes a question. other is "" for the one that updates the node, and else what the other one is told.
+// asked notes a question. other is "" when the updater may receive an offer, and else what it is told.
 func (n *Nodes) asked(ctx context.Context, t *tx, m store.Node, ask UpdateAsk, newest Release, now time.Time) (row store.AgentUpdate, other string, err error) {
 	rows, err := t.ListAgentUpdates(ctx)
 	if err != nil {
@@ -609,62 +572,34 @@ func (n *Nodes) asked(ctx context.Context, t *tx, m store.Node, ask UpdateAsk, n
 	if i >= 0 {
 		row = rows[i]
 	} else {
-		row.NodeID, row.Updater = m.ID, byRunner
+		row.NodeID, row.Updater = m.ID, byAgent
 	}
-	row, other, keep := n.hear(row, i >= 0, m, ask, newest, now)
+	row, other, keep := n.hear(row, m, ask, newest, now)
 	if !keep {
 		return row, other, nil
 	}
 	return row, other, t.PutAgentUpdate(ctx, store.PutAgentUpdateParams(row))
 }
 
-// hear works out what a question changes, and who of the two updates the node from now on. That changes only
-//
-//   - with a question of the one that does it now: whoever asks is at no update, and is told to wait in the same moment;
-//   - with a question of the other one, when no offer is open;
-//   - and when only the other one has asked for an hour, without a pause: no update takes that long. A machine that was off begins the hour anew, as an
-//     update that was cut off goes on then.
-//
-// An offer that has failed, or that ends in the last way, stops the update as before. The other one does not get it: an admin has to say to try again.
-func (n *Nodes) hear(row store.AgentUpdate, known bool, m store.Node, ask UpdateAsk, newest Release, now time.Time) (_ store.AgentUpdate, other string, keep bool) {
-	by, runner, itself := ask.by(), "the runner of qits-system updates the agent of this node", "the agent of this node updates itself"
-	if !ask.own {
-		row.PlatformHost = ask.PlatformHost // nobody else says that
-	}
+// hear works out what a question changes for the node's updater. Legacy rows whose updater was a runner
+// transition to the agent's own updater once a proven question arrives.
+func (n *Nodes) hear(row store.AgentUpdate, m store.Node, ask UpdateAsk, newest Release, now time.Time) (_ store.AgentUpdate, other string, keep bool) {
 	stays := func() bool { return under(row, m, newest) || later(row, m, newest) }
-	if row.Updater != by {
-		other = itself
-		if ask.own {
-			other = runner
-			if !n.OwnUpdates || !ask.Proven {
-				return row, other, false
-			}
-		}
-		if row.AloneSince == nil || row.OtherAskedAt == nil || now.Sub(*row.OtherAskedAt) >= lately {
-			row.AloneSince = &now
-		}
-		row.OtherAskedAt = &now
-		free := ask.own == n.OwnUpdates && (!pending(row, m) || owner(row) == by)
-		if ask.own && installedBy(row, byRunner) && now.Sub(row.AskedAt) < lately {
-			free = false // the runner may not know yet that the new agent has reported. It hands over with its next question
-		}
-		if !free && now.Sub(*row.AloneSince) < handover {
-			return row, other, true
+	if row.Updater != byAgent {
+		if !ask.Proven {
+			return row, "the installed program has not proven itself yet", false
 		}
 		if !stays() {
 			withdraw(&row)
 		}
-		row.Updater, row.OtherAskedAt = by, nil
-		if last := row.AskedAt; known {
-			row.OtherAskedAt = &last
-		}
+		row.Updater, row.OtherAskedAt = byAgent, nil
 	}
 	row.AskedAt, row.AloneSince = now, nil
 	if !ask.Proven {
 		return row, "the installed program has not proven itself yet", true
 	}
 	row.Installed = ask.Installed
-	if ask.Failed != nil && row.OfferedAt != nil && row.OfferedAt.Equal(ask.Failed.OfferedAt) && owner(row) == by { // not of an earlier offer
+	if ask.Failed != nil && row.OfferedAt != nil && row.OfferedAt.Equal(ask.Failed.OfferedAt) && owner(row) == byAgent { // not of an earlier offer
 		if row.Problem == nil {
 			row.FailedBuild, row.FailedAt = row.OfferedBuild, &now
 		}
@@ -676,27 +611,10 @@ func (n *Nodes) hear(row store.AgentUpdate, known bool, m store.Node, ask Update
 	if row.WantedBuild != newest.Build {
 		row.WantedBuild, row.WantedAt = newest.Build, now
 	}
-	if !ask.own && watched(row, m) { // the runner may still put the old agent back
-		return row, "", true
-	}
-	switch {
-	case ask.own && !n.OwnUpdates:
-		other = runner
-	case !ask.own && n.OwnUpdates && row.OtherAskedAt != nil && now.Sub(*row.OtherAskedAt) < lately:
-		other = itself
-	case n.OwnUpdates && pending(row, m) && *row.OfferedBuild != newest.Build:
-		withdraw(&row)
-		fallthrough
-	default:
-		return row, "", true
-	}
-	if !stays() || row.Problem == nil && row.SkippedAt == nil && !later(row, m, newest) {
+	if pending(row, m) && *row.OfferedBuild != newest.Build {
 		withdraw(&row)
 	}
-	if row.OtherAskedAt != nil { // else there is no runner here
-		row.Updater, row.AskedAt, row.OtherAskedAt, row.AloneSince = map[bool]string{true: byRunner, false: byAgent}[ask.own], *row.OtherAskedAt, &now, &now
-	}
-	return row, other, true
+	return row, "", true
 }
 
 // AgentRollout is how far the update is. newest is nil without a release.

@@ -352,7 +352,7 @@ func TestTheSettingsOfTheCleanupReachTheAgents(t *testing.T) {
 	if status, _, _ := read(e.URL, tag); status != http.StatusNotModified {
 		t.Errorf("the same settings: %d", status)
 	}
-	restarted := e.Serve(t, nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random,
+	restarted := e.Serve(t, nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random,
 		Log: e.Nodes.Log, Announce: e.Nodes.Announce, Changed: e.Nodes.Changed, RemoveUnused: true, UnusedImagesFor: time.Hour}), nil)
 	status, other, after := read(restarted, tag)
 	if status != http.StatusOK || other == tag || !after.Cleanup.Remove || after.Cleanup.UnusedForSeconds != 3600 {

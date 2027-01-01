@@ -676,8 +676,8 @@ func TestASwitchIsRefusedWhenInDoubt(t *testing.T) {
 func TestThePlatformsMachineKeepsItsSwarm(t *testing.T) {
 	e, _, _ := twoNodes(t)
 	setSubnet(t, e, "alpha", "172.16.0.0/20")
-	e.Must(t, "runner "+testkit.ID(1), "POST", "/nodes/api/nodes/"+testkit.ID(1)+"/agent-update", map[string]any{
-		"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "platformHost": true, "failed": nil}, nil)
+	e.Exec(t, `INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, updater)
+		VALUES ($1, $2, $3, true, $3, $2, 'agent')`, testkit.ID(1), e.Clock.Now(), testkit.Build(testkit.AgentVersion))
 	noSwitch(t, e, "alpha", "platform-host", "alpha") // although it reports that it is in no swarm
 	e.Clock.Add(time.Hour)
 	noSwitch(t, e, "alpha", "platform-host")
@@ -727,7 +727,7 @@ func TestOfTwoSwitchesAtOnceOneIsRefused(t *testing.T) {
 		e, _, _ := twoNodes(t)
 		setSubnet(t, e, "alpha", "172.16.0.0/20")
 		setSubnet(t, e, "beta", "172.16.8.0/21")
-		second := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random,
+		second := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random,
 			Log: e.Nodes.Log, Announce: e.Nodes.Announce, Changed: e.Nodes.Changed})
 		done := make(chan error)
 		go func() { _, err := e.Nodes.SwitchToSwarm(t.Context(), "alpha", "a"); done <- err }()

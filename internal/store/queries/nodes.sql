@@ -66,13 +66,6 @@ SELECT EXISTS (
 -- name: SetTargetName :exec
 UPDATE node SET target_name = $2 WHERE id = $1;
 
--- name: ListSystemTargets :many
-SELECT * FROM system_target;
-
--- name: PutSystemTarget :exec
-INSERT INTO system_target (id, name, node_id) VALUES ($1, $2, $3)
-ON CONFLICT (id) DO UPDATE SET name = excluded.name, node_id = excluded.node_id;
-
 -- name: GetNodeOfSystemTarget :one
 SELECT * FROM node WHERE node.id = (SELECT s.node_id FROM system_target s WHERE s.id = $1);
 

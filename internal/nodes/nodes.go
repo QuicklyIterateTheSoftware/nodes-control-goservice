@@ -21,7 +21,6 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 )
@@ -69,7 +68,6 @@ var (
 	ErrTokenRefused    = refusal("token-refused", "the join token does not work: make a new one")
 	ErrKeyInUse        = refusal("key-in-use", "another node or a device has one of these public keys: make new keys")
 	ErrNetworkFull     = refusal("network-full", "the network has no free address")
-	ErrSystem          = refusal("system-unavailable", "no node has this name or id, and qits-system cannot be asked now whether a target has it. A new machine needs no target: create its node")
 	ErrTooManyGateways = refusal("too-many-gateways", "%d nodes have public addresses already, which is the limit", maxGateways)
 )
 
@@ -87,15 +85,9 @@ func Invalid(format string, args ...any) *Refusal {
 	return refusal("invalid-request", format, args...)
 }
 
-// Targets are the targets of qits-system.
-type Targets interface {
-	Targets(ctx context.Context) ([]system.Target, error)
-}
-
 // Nodes is the network's state, in the database.
 type Nodes struct {
 	Pool    *db.Pool
-	Targets Targets
 	Network Network
 	// Domain is the platform's domain, for the full names of endpoints.
 	Domain string
@@ -121,8 +113,6 @@ type Nodes struct {
 	RemoveUnused bool
 	// UnusedImagesFor is how long something has to be unused before it is due, in whole seconds. 0 is DefaultUnusedImagesFor.
 	UnusedImagesFor time.Duration
-	// OwnUpdates has the agents update themselves (nodes-17). Else the runners of qits-system do it, and the updaters of the agents are told to wait.
-	OwnUpdates bool
 	// Core are the swarm services that no allotment holds up (nodes-75).
 	Core CoreServices
 	// Orchestrator is the service principal (<env>-qits-orchestrator-goservice) allowed to mount cross-project /srv/<project>/<component>/<name> container directories for backup and restore (nodes-164).
@@ -150,8 +140,6 @@ type Nodes struct {
 	workload changes // of the wanted lists. The two have nothing to do with each other: neither wakes the other's readers
 	live     atomic.Pointer[liveStream]
 	use      *useStream
-	syncing  sync.Mutex
-	pokes    chan struct{}
 	stalls   sync.Map // the updates whose standstill was logged
 
 	heard listening // of WatchContacts alone
@@ -167,7 +155,6 @@ type Nodes struct {
 // New makes n ready for use.
 func New(n *Nodes) *Nodes {
 	n.changes.next, n.workload.next = make(chan struct{}), make(chan struct{})
-	n.pokes = make(chan struct{}, 1)
 	n.use = newUseStream(n)
 	if n.Terminals == nil {
 		n.Terminals = terminals.NewManager(terminals.Options{Now: n.Now, Log: n.Log})

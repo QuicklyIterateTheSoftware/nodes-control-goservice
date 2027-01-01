@@ -13,7 +13,7 @@
       "agentVersion": "2026.1224.93000",
       "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28",
       "askedAt": "2026-01-01T00:00:00Z",
-      "updatedBy": "runner",
+      "updatedBy": "agent",
       "updaterAskedAt": "2026-01-01T00:00:00Z",
       "waiting": null,
       "behindSince": "2026-01-01T00:00:00Z"
@@ -27,8 +27,8 @@
       "agentVersion": "2026.1224.93000",
       "installed": "b441499cb0fd26f2a49b321fe717b7b693f17241dfa0063813f300267be40a28",
       "askedAt": "2026-01-01T00:00:00Z",
-      "updatedBy": "runner",
-      "updaterAskedAt": null,
+      "updatedBy": "agent",
+      "updaterAskedAt": "2026-01-01T00:00:00Z",
       "waiting": null,
       "behindSince": null
     }

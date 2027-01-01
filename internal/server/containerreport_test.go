@@ -226,7 +226,7 @@ func TestTheWantedListIsWaitedFor(t *testing.T) {
 	}
 	e.Refused(t, 400, "invalid-request", "", "GET", wantedPath, nil, alpha.headers(t, "Prefer", "wait=soon")...)
 
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
 		Announce: e.Nodes.Announce, Changed: e.Nodes.Changed})
 	url := e.Serve(t, other, nil)
 	watching, stop := context.WithCancel(t.Context())

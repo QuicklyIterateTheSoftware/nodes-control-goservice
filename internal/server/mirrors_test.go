@@ -412,8 +412,9 @@ func TestContainerImagePinsFollowContainerState(t *testing.T) {
 	const nextAgent = "2026.1231.9"
 	e.Report(t, testkit.ID(1), "alpha", 27812, nil)
 	e.Store.Release(nextAgent)
-	e.Must(t, "runner "+testkit.ID(1), "POST", nodesPath+"/"+testkit.ID(1)+"/agent-update",
-		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "platformHost": false, "failed": nil}, nil)
+	e.Must(t, "", "POST", "/nodes/api/agent/update",
+		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
+		nil, e.Agent(t, testkit.ID(1), "alpha")...)
 	wantPins("running container excluded while service, rollback, agent update and mirror remain pinned",
 		"example 1 alpha RUNNING, "+
 			"qits/app 1 alpha ROLLBACK, "+

@@ -16,25 +16,22 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// chaos is a network whose machines, updaters, runners and control service do whatever comes, minute by minute. It knows what is really going on at each
+// chaos is a network whose machines, updaters and control service do whatever comes, minute by minute. It knows what is really going on at each
 // machine, which the service has to work out from the questions.
 type chaos struct {
 	*testkit.Env
-	t    *testing.T
-	r    *rand.Rand
-	seed uint64
-	// services are the tasks that answer: two for a while after a change of the setting, as a deployment starts the new one first.
+	t        *testing.T
+	r        *rand.Rand
+	seed     uint64
 	services []*nodes.Nodes
-	own      bool // the setting of the newest one
-	both     int  // minutes with two tasks
-	away     int  // minutes without an answer
-	newest   int  // the build that the service offers
-	latest   int  // of all
+	away     int // minutes without an answer
+	newest   int // the build that the service offers
+	latest   int // of all
 	machines []*box
 	stopped  int // the build whose failure was told, 0 for none
 	calm     bool
 	story    []string
-	offers   map[string]int
+	offers   int
 }
 
 type box struct {
@@ -42,19 +39,17 @@ type box struct {
 	name                             string
 	person                           bool // the computer of one
 	platform                         bool
-	on, gone                         bool
+	on                               bool
 	installed                        int
 	reports                          int // the version that its agent last reported
-	saysPlatform                     bool
 	skipped                          bool
-	runner, updater                  party
-	readAt, read                     int // the runner reads the installed build every 30 minutes
+	updater                          party
 	heard                            int // when its updater was last answered
 	failedAt                         int // of a computer: when it told of the failure of failedBuild
 	failedBuild, offeredAfterFailure int
 }
 
-// party is the runner of a machine, or its own updater.
+// party is the updater of a machine.
 type party struct {
 	there bool
 	next  int
@@ -64,12 +59,11 @@ type party struct {
 
 // job is an update that is going on.
 type job struct {
-	build    int
-	before   int // what comes back
-	at       time.Time
-	left     int // minutes
-	check    int // the minute at which the new program asks
-	watching int // the runner waits for the report
+	build  int
+	before int // what comes back
+	at     time.Time
+	left   int // minutes
+	check  int // the minute at which the new program asks
 }
 
 func releaseOf(build int) nodes.Release {
@@ -92,26 +86,27 @@ func (c *chaos) wrong(form string, args ...any) {
 	c.t.Fatalf("seed %d: %s\n%s", c.seed, fmt.Sprintf(form, args...), strings.Join(c.story[max(0, len(c.story)-60):], "\n"))
 }
 
-func (c *chaos) serve(own bool) *nodes.Nodes {
-	return nodes.New(&nodes.Nodes{Pool: c.Pool, Targets: c.System, Network: nodes.Default, Domain: testkit.Domain, Now: c.Clock.Now, Random: c.Random, Log: c.Nodes.Log,
+func (c *chaos) serve() *nodes.Nodes {
+	return nodes.New(&nodes.Nodes{Pool: c.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: c.Clock.Now, Random: c.Random, Log: c.Nodes.Log,
 		Announce: c.Nodes.Announce, Changed: c.Nodes.Changed, DeviceRemoved: c.Nodes.DeviceRemoved, Happened: c.Nodes.Happened, EndKey: c.Nodes.EndKey,
-		OwnUpdates: own, Personal: func(m store.Node) bool { return strings.HasPrefix(m.TargetName, "person") }})
+		Personal: func(m store.Node) bool { return strings.HasPrefix(m.TargetName, "person") }})
 }
 
 func newChaos(t *testing.T, seed uint64) *chaos {
-	c := &chaos{Env: testkit.Start(t), t: t, r: rand.New(rand.NewPCG(seed, 17)), seed: seed, newest: 1, latest: 1, offers: map[string]int{}}
+	c := &chaos{Env: testkit.Start(t), t: t, r: rand.New(rand.NewPCG(seed, 17)), seed: seed, newest: 1, latest: 1}
 	names := []string{"platform", "nas", "gateway", "person-a", "laptop", "person-b"}
 	c.Sync(t, names...)
 	for i, name := range names {
-		m := &box{n: i + 1, name: name, on: true, installed: 1, read: 1, person: strings.HasPrefix(name, "person"), platform: name == "platform"}
-		m.runner.there, m.updater.there = !m.person && name != "laptop" || c.r.IntN(3) == 0, name != "nas" || c.r.IntN(2) == 0
+		m := &box{n: i + 1, name: name, on: true, installed: 1, person: strings.HasPrefix(name, "person"), platform: name == "platform"}
+		m.updater.there = name != "nas" || c.r.IntN(2) == 0
 		c.machines = append(c.machines, m)
 		c.Join(t, name, name)
 		c.report(m)
 	}
+	c.Exec(t, `INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, updater)
+		VALUES ($1, $2, $3, true, $3, $2, 'agent')`, testkit.ID(1), c.Clock.Now(), testkit.Build(version(1)))
 	c.Gateway(t, "gateway")
-	c.own = c.r.IntN(2) == 0
-	c.services = []*nodes.Nodes{c.serve(c.own)}
+	c.services = []*nodes.Nodes{c.serve()}
 	return c
 }
 
@@ -123,114 +118,71 @@ func (c *chaos) report(m *box) {
 func (c *chaos) once(every int) bool { return !c.calm && c.r.IntN(every) == 0 }
 
 // ask is a question, with the checks of each answer.
-func (c *chaos) ask(m *box, own, proven bool) (out apigen.AgentUpdate, ok bool) {
-	p, other, who := &m.runner, &m.updater, "runner"
-	installed := m.read
-	if own {
-		p, other, who, installed = other, p, "updater", m.installed
-	}
+func (c *chaos) ask(m *box, proven bool) (out apigen.AgentUpdate, ok bool) {
 	if c.away > 0 {
 		return out, false
 	}
 	service := c.services[c.r.IntN(len(c.services))]
-	newest, body := releaseOf(c.newest), nodes.UpdateAsk{Installed: testkit.Build(version(installed)), PlatformHost: m.platform, Proven: proven}
+	newest, body := releaseOf(c.newest), nodes.UpdateAsk{Installed: testkit.Build(version(m.installed)), Proven: proven}
 	if proven {
-		body.Failed = p.fail
+		body.Failed = m.updater.fail
 	}
 	var err error
-	if own {
-		out, err = service.OwnAgentUpdate(c.t.Context(), nodes.AgentOf(testkit.ID(m.n), keysOf(m.name)), body, &newest)
-	} else {
-		out, err = service.AgentUpdate(c.t.Context(), testkit.ID(m.n), body, newest)
-		m.saysPlatform = m.platform
-	}
+	out, err = service.OwnAgentUpdate(c.t.Context(), nodes.AgentOf(testkit.ID(m.n), keysOf(m.name)), body, &newest)
 	if err != nil {
-		c.wrong("%s of %s: %v", who, m.name, err)
+		c.wrong("updater of %s: %v", m.name, err)
 	}
 	reason := ""
 	if out.Reason != nil {
 		reason = *out.Reason
 	}
-	c.say("%s of %s has %d (proven %t, failed %t): %s %s", who, m.name, installed, proven, body.Failed != nil, out.State, reason)
+	c.say("updater of %s has %d (proven %t, failed %t): %s %s", m.name, m.installed, proven, body.Failed != nil, out.State, reason)
 	if strings.Contains(reason, "person-") {
 		c.wrong("%s waits for a computer", m.name)
 	}
-	var platform *bool
-	if err := c.Pool.QueryRow(c.t.Context(), "SELECT (SELECT platform_host FROM agent_update WHERE node_id = $1)", testkit.ID(m.n)).Scan(&platform); err != nil {
-		c.t.Fatal(err)
-	}
-	if platform != nil && *platform != m.saysPlatform || platform == nil && m.saysPlatform {
-		c.wrong("the platform host is %v, and the runner says %t", platform, m.saysPlatform)
-	}
 	if out.State != apigen.AgentUpdateStateInstall {
-		if own && proven || !own {
+		if proven {
 			m.heard = c.minute()
 		}
 		return out, true
 	}
 
-	c.offers[who]++
-	runners := !service.OwnUpdates
+	c.offers++
 	switch {
 	case !proven:
 		c.wrong("an offer in the middle of an update")
-	case own && runners:
-		c.wrong("an offer to an updater while the runners update")
-	case other.job != nil:
-		c.wrong("both updaters of %s are at it", m.name)
 	case *out.Build != newest.Build:
 		c.wrong("another build is offered")
-	case p.fail != nil && c.stopped == c.newest && !m.person && !p.fail.OfferedAt.Equal(*out.OfferedAt):
+	case m.updater.fail != nil && c.stopped == c.newest && !m.person && !m.updater.fail.OfferedAt.Equal(*out.OfferedAt):
 		c.wrong("a new offer after a failure, without an admin")
-	case c.stopped == c.newest && (p.fail == nil || !p.fail.OfferedAt.Equal(*out.OfferedAt)):
+	case c.stopped == c.newest && (m.updater.fail == nil || !m.updater.fail.OfferedAt.Equal(*out.OfferedAt)):
 		c.wrong("%s goes on after a failure", m.name)
-	case m.person && m.failedBuild == c.newest && (p.fail == nil || !p.fail.OfferedAt.Equal(*out.OfferedAt)) && c.minute()-m.failedAt < 24*60:
+	case m.person && m.failedBuild == c.newest && (m.updater.fail == nil || !m.updater.fail.OfferedAt.Equal(*out.OfferedAt)) && c.minute()-m.failedAt < 24*60:
 		c.wrong("%s gets the build again that has failed", m.name)
 	}
 	for _, x := range c.machines {
 		if x == m || x.person || m.person && x.skipped {
 			continue
 		}
-		for _, q := range []*party{&x.runner, &x.updater} {
-			// Whoever was silent for so long is a failure for the same build. For another one nobody waits for it, and none ever did where a runner updates.
-			if q.job != nil && x.on && !x.skipped && c.minute()-x.heard < 15 && (q.job.build == c.newest || !runners) {
-				c.wrong("%s and %s update at the same time", m.name, x.name)
-			}
+		if x.updater.job != nil && x.on && !x.skipped && c.minute()-x.heard < 15 {
+			c.wrong("%s and %s update at the same time", m.name, x.name)
 		}
 	}
 	m.heard = c.minute()
 	return out, true
 }
 
-// turn is a minute of the runner or of the updater.
-func (c *chaos) turn(m *box, own bool) {
-	p := &m.runner
-	if own {
-		p = &m.updater
-	}
+// turn is a minute of the updater.
+func (c *chaos) turn(m *box) {
+	p := &m.updater
 	if !p.there {
 		return
 	}
 	now := c.minute()
-	if !own && (p.job != nil || now-m.readAt >= 30) {
-		m.read, m.readAt = m.installed, now
-	}
 	if j := p.job; j != nil {
-		if j.watching > 0 {
-			out, ok := c.ask(m, false, true)
-			switch {
-			case ok && (out.State != apigen.AgentUpdateStateCurrent || out.Confirmed):
-				p.job = nil
-			case ok:
-				if j.watching++; j.watching > 3 {
-					c.failed(m, p, j)
-				}
-			}
-			return
-		}
-		if own && j.left == j.check {
+		if j.left == j.check {
 			m.installed = j.build
-			c.ask(m, true, false)
+			c.ask(m, false)
 		}
 		if j.left--; j.left > 0 {
 			return
@@ -242,11 +194,9 @@ func (c *chaos) turn(m *box, own bool) {
 			m.installed = j.before
 			p.job, p.next = nil, now
 		default:
-			m.installed, m.read = j.build, j.build
+			m.installed = j.build
 			c.say("%s has installed %d", m.name, j.build)
-			if p.job, p.next = nil, now; !own {
-				p.job = &job{build: j.build, before: j.before, at: j.at, watching: 1}
-			}
+			p.job, p.next = nil, now
 		}
 		return
 	}
@@ -254,18 +204,12 @@ func (c *chaos) turn(m *box, own bool) {
 		return
 	}
 	p.next = now + 5
-	out, ok := c.ask(m, own, true)
+	out, ok := c.ask(m, true)
 	if !ok {
-		if own {
-			p.next = now + 1 + c.r.IntN(30)
-		}
+		p.next = now + 1 + c.r.IntN(30)
 		return
 	}
 	if out.State != apigen.AgentUpdateStateInstall || p.fail != nil && p.fail.OfferedAt.Equal(*out.OfferedAt) {
-		return
-	}
-	if !own && m.read != m.installed { // the machine has another program than the runner had read
-		m.readAt = now - 30
 		return
 	}
 	p.fail, p.job = nil, &job{build: c.newest, before: m.installed, at: *out.OfferedAt, left: 1 + c.r.IntN(12)}
@@ -278,11 +222,9 @@ func (c *chaos) turn(m *box, own bool) {
 // failed puts the old one back, and tells it at once.
 func (c *chaos) failed(m *box, p *party, j *job) {
 	m.installed = j.before
-	m.read = m.installed
 	p.job, p.fail = nil, &apigen.AgentUpdateFailure{OfferedAt: j.at, Reason: "it did not stay up"}
-	own := p == &m.updater
 	c.say("%s has failed with %d", m.name, j.build)
-	if _, ok := c.ask(m, own, true); !ok {
+	if _, ok := c.ask(m, true); !ok {
 		p.next = c.minute() + 1
 	}
 	if m.person && m.failedBuild != j.build {
@@ -309,9 +251,6 @@ func (c *chaos) step() {
 	if c.away = max(0, c.away-1); c.once(400) {
 		c.away = 1 + c.r.IntN(50)
 	}
-	if c.both--; c.both <= 0 {
-		c.services = c.services[len(c.services)-1:]
-	}
 	switch {
 	case c.once(150):
 		next := c.latest + 1
@@ -324,12 +263,8 @@ func (c *chaos) step() {
 			m.skipped = false
 		}
 		c.say("build %d", c.newest)
-	case c.once(200):
-		c.own, c.both = !c.own, 1+c.r.IntN(12)
-		c.services = append(c.services, c.serve(c.own))
-		c.say("own updates %t", c.own)
 	case c.once(200): // it starts anew
-		c.services = []*nodes.Nodes{c.serve(c.own)}
+		c.services = []*nodes.Nodes{c.serve()}
 	}
 	if c.once(30) || c.calm {
 		if out := c.sees(); out.State == apigen.AgentRolloutStateStopped {
@@ -355,18 +290,15 @@ func (c *chaos) step() {
 		case !m.on && c.once(60):
 			m.on = true
 			c.say("%s is back", m.name)
-		case m.on && c.once(900) && m.runner.job == nil && m.updater.job == nil: // it joins anew, as another machine
+		case m.on && c.once(900) && m.updater.job == nil: // it joins anew, as another machine
 			c.Join(c.t, m.name, m.name)
-			*m = box{n: m.n, name: m.name, person: m.person, platform: m.platform, on: true, installed: m.installed, read: m.installed,
-				runner: party{there: m.runner.there}, updater: party{there: m.updater.there}}
+			*m = box{n: m.n, name: m.name, person: m.person, platform: m.platform, on: true, installed: m.installed,
+				updater: party{there: m.updater.there}}
 			c.say("%s has joined anew", m.name)
 			c.stopped = 0
 		case c.once(500) && m.updater.job == nil: // a person switches it off, or on
 			m.updater.there = !m.updater.there
 			c.say("the updater of %s is there: %t", m.name, m.updater.there)
-		case c.once(500) && m.runner.job == nil && !m.person:
-			m.runner.there = !m.runner.there
-			c.say("the runner of %s is there: %t", m.name, m.runner.there)
 		}
 		if !m.on {
 			continue
@@ -374,9 +306,7 @@ func (c *chaos) step() {
 		if (c.minute()+m.n)%3 == 0 {
 			c.report(m)
 		}
-		first := c.r.IntN(2) == 0
-		c.turn(m, first)
-		c.turn(m, !first)
+		c.turn(m)
 	}
 	// What the service was told by whoever updates the node counts, and no more: it stops the rest.
 	if out := c.sees(); out.StoppedBy != nil && out.StoppedBy.Reason == "it did not stay up" {
@@ -384,8 +314,8 @@ func (c *chaos) step() {
 	}
 }
 
-// Whatever comes in whatever order: one updater for each node, one node after the other, and a failure stops the nodes and nothing else. In the end, when
-// all is well again, each machine that has somebody to update it gets the newest build.
+// Whatever comes in whatever order: one node after the other, and a failure stops the nodes and nothing else. In the end, when
+// all is well again, each machine with an updater gets the newest build.
 func TestNeverTwoUpdatersAndNeverNone(t *testing.T) {
 	seeds, from := 3, 1
 	if text := os.Getenv("NODES_CHAOS"); text != "" { // "first-count", for more of them
@@ -393,28 +323,23 @@ func TestNeverTwoUpdatersAndNeverNone(t *testing.T) {
 		from, _ = strconv.Atoi(first)
 		seeds, _ = strconv.Atoi(count)
 	}
-	given := map[string]int{}
+	given := 0
 	for seed := from; seed < from+seeds; seed++ {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			c := newChaos(t, uint64(seed))
 			for range 1200 {
 				c.step()
 			}
-			for who, n := range c.offers {
-				given[who] += n
-			}
+			given += c.offers
 			c.calm, c.away = true, 0
 			c.latest++
-			if c.newest = c.latest; c.own != (seed%2 == 0) {
-				c.own = !c.own
-				c.services = append(c.services, c.serve(c.own))
-			}
+			c.newest = c.latest
 			c.stopped = 0
-			c.say("calm: build %d, own updates %t", c.newest, c.own)
+			c.say("calm: build %d", c.newest)
 			for _, m := range c.machines {
 				m.on, m.skipped = true, false
 			}
-			behind := func(m *box) bool { return m.installed != c.newest && (m.runner.there || m.updater.there && c.own) }
+			behind := func(m *box) bool { return m.installed != c.newest && m.updater.there }
 			for range 1700 {
 				if c.step(); !slices.ContainsFunc(c.machines, behind) {
 					break
@@ -425,15 +350,15 @@ func TestNeverTwoUpdatersAndNeverNone(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("offers: %v", given)
-	if given["runner"] == 0 || given["updater"] == 0 {
-		t.Errorf("nothing was tried: %v", given)
+	t.Logf("offers: %d", given)
+	if given == 0 {
+		t.Errorf("nothing was tried")
 	}
 }
 
 // The note of when an updater asked last is only shown (nodes-85). The same story is played with it and without it, and each question gets the same answer.
 func TestTheNoteOfAQuestionChangesNoOffer(t *testing.T) {
-	play := func(seed uint64, noted bool) (story []string, rows string, offers map[string]int) {
+	play := func(seed uint64, noted bool) (story []string, rows string, offers int) {
 		c := newChaos(t, seed)
 		if !noted {
 			c.Exec(t, "CREATE FUNCTION forget() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'")
@@ -452,7 +377,7 @@ func TestTheNoteOfAQuestionChangesNoOffer(t *testing.T) {
 		}
 		return c.story, rows, c.offers
 	}
-	given := map[string]int{}
+	given := 0
 	for seed := uint64(1); seed <= 3; seed++ {
 		with, rows, offers := play(seed, true)
 		without, before, _ := play(seed, false)
@@ -464,11 +389,9 @@ func TestTheNoteOfAQuestionChangesNoOffer(t *testing.T) {
 		if len(with) != len(without) || rows != before {
 			t.Fatalf("seed %d: %d and %d lines, with\n%s\nand without\n%s", seed, len(with), len(without), rows, before)
 		}
-		for who, n := range offers {
-			given[who] += n
-		}
+		given += offers
 	}
-	if given["runner"] == 0 || given["updater"] == 0 {
-		t.Errorf("nothing was tried: %v", given)
+	if given == 0 {
+		t.Errorf("nothing was tried")
 	}
 }

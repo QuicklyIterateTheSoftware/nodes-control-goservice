@@ -94,7 +94,7 @@ func (w *world) now() time.Time { return w.Clock.Now().Add(time.Since(w.started)
 func (w *world) redeploy(set func(*nodes.Nodes)) {
 	w.t.Helper()
 	was := w.Nodes
-	next := &nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
+	next := &nodes.Nodes{Pool: was.Pool, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
 		Announce: was.Announce, Changed: was.Changed, EndKey: was.EndKey,
 		MirrorVersion: was.MirrorVersion, MirrorClients: was.MirrorClients}
 	set(next)

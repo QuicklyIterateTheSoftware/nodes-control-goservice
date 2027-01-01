@@ -31,7 +31,6 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/release"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/terminals"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
@@ -47,7 +46,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
-	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
 func TestMain(m *testing.M) {
@@ -66,8 +64,6 @@ const (
 	service = bearer + "service-of-qits"
 	// qits-orchestrator-goservice, allowed cross-project /srv/<project>/<component>/<name> container mounts.
 	orchestrator = bearer + "orchestrator"
-	// The runner of the target laptop.
-	runner = bearer + "runner-of-laptop"
 	// Tokens that the agent of the node laptop signs.
 	agent           = "contract-agent-of-laptop"
 	agentWrongClock = "contract-agent-of-laptop-ten-minutes-ago"
@@ -78,8 +74,8 @@ const (
 type platform struct {
 	*testkit.Env
 	t *testing.T
-	// closed is a deployment without a public host. hasty waits for no answer about logs. In itself the agents update themselves.
-	usual, busy, broken, closed, hasty, itself *url.URL
+	// closed is a deployment without a public host. hasty waits for no answer about logs.
+	usual, busy, broken, closed, hasty *url.URL
 	// removes is a deployment whose agents remove what is unused, and remover its nodes.
 	removes   *url.URL
 	remover   *nodes.Nodes
@@ -107,19 +103,15 @@ func start(t *testing.T) (*platform, string) {
 	gone := testkit.OpenDB(t)
 	gone.Close()
 	p.broken = at(p.Serve(t, nodes.New(&nodes.Nodes{
-		Pool: gone, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		Pool: gone, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 	}), nil))
 	p.hasty = at(p.Serve(t, nodes.New(&nodes.Nodes{
-		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		Pool: p.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		LogWait:   10 * time.Millisecond,
 		Terminals: terminals.NewManager(terminals.Options{StartTimeout: 25 * time.Millisecond, GlancesStartTimeout: 25 * time.Millisecond, Now: p.Clock.Now, Log: slog.New(slog.DiscardHandler)}),
 	}), nil))
-	p.itself = at(p.Serve(t, nodes.New(&nodes.Nodes{
-		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
-		OwnUpdates: true,
-	}), nil))
 	p.remover = nodes.New(&nodes.Nodes{
-		Pool: p.Pool, Targets: p.System, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
+		Pool: p.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: p.Clock.Now, Random: p.Random, Log: slog.New(slog.DiscardHandler),
 		RemoveUnused: true,
 	})
 	p.removes = at(p.Serve(t, p.remover, nil))
@@ -144,8 +136,6 @@ func start(t *testing.T) (*platform, string) {
 				caller = "phone " + deviceID + " of " + personID
 			case "person":
 				caller = "person " + personID
-			case "runner-of-laptop":
-				caller = "runner " + testkit.ID(2)
 			case "no-role":
 				caller = "qits:contracts-stranger"
 			}
@@ -219,30 +209,24 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 	}
 	// all names what every operation with roles needs. Whoever is refused by role is refused before it is read.
 	all := []string{"node", "laptop", "other", "platform", "suggestion", noSuggestion, "service", "dev-qits-release", "terminal", noTerminal}
-	// asks is what the runner of laptop says of its machine.
-	asks := func(installed string) map[string]any {
-		return params(runner, "node", testkit.ID(2), "platform", "linux-amd64", "installed", testkit.Build(installed))
-	}
 	const newer = "2026.1225.1"
-	ask := func(node int, installed string, failed any) (out struct{ OfferedAt *time.Time }) {
-		e.Must(t, "runner "+testkit.ID(node), "POST", "/nodes/api/nodes/"+testkit.ID(node)+"/agent-update", map[string]any{
-			"platform": "linux-amd64", "installed": testkit.Build(installed), "platformHost": false, "failed": failed}, &out)
-		return out
-	}
 	stopped := func() {
 		network()
-		ask(1, testkit.AgentVersion, nil)
-		// The runners update the agents here, and the updater of laptop asks all the same.
-		e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
-			nil, e.Agent(t, testkit.ID(2), "laptop")...)
+		askItself(t, e, 1, "platform")
+		askItself(t, e, 2, "laptop")
 		e.Store.Release(newer)
-		offer := ask(2, testkit.AgentVersion, nil)
-		ask(2, testkit.AgentVersion, map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"})
+		var offer struct{ OfferedAt *time.Time }
+		e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{
+			"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil,
+		}, &offer, e.Agent(t, testkit.ID(2), "laptop")...)
+		e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{
+			"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true,
+			"failed": map[string]any{"offeredAt": offer.OfferedAt, "reason": "it did not stay up and was put back"},
+		}, nil, e.Agent(t, testkit.ID(2), "laptop")...)
 	}
 	// itself is what the updater of laptop says of its machine. platform is there too, and has the agent of before.
 	itself := func(installed, offered string) map[string]any {
 		network()
-		e.now.Store(e.itself)
 		for node, name := range map[int]string{1: "platform", 2: "laptop"} {
 			askItself(t, e, node, name)
 		}
@@ -257,38 +241,7 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Must(t, testkit.Admin, "PUT", "/nodes/api/nodes/platform/public-addresses", `{"addresses":[]}`, nil)
 			return out
 		},
-		"the newest agent, asked by the updater of a node": func() map[string]any { return itself(testkit.AgentVersion, testkit.AgentVersion) },
-		"a new release of the agent, asked by the runner of a node": func() map[string]any {
-			network()
-			ask(1, testkit.AgentVersion, nil)
-			e.Store.Release(newer)
-			return asks(testkit.AgentVersion)
-		},
-		"a new release of the agent that another node installs first, asked by the runner of a node": func() map[string]any {
-			e.Sync(t, "platform", "laptop")
-			for i, name := range []string{"platform", "laptop"} {
-				e.Join(t, name, name)
-				e.Report(t, testkit.ID(i+1), name, 27812, nil)
-			}
-			e.Store.Release(newer)
-			ask(1, testkit.AgentVersion, nil)
-			return asks(testkit.AgentVersion)
-		},
-		"the newest agent, asked by the runner of a node": func() map[string]any {
-			network()
-			return asks(testkit.AgentVersion)
-		},
-		"nodes, asked by the runner of one with wrong values": func() map[string]any { network(); return asks(testkit.AgentVersion) },
-		"a node that was removed, asked by its runner": func() map[string]any {
-			network()
-			e.Must(t, testkit.Admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
-			return asks(testkit.AgentVersion)
-		},
-		"no release of the agent, asked by the runner of a node": func() map[string]any {
-			network()
-			e.Store.Release("")
-			return asks(testkit.AgentVersion)
-		},
+		"the newest agent, asked by the updater of a node":                                       func() map[string]any { return itself(testkit.AgentVersion, testkit.AgentVersion) },
 		"an update of the agents that has stopped, asked by an admin":                            func() map[string]any { stopped(); return params(admin) },
 		"an update of the agents that has stopped, asked by an admin to go on without that node": func() map[string]any { stopped(); return params(admin) },
 
@@ -345,11 +298,6 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 			e.Exec(t, `INSERT INTO public_address (node_id, address, port)
 				SELECT id, '203.0.113.99', 27812 FROM node WHERE target_name LIKE 'gateway-%'`)
 			return params(admin, "node", "laptop")
-		},
-		"a target that is not known here while qits-system is away, asked by an admin": func() map[string]any {
-			network()
-			e.System.Fail(errors.New("away"))
-			return params(admin, "node", "nowhere")
 		},
 		"nodes without a direct connection, asked by an admin": func() map[string]any {
 			network()
@@ -500,7 +448,6 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 		},
 		"nodes without the one that is to be created, asked by an admin": func() map[string]any {
 			network()
-			e.System.Fail(errors.New("away")) // it is not needed
 			return params(admin, "node", "buildbox")
 		},
 		"a node to create or rename whose name another has, asked by an admin": func() map[string]any {
@@ -575,9 +522,6 @@ func states(t *testing.T, e *platform) map[string]func() map[string]any {
 // askItself is a question of the updater of a node with the agent of before.
 func askItself(t *testing.T, e *platform, node int, name string) {
 	t.Helper()
-	usual := e.URL
-	e.URL = e.itself.String()
-	defer func() { e.URL = usual }()
 	e.Must(t, "", "POST", "/nodes/api/agent/update", map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
 		nil, e.Agent(t, testkit.ID(node), name)...)
 }
@@ -734,15 +678,6 @@ func verification(t *testing.T) (provider.VerifyRequest, contracts.GoldenOptions
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	t.Helper()
-	row := func(state, operation string, call func(context.Context, *system.Client, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
-		return contracts.GoldenRow{
-			Trigger: contracts.OnOperation("createJoinToken"), State: state, OperationID: operation, Consumes: consumes,
-			Client: "internal/system.Client.get",
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				return call(ctx, &system.Client{Base: base + "/system", HTTP: http.DefaultClient}, op)
-			},
-		}
-	}
 	// The two calls for a program are one after the other in the client; each is recorded by itself.
 	program := func(operation string, call func(context.Context, *programs.Programs, contracts.Operation) error, consumes ...string) contracts.GoldenRow {
 		return contracts.GoldenRow{
@@ -789,15 +724,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	revokeToken := func(ctx context.Context, c *idp.Client, op contracts.Operation) error {
 		return c.RevokeToken(ctx, op.Params["tokenId"])
 	}
-	list := row("a declared target", "listTargets", func(ctx context.Context, c *system.Client, _ contracts.Operation) error {
-		got, err := c.Targets(ctx)
-		if err == nil && (len(got) == 0 || got[0].ID == "" || got[0].Name == "") {
-			err = fmt.Errorf("targets %+v", got)
-		}
-		return err
-	}, "$[*].id", "$[*].name")
 
-	// Merge puts what is read of qits-system, answers and events, into one file.
 	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
 			Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint, Grant: auth.PactGrant,
@@ -825,7 +752,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody, Newest: eventstream.PactNewest,
 			After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
-				{ConsumerID: bus.RenamedConsumerID, Names: []string{bus.TargetRenamed}},
 				{ConsumerID: bus.UserConsumerID, Names: []string{bus.UserDeleted}, ReplayFromEpoch: true},
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
@@ -858,16 +784,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 					}
 					return err
 				},
-			},
-		),
-		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").Pact(t, "nodes-control-goservice", nil,
-			list,
-		),
-		contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice").EventPact(t, "nodes-control-goservice",
-			// The listener reads nothing of it, and a pact has to name something: the target is what it is about.
-			contracts.GoldenEvent{
-				Event: bus.TargetRenamed, State: "a declared target to rename", OperationID: "patchTarget", Listener: bus.RenamedConsumerID,
-				Consumes: []string{"targetId"}, Handle: targetRenamed,
 			},
 		),
 		contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service").EventPact(t, "nodes-control-goservice", contracts.GoldenEvent{

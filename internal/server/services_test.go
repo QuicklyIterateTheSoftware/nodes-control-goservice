@@ -343,7 +343,7 @@ func TestTheSameRequestChangesNothing(t *testing.T) {
 	}
 	// Also when the swarm goes by another name now.
 	alpha.says(t, reportedService(id, "example", 3, "running", "healthy"))
-	e.Sync(t, "renamed", "beta", "gamma")
+	rename(t, e, "alpha", "renamed")
 	if s := putService(t, e, id, 200, body); s.Generation != 3 {
 		t.Errorf("%+v", s)
 	}

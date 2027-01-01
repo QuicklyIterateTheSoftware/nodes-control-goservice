@@ -25,13 +25,11 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
-// told is what the listeners of the events of qits-system and qits-idp did.
+// told is what the listeners of the events of qits-idp did.
 type told struct {
 	users []string
-	pokes int
 }
 
-func (n *told) Poke() { n.pokes++ }
 func (n *told) UserDeleted(_ context.Context, id string) error {
 	n.users = append(n.users, id)
 	return nil
@@ -59,15 +57,6 @@ func userDeleted(ctx context.Context, payload []byte) error {
 		return fmt.Errorf("removed the devices of %q, not of %q", n.users, event.UserID)
 	}
 	return nil
-}
-
-// targetRenamed hands the event to its listener, which then has the names read again.
-func targetRenamed(ctx context.Context, payload []byte) error {
-	n, err := tell(ctx, bus.RenamedConsumerID, bus.TargetRenamed, payload)
-	if err == nil && n.pokes != 1 {
-		err = fmt.Errorf("asked %d times for the names, not once", n.pokes)
-	}
-	return err
 }
 
 // The holder ignores an event that it does not want without an error. So what counts is whether it fetches.

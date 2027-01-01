@@ -334,7 +334,8 @@ func TestThePinsHaveTheAgentThatANodeIsToInstall(t *testing.T) {
 	e.Join(t, "alpha", "alpha")
 	e.Report(t, testkit.ID(1), "alpha", 27812, nil)
 	e.Store.Release(next)
-	e.Must(t, "runner "+testkit.ID(1), "POST", nodesPath+"/"+testkit.ID(1)+"/agent-update",
-		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "platformHost": false, "failed": nil}, nil)
+	e.Must(t, "", "POST", "/nodes/api/agent/update",
+		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "proven": true, "failed": nil},
+		nil, e.Agent(t, testkit.ID(1), "alpha")...)
 	wantLines(t, pinned(t, e, "PINNED"), "qits/nodes-control "+next+" alpha PINNED")
 }

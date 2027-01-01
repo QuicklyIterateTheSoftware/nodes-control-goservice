@@ -177,7 +177,6 @@ func (c *oldClient) program(ctx context.Context, platform string, offer *oldOffe
 
 func TestTheDoorAnswersTheOldestAgentWithAnUpdater(t *testing.T) {
 	m := fleet(t)
-	m.Nodes.OwnUpdates = true
 	both := published{{next, next}, {before, before}}
 	m.deploy(before, both)
 	c := &oldClient{base: m.URL, audience: "nodes-control." + testkit.Domain, id: testkit.ID(2), key: testkit.AgentKey("laptop"), now: m.Clock.Now}

@@ -1318,30 +1318,6 @@ func (q *Queries) ListSuggestions(ctx context.Context) ([]Suggestion, error) {
 	return items, nil
 }
 
-const listSystemTargets = `-- name: ListSystemTargets :many
-SELECT id, name, node_id FROM system_target
-`
-
-func (q *Queries) ListSystemTargets(ctx context.Context) ([]SystemTarget, error) {
-	rows, err := q.db.Query(ctx, listSystemTargets)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SystemTarget
-	for rows.Next() {
-		var i SystemTarget
-		if err := rows.Scan(&i.ID, &i.Name, &i.NodeID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUpdaterQuestions = `-- name: ListUpdaterQuestions :many
 SELECT node_id, asked_at FROM agent_updater_question
 `
@@ -1668,22 +1644,6 @@ func (q *Queries) PutSuggestion(ctx context.Context, arg PutSuggestionParams) er
 		arg.TestedAt,
 		arg.CreatedAt,
 	)
-	return err
-}
-
-const putSystemTarget = `-- name: PutSystemTarget :exec
-INSERT INTO system_target (id, name, node_id) VALUES ($1, $2, $3)
-ON CONFLICT (id) DO UPDATE SET name = excluded.name, node_id = excluded.node_id
-`
-
-type PutSystemTargetParams struct {
-	ID     string
-	Name   string
-	NodeID *string
-}
-
-func (q *Queries) PutSystemTarget(ctx context.Context, arg PutSystemTargetParams) error {
-	_, err := q.db.Exec(ctx, putSystemTarget, arg.ID, arg.Name, arg.NodeID)
 	return err
 }
 

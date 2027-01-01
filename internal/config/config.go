@@ -13,26 +13,22 @@ import (
 
 // Config is everything a deployment can set.
 type Config struct {
-	Domain          string        // QITS_DOMAIN
-	Environment     string        // QITS_ENVIRONMENT
-	Addr            string        // QITS_HTTP_ADDR
-	TLSAddr         string        // QITS_TLS_ADDR
-	TLS             bool          // QITS_INGRESS_TLS_ENABLED
-	Gate            bool          // QITS_INGRESS_AUTH_ENABLED
-	CORS            bool          // QITS_INGRESS_CORS_ENABLED
-	SystemURL       string        // QITS_NODES_SYSTEM_URL
-	IdpURL          string        // QITS_RESOURCE_IDP_URL
-	StoreURL        string        // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
-	ReleaseURL      string        // QITS_NODES_RELEASE_URL: qits-release-service, for daemon release-signing public keys
-	CertificatesURL string        // QITS_NODES_CERTIFICATES_URL: qits-certificates-service, for node backup-store leaf certificates
-	MgmtCAPEM       string        // QITS_TRUST_ANCHORS: platform CA bundle PEM for public-endpoint management mTLS and backup store mTLS
-	SyncEvery       time.Duration // QITS_NODES_SYNC_EVERY: how often the targets are read without an event
+	Domain          string // QITS_DOMAIN
+	Environment     string // QITS_ENVIRONMENT
+	Addr            string // QITS_HTTP_ADDR
+	TLSAddr         string // QITS_TLS_ADDR
+	TLS             bool   // QITS_INGRESS_TLS_ENABLED
+	Gate            bool   // QITS_INGRESS_AUTH_ENABLED
+	CORS            bool   // QITS_INGRESS_CORS_ENABLED
+	IdpURL          string // QITS_RESOURCE_IDP_URL
+	StoreURL        string // QITS_NODES_ARTIFACTS_URL: the store that has the releases of the agent
+	ReleaseURL      string // QITS_NODES_RELEASE_URL: qits-release-service, for daemon release-signing public keys
+	CertificatesURL string // QITS_NODES_CERTIFICATES_URL: qits-certificates-service, for node backup-store leaf certificates
+	MgmtCAPEM       string // QITS_TRUST_ANCHORS: platform CA bundle PEM for public-endpoint management mTLS and backup store mTLS
 	// OrphanVolumesFor is how long the volumes of a container that was given up are kept: QITS_NODES_ORPHAN_VOLUMES_FOR
 	OrphanVolumesFor time.Duration
 	// RemoveUnused has the agents remove what is unused, and not only report it: QITS_NODES_CLEANUP is remove, the default, and not report
 	RemoveUnused bool
-	// OwnUpdates has the agents update themselves: QITS_NODES_AGENT_UPDATES is agent, the default, and not runner
-	OwnUpdates bool
 	// UnusedImagesFor is how long something has to be unused before it is due: QITS_NODES_UNUSED_IMAGES_FOR
 	UnusedImagesFor time.Duration
 	// CoreServices are the names in Docker of the swarm services whose memory is never a reason to refuse them, separated by commas: QITS_NODES_CORE_SERVICES
@@ -90,7 +86,6 @@ func Load() (Config, error) {
 	if c.Environment == "" {
 		return Config{}, fmt.Errorf("QITS_ENVIRONMENT is not set")
 	}
-	c.SystemURL = strings.TrimRight(text("QITS_NODES_SYSTEM_URL", "https://system.qits."+c.Domain+"/system"), "/")
 	c.IdpURL = strings.TrimRight(text("QITS_RESOURCE_IDP_URL", "https://idp.qits."+c.Domain+"/idp"), "/")
 	c.StoreURL = strings.TrimRight(text("QITS_NODES_ARTIFACTS_URL", "https://registry.qits."+c.Domain+"/artifacts"), "/")
 	c.ReleaseURL = strings.TrimRight(text("QITS_NODES_RELEASE_URL", "https://release.qits."+c.Domain+"/release"), "/")
@@ -106,9 +101,6 @@ func Load() (Config, error) {
 		*into = v
 	}
 	var err error
-	if c.SyncEvery, err = time.ParseDuration(text("QITS_NODES_SYNC_EVERY", "3m")); err != nil || c.SyncEvery <= 0 {
-		return Config{}, fmt.Errorf("QITS_NODES_SYNC_EVERY: want a positive duration such as 3m")
-	}
 	if c.OrphanVolumesFor, err = time.ParseDuration(text("QITS_NODES_ORPHAN_VOLUMES_FOR", "168h")); err != nil || c.OrphanVolumesFor <= 0 {
 		return Config{}, fmt.Errorf("QITS_NODES_ORPHAN_VOLUMES_FOR: want a positive duration such as 168h")
 	}
@@ -117,13 +109,6 @@ func Load() (Config, error) {
 		c.RemoveUnused = cleanup == "remove"
 	default:
 		return Config{}, fmt.Errorf("QITS_NODES_CLEANUP: want report or remove")
-	}
-	// The way back to the runners is the revert of the release that made agent the default. It changes nothing of the agent (nodes-17).
-	switch updates := text("QITS_NODES_AGENT_UPDATES", "agent"); updates {
-	case "runner", "agent":
-		c.OwnUpdates = updates == "agent"
-	default:
-		return Config{}, fmt.Errorf("QITS_NODES_AGENT_UPDATES: want runner or agent")
 	}
 	if c.UnusedImagesFor, err = time.ParseDuration(text("QITS_NODES_UNUSED_IMAGES_FOR", "24h")); err != nil ||
 		c.UnusedImagesFor < time.Minute || c.UnusedImagesFor%time.Second != 0 {

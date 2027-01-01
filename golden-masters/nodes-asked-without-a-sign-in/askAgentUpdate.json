@@ -1,9 +1,0 @@
-{
-  "errors": [
-    {
-      "code": "UNAUTHORIZED",
-      "detail": null,
-      "message": "authentication required"
-    }
-  ]
-}

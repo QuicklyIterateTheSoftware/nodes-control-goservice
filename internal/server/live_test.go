@@ -356,7 +356,7 @@ func TestTwoTasksServeTheStream(t *testing.T) {
 	has(e, t, releases, cid(1), request(100, nil))
 
 	was := e.Nodes
-	other := nodes.New(&nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
+	other := nodes.New(&nodes.Nodes{Pool: was.Pool, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
 		Announce: was.Announce, Changed: was.Changed})
 	url := e.Serve(t, other, nil)
 	ctx, stop := context.WithCancel(t.Context())

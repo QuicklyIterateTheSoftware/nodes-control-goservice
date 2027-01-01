@@ -113,7 +113,7 @@ func TestAPersonHasTheirOwnDevices(t *testing.T) {
 	e.Refused(t, 409, "key-in-use", bob, "POST", devicesPath, theDevice("phone", nil))
 	// Who is neither a person, an admin, nor the idp has none and sees none.
 	forAnn := theDevice("tablet", map[string]any{"owner": annID})
-	for _, caller := range []string{"qits:agent", "qits:desk", "runner " + testkit.ID(1), "qits:system", "dev-qits-ci", "dev-qits-idp", "prod-qits-idp-goservice", "acting " + testkit.QitsIdp} {
+	for _, caller := range []string{"qits:agent", "qits:desk", "qits:system", "dev-qits-ci", "dev-qits-idp", "prod-qits-idp-goservice", "acting " + testkit.QitsIdp} {
 		e.Refused(t, 403, "people-only", caller, "GET", devicesPath, nil)
 		e.Refused(t, 403, "people-only", caller, "POST", devicesPath, theDevice("agents", nil))
 		e.Refused(t, 403, "people-only", caller, "POST", devicesPath, forAnn)

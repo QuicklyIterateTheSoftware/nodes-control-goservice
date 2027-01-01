@@ -20,7 +20,6 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -335,19 +334,6 @@ func TestPublicEndpointStrictExclusionsAndWriteRefusals(t *testing.T) {
 	status, _, raw = e.Call(t, "admin", http.MethodGet, "/nodes/api/cleanups", nil)
 	if status != http.StatusOK || strings.Contains(string(raw), "edge-1") {
 		t.Errorf("GET /nodes/api/cleanups should exclude public-endpoint edge-1: %d %s", status, raw)
-	}
-
-	// Sync must never bind a qits-system target with the same name to a public-endpoint.
-	e.System.Set(system.Target{ID: "11111111-1111-1111-1111-111111111111", Name: "edge-1"})
-	if err := e.Nodes.Sync(t.Context()); err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	got, err := e.Nodes.Get(t.Context(), "11111111-1111-1111-1111-111111111111")
-	if err != nil {
-		t.Fatalf("target node not created separately: %v", err)
-	}
-	if got.Kind != apigen.NodeKindNode {
-		t.Fatalf("synced target bound to public-endpoint instead of ordinary node: %+v", got)
 	}
 }
 

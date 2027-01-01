@@ -207,7 +207,7 @@ func TestRegisterMetricsAndFreshnessAndFallback(t *testing.T) {
 	}
 
 	// Collect from a second replica that has no in-memory cache (proves DB read works across replicas).
-	replica := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
+	replica := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
 	got := collectNodeMetrics(t, replica, e.Clock.Now())
 
 	if got.int64Vals[nodes.MetricStorageFree]["alpha"] != 100*gib {
@@ -269,7 +269,7 @@ func TestRegisterMetricsAndFreshnessAndFallback(t *testing.T) {
 	// In-memory fallback when DB is unavailable: close a dedicated pool after PutResources fails.
 	closedPool := testkit.OpenDB(t)
 	closedPool.Close()
-	degraded := nodes.New(&nodes.Nodes{Pool: closedPool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
+	degraded := nodes.New(&nodes.Nodes{Pool: closedPool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
 	// Authenticate against the live DB first, then send PutResources to degraded (simulates DB going read-only/down).
 	agentAlpha := authAgent(1, "alpha")
 	if err := degraded.PutResources(t.Context(), agentAlpha, alphaRes); err == nil {

@@ -3,7 +3,6 @@ package server_test
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -19,7 +18,6 @@ import (
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
@@ -409,83 +407,25 @@ func TestRemove(t *testing.T) {
 	e.Refused(t, 404, "unknown-node", admin, "DELETE", "/nodes/api/nodes/nowhere", nil)
 }
 
-func TestTheTargetNamesTheNode(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop", "Old Box", "spare")
-	e.Gateway(t, "platform")
-	e.Join(t, "laptop", "laptop")
-	e.Join(t, testkit.ID(3), "box")
-
-	n := get(t, e, testkit.ID(3))
-	if n.Name != nil || str(n.NameProblem) != "not-a-dns-label" || n.Target != "Old Box" || n.Address == nil {
-		t.Errorf("a name that is no label: %+v", n)
-	}
-	if !strings.Contains(e.Log.String(), "a node has no name") {
-		t.Error("it is not reported")
-	}
-	equal(t, names(t, e), []string{"laptop private 100.97.0.1", "public.platform public 203.0.113.7"})
-
-	// Renamed: the node follows, its address stays.
-	e.Sync(t, "host", "notebook", "box", "spare")
-	equal(t, names(t, e), []string{"box private 100.97.0.2", "public.host public 203.0.113.7", "notebook private 100.97.0.1"})
-	if own := peers(t, e, 2, "laptop"); str(own.Self.Name) != "notebook" || str(own.Peers[0].Name) != "box" {
-		t.Errorf("list %+v", own)
-	}
-
-	// A name in use: who has it keeps it, and so does who wanted it.
-	e.Sync(t, "host", "notebook", "notebook", "spare")
-	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || str(b.Name) != "box" || b.Target != "box" {
-		t.Errorf("in use: %+v %+v", a, b)
-	}
-	if n := get(t, e, "notebook"); n.ID != testkit.ID(2) {
-		t.Errorf("the name finds %s", n.ID)
-	}
-	// It becomes free.
-	e.Sync(t, "host", "laptop", "notebook", "spare")
-	if b := get(t, e, testkit.ID(3)); str(b.Name) != "notebook" || b.NameProblem != nil {
-		t.Errorf("free again: %+v", b)
-	}
-	// Two swap.
-	e.Sync(t, "host", "notebook", "laptop", "spare")
-	if a, b := get(t, e, testkit.ID(2)), get(t, e, testkit.ID(3)); str(a.Name) != "notebook" || str(b.Name) != "laptop" {
-		t.Errorf("swapped: %+v %+v", a, b)
-	}
-}
-
 func TestLabels(t *testing.T) {
 	e := testkit.Start(t)
 	good := []string{"a", "0", "node-d", strings.Repeat("a", 63), "public"}
 	bad := []string{"-a", "a-", "A", "a.b", "a_b", "ä", " ", "a\n", strings.Repeat("a", 64)}
-	e.Sync(t, append(slices.Clone(good), bad...)...)
-	for i, name := range append(slices.Clone(good), bad...) {
-		n := get(t, e, testkit.ID(i+1))
-		if want := i < len(good); (n.Name != nil) != want {
+	for _, name := range good {
+		n := createNode(t, e, name)
+		if n.Name == nil || *n.Name != name {
 			t.Errorf("%q: %+v", name, n)
 		}
 	}
-}
-
-func TestSystemIsDown(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "platform", "laptop")
-	e.Gateway(t, "platform")
-	e.Join(t, "platform", "platform")
-	before := names(t, e)
-	e.System.Fail(errors.New("qits-system did not answer"))
-	if err := e.Nodes.Sync(t.Context()); err == nil {
-		t.Error("a failed sync says nothing")
+	for _, name := range bad {
+		e.Refused(t, 400, "invalid-request", admin, "POST", nodesPath, map[string]any{"name": name})
 	}
-	equal(t, names(t, e), before)
-	e.Join(t, "laptop", "laptop") // known already
-	e.Refused(t, 503, "system-unavailable", admin, "POST", "/nodes/api/join-tokens", map[string]any{"target": "new"})
-	e.System.Fail(nil)
-	e.Refused(t, 404, "unknown-node", admin, "POST", "/nodes/api/join-tokens", map[string]any{"target": "new"})
 }
 
-// A target that was made a moment ago is known at its first token.
-func TestATokenForANewTarget(t *testing.T) {
+func TestUnknownNodeAndInvalidJoinTokenRequest(t *testing.T) {
 	e := testkit.Start(t)
-	e.System.Set(system.Target{ID: testkit.ID(1), Name: "fresh"})
+	e.Sync(t, "fresh")
+	e.Refused(t, 404, "unknown-node", admin, "POST", "/nodes/api/join-tokens", map[string]any{"target": "new"})
 	e.Token(t, "fresh")
 	for _, body := range []any{"", "[]", map[string]any{}, map[string]any{"target": "fresh", "ttlMinutes": 4}, map[string]any{"target": "fresh", "ttlMinutes": 1441}, map[string]any{"target": "fresh", "ttlMinutes": "x"}} {
 		e.Refused(t, 400, "invalid-request", admin, "POST", "/nodes/api/join-tokens", body)

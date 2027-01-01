@@ -54,7 +54,7 @@ func TestServiceLogsRoundTrip(t *testing.T) {
 	id := cid(1)
 	alpha.becomes(t, id, "healthy", nil, definition("d1", nil))
 
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
 		Announce: e.Nodes.Announce, Changed: e.Nodes.Changed})
 	url := e.Serve(t, other, nil)
 	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)

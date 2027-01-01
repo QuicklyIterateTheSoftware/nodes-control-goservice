@@ -8,16 +8,7 @@ the agents on the nodes do that, from the lists they read here. The agent is in 
 [docs/contract.md](docs/contract.md) is the contract with the agents, qits-dns and the services that request containers.
 `docs/openapi.yml` has every operation and who may call it.
 
-- **The list of nodes is this service's own** (`internal/nodes/list.go`, nodes-143, contract section 25): an admin creates, renames and deletes a node here, and it
-  needs no target in qits-system. A deletion is refused while something counts on the node, and removes nothing on the machine.
-- **A new target of qits-system still gives a node** (`internal/nodes/sync.go`), with the target's id, or is the node that has its name already. The targets are read at the
-  start, every three minutes, after a `TargetRenamed`, and before a node is made. A deleted target leaves its node. Without qits-system only that is missing:
-  after 90 s one warning is logged. `system_target` has every target that was seen, so that a node deleted here does not come back.
-- **Its name** follows a new name of its target, unless another node has that, until somebody renames it here: whoever does that means this list, and no later sync may undo it.
-  A target's name that is no DNS label, or that another node still has, gives no name: the node says so in `nameProblem`, and a warning is logged. It works without one.
-- **Going back to a version from before nodes-143** keeps every node with its id, keys, containers and services, also those without a target. That version tries to delete
-  these at each sync, and the trigger `node_stays` keeps them. But it takes back an open invitation of such a node, switches the entrance for devices off when it is there, cannot rename or
-  delete it, and gives a node that was renamed here the name of its target again. A node that was deleted here comes back empty if its target is still there.
+- **The list of nodes is this service's own** (`internal/nodes/list.go`, nodes-143, contract section 25): an admin creates, renames and deletes a node here. A deletion is refused while something counts on the node, and removes nothing on the machine.
 - **Joining.** An admin makes a token for one node, which can be a new one: one use, an hour by default, and only its sha256
   is stored. A new token replaces an open one. A join replaces the node's keys and keeps its address. The
   same token with the same keys answers again until it expires, for a machine that lost the answer.
@@ -196,12 +187,9 @@ token.
 
 | Variable | Default |
 | --- | --- |
-| `QITS_NODES_SYNC_EVERY` | `3m`, how often the targets of qits-system are read without an event |
-| `QITS_NODES_SYSTEM_URL` | `https://system.qits.<domain>/system` |
 | `QITS_NODES_ORPHAN_VOLUMES_FOR` | `168h`, how long the volumes of a container that was given up are kept before they are removed for ever. A positive duration in Go's form, so `168h` and not `7d`; with another value the service does not start. A change counts for containers that are given up from then on |
 | `QITS_NODES_CLEANUP` | `remove`: the agents report what is unused, and remove it for ever once it is due. `report`: they only report it. This turns the removing off without a release: store it as a setting of the application in qits-deployments and redeploy. Empty is the default, and with another value the service does not start |
 | `QITS_NODES_UNUSED_IMAGES_FOR` | `24h`, how long an image of this platform or a stopped container that nobody knows has to be unused before it is due; the newest image of a repository seven times as long (contract, section 20.2). Whole seconds in Go's form, at least `1m`; with another value the service does not start |
-| `QITS_NODES_AGENT_UPDATES` | `agent`: the agents update themselves, and the runners wait; a node whose updater does not ask stays with its runner (contract, section 12.2). `runner`: the runners of qits-system get the offers of a new agent. The way back to `runner` is the revert of the release that made `agent` the default; it changes nothing of the agent. With another value the service does not start |
 | `QITS_NODES_CORE_SERVICES` | `<environment>-qits-gateway`, `-qits-idp-goservice`, `-qits-dns`, `-qits-oci-postgresql-private`, `-qits-deployments-goservice` and `<environment>-nodes-control`: the names in Docker of the swarm services that no allotment holds up (contract, section 16.10), with commas and no spaces between them. It replaces the whole list. Change it before one of them is renamed. With another form the service does not start |
 | `QITS_NODES_ARTIFACTS_URL` | `https://registry.qits.<domain>/artifacts`, where the releases of the agent are |
 
@@ -261,7 +249,7 @@ there. The script sends the key to curl on its input, never in a command line. S
 will (`internal/server/outside.go`), and makes the token once both answer. When they do not within 15 seconds, it refuses with a
 sentence that says why, and an earlier token still works.
 
-The runner of qits-system keeps the agent up to date, or the agent does it itself ([The third process](#the-third-process-updates)). The same line
+The agent keeps itself up to date ([The third process](#the-third-process-updates)). The same line
 without the token, with nothing entered when it asks for one, does it by hand.
 
 ### Without the old tunnel
@@ -405,8 +393,7 @@ tried on 2026-12-26 (nodes-14).
 ### The third process: updates
 
 `nodes-agent update` runs as `nodes-agent-update.service`. It exchanges the program of the other two when the control service offers another build,
-watches the new one for up to 3 minutes, and puts the old one back by itself ([contract](docs/contract.md), section 12.1). The service offers new builds to it, and
-to the runner of qits-system only where no updater asks (`QITS_NODES_AGENT_UPDATES`, section 12.2).
+watches the new one for up to 3 minutes, and puts the old one back by itself ([contract](docs/contract.md), section 12.1).
 
 - **It runs another file:** `/var/lib/nodes-agent-update/nodes-agent`, the last program that has proven itself. So a bad agent cannot take it along.
   `state.json` beside it is its journal, written before each step: after a power cut the next start goes on or puts back.
@@ -465,7 +452,7 @@ after (`internal/agent/surroundings`: routes, DNS and firewall). `status`, `inst
     keeps only the two newest releases, so this can happen after a restart behind two later releases. What is in memory stays.
     Between its start and the first reading, normally seconds, it is the same without a WARN.
   - A service that was built without the file offers the newest release, and says so at its start.
-- The runner of qits-system on the machine updates the agent, or the agent's own updater does, one node after the other, and
+- The agent's own updater updates the agent, one node after the other, and
   only to another **build**: the checksum of the agent without its version, which `docker/Dockerfile` writes into the
   program. So a release that does not change the agent restarts none. `internal/nodes/update.go` has the order and stops
   at the first failure; `qits nodes update show` says why, and `qits nodes update retry` tries again,

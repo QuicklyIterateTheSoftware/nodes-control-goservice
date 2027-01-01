@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"slices"
+	"strings"
 
 	"qits.wohlben.eu/nodes-control-goservice/internal/apigen"
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
@@ -35,6 +38,21 @@ func (d Deps) owner(ctx context.Context) nodes.Caller {
 		Admin:     idp || slices.ContainsFunc(writers, claims.HasRole),
 		ForOthers: idp,
 	}
+}
+
+// claimOf is a text in a token that auth.Claims does not have, "" for none.
+func claimOf(claims *auth.Claims, name string) string {
+	parts := strings.Split(claims.Raw, ".") // checked by the gate already
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var all map[string]any
+	if err != nil || json.Unmarshal(raw, &all) != nil {
+		return ""
+	}
+	text, _ := all[name].(string)
+	return text
 }
 
 func (d Deps) ListDevices(ctx context.Context, call apigen.ListDevicesCall) (apigen.ListDevicesAnswer, error) {

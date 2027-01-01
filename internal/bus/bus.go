@@ -1,4 +1,4 @@
-// Package bus listens to the events of qits-system, and tells the platform of new suggestions and removed devices.
+// Package bus listens to platform events, and tells the platform of new suggestions and removed devices.
 package bus
 
 import (
@@ -16,14 +16,12 @@ import (
 
 // The consumer ids are storage: never change them.
 const (
-	RenamedConsumerID = "nodes-control-goservice.target-renamed"
-	UserConsumerID    = "nodes-control-goservice.user-deleted"
+	UserConsumerID = "nodes-control-goservice.user-deleted"
 )
 
 // The events.
 const (
-	TargetRenamed = "TargetRenamed"
-	UserDeleted   = "UserDeleted"
+	UserDeleted = "UserDeleted"
 )
 
 // DirectConnectionSuggested is published for a new suggestion.
@@ -116,23 +114,13 @@ func Happened(to Publisher) func(context.Context, nodes.Happening) error {
 
 // Nodes is what the events act on.
 type Nodes interface {
-	Poke()
 	UserDeleted(ctx context.Context, id string) error
 }
 
-// Listeners read the names of the targets again after a rename, and remove the devices of a deleted person. A deleted target changes no node, so
-// nobody listens to TargetDeleted. Its consumer id was nodes-control-goservice.target-deleted: versions before nodes-143 go on with it.
+// Listeners remove the devices of a deleted person.
 func Listeners(nodes Nodes, environment string, log *slog.Logger) []eventstream.Listener {
 	ours := func(f eventstream.Frame) bool { return f.Environment == "" || f.Environment == environment }
 	return []eventstream.Listener{
-		{
-			// The event only says when to look: the name is the one qits-system has then.
-			ConsumerID: RenamedConsumerID, Names: []string{TargetRenamed}, Selects: ours,
-			Handle: func(context.Context, pgx.Tx, eventstream.Frame) error {
-				nodes.Poke()
-				return nil
-			},
-		},
 		{
 			ConsumerID: UserConsumerID, Names: []string{UserDeleted}, Selects: ours, ReplayFromEpoch: true,
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {

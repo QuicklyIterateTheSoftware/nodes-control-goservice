@@ -184,11 +184,6 @@ func TestWaitingNodeKeepsOfferWhenNoOtherEligibleNode(t *testing.T) {
 	// Even if nas and platform keep asking, laptop keeps its offer.
 	m.says(m.own("nas"), "wait", "laptop was told")
 	m.says(m.own("platform"), "wait", "laptop was told")
-	// A poll from laptop's runner (other != "") must NOT clear laptop's waiting state.
-	m.wants("laptop", "wait", "updates itself")
-	if n := m.rolloutNode("laptop"); n.Waiting == nil || n.Waiting.Reason != "a step runs in rel-1" {
-		t.Fatalf("runner poll cleared updater waiting state: %+v", n)
-	}
 	m.Clock.Add(5 * time.Minute)
 	m.says(m.own("laptop"), "install", "")
 

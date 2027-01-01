@@ -358,7 +358,7 @@ func TestAReportOfAWrongRun(t *testing.T) {
 // The call waits at one task of the service, and the agent reports to the other.
 func TestACleanupRunThroughTwoTasks(t *testing.T) {
 	e, alpha := cleaner(t)
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log,
 		Announce: e.Nodes.Announce, Changed: e.Nodes.Changed, RemoveUnused: true, LogWait: time.Minute})
 	at := &testkit.Env{URL: e.Serve(t, other, nil), Idp: e.Idp}
 	go e.Nodes.Watch(t.Context(), 10*time.Millisecond)

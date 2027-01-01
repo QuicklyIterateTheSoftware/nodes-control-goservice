@@ -40,7 +40,7 @@ func TestResourcesOfTheSignerBefore(t *testing.T) {
 // the task that answers.
 func TestResourcesOfAnotherTask(t *testing.T) {
 	e := testkit.Start(t)
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain,
 		Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
 	e.Sync(t, "box")
 	e.Join(t, "box", "box")

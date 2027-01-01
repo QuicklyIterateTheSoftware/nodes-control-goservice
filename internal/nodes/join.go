@@ -74,24 +74,12 @@ func (n *Nodes) Invite(ctx context.Context, target string, create bool, ttl time
 		if err := validName(target); err != nil {
 			return apigen.JoinToken{}, err
 		}
-		n.lookForTarget(ctx)
 		if _, err := n.Get(ctx, target); err == nil {
 			return apigen.JoinToken{}, ErrNodeNameTaken // before the public address opens
 		} else if !errors.Is(err, ErrUnknownNode) {
 			return apigen.JoinToken{}, err
 		}
-	} else if existing, err := n.Get(ctx, target); errors.Is(err, ErrUnknownNode) {
-		// It can be new, or have a new name.
-		if err := n.Sync(ctx); err != nil {
-			n.Log.WarnContext(ctx, "qits-system cannot be asked for a target that is to join", "error", err)
-			return apigen.JoinToken{}, ErrSystem
-		}
-		if existing, err := n.Get(ctx, target); err != nil {
-			return apigen.JoinToken{}, err
-		} else if existing.Kind == apigen.NodeKindPublicEndpoint {
-			return apigen.JoinToken{}, ErrPublicEndpointUnsupported
-		}
-	} else if err != nil {
+	} else if existing, err := n.Get(ctx, target); err != nil {
 		return apigen.JoinToken{}, err
 	} else if existing.Kind == apigen.NodeKindPublicEndpoint {
 		return apigen.JoinToken{}, ErrPublicEndpointUnsupported

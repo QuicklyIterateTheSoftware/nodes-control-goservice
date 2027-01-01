@@ -176,7 +176,7 @@ func TestTheIssuerKeyStays(t *testing.T) {
 	if err != nil || len(first) != ed25519.PublicKeySize {
 		t.Fatal(err)
 	}
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain,
 		Now: e.Clock.Now, Random: e.Random, Log: e.Nodes.Log})
 	if again, err := other.IssuerKey(ctx); err != nil || !again.Equal(first) {
 		t.Errorf("another task has another key: %v", err)

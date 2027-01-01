@@ -101,8 +101,8 @@ func subnetStates(t *testing.T, e *platform, network func()) map[string]func() m
 		"a node without a subnet for a swarm" + byAdmin: asked("laptop", freeSubnet, both),
 		"the machine of the platform, with a subnet for a swarm" + byAdmin: asked("laptop", freeSubnet, func() {
 			ready()
-			e.Must(t, "runner "+testkit.ID(2), "POST", "/nodes/api/nodes/"+testkit.ID(2)+"/agent-update", map[string]any{
-				"platform": "linux-amd64", "installed": testkit.Build(testkit.AgentVersion), "platformHost": true, "failed": nil}, nil)
+			e.Exec(t, `INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, updater)
+				VALUES ($1, $2, $3, true, $3, $2, 'agent')`, testkit.ID(2), e.Clock.Now(), testkit.Build(testkit.AgentVersion))
 		}),
 		"a node without Docker, with a subnet for a swarm" + byAdmin: asked("laptop", freeSubnet, func() {
 			ready()

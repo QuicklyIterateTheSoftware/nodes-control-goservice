@@ -68,6 +68,8 @@ func fleet(t *testing.T) *machines {
 		m.installed[name] = testkit.Build(before)
 		m.reports(name, before)
 	}
+	m.Exec(t, `INSERT INTO agent_update (node_id, asked_at, installed, platform_host, wanted_build, wanted_at, updater)
+		VALUES ($1, $2, $3, true, $3, $2, 'agent')`, testkit.ID(1), m.Clock.Now(), testkit.Build(before))
 	for _, name := range []string{"platform", "laptop", "nas"} {
 		if u := m.ask(name); u.State != "current" || !u.Confirmed {
 			t.Fatalf("%s: %+v", name, u)
@@ -85,11 +87,7 @@ func (m *machines) reports(name, version string) {
 
 func (m *machines) ask(name string) (out update) {
 	m.t.Helper()
-	id := testkit.ID(idOf[name])
-	m.Must(m.t, "runner "+id, "POST", "/nodes/api/nodes/"+id+"/agent-update", map[string]any{
-		"platform": "linux-amd64", "installed": m.installed[name], "platformHost": name == "platform", "failed": m.failed[name],
-	}, &out)
-	return out
+	return m.own(name)
 }
 
 func (m *machines) wants(name, state, reason string) update {
@@ -222,20 +220,20 @@ func TestAnUpdateWithoutAWordStopsAllToo(t *testing.T) {
 	// A machine that does not come back is taken out.
 	m.Must(t, admin, "DELETE", "/nodes/api/nodes/laptop", nil, nil)
 	m.wants("nas", "install", "")
-	id := testkit.ID(2)
-	m.Refused(t, 404, "unknown-node", "runner "+id, "POST", "/nodes/api/nodes/"+id+"/agent-update",
-		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(next), "platformHost": false, "failed": nil})
+	m.Refused(t, 401, "agent-refused", "", "POST", "/nodes/api/agent/update",
+		map[string]any{"platform": "linux-amd64", "installed": testkit.Build(next), "proven": true, "failed": nil},
+		m.Agent(t, testkit.ID(2), "laptop")...)
 }
 
 func TestWhoIsNotThereIsNotWaitedFor(t *testing.T) {
 	m := fleet(t)
 	m.Store.Release(next)
-	m.Clock.Add(20 * time.Minute) // laptop is off, and nas has a new runner that has not asked yet
+	m.Clock.Add(20 * time.Minute) // laptop is off, and nas has not asked yet
 	m.reports("nas", before)
-	m.wants("platform", "wait", "runner of nas has not asked")
-	m.Clock.Add(14 * time.Minute)
+	m.wants("platform", "wait", "updater of nas has not asked")
+	m.Clock.Add(34 * time.Minute)
 	m.reports("nas", before)
-	m.wants("platform", "wait", "runner of nas has not asked")
+	m.wants("platform", "wait", "updater of nas has not asked")
 	m.Clock.Add(2 * time.Minute) // it has none
 	m.reports("nas", before)
 	if u := m.wants("platform", "install", ""); u.ExpectReport {
@@ -269,33 +267,6 @@ func TestGatewaysUpdateAfterTheRest(t *testing.T) {
 	m.updates("nas")
 	m.wants("platform", "wait", "turn of laptop")
 	m.wants("laptop", "install", "")
-}
-
-func TestOnlyItsRunnerAsksForANode(t *testing.T) {
-	m := fleet(t)
-	path := "/nodes/api/nodes/" + testkit.ID(2) + "/agent-update"
-	body := func(change string, to any) map[string]any {
-		out := map[string]any{"platform": "linux-amd64", "installed": testkit.Build(before), "platformHost": false, "failed": nil}
-		out[change] = to
-		return out
-	}
-	own := "runner " + testkit.ID(2)
-	m.Refused(t, 404, "unknown-node", "runner "+testkit.ID(3), "POST", path, body("platformHost", false))
-	m.Refused(t, 404, "unknown-node", own, "POST", "/nodes/api/nodes/laptop/agent-update", body("platformHost", false))
-	if status, _, _ := m.Call(t, admin, "POST", path, body("platformHost", false)); status != 403 {
-		t.Errorf("an admin gets %d", status)
-	}
-	for _, b := range []map[string]any{
-		body("installed", "abc"), body("platform", "windows"), body("installed", strings.Repeat("A", 64)),
-		body("failed", map[string]any{"offeredAt": m.Clock.Now(), "reason": "two\nlines"}), body("failed", map[string]any{"offeredAt": m.Clock.Now(), "reason": strings.Repeat("x", 201)}),
-	} {
-		m.Refused(t, 400, "invalid-request", own, "POST", path, b)
-	}
-	m.Store.Release("")
-	m.Refused(t, 503, "unavailable", own, "POST", path, body("platformHost", false))
-	if r := m.rollout(); r.State != "unavailable" || r.Version != nil || len(r.Nodes) != 3 {
-		t.Errorf("%+v", r)
-	}
 }
 
 func (m *machines) skip() (out rolling) {

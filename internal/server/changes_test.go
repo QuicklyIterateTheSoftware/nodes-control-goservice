@@ -64,16 +64,14 @@ func TestWhatIsTold(t *testing.T) {
 		{"it is gone", func() { h.reports(2, "laptop", "lan 192.168.1.20", result{3, "192.168.1.5", 0}) }, "2 suggestions; 3 suggestions"},
 		{"a direct connection", must("PUT", "direct-connections/laptop/nas", `{"address":"192.168.1.5"}`), "2 direct-connections; 3 direct-connections"},
 		{"it is ended", must("DELETE", "direct-connections/laptop/nas", ""), "2 direct-connections; 3 direct-connections"},
-		{"a name", func() { h.Sync(t, "hub", "laptop", "nas", "away") }, "4 name"},
-		{"no new name", func() { h.Sync(t, "hub", "laptop", "nas", "away") }, ""},
-		{"no name any more", func() { h.Sync(t, "hub", "laptop", "nas", "Not a label") }, "4 name"},
-		{"still none, of another target name", func() { h.Sync(t, "hub", "laptop", "nas", "No label") }, "4 name"},
-		{"a new target", func() { h.Sync(t, "hub", "laptop", "nas", "far", "new") }, "4 name; 5 name"},
+		{"a name", must("PUT", "nodes/far/name", `{"name":"away"}`), "4 name"},
+		{"no new name", must("PUT", "nodes/away/name", `{"name":"away"}`), ""},
+		{"back to far", must("PUT", "nodes/away/name", `{"name":"far"}`), "4 name"},
+		{"a new node", func() { h.Sync(t, "hub", "laptop", "nas", "far", "new") }, ""},
 		{"an invitation", func() { h.Token(t, "new") }, "5 invitation"},
 		{"it is taken back", must("DELETE", "nodes/new/join-token", ""), "5 invitation"},
 		{"a removal", must("DELETE", "nodes/far", ""), "4 removed"},
 		{"a new name here", must("PUT", "nodes/new/name", `{"name":"newer"}`), "5 name"},
-		{"a deleted target", func() { h.Sync(t, "hub", "laptop", "nas", "far") }, ""},
 		{"a deleted node", must("DELETE", "nodes/newer/entry", ""), "5 deleted"},
 		{"a refused call", func() {
 			h.Refused(t, 404, "unknown-node", admin, "PUT", "/nodes/api/nodes/nowhere/memory-limit", `{"memoryLimitMb":256}`)
@@ -167,7 +165,7 @@ func TestTwoTasksTellOnce(t *testing.T) {
 	h.Must(t, admin, "PUT", "/nodes/api/nodes/nas/allowed-ports", `{"ports":[]}`, nil)
 	told(t, h.Env)
 	h.Clock.Add(5 * time.Second)
-	second := nodes.New(&nodes.Nodes{Pool: h.Pool, Targets: h.System, Network: nodes.Default, Domain: testkit.Domain, Now: h.Clock.Now, Random: h.Random,
+	second := nodes.New(&nodes.Nodes{Pool: h.Pool, Network: nodes.Default, Domain: testkit.Domain, Now: h.Clock.Now, Random: h.Random,
 		Log: h.Nodes.Log, Announce: h.Nodes.Announce, Changed: h.Nodes.Changed})
 	done := make(chan error)
 	for _, task := range []*nodes.Nodes{h.Nodes, second, h.Nodes, second} {

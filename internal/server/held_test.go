@@ -125,11 +125,8 @@ func TestARollbackOfTheServiceChangesNoAgent(t *testing.T) {
 	}
 	m.shows("current: laptop current, nas current, platform current")
 	m.wants("platform", "current", "")
-	m.wants("nas", "current", "") // before the runner there has changed anything
+	m.wants("nas", "current", "") // before the updater there has changed anything
 	m.installed["nas"] = testkit.Build(next)
-	if u := m.wants("nas", "current", ""); u.Confirmed { // and after it, before the new agent has reported
-		t.Errorf("%+v", u)
-	}
 	m.reports("nas", next)
 	m.wants("nas", "wait", "later release")
 	m.shows("current: laptop current, nas current, platform current")
@@ -160,49 +157,29 @@ func TestARollbackOfTheServiceChangesNoAgent(t *testing.T) {
 	}
 }
 
-// The service is put back while a node proves the new agent, which has no contact. Whoever installed it goes on to watch it, and puts the old one back.
+// The service is put back while a node proves the new agent, which has no contact. Its updater puts the old one back.
 func TestARollbackOfTheServiceEndsNoWatch(t *testing.T) {
-	for _, own := range []bool{false, true} {
-		m := fleet(t)
-		m.Nodes.OwnUpdates = own
-		ask := m.ask
-		if own {
-			ask = m.own
-			for _, name := range []string{"laptop", "nas", "platform"} {
-				m.own(name)
-			}
-		}
-		both := published{{next, next}, {before, before}}
-		m.deploy(next, both)
-		u := m.says(ask("laptop"), "install", "")
-		m.installed["laptop"] = testkit.Build(next)
-		if !own {
-			m.wants("laptop", "current", "")
-		}
-		m.deploy(before, both)
-		for range 3 {
-			if own {
-				m.says(m.check("laptop"), "wait", "not proven itself") // it asks this only whether there is an answer
-			} else if u := m.wants("laptop", "current", ""); u.Confirmed {
-				t.Fatal("the runner ends its watch")
-			}
-			m.Clock.Add(time.Minute)
-		}
-		if s := m.rollout().states(); !own && strings.Contains(s, "laptop current") { // an updater tells of the new one only when it is proven
-			t.Error(s)
-		}
-		m.installed["laptop"] = testkit.Build(before)
-		m.reports("laptop", before)
-		m.failed["laptop"] = map[string]any{"offeredAt": u.OfferedAt, "reason": "the new agent did not reach the control service"}
-		m.says(ask("laptop"), "current", "")
-		m.shows("current: laptop current, nas current, platform current")
+	m := fleet(t)
+	both := published{{next, next}, {before, before}}
+	m.deploy(next, both)
+	u := m.says(m.own("laptop"), "install", "")
+	m.installed["laptop"] = testkit.Build(next)
+	m.deploy(before, both)
+	for range 3 {
+		m.says(m.check("laptop"), "wait", "not proven itself") // it asks this only whether there is an answer
+		m.Clock.Add(time.Minute)
+	}
+	m.installed["laptop"] = testkit.Build(before)
+	m.reports("laptop", before)
+	m.failed["laptop"] = map[string]any{"offeredAt": u.OfferedAt, "reason": "the new agent did not reach the control service"}
+	m.says(m.own("laptop"), "current", "")
+	m.shows("current: laptop current, nas current, platform current")
 
-		// The later service knows of the failure when it is back.
-		m.deploy(next, both)
-		m.says(ask("nas"), "wait", "laptop was told")
-		if r := m.rollout(); r.StoppedBy == nil || !strings.Contains(r.StoppedBy.Reason, "did not reach") {
-			t.Errorf("own %t: %s", own, r.states())
-		}
+	// The later service knows of the failure when it is back.
+	m.deploy(next, both)
+	m.says(m.own("nas"), "wait", "laptop was told")
+	if r := m.rollout(); r.StoppedBy == nil || !strings.Contains(r.StoppedBy.Reason, "did not reach") {
+		t.Errorf("%s", r.states())
 	}
 }
 
@@ -262,9 +239,7 @@ func TestAServiceWithoutItsAgentOffersNothing(t *testing.T) {
 	read := m.deploy(before, nil) // not read yet
 	none := func() {
 		t.Helper()
-		id := testkit.ID(2)
-		m.Refused(t, 503, "unavailable", "runner "+id, "POST", "/nodes/api/nodes/"+id+"/agent-update",
-			map[string]any{"platform": "linux-amd64", "installed": testkit.Build("2026.1201.1"), "platformHost": false, "failed": nil})
+		m.says(m.own("laptop"), "wait", "has not found")
 		for _, path := range []string{"/join/sh", "/join/nodes-agent/linux-amd64", "/join/nodes-agent/linux-arm64"} {
 			if res, _ := fetch(t, m.URL+path); res.StatusCode != 503 {
 				t.Errorf("%s: %d", path, res.StatusCode)

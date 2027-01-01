@@ -224,16 +224,6 @@ components:
         expectReport: { type: boolean, description: "With install: the node's agent called here lately. So when the new one does not (confirmed), although the runner reaches this service, it is put back." }
         confirmed: { type: boolean, description: "With current: the agent that was installed last has reported here, or none was." }
         reason: { type: [string, "null"], description: "With wait: for whom or why, for people." }
-    AgentUpdateAsk:
-      type: object
-      required: [platform, installed, platformHost, failed]
-      properties:
-        platform: { $ref: "#/components/schemas/AgentPlatform" }
-        installed: { type: string, minLength: 64, maxLength: 64, pattern: "^[0-9a-f]{64}$", description: "The build that the installed program names, or its SHA-256 when it names none." }
-        platformHost: { type: boolean, description: The runner is on the platform's own machine. It is the last one to update. }
-        failed:
-          description: The offer that the runner could not carry out, as long as it has no other
-          anyOf: [{ $ref: "#/components/schemas/AgentUpdateFailure" }, { type: "null" }]
     OwnAgentUpdateAsk:
       type: object
       required: [platform, installed, proven, failed]
@@ -4926,54 +4916,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
-  /nodes/api/nodes/{node}/agent-update:
-    post:
-      summary: What the runner of a node is to do about the agent there
-      description: >-
-        The runner of qits-system on the machine asks every 5 minutes. The nodes update one after the other, gateways after
-        the rest and the platform host last. A node that was told to install holds up all others until its agent has
-        reported from the new build: so a failure stops it for all, until the service of a release with another build runs.
-        A node with the agent of a later release than this service keeps it, and is told to wait.
-        Where the agent updates itself (askOwnAgentUpdate), the runner is told so and gets no offer: only one of the two ever does.
-      operationId: askAgentUpdate
-      tags: [Nodes]
-      x-qits-no-action: "Only the runner of the node itself may ask."
-      security:
-      - SecurityScheme: ["qits:target-runner"]
-      parameters:
-      - name: node
-        in: path
-        required: true
-        description: The id of the node's target.
-        schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AgentUpdateAsk" }
-      responses:
-        "200":
-          description: What to do
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AgentUpdate" }
-        "400":
-          description: "invalid-request: the message says what is wrong"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401": { description: Not signed in }
-        "403": { description: The caller has none of the roles }
-        "404":
-          description: "unknown-node: the target has not joined, or the caller is not its runner"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "503":
-          description: "unavailable: the service has not found the agent that was built with it"
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Problem" }
   /nodes/api/agent-rollout:
     get:
       summary: How far the update of the agents is, and what has stopped it
@@ -7166,7 +7108,7 @@ paths:
         "401": { description: Not signed in }
         "403": { description: The caller has none of the roles }
         "404":
-          description: "unknown-node: there is no such node, and qits-system has no such target"
+          description: "unknown-node: there is no such node"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7181,7 +7123,6 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
           description: >-
-            system-unavailable: the node is not known here, and qits-system cannot be asked whether it has a new target of this name (with create it is not needed);
             unavailable: no release of the agent has been read yet (Retry-After: 60)
           content:
             application/json:
@@ -9233,8 +9174,11 @@ paths:
     post:
       summary: What the updater of a node's agent is to do about the program there
       description: >-
-        The agent's own updater asks every 5 minutes. The order and the stop are those of askAgentUpdate, and only one of the two gets offers for a node:
-        the runner of qits-system, or this one. The computers of people come after all nodes, and hold up nobody.
+        The agent's own updater asks every 5 minutes. The nodes update one after the other, gateways after the rest and the
+        platform host last. A node that was told to install holds up all others until its agent has reported from the new
+        build: so a failure stops it for all, until an admin retries or skips it, or the service of a release with another
+        build runs. A node with the agent of a later release than this service keeps it, and is told to wait.
+        The computers of people come after all nodes, and hold up nobody.
         An agent that was off for months asks as it always did, so this operation is only ever added to.
       operationId: askOwnAgentUpdate
       tags: [Agents]

@@ -1,4 +1,4 @@
-// Package testkit is the service over a fresh test database, with a fake idp and a fake qits-system.
+// Package testkit is the service over a fresh test database, with a fake idp.
 package testkit
 
 import (
@@ -40,7 +40,6 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/nodes"
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -93,7 +92,6 @@ type Env struct {
 	URL    string
 	Pool   *db.Pool
 	Nodes  *nodes.Nodes
-	System *System
 	Clock  *Clock
 	Random *Random
 	Log    *Log
@@ -136,10 +134,10 @@ func Start(t *testing.T) *Env {
 // StartLimited is Start with rate limits.
 func StartLimited(t *testing.T, limits *server.Limits) *Env {
 	t.Helper()
-	e := &Env{Pool: OpenDB(t), System: &System{}, Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Told: &Told{}, Store: &Store{}, SigningKeys: NewSigningKeysStore(), MgmtCAPEM: testMgmtCAPEM(), Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
+	e := &Env{Pool: OpenDB(t), Clock: &Clock{}, Random: &Random{}, Log: &Log{}, Idp: NewIdp(t), Events: &Events{}, Told: &Told{}, Store: &Store{}, SigningKeys: NewSigningKeysStore(), MgmtCAPEM: testMgmtCAPEM(), Outside: &Outside{}, Ended: &Ended{}, MirrorClients: &MirrorClients{}}
 	log := slog.New(slog.NewJSONHandler(e.Log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e.Nodes = nodes.New(&nodes.Nodes{
-		Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
+		Pool: e.Pool, Network: nodes.Default, Domain: Domain, Now: e.Clock.Now, Random: e.Random, Log: log,
 		Announce: bus.Announce(e.Events, log), Changed: e.Told.add, DeviceRemoved: bus.Removed(e.Events), Happened: bus.Happened(e.Events), EndKey: e.Ended.end,
 		MirrorVersion: MirrorVersion, MirrorClients: e.MirrorClients,
 		Core:         nodes.CoreServices{Owner: Deployer, Names: []string{CoreService}},
@@ -198,7 +196,7 @@ func (e *Env) Public(t testing.TB, limits *server.Limits) string {
 	return srv.URL
 }
 
-// Reset goes back to an empty network and a qits-system without targets.
+// Reset goes back to an empty network.
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	e.Nodes.Usage = nil
@@ -220,8 +218,6 @@ func (e *Env) Reset(t testing.TB) {
 	e.Exec(t, "DELETE FROM download_key")
 	e.Exec(t, "INSERT INTO download_key (seed, created_at) VALUES ($1, now())", []byte(IssuerKey().Seed()))
 	e.Exec(t, "DELETE FROM ended_download_key")
-	e.System.Set()
-	e.System.Fail(nil)
 	e.Clock.Set(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC))
 	e.Random.reset()
 	e.Ended.Take()
@@ -256,18 +252,24 @@ func Key(name string) string {
 	return base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "%-32.32s", name))
 }
 
-// Sync sets the targets and takes them over. The n-th has the id ID(n), from 1; "" leaves one out.
+// Sync seeds nodes with deterministic IDs ID(1), ID(2), ... directly in SQL for any non-empty name not yet present.
 func (e *Env) Sync(t testing.TB, names ...string) {
 	t.Helper()
-	var targets []system.Target
+	added := false
 	for i, name := range names {
-		if name != "" {
-			targets = append(targets, system.Target{ID: ID(i + 1), Name: name})
+		if name == "" {
+			continue
 		}
+		tag, err := e.Pool.Exec(context.Background(), `INSERT INTO node (id, target_name, name, name_problem, revision, allotments_apply)
+			VALUES ($1, $2, $2, NULL, (SELECT revision + 1 FROM network), EXISTS (SELECT FROM node n WHERE n.allotments_apply))
+			ON CONFLICT (id) DO NOTHING`, ID(i+1), name)
+		if err != nil {
+			t.Fatalf("Sync %s: %v", name, err)
+		}
+		added = added || tag.RowsAffected() > 0
 	}
-	e.System.Set(targets...)
-	if err := e.Nodes.Sync(context.Background()); err != nil {
-		t.Fatal(err)
+	if added {
+		e.Exec(t, "UPDATE network SET revision = revision + 1")
 	}
 }
 
@@ -397,8 +399,6 @@ func (e *Env) Bearer(t testing.TB, caller string) string {
 	case strings.HasPrefix(caller, "acting "): // the token of a client that somebody exchanged
 		client := strings.TrimPrefix(caller, "acting ")
 		return e.Idp.mint(t, client, jwt.MapClaims{"act": map[string]string{"sub": "dev-qits-egress"}}, "clients/"+client, "qits:system")
-	case strings.HasPrefix(caller, "runner "):
-		return e.Idp.Runner(t, strings.TrimPrefix(caller, "runner "))
 	case strings.HasPrefix(caller, "qits:"):
 		return e.Idp.Mint(t, "a-"+caller, caller)
 	}
@@ -836,33 +836,6 @@ func (s *Told) Take() [][]nodes.Changes {
 	return out
 }
 
-// System is a qits-system in memory.
-type System struct {
-	mu      sync.Mutex
-	targets []system.Target
-	err     error
-}
-
-// Set makes these the targets.
-func (s *System) Set(targets ...system.Target) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.targets = targets
-}
-
-// Fail lets every read fail; nil ends it.
-func (s *System) Fail(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.err = err
-}
-
-func (s *System) Targets(context.Context) ([]system.Target, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.targets), s.err
-}
-
 // Clock stands still.
 type Clock struct {
 	mu  sync.Mutex
@@ -970,12 +943,6 @@ func NewIdp(t testing.TB) *Idp {
 func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
 	t.Helper()
 	return i.mint(t, sub, nil, roles...)
-}
-
-// Runner is the token of the runner of a target.
-func (i *Idp) Runner(t testing.TB, target string) string {
-	t.Helper()
-	return i.mint(t, "dyn-runner", jwt.MapClaims{"context_kind": "target-runner", "context_id": target}, "qits:target-runner")
 }
 
 func (i *Idp) mint(t testing.TB, sub string, more jwt.MapClaims, roles ...string) string {

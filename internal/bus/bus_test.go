@@ -17,11 +17,9 @@ import (
 
 type fake struct {
 	users []string
-	pokes int
 	err   error
 }
 
-func (f *fake) Poke() { f.pokes++ }
 func (f *fake) UserDeleted(_ context.Context, id string) error {
 	f.users = append(f.users, id)
 	return f.err
@@ -30,7 +28,10 @@ func (f *fake) UserDeleted(_ context.Context, id string) error {
 func TestListeners(t *testing.T) {
 	nodes := &fake{}
 	listeners := Listeners(nodes, "dev", slog.New(slog.DiscardHandler))
-	renamed, user := listeners[0], listeners[1]
+	if len(listeners) != 1 {
+		t.Fatalf("got %d listeners, want 1", len(listeners))
+	}
+	user := listeners[0]
 	for _, l := range listeners {
 		if !l.Selects(eventstream.Frame{Environment: "dev"}) || l.Selects(eventstream.Frame{Environment: "prod"}) {
 			t.Errorf("%s: another environment", l.ConsumerID)
@@ -39,16 +40,13 @@ func TestListeners(t *testing.T) {
 	handle := func(l eventstream.Listener, payload string) error {
 		return l.Handle(t.Context(), nil, eventstream.Frame{ID: "e", Payload: payload})
 	}
-	for _, l := range listeners { // nodes-143
-		if slices.Contains(l.Names, "TargetDeleted") {
-			t.Errorf("%s hears of deleted targets, which change no node", l.ConsumerID)
+	for _, l := range listeners {
+		if slices.Contains(l.Names, "TargetDeleted") || slices.Contains(l.Names, "TargetRenamed") {
+			t.Errorf("%s hears of qits-system target events", l.ConsumerID)
 		}
 	}
 	const id = "0198c0de-0000-7000-8000-000000000001"
 	nodes.err = errors.New("no database")
-	if err := handle(renamed, `{"targetId":"`+id+`"}`); err != nil || nodes.pokes != 1 {
-		t.Errorf("%v, %d pokes", err, nodes.pokes)
-	}
 	for _, wrong := range []string{"{", "{}", `{"userId":"somebody"}`} {
 		if err := handle(user, wrong); err != nil || len(nodes.users) != 0 {
 			t.Errorf("%s: %v, %v", wrong, err, nodes.users)

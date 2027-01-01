@@ -119,7 +119,6 @@ func serviceEnv(t *testing.T, dsn, idpURL string) {
 		"QITS_CERTIFICATES_CLIENT_URL":    "https://127.0.0.1:1/a1",
 		"QITS_ENVIRONMENT":                testkit.Environment,
 		"QITS_EVENTS_URL":                 "http://127.0.0.1:1",
-		"QITS_NODES_SYSTEM_URL":           "http://127.0.0.1:1/system",
 		"QITS_RESOURCE_DB_URL":            dsn,
 		"QITS_RESOURCE_EVENTSTREAM_URL":   tempDB(t),
 		"QITS_RESOURCE_IDP_CLIENT_ID":     "test-client",
@@ -142,7 +141,7 @@ func TestTheServiceDoesNotStart(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{name: "configuration", env: map[string]string{"QITS_NODES_SYNC_EVERY": "bogus"}, want: "QITS_NODES_SYNC_EVERY"},
+		{name: "configuration", env: map[string]string{"QITS_NODES_ORPHAN_VOLUMES_FOR": "bogus"}, want: "QITS_NODES_ORPHAN_VOLUMES_FOR"},
 		{name: "idp client", env: map[string]string{"QITS_RESOURCE_IDP_CLIENT_ID": ""}, want: "no idp client configured"},
 		{name: "half a certificate pair", env: map[string]string{tlscert.EnvCertFile: cert}, want: "half a certificate pair"},
 		{name: "database", dsn: missingDB, want: "open the database"},
@@ -209,7 +208,7 @@ func TestTheCompilerOfTheAgentIsPinned(t *testing.T) {
 
 func TestStartAnswersOneOnAFailedStart(t *testing.T) {
 	serviceEnv(t, "postgres://unused", "http://127.0.0.1:1/idp")
-	t.Setenv("QITS_NODES_SYNC_EVERY", "bogus")
+	t.Setenv("QITS_NODES_ORPHAN_VOLUMES_FOR", "bogus")
 	if code := start(); code != 1 {
 		t.Fatalf("start() = %d, want 1", code)
 	}
@@ -288,7 +287,7 @@ func call(t *testing.T, client *http.Client, method, url, token string, headers 
 	return resp.StatusCode, buf.Bytes()
 }
 
-// The whole service, with its certificate and the gate on. Nothing listens at the address of qits-system.
+// The whole service, with its certificate and the gate on.
 func TestTheServiceAsItIsDeployed(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	dsn := tempDB(t)
@@ -300,7 +299,6 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 	store := storeOfAgents(t)
 	defer store.Close()
 	t.Setenv("QITS_NODES_ARTIFACTS_URL", store.URL)
-	t.Setenv("QITS_NODES_AGENT_UPDATES", "agent")
 	was := agentBuild
 	defer func() { agentBuild = was }()
 	agentBuild = filepath.Join(t.TempDir(), "agent-build")
@@ -349,7 +347,7 @@ func TestTheServiceAsItIsDeployed(t *testing.T) {
 		{"the nodes for a person", "GET", plain + "/nodes/api/nodes", person, nil, 200, "[]"},
 		{"another name over TLS", "GET", secure + "/nodes/q/health/ready", "", map[string]string{"Host": "other.qits.example.test"}, 421, ""},
 		{"a node's list, unsigned", "GET", secure + peers, "", host, 401, "agent-refused"},
-		{"a token with qits-system away", "POST", plain + "/nodes/api/join-tokens", person, map[string]string{"X-Body": `{"target":"laptop"}`}, 503, "system-unavailable"},
+		{"a token for an unknown node", "POST", plain + "/nodes/api/join-tokens", person, map[string]string{"X-Body": `{"target":"laptop"}`}, 404, "unknown-node"},
 		{"a device for somebody else by an admin", "POST", plain + "/nodes/api/devices", person, map[string]string{"X-Body": device}, 403, "owner-refused"},
 		{"the devices for another service", "GET", plain + "/nodes/api/devices", idp.Mint(t, "dev-qits-ci", "qits:system", "clients/dev-qits-ci"), nil, 403, "people-only"},
 		{"a device for somebody else by the idp", "POST", plain + "/nodes/api/devices", idp.Mint(t, testkit.QitsIdp, "qits:system", "clients/"+testkit.QitsIdp), map[string]string{"X-Body": device}, 201, `"owner":"somebody"`},

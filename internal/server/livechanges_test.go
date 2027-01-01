@@ -110,7 +110,7 @@ func TestAPageHearsWhatTheOtherTaskTells(t *testing.T) {
 	h := atHome(t)
 	h.Quiet(t)
 	was := h.Nodes
-	other := nodes.New(&nodes.Nodes{Pool: was.Pool, Targets: was.Targets, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
+	other := nodes.New(&nodes.Nodes{Pool: was.Pool, Network: was.Network, Domain: was.Domain, Now: was.Now, Random: was.Random, Log: was.Log,
 		Announce: was.Announce, Changed: was.Changed})
 	url := h.Serve(t, other, nil)
 	settings(t, h.Env, "nas") // before anybody is connected: read at ready, and not told

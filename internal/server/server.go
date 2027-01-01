@@ -124,7 +124,6 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListNodeVolumes:      readers,
 		apigen.OpListNodeConfigs:      readers,
 		apigen.OpListNodeSecrets:      readers,
-		apigen.OpAskAgentUpdate:       {runnerRole},
 		apigen.OpGetAgentRollout:      readers,
 		apigen.OpRetryAgentRollout:    writers,
 
@@ -225,7 +224,7 @@ var status = map[string]int{
 	"has-containers": 409, "has-services": 409, "has-allotments": 409, "has-leftovers": 409,
 	"unknown-terminal": 404, "container-not-running": 409, "terminal-limit-reached": 409, "terminal-unavailable": 503,
 	"public-endpoint-unsupported": 409, "not-a-public-endpoint": 409, "enrollment-not-open": 409, "hmac-mismatch": 403,
-	"rate-limited": 429, "network-full": 503, "system-unavailable": 503, "unavailable": 503,
+	"rate-limited": 429, "network-full": 503, "unavailable": 503,
 }
 
 // refused gives the answer for a refusal by its status, or the error back.

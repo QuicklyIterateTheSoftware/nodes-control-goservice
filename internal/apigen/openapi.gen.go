@@ -285,17 +285,6 @@ type AgentUpdate struct {
 	Reason *string `json:"reason"`
 }
 
-// AgentUpdateAsk is the document's schema.
-type AgentUpdateAsk struct {
-	Platform AgentPlatform `json:"platform"`
-	// The build that the installed program names, or its SHA-256 when it names none.
-	Installed string `json:"installed"`
-	// The runner is on the platform's own machine. It is the last one to update.
-	PlatformHost bool `json:"platformHost"`
-	// The offer that the runner could not carry out, as long as it has no other
-	Failed *AgentUpdateFailure `json:"failed"`
-}
-
 // OwnAgentUpdateAsk is the document's schema.
 type OwnAgentUpdateAsk struct {
 	Platform AgentPlatform `json:"platform"`
@@ -7540,59 +7529,6 @@ func PutAllowedPorts409(body Problem) PutAllowedPortsAnswer {
 	return PutAllowedPortsAnswer{apicall.JSON(409, body)}
 }
 
-// OpAskAgentUpdate is the operation askAgentUpdate.
-var OpAskAgentUpdate = apicall.Operation{ID: "askAgentUpdate", Pattern: "POST /nodes/api/nodes/{node}/agent-update"}
-
-// AskAgentUpdateCall is a call of askAgentUpdate.
-type AskAgentUpdateCall struct{ isAskAgentUpdateCall apicall.Call }
-
-// Node is the path parameter node. The id of the node's target.
-func (c AskAgentUpdateCall) Node() string { return c.isAskAgentUpdateCall.Text("path", "node") }
-
-// Body is the call's body, of at most limit bytes.
-func (c AskAgentUpdateCall) Body(limit int64) (AgentUpdateAsk, error) {
-	return apicall.Body[AgentUpdateAsk](c.isAskAgentUpdateCall, limit)
-}
-
-// ContentType is the header of that name.
-func (c AskAgentUpdateCall) ContentType() string { return c.isAskAgentUpdateCall.ContentType() }
-
-// AskAgentUpdateAnswer is an answer of askAgentUpdate. Only the functions below make one.
-type AskAgentUpdateAnswer struct{ isAskAgentUpdateAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a AskAgentUpdateAnswer) With(name, value string) AskAgentUpdateAnswer {
-	return AskAgentUpdateAnswer{a.isAskAgentUpdateAnswer.With(name, value)}
-}
-
-// AskAgentUpdate200 answers 200. What to do
-func AskAgentUpdate200(body AgentUpdate) AskAgentUpdateAnswer {
-	return AskAgentUpdateAnswer{apicall.JSON(200, body)}
-}
-
-// AskAgentUpdate400 answers 400. invalid-request: the message says what is wrong
-func AskAgentUpdate400(body Problem) AskAgentUpdateAnswer {
-	return AskAgentUpdateAnswer{apicall.JSON(400, body)}
-}
-
-// AskAgentUpdate401 answers 401. Not signed in
-func AskAgentUpdate401() AskAgentUpdateAnswer { return AskAgentUpdateAnswer{apicall.Empty(401)} }
-
-// AskAgentUpdate403 answers 403. The caller has none of the roles
-func AskAgentUpdate403() AskAgentUpdateAnswer { return AskAgentUpdateAnswer{apicall.Empty(403)} }
-
-// AskAgentUpdate404 answers 404. unknown-node: the target has not joined, or the caller is
-// not its runner
-func AskAgentUpdate404(body Problem) AskAgentUpdateAnswer {
-	return AskAgentUpdateAnswer{apicall.JSON(404, body)}
-}
-
-// AskAgentUpdate503 answers 503. unavailable: the service has not found the agent that was
-// built with it
-func AskAgentUpdate503(body Problem) AskAgentUpdateAnswer {
-	return AskAgentUpdateAnswer{apicall.JSON(503, body)}
-}
-
 // OpGetAgentRollout is the operation getAgentRollout.
 var OpGetAgentRollout = apicall.Operation{ID: "getAgentRollout", Pattern: "GET /nodes/api/agent-rollout"}
 
@@ -9668,8 +9604,7 @@ func CreateJoinToken401() CreateJoinTokenAnswer { return CreateJoinTokenAnswer{a
 // CreateJoinToken403 answers 403. The caller has none of the roles
 func CreateJoinToken403() CreateJoinTokenAnswer { return CreateJoinTokenAnswer{apicall.Empty(403)} }
 
-// CreateJoinToken404 answers 404. unknown-node: there is no such node, and qits-system has no
-// such target
+// CreateJoinToken404 answers 404. unknown-node: there is no such node
 func CreateJoinToken404(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(404, body)}
 }
@@ -9683,9 +9618,8 @@ func CreateJoinToken409(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(409, body)}
 }
 
-// CreateJoinToken503 answers 503. system-unavailable: the node is not known here, and
-// qits-system cannot be asked whether it has a new target of this name (with create it is not
-// needed); unavailable: no release of the agent has been read yet (Retry-After: 60)
+// CreateJoinToken503 answers 503. unavailable: no release of the agent has been read yet
+// (Retry-After: 60)
 func CreateJoinToken503(body Problem) CreateJoinTokenAnswer {
 	return CreateJoinTokenAnswer{apicall.JSON(503, body)}
 }
@@ -12362,9 +12296,6 @@ type NodesEndpoints interface {
 	// PutAllowedPorts answers PUT /nodes/api/nodes/{node}/allowed-ports.
 	// Say which ports the other nodes may open on a node
 	PutAllowedPorts(ctx context.Context, call PutAllowedPortsCall) (PutAllowedPortsAnswer, error)
-	// AskAgentUpdate answers POST /nodes/api/nodes/{node}/agent-update.
-	// What the runner of a node is to do about the agent there
-	AskAgentUpdate(ctx context.Context, call AskAgentUpdateCall) (AskAgentUpdateAnswer, error)
 	// GetAgentRollout answers GET /nodes/api/agent-rollout.
 	// How far the update of the agents is, and what has stopped it
 	GetAgentRollout(ctx context.Context, call GetAgentRolloutCall) (GetAgentRolloutAnswer, error)
@@ -12531,10 +12462,6 @@ func RegisterNodes(mux apicall.Mux, h NodesEndpoints, gate apicall.Gate, fail ap
 	mux.Handle(OpPutAllowedPorts.Pattern, gate(OpPutAllowedPorts, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutAllowedPorts(ctx, PutAllowedPortsCall{c})
 		return a.isPutAllowedPortsAnswer, err
-	}, options...)))
-	mux.Handle(OpAskAgentUpdate.Pattern, gate(OpAskAgentUpdate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.AskAgentUpdate(ctx, AskAgentUpdateCall{c})
-		return a.isAskAgentUpdateAnswer, err
 	}, options...)))
 	mux.Handle(OpGetAgentRollout.Pattern, gate(OpGetAgentRollout, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgentRollout(ctx, GetAgentRolloutCall{c})

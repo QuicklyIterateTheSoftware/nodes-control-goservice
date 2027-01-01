@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
-	"time"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,7 +15,10 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/store"
 )
 
-// The list of nodes is this service's own (nodes-143): a node is created, renamed and deleted here, with or without a target in qits-system.
+// label is a DNS label.
+var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// The list of nodes is this service's own (nodes-143): a node is created, renamed and deleted here.
 
 // ErrNodeNameTaken is of a name that another node has, or is to have once it is free.
 var ErrNodeNameTaken = refusal("name-taken", "another node has this name")
@@ -47,16 +51,6 @@ func (t *tx) addNode(ctx context.Context, id, name string) error {
 	return t.tell(ctx, changeName, id)
 }
 
-// lookForTarget reads the targets before a node is made, so that a new target of its name is that node and not a second one, with the id
-// that qits-system knows. Without qits-system it goes on: Sync finds the target by its name later.
-func (n *Nodes) lookForTarget(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if err := n.Sync(ctx); err != nil {
-		n.Log.InfoContext(ctx, "a node is made without a look at the targets", "error", err)
-	}
-}
-
 // newNode makes a node, which no machine is yet.
 func (n *Nodes) newNode(ctx context.Context, t *tx, name, by string) (id string, err error) {
 	if err := t.freeName(ctx, name, ""); err != nil {
@@ -77,7 +71,6 @@ func (n *Nodes) Create(ctx context.Context, name, by string) (out apigen.Node, e
 	if err := validName(name); err != nil {
 		return out, err
 	}
-	n.lookForTarget(ctx)
 	err = n.write(ctx, func(t *tx) error {
 		id, err := n.newNode(ctx, t, name, by)
 		if err != nil {
@@ -302,4 +295,71 @@ func (n *Nodes) drop(ctx context.Context, t *tx, node store.Node) error {
 	}
 	_, err = t.change(ctx)
 	return err
+}
+
+// rename gives every node the name that it is to have (target_name) as its DNS name, if that is a DNS label and no other node has it. A node
+// that has a name already keeps it against one that wants it.
+func (n *Nodes) rename(ctx context.Context, t *tx) error {
+	nodes, err := t.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	owner := map[string]string{}
+	for _, node := range nodes {
+		if node.Name != nil && *node.Name == node.TargetName {
+			owner[*node.Name] = node.ID
+		}
+	}
+	type naming struct {
+		node store.Node
+		to   store.SetNameParams
+	}
+	var changed []naming
+	for _, node := range nodes {
+		name, problem := &node.TargetName, (*string)(nil)
+		if !label.MatchString(node.TargetName) {
+			name, problem = nil, text(apigen.NameProblemNotADnsLabel)
+		} else if id, taken := owner[node.TargetName]; taken && id != node.ID {
+			name, problem = nil, text(apigen.NameProblemInUse)
+		} else {
+			owner[node.TargetName] = node.ID
+		}
+		if deref(name) == deref(node.Name) && deref(problem) == deref(node.NameProblem) {
+			continue
+		}
+		changed = append(changed, naming{node, store.SetNameParams{ID: node.ID, Name: name, NameProblem: problem}})
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	revision, err := t.change(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range changed { // two nodes can swap their names, so all are given up first
+		if err := t.SetName(ctx, store.SetNameParams{ID: c.node.ID, Name: nil, NameProblem: text(apigen.NameProblemInUse), Revision: revision}); err != nil {
+			return err
+		}
+	}
+	for _, c := range changed {
+		c.to.Revision = revision
+		if err := t.SetName(ctx, c.to); err != nil {
+			return err
+		}
+		if err := t.tell(ctx, changeName, c.node.ID); err != nil {
+			return err
+		}
+		if c.to.NameProblem != nil {
+			n.Log.WarnContext(ctx, "a node has no name, because its target's name cannot be one", "node", c.node.ID,
+				"target", strings.ToValidUTF8(c.node.TargetName, ""), "problem", *c.to.NameProblem, "before", orNone(c.node.Name))
+		} else {
+			n.Log.InfoContext(ctx, "a node has a new name", "node", c.node.ID, "name", *c.to.Name, "before", orNone(c.node.Name))
+		}
+	}
+	return nil
+}
+
+func text(p apigen.NameProblem) *string {
+	s := p.String()
+	return &s
 }

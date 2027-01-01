@@ -30,7 +30,6 @@ How the agents build and choose the paths between them is in section 10. The con
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
 | qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
 | a service that uses the mirror of a node, or cleans up the registry | control service | `GET /nodes/api/mirrors`, `GET /nodes/api/nodes/<node>/mirror` and `GET /nodes/api/pins/images` (section 23) | a token with one of the platform's roles |
-| runner of qits-system on a node | control service | `POST /nodes/api/nodes/<own target's id>/agent-update` (section 12), and the download above | its token of the platform, with the role `qits:target-runner` |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
 - The agent has two processes. The first one makes the network and is what sections 3 to 13 mean by "the agent". The second
@@ -907,9 +906,7 @@ the container runs on, as only a process in it was killed. For one container or 
 
 ## 12. Updates of the agent
 
-Two can do it: the runner of qits-system, which is on every target, and the agent itself with a third process, its **updater**
-(section 12.1). Only the control service hands out offers, and to one of the two. Neither installs an agent where there is none, or
-starts one that somebody stopped. Until 12.1 this section is about the runner. The order and the stop are the same for both, and 12.2 says who gets the offers.
+The agent updates itself with a third process, its **updater** (`nodes-agent-update.service`, section 12.1). Only the control service hands out offers. It does not install an agent where there is none, or start one that somebody stopped.
 
 **The build.** A release names itself in `nodes-agent version`, and what it was made of in the text
 `nodes-agent-build:<64 hexadecimal digits>` inside the program. That build is the same in every release that does not
@@ -918,12 +915,11 @@ change the agent, so nothing restarts for one. A program without that text count
 **Which release.** The control service offers the agent that was built with it, in the newest release that has it, and no
 other. So a later release changes no agent before its own control service runs: not while its deployment is held, and not
 when it fails. The one exception is a revert after a rollback of the control service, see below. "The new build" below is that of the running service. When it cannot find this agent in the store, or
-has not looked yet, the question gets `503`, and `GET /nodes/api/agent-rollout` says `unavailable`.
+has not looked yet, the updater gets `wait`, and `GET /nodes/api/agent-rollout` says `unavailable`.
 
-**After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its runner
+**After the control service was put back** to an earlier release, a node with the agent of the later one keeps it. Its updater
 gets `wait` with that reason, nobody waits for the node, and the rollout shows it as `current`. Such an agent goes back only
-with a later release, whose number is higher and whose agent is the earlier one. A runner that still waits for the report of the later agent
-gets `current` without `confirmed` until that one has reported, and so puts it back when it does not.
+with a later release, whose number is higher and whose agent is the earlier one.
 
 **The limits of a rollback of the control service** (nodes-78). Read them before you roll it back, and before you release while it is rolled back:
 
@@ -932,35 +928,7 @@ gets `current` without `confirmed` until that one has reported, and so puts it b
   the later agent then get the earlier one, one after the other. **Until the nodes may change, publish no revert.**
 - **What heals it: release the later version anew.** To start its service again is not enough: the revert has the higher number, so the nodes that got it keep the
   earlier agent and show `current`. The new release has a higher number still, and reaches all nodes once a service with its agent runs.
-- **The release that is put back to must itself know what to say to a runner that still waits for the report:** 2026.1229.25310 or later. One before it answers `wait`, which
-  ends the watch: a new agent that has no contact stays, and shows `current`. **So do not roll back while `qits nodes update show` has a node at `installing`.** The agent's own
-  updater (12.1) does not ask the service whether to put an agent back.
-- **A service that does not find its own agent in the store answers the runner `503`,** as after a rollback by several releases, when the store has only later ones. Until the runner gets
-  an answer again, it puts back no agent for missing contact. One that does not stay up it still puts back.
-
-**The question.** Every 5 minutes: `POST /nodes/api/nodes/<id of its own target>/agent-update`
-
-```json
-{ "platform": "linux-amd64", "installed": "<build>", "platformHost": false,
-  "failed": { "offeredAt": "2026-12-24T09:00:00Z", "reason": "it did not stay up and was put back" } }
-```
-
-`failed` is `null`, or the offer that the runner could not carry out, for as long as it gets no other one.
-
-| `state` | The runner |
-|---|---|
-| `current` | does nothing. After an update it asks until `confirmed`, which is when the new agent has reported and no problem was |
-| `wait` | asks again later. `reason` says for whom it waits |
-| `install` | downloads the program, compares its SHA-256 with `sha256`, installs it, and puts the old one back when it does not stay up. It does nothing when it has failed with this same `offeredAt` |
-
-With `expectReport` the old agent called the control service lately. When the new one is not `confirmed` within 2 minutes in
-which **the runner itself reached the control service all the time**, the old one is put back as well. While the service
-does not answer the runner, nothing is put back for that reason.
-
-**The proof.** The runner tells of the new build (`installed`) only when systemd has not restarted the new agent within 90
-seconds of its start (`NRestarts`). Otherwise it puts the old program back together with its unit. So the watchdog of the
-agent, which ends one that hangs after 30 seconds, counts as well, but only while the node has routes to a shared network. While the runner swaps the files,
-`/usr/local/bin/nodes-agent.swap` marks it; `nodes-agent uninstall` removes that file too.
+- **The agent's own updater (12.1) does not ask the service whether to put an agent back.**
 
 **The order.** One node after the other, with a canary guard and older-version-first catch-up (nodes-155):
 
@@ -1001,7 +969,7 @@ that the oldest supported release reads (`internal/agent/oldstate_test.go`).
 
 `nodes-agent-update.service` runs `nodes-agent update` from a file of its own, the **keeper**: a copy of the last program that has proven
 itself (`internal/agent/update`). The start of the network process installs it where it is missing or does not work. It is there from the first release that has it, and does
-nothing until the control service offers it something. By default that service offers new builds to the updaters, and with `QITS_NODES_AGENT_UPDATES=runner` to the runners (12.2).
+nothing until the control service offers it something.
 
 **The question.** Every 5 minutes, signed as in 4.1: `POST /nodes/api/agent/update`
 
@@ -1010,7 +978,7 @@ nothing until the control service offers it something. By default that service o
   "failed": { "offeredAt": "2026-12-29T09:00:00Z", "reason": "it had no contact with the control service within 3 minutes; the old one was put back, and works" } }
 ```
 
-The answer has the fields that the runner gets. The updater reads `state`, `reason` and, with `install`, `version`, `build`, `sha256` and
+The updater reads `state`, `reason` and, with `install`, `version`, `build`, `sha256` and
 `offeredAt`, which must all be there. The program comes from `GET /join/nodes-agent/<platform>`, over the same connection.
 
 - `failed` is told again with each question until there is an offer with another `offeredAt`. The same offer is not tried again after it.
@@ -1061,26 +1029,13 @@ on without the lock.**
 mark, and in both files `status.json` the fields `version`, `service` (`ok`), `lastContact`, `writtenAt` and `paths[].way`. And what every new program needs of an old
 updater: the place of the lock, and `life.json`.
 
-### 12.2 Who gets the offers
+### 12.2 Rollout status and updater notes
 
-`QITS_NODES_AGENT_UPDATES` says who is to update the agents: `agent`, the default, or `runner`. The way back to the runners is the revert
-of the release that made `agent` the default: neither of the two changes the agent, so no node restarts it for them. For each node the service notes which of the two does it
-now, and **only that one gets offers**. The other one gets `wait` (the runner `current`, when it has the newest build). It changes hands
-
-- with a question of the one that does it now, when the other one is wanted. Whoever asks is at no update, and is told to wait in the same moment. A runner
-  that waits for the report of the new agent keeps it until then. An updater gets it only when it has asked within 15 minutes, so a node without one stays with its runner;
-- with a question of the other one, when it is wanted and no offer is open. A runner that has installed its last offer and has asked within 15 minutes is waited
-  for: it may not know yet that the new agent has reported;
-- when only the other one has asked for an hour without a pause of 15 minutes, as when somebody has switched the updater off. No update takes that long.
-
-An offer that failed, or that is open after that hour, does not go to the other one: it stops the update as before, and `qits nodes update retry` gives the
-new one an offer of its own. With `runner`, a node whose runner is there works exactly as before, whatever its updater asks. A node without a runner gets nothing then.
-
-**Who it is, and whether the updater runs,** is in `GET /nodes/api/agent-rollout` and `qits nodes update show`, for each node: `updatedBy` is the one that updates it now, and
-`updaterAskedAt` is when its own updater last asked, also with `runner` and without a release to offer. Every question of an updater counts for that, also one that is not `proven`.
+**Whether the updater runs** is in `GET /nodes/api/agent-rollout` and `qits nodes update show`, for each node: `updatedBy` is `agent` (or `runner` for legacy rows from before `nodes-170`), and
+`updaterAskedAt` is when its own updater last asked, even without a release to offer. Every question of an updater counts for that, also one that is not `proven`.
 It is kept apart from what decides about the offers (table `agent_updater_question`), and decides nothing. A new `join` forgets it.
 
-- `platformHost` is only ever said by the runner, and stays when the updater takes over.
+- `platformHost` stays in `agent_update` for nodes marked as the platform's own machine.
 - Without a release to offer the updater gets `wait`, not `503`: after a refusal it would ask only every 30 minutes.
 - A node whose agent is there and whose updater has not asked is waited for 35 minutes, for the same reason.
 - When the build changes while an updater may be at the one before, no other node begins until it has asked again, for 15 minutes at most.
@@ -3100,14 +3055,6 @@ A name is a DNS label, so 1 to 63 characters of `a-z`, `0-9` and `-`, with none 
 
 **Nothing on the machine is removed.** The answer, `{"id", "target", "volumes", "containers"}`, names what is still there as far as was known: nothing for a machine that had left the network, so delete a node without removing it first. The agent, the
 images and the directories below `/srv` stay too. The agent is not heard any more; `sudo nodes-agent uninstall` takes it away.
-
-**While qits-system has targets**, both lists agree in one direction:
-
-- A new target gives a node, with the target's id. When a node of its name is there and has no target, that node is the target's, and no second one is made.
-- A deleted target changes nothing here. A deleted node does not come back with its target.
-- A node follows the new name of its target until it is renamed here. From then on its name here counts, and that of the target stays as it was.
-- When another node has the new name of the target, the node keeps its name of before, and a warning is logged. It follows once the name is free.
-- The calls take the id of the target for the node too, also where the two differ.
 
 ## 26. Public-endpoint nodes
 

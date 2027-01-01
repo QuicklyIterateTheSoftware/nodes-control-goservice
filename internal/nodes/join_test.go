@@ -94,7 +94,7 @@ func TestTheKeyEndsNoLaterThanTheNeedForThePublicAddress(t *testing.T) {
 	e.Sync(t, "laptop")
 	ctx := t.Context()
 	var ended []string
-	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Targets: e.System, Network: nodes.Default, Domain: testkit.Domain,
+	other := nodes.New(&nodes.Nodes{Pool: e.Pool, Network: nodes.Default, Domain: testkit.Domain,
 		Now: ticking{e.Clock}.Now, Random: e.Random, Log: e.Nodes.Log, EndKey: func(id string, _ time.Time) { ended = append(ended, id) }})
 	token, err := other.Invite(ctx, "laptop", false, time.Hour, nil, "a test", nil, func(context.Context, string) error { return nil })
 	if err != nil {

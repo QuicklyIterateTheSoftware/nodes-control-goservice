@@ -28,7 +28,6 @@ import (
 	"qits.wohlben.eu/nodes-control-goservice/internal/programs"
 	"qits.wohlben.eu/nodes-control-goservice/internal/release"
 	"qits.wohlben.eu/nodes-control-goservice/internal/server"
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/migrations"
 	"qits.wohlben.eu/public-ingress-golib"
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -127,7 +126,6 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	idpClient := &idp.Client{Base: cfg.IdpURL, ID: os.Getenv("QITS_RESOURCE_IDP_CLIENT_ID"), Secret: os.Getenv("QITS_RESOURCE_IDP_CLIENT_SECRET"), HTTP: systemHTTP(nil)}
 	network := nodes.New(&nodes.Nodes{
 		Pool:    pool,
-		Targets: &system.Client{Base: cfg.SystemURL, HTTP: systemHTTP(tokens)},
 		Network: nodes.Default,
 		Domain:  cfg.Domain,
 		Now:     time.Now,
@@ -136,7 +134,6 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 		OrphanVolumesFor: cfg.OrphanVolumesFor,
 		RemoveUnused:     cfg.RemoveUnused,
-		OwnUpdates:       cfg.OwnUpdates,
 		UnusedImagesFor:  cfg.UnusedImagesFor,
 		Core:             nodes.CoreServices{Owner: cfg.Deployer(), Names: strings.Split(cfg.CoreServices, ",")},
 		Orchestrator:     cfg.Orchestrator(),
@@ -186,14 +183,9 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	} else {
 		log.Info("this service offers the agent that was built with it, and no other", "build", own)
 	}
-	if cfg.OwnUpdates {
-		log.Info("the agents update themselves")
-	} else {
-		log.Info("the runners of qits-system update the agents")
-	}
+	log.Info("the agents update themselves")
 	agents := &programs.Programs{Own: own, Base: cfg.StoreURL, HTTP: artifactsHTTP(tokens), Log: log}
 	go agents.Keep(ctx, 5*time.Minute)
-	go network.KeepSynced(ctx, cfg.SyncEvery, 15*time.Second)
 	go network.KeepEnding(ctx, 30*time.Second)
 	go network.KeepCleaningUp(ctx, time.Minute)
 	go network.KeepDiskHistoryPruned(ctx, time.Hour)

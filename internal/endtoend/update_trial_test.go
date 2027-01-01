@@ -139,7 +139,6 @@ func newTrial(t *testing.T, dir string) *trial {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.e.Nodes.OwnUpdates = true
 	r.e.Store.Real = func(string) (programs.Program, bool) {
 		r.mu.Lock()
 		p := r.offered

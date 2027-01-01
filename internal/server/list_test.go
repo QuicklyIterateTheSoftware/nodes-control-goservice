@@ -2,16 +2,14 @@ package server_test
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/nodes-control-goservice/internal/system"
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
 )
 
-// The list of nodes is that of this service, with or without targets in qits-system (nodes-143).
+// The list of nodes is that of this service (nodes-143).
 
 const nodesPath = "/nodes/api/nodes"
 
@@ -42,91 +40,13 @@ func listed(t *testing.T, e *testkit.Env) (out []string) {
 	return out
 }
 
-func set(t *testing.T, e *testkit.Env, targets ...system.Target) {
-	t.Helper()
-	e.System.Set(targets...)
-	if err := e.Nodes.Sync(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestADeletedTargetLeavesItsNode(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "alpha", "laptop")
-	e.Gateway(t, "alpha")
-	alpha := withDocker(t, e, 1, "alpha", 4000)
-	put(t, e, cid(1), request(1000, nil))
-	alpha.take(t)
-	alpha.containers = []any{reported(cid(1), 1, "running", nil)}
-	alpha.report(t)
-	token := e.Token(t, "laptop")
-	before, dns := get(t, e, "alpha"), names(t, e)
-
-	e.Sync(t) // qits-system has no target any more
-	if after := get(t, e, "alpha"); after.ID != before.ID || str(after.Name) != "alpha" || str(after.Address) != str(before.Address) || str(after.PublicKey) != str(before.PublicKey) {
-		t.Errorf("before %+v, after %+v", before, after)
-	}
-	equal(t, names(t, e), dns)
-	if c := view(t, e, cid(1)); c.State != "running" || c.Wanted != "running" {
-		t.Errorf("its container: %+v", c)
-	}
-	if out := alpha.take(t); len(out.Containers) != 1 {
-		t.Errorf("its agent gets %+v", out.Containers)
-	}
-	e.Must(t, "", "POST", "/join", join(token, "laptop"), nil) // an invitation still works
-	if strings.Contains(e.Log.String(), "a node is deleted") {
-		t.Error("a node is deleted")
-	}
-
-	// The machine gets a target again, of another id: it is the same node.
-	set(t, e, system.Target{ID: testkit.ID(7), Name: "alpha"})
-	equal(t, listed(t, e), []string{testkit.ID(1) + " alpha", testkit.ID(2) + " laptop"})
-	if n := get(t, e, testkit.ID(7)); n.ID != testkit.ID(1) {
-		t.Errorf("the id of its target finds %s", n.ID)
-	}
-}
-
-func TestATargetAndItsMachineAreOneNode(t *testing.T) {
-	e := testkit.Start(t)
-	// Made here first.
-	box := createNode(t, e, "box")
-	set(t, e, system.Target{ID: testkit.ID(1), Name: "box"}, system.Target{ID: testkit.ID(2), Name: "laptop"})
-	equal(t, listed(t, e), []string{box.ID + " box", testkit.ID(2) + " laptop"})
-	// A target that nobody has read yet: the node gets its id.
-	e.System.Set(system.Target{ID: testkit.ID(1), Name: "box"}, system.Target{ID: testkit.ID(2), Name: "laptop"}, system.Target{ID: testkit.ID(3), Name: "new"})
-	e.Refused(t, 409, "name-taken", admin, "POST", nodesPath, map[string]any{"name": "new"})
-	if n := get(t, e, "new"); n.ID != testkit.ID(3) {
-		t.Errorf("%+v", n)
-	}
-	// Made by a process from before this, which knows nothing of system_target.
-	e.Exec(t, "INSERT INTO node (id, target_name, name, revision) VALUES ($1, 'old', 'old', 0)", testkit.ID(4))
-	set(t, e, system.Target{ID: testkit.ID(4), Name: "older"})
-	if n := get(t, e, testkit.ID(4)); str(n.Name) == "null" || count(t, e, "node") != 4 {
-		t.Errorf("%+v", n)
-	}
-	if n := len(listed(t, e)); n != 4 {
-		t.Errorf("%d nodes", n)
-	}
-	// Two targets of one name are still two nodes.
-	set(t, e, system.Target{ID: testkit.ID(5), Name: "twin"}, system.Target{ID: testkit.ID(6), Name: "twin"})
-	if n := len(listed(t, e)); n != 6 {
-		t.Errorf("%d nodes", n)
-	}
-}
-
 func TestWhoNamesANode(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha", "beta")
 	e.Join(t, "alpha", "alpha")
 	address := get(t, e, "alpha").Address
-	e.Sync(t, "first", "beta") // until it is renamed here, the target names it
-	if n := get(t, e, "first"); n.ID != testkit.ID(1) || str(n.Name) != "first" {
-		t.Errorf("%+v", n)
-	}
-	rename(t, e, "first", "mine")
+	rename(t, e, "alpha", "mine")
 	equal(t, names(t, e), []string{"mine private " + str(address)})
-	e.Sync(t, "first", "beta")
-	e.Sync(t, "second", "beta") // from then on, only this service does
 	if n := get(t, e, testkit.ID(1)); str(n.Name) != "mine" || n.Target != "mine" || str(n.Address) != str(address) {
 		t.Errorf("%+v", n)
 	}
@@ -142,10 +62,9 @@ func TestWhoNamesANode(t *testing.T) {
 	e.Refused(t, 409, "name-taken", admin, "POST", nodesPath, map[string]any{"name": "beta"})
 }
 
-// All of a machine's life here, while qits-system does not answer.
-func TestANodeNeedsNoSystem(t *testing.T) {
+// All of a machine's life here.
+func TestANodeLifecycle(t *testing.T) {
 	e := testkit.Start(t)
-	e.System.Fail(errors.New("qits-system did not answer"))
 	invite := func(body map[string]any) (out struct {
 		Token string
 		Node  node
@@ -245,31 +164,6 @@ func (m *machine) manages(t *testing.T, volumes ...string) {
 	m.Must(t, "", "PUT", wantedPath, body, nil, m.headers(t)...)
 }
 
-// Another node has the new name of a target: both nodes keep theirs, in the DNS too.
-func TestATargetTakesNoNameOfAnotherNode(t *testing.T) {
-	e := testkit.Start(t)
-	e.Sync(t, "alpha", "beta", "gamma")
-	e.Join(t, "alpha", "alpha")
-	address := str(get(t, e, "alpha").Address)
-	box := createNode(t, e, "box")
-	e.Sync(t, "box", "beta", "gamma")
-	if n := get(t, e, testkit.ID(1)); str(n.Name) != "alpha" || n.Target != "alpha" || get(t, e, "box").ID != box.ID {
-		t.Errorf("%+v", n)
-	}
-	equal(t, names(t, e), []string{"alpha private " + address})
-	if !strings.Contains(e.Log.String(), "a node keeps its name") {
-		t.Error("it is not logged")
-	}
-	// Whoever wanted the name that is kept now does not get it either.
-	e.Sync(t, "box", "alpha", "beta")
-	equal(t, listed(t, e), []string{testkit.ID(1) + " alpha", testkit.ID(2) + " beta", box.ID + " box", testkit.ID(3) + " gamma"})
-	// The name is free.
-	rename(t, e, "box", "case")
-	e.Sync(t, "box", "alpha", "beta")
-	equal(t, listed(t, e), []string{testkit.ID(2) + " alpha", testkit.ID(3) + " beta", testkit.ID(1) + " box", box.ID + " case"})
-	equal(t, names(t, e), []string{"box private " + address})
-}
-
 func TestANodeIsDeleted(t *testing.T) {
 	e := testkit.Start(t)
 	e.Sync(t, "alpha", "beta")
@@ -315,15 +209,13 @@ func TestANodeIsDeleted(t *testing.T) {
 	}
 	e.Refused(t, 401, "agent-refused", "", "GET", "/nodes/api/agent/peers", nil, alpha.headers(t)...)
 
-	// Its target is still there, and does not bring it back. A new node may have the name.
-	e.Sync(t, "alpha", "beta")
+	// A new node may have the name after deletion.
 	equal(t, listed(t, e), []string{testkit.ID(2) + " beta"})
 	e.Must(t, admin, "DELETE", entry("beta"), nil, nil)
 	e.Refused(t, 403, "token-refused", "", "POST", "/join", join(token, "beta"))
 	if n := createNode(t, e, "alpha"); n.ID == testkit.ID(1) || n.Address != nil {
 		t.Errorf("%+v", n)
 	}
-	e.Sync(t, "alpha", "beta")
 	if list := listed(t, e); len(list) != 1 {
 		t.Errorf("%q", list)
 	}
