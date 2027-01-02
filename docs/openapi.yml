@@ -1163,12 +1163,13 @@ components:
         readOnly: { type: boolean }
     Device:
       type: object
-      required: [id, owner, name, publicKey, address, managed, createdAt, createdBy, lastSeenAt, removedAt, removedBy, removedReason]
+      required: [id, owner, name, client, publicKey, address, managed, createdAt, createdBy, lastSeenAt, removedAt, removedBy, removedReason]
       description: "A phone or a WireGuard client. It is no node: no list of nodes has it, and nothing is placed on one."
       properties:
         id: { type: string, format: uuid }
         owner: { type: string, description: "Whose it is: the subject of a person at the idp, or of an agent with admin rights." }
         name: { type: string }
+        client: { type: string, description: "Client type or application slug (lower-case letters, digits and inner hyphens), e.g. wireguard or qits-app." }
         publicKey: { type: string, description: "Its WireGuard public key. The private one never comes here." }
         address: { type: string, description: "In 100.99.0.0/24. Of a removed device the one it had, which another one can have now." }
         managed: { type: boolean, description: "It keeps its config current itself, as the qits app does." }
@@ -1247,7 +1248,8 @@ components:
       type: object
       required: [name, publicKey]
       properties:
-        name: { type: string, minLength: 1, maxLength: 63, description: "Lower-case letters, digits and inner hyphens. Each owner has a name once." }
+        name: { type: string, minLength: 1, maxLength: 63, description: "Lower-case letters, digits and inner hyphens. Each owner has a (name, client) pair once." }
+        client: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", description: "Client type or application slug (lower-case letters, digits and inner hyphens), e.g. wireguard or qits-app. Callers should always send client explicitly; omitting it is a rolling-rollout fallback that defaults to qits-app when managed is true and wireguard otherwise." }
         publicKey: { type: string, minLength: 44, maxLength: 44, description: "Its WireGuard public key, base64. The device makes the pair and keeps the private one." }
         owner: { type: string, minLength: 1, maxLength: 128, description: "Whose it is, the subject at the idp. Left out: the caller's. Only qits-idp may name somebody else, and has to." }
         id: { type: string, format: uuid, description: "For a device that has an id already, from the network before this one. Left out: a new one." }
@@ -6096,7 +6098,7 @@ paths:
           removed: { option: --removed }
         output:
           rows: devices
-          columns: &devices [id, name, owner, address, managed, lastSeenAt, createdAt, removedAt, publicKey]
+          columns: &devices [id, name, client, owner, address, managed, lastSeenAt, createdAt, removedAt, publicKey]
       x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
       parameters:
       - name: owner
@@ -6109,7 +6111,7 @@ paths:
         schema: { type: boolean, default: false }
       responses:
         "200":
-          description: The devices, by owner and name
+          description: The devices, by owner, name and client
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeviceList" }
@@ -6127,7 +6129,7 @@ paths:
     post:
       summary: Add a device
       description: >-
-        It can connect once the entrance is on. The same owner and key again get the device that is there already, whatever name is asked for.
+        It can connect once the entrance is on. The same owner and key again get the device that is there already, whatever name, client and managed are asked for.
         A key of a removed device is refused for ever.
       operationId: createDevice
       tags: [Devices]
@@ -6144,6 +6146,7 @@ paths:
         - qits devices add --name macbook --public-key 'bm9kZS1rZXktb2YtYm94LTAwMDAwMDAwMDAwMDAwMDA='
         args:
           body.name: { option: --name }
+          body.client: { option: --client }
           body.publicKey: { option: --public-key }
           body.owner: { option: --owner }
         output:
@@ -6177,7 +6180,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name; too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner was deleted"
+          description: "key-removed: a device with this key was removed; key-in-use: a node, a device of another owner or one with another id has this key; id-in-use: another device or a node has or had this id; name-taken: the owner has a device of this name for this client already; too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner was deleted"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -1,7 +1,7 @@
 -- name: ListDevices :many
 -- Without an owner those of all. Removed ones only when asked for.
 SELECT * FROM device WHERE (sqlc.narg(owner)::text IS NULL OR owner = sqlc.narg(owner)) AND (sqlc.arg(removed)::boolean OR removed_at IS NULL)
-ORDER BY owner, name, created_at, id;
+ORDER BY owner, name, client, created_at, id;
 
 -- name: GetDevice :one
 SELECT * FROM device WHERE id = $1;
@@ -10,7 +10,7 @@ SELECT * FROM device WHERE id = $1;
 SELECT * FROM device WHERE public_key = $1;
 
 -- name: InsertDevice :one
-INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;
+INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
 
 -- name: RemoveDevice :one
 UPDATE device SET removed_at = $2, removed_by = $3, removed_reason = $4 WHERE id = $1 RETURNING *;

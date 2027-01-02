@@ -90,6 +90,7 @@ type removed struct {
 	DeviceID  string `json:"deviceId"`
 	Owner     string `json:"owner"`
 	Name      string `json:"name"`
+	Client    string `json:"client"`
 	PublicKey string `json:"publicKey"`
 	Address   string `json:"address"`
 	Reason    string `json:"reason"`
@@ -99,8 +100,8 @@ type removed struct {
 func Removed(to Publisher) func(context.Context, apigen.Device) error {
 	return func(ctx context.Context, d apigen.Device) error {
 		return publish(ctx, to, eventstream.Event{
-			Name: DeviceRemoved, OccurredAt: *d.RemovedAt, Description: fmt.Sprintf("the device %s is removed", d.Name),
-			Payload: removed{DeviceID: d.ID, Owner: d.Owner, Name: d.Name, PublicKey: d.PublicKey, Address: d.Address, Reason: d.RemovedReason.String()},
+			Name: DeviceRemoved, OccurredAt: *d.RemovedAt, Description: fmt.Sprintf("the device %s/%s is removed", d.Name, d.Client),
+			Payload: removed{DeviceID: d.ID, Owner: d.Owner, Name: d.Name, Client: d.Client, PublicKey: d.PublicKey, Address: d.Address, Reason: d.RemovedReason.String()},
 		})
 	}
 }

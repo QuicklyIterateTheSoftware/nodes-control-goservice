@@ -1,4 +1,4 @@
 {
   "code": "name-taken",
-  "message": "the owner has a device of this name already"
+  "message": "the owner has a device of this name for this client already"
 }

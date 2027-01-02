@@ -48,7 +48,10 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 		"a device of a person" + byAdmin:                                             as(admin, func() { network(); add(personID) }),
 		"a device of a person" + byService:                                           as(theIdp, func() { network(); add(personID) }),
 		"a device of another person, asked by a person":                              as(person, func() { network(); add(otherPersonID) }),
-		"a device of a person, asked by the person who adds another one of its name": as(person, func() { network(); add(personID) }),
+		"a device of a person, asked by the person who adds another one of its name": as(person, func() {
+			network()
+			e.Must(t, "person "+personID, "POST", "/nodes/api/devices", map[string]any{"name": "phone", "client": "wireguard", "publicKey": testkit.Key("phone"), "owner": personID, "id": deviceID, "managed": false}, nil)
+		}),
 		"a device of a person, asked by an admin who adds another one with its id":   as(admin, func() { network(); add(personID) }),
 		"a device of another person, asked by a person who adds one for them": func() map[string]any {
 			out := as(person, func() { network(); add(otherPersonID) })()

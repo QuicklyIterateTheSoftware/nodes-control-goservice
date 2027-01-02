@@ -30,7 +30,7 @@ var (
 	ErrKeyRemoved      = refusal("key-removed", "the device with this key was removed, and the key never gets in again: make a new pair on the device")
 	ErrDeviceKeyInUse  = refusal("key-in-use", "this public key is in use already: make a new pair on the device")
 	ErrDeviceIDInUse   = refusal("id-in-use", "this id is or was in use: leave it out for a new one")
-	ErrDeviceNameTaken = refusal("name-taken", "the owner has a device of this name already")
+	ErrDeviceNameTaken = refusal("name-taken", "the owner has a device of this name for this client already")
 	ErrDeviceRemoved   = refusal("device-removed", "the device was removed")
 	ErrTooManyDevices  = refusal("too-many-devices", "the owner has %d devices, which is the limit: remove one first", maxOwned)
 	ErrTooOften        = refusal("too-many-additions", "%d devices were added for this owner within an hour, which is the limit: try again later", maxAdded)
@@ -91,7 +91,7 @@ func ownerOf(raw string) string {
 }
 
 func viewDevice(d store.Device) (apigen.Device, error) {
-	out := apigen.Device{ID: d.ID, Owner: d.Owner, Name: d.Name, PublicKey: d.PublicKey, Address: d.Address.String(), Managed: d.Managed,
+	out := apigen.Device{ID: d.ID, Owner: d.Owner, Name: d.Name, Client: d.Client, PublicKey: d.PublicKey, Address: d.Address.String(), Managed: d.Managed,
 		CreatedAt: d.CreatedAt, CreatedBy: d.CreatedBy, LastSeenAt: d.LastSeenAt, RemovedAt: d.RemovedAt, RemovedBy: d.RemovedBy, RemovedReason: nil}
 	if d.RemovedReason != nil {
 		reason, err := apigen.ParseDeviceRemovalReason(*d.RemovedReason)
@@ -167,9 +167,20 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 		r.Owner = ""
 	}
 	owner := ownerOf(cmp.Or(r.Owner, c.Subject))
+	managed := r.Managed != nil && *r.Managed
+	client := r.Client
+	if client == "" {
+		if managed {
+			client = "qits-app"
+		} else {
+			client = "wireguard"
+		}
+	}
 	switch {
 	case !label.MatchString(r.Name):
 		return out, Invalid("name is %.80q, and not 1 to 63 lower-case letters, digits and inner hyphens", r.Name)
+	case !label.MatchString(client):
+		return out, Invalid("client is %.80q, and not 1 to 63 lower-case letters, digits and inner hyphens", r.Client)
 	case !validKey(r.PublicKey):
 		return out, Invalid("publicKey is a WireGuard public key: 44 characters of base64")
 	case !soundKey(r.PublicKey):
@@ -192,7 +203,7 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 	if c.Phone != "" && !strings.EqualFold(c.Phone, r.ID) {
 		return out, ErrOtherDevice
 	}
-	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, PublicKey: r.PublicKey, Managed: r.Managed != nil && *r.Managed, CreatedBy: c.Subject}, nil
+	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, Client: client, PublicKey: r.PublicKey, Managed: managed, CreatedBy: c.Subject}, nil
 }
 
 // weakKeyTest is any private key: with a public one that is no real one, every private key gives the same secret.
@@ -250,7 +261,7 @@ func (n *Nodes) AddDevice(ctx context.Context, c Caller, r apigen.DeviceRequest)
 		if d, err = t.InsertDevice(ctx, row); err != nil {
 			return err
 		}
-		n.Log.InfoContext(ctx, "a device is added", "device", d.ID, "owner", d.Owner, "name", d.Name, "address", d.Address, "publicKey", d.PublicKey, "by", c.Subject)
+		n.Log.InfoContext(ctx, "a device is added", "device", d.ID, "owner", d.Owner, "name", d.Name, "client", d.Client, "address", d.Address, "publicKey", d.PublicKey, "by", c.Subject)
 		made = true
 		if out, err = viewDevice(d); err != nil {
 			return err
@@ -301,7 +312,7 @@ func (n *Nodes) mayAdd(ctx context.Context, t *tx, row *store.InsertDeviceParams
 	for _, d := range devices {
 		if d.Owner == row.Owner {
 			owned++
-			if d.Name == row.Name {
+			if d.Name == row.Name && d.Client == row.Client {
 				return ErrDeviceNameTaken
 			}
 		}
@@ -373,7 +384,7 @@ func (n *Nodes) UserDeleted(ctx context.Context, id string) error {
 
 func (n *Nodes) endDevice(ctx context.Context, t *tx, d store.Device, reason apigen.DeviceRemovalReason, by string) (store.Device, error) {
 	now, why := n.now(), reason.String()
-	n.Log.InfoContext(ctx, "a device is removed", "device", d.ID, "owner", d.Owner, "name", d.Name, "address", d.Address, "reason", why, "by", by)
+	n.Log.InfoContext(ctx, "a device is removed", "device", d.ID, "owner", d.Owner, "name", d.Name, "client", d.Client, "address", d.Address, "reason", why, "by", by)
 	d, err := t.RemoveDevice(ctx, store.RemoveDeviceParams{ID: d.ID, RemovedAt: &now, RemovedBy: &by, RemovedReason: &why})
 	if err != nil {
 		return d, err
@@ -654,7 +665,7 @@ func (n *Nodes) Connection(ctx context.Context, c Caller, id string) (out apigen
 }
 
 func configOf(d store.Device, c apigen.DeviceConnection) string {
-	return fmt.Sprintf(`# %s (%s)
+	return fmt.Sprintf(`# %s/%s (%s)
 [Interface]
 PrivateKey = %s
 Address = %s/32
@@ -665,7 +676,7 @@ MTU = %d
 PublicKey = %s
 Endpoint = %s
 AllowedIPs = %s
-`, d.Name, d.ID, privateKeyPlaceholder, c.Address, c.Dns, c.Mtu, c.PublicKey, c.Endpoint, strings.Join(c.AllowedIps, ", "))
+`, d.Name, d.Client, d.ID, privateKeyPlaceholder, c.Address, c.Dns, c.Mtu, c.PublicKey, c.Endpoint, strings.Join(c.AllowedIps, ", "))
 }
 
 // addDevices puts the devices into the peer list of the entrance. Every other list is what it was before there were devices.

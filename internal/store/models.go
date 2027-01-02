@@ -203,6 +203,7 @@ type Device struct {
 	RemovedBy     *string
 	RemovedReason *string
 	RemovalTold   bool
+	Client        string
 }
 
 type DeviceEntrance struct {

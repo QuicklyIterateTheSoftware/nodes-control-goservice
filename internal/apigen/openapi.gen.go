@@ -2000,6 +2000,9 @@ type Device struct {
 	// Whose it is: the subject of a person at the idp, or of an agent with admin rights.
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
+	// Client type or application slug (lower-case letters, digits and inner hyphens), e.g.
+	// wireguard or qits-app.
+	Client string `json:"client"`
 	// Its WireGuard public key. The private one never comes here.
 	PublicKey string `json:"publicKey"`
 	// In 100.99.0.0/24. Of a removed device the one it had, which another one can have now.
@@ -2163,8 +2166,13 @@ func (e *DeviceRemovalReason) UnmarshalText(text []byte) (err error) {
 
 // DeviceRequest is the document's schema.
 type DeviceRequest struct {
-	// Lower-case letters, digits and inner hyphens. Each owner has a name once.
+	// Lower-case letters, digits and inner hyphens. Each owner has a (name, client) pair once.
 	Name string `json:"name"`
+	// Client type or application slug (lower-case letters, digits and inner hyphens), e.g.
+	// wireguard or qits-app. Callers should always send client explicitly; omitting it is a
+	// rolling-rollout fallback that defaults to qits-app when managed is true and wireguard
+	// otherwise.
+	Client string `json:"client,omitempty"`
 	// Its WireGuard public key, base64. The device makes the pair and keeps the private one.
 	PublicKey string `json:"publicKey"`
 	// Whose it is, the subject at the idp. Left out: the caller's. Only qits-idp may name
@@ -8638,7 +8646,7 @@ func (a ListDevicesAnswer) With(name, value string) ListDevicesAnswer {
 	return ListDevicesAnswer{a.isListDevicesAnswer.With(name, value)}
 }
 
-// ListDevices200 answers 200. The devices, by owner and name
+// ListDevices200 answers 200. The devices, by owner, name and client
 func ListDevices200(body DeviceList) ListDevicesAnswer {
 	return ListDevicesAnswer{apicall.JSON(200, body)}
 }
@@ -8705,9 +8713,9 @@ func CreateDevice403(body Problem) CreateDeviceAnswer {
 
 // CreateDevice409 answers 409. key-removed: a device with this key was removed; key-in-use: a
 // node, a device of another owner or one with another id has this key; id-in-use: another
-// device or a node has or had this id; name-taken: the owner has a device of this name;
-// too-many-devices: the owner has 20 devices, which is the limit; owner-deleted: the owner
-// was deleted
+// device or a node has or had this id; name-taken: the owner has a device of this name for
+// this client already; too-many-devices: the owner has 20 devices, which is the limit;
+// owner-deleted: the owner was deleted
 func CreateDevice409(body Problem) CreateDeviceAnswer {
 	return CreateDeviceAnswer{apicall.JSON(409, body)}
 }

@@ -2654,14 +2654,14 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 | Call | What it does |
 |---|---|
 | `GET /nodes/api/devices?owner=&removed=` | the devices. `owner` is `me` or a subject at the idp, in `POST` too. With `removed=true` also the removed ones |
-| `POST /nodes/api/devices` | adds one: `201`. The one that this owner has with this key already: `200`, as it is, whatever name and `managed` were sent |
+| `POST /nodes/api/devices` | adds one: `201`. Callers should always send `client` explicitly (a label slug such as `wireguard` or `qits-app`); omitting it is a rolling-rollout fallback that defaults to `qits-app` when `managed` is true and `wireguard` otherwise. The one that this owner has with this key already: `200`, as it is, whatever `name`, `client` and `managed` were sent |
 | `GET /nodes/api/devices/{id}` | one, also a removed one |
 | `DELETE /nodes/api/devices/{id}` | removes it for good: `200` with the device. Again: the same answer, and nothing changes |
-| `GET /nodes/api/devices/{id}/connection` | how it connects, as fields and as the text of a WireGuard config |
+| `GET /nodes/api/devices/{id}/connection` | how it connects, as fields and as the text of a WireGuard config (header `# <name>/<client> (<id>)`) |
 | `GET`, `PUT`, `DELETE /nodes/api/device-entrance` | which node lets devices in; sets it, `{"node": "<name or id>"}`; switches it off |
 
 - **The private key stays on the device.** Nobody asks for it, and `config` has `<PRIVATE_KEY>` in its place.
-- **Removed is for good.** The row stays, so its key and its id never get in again, for anybody. Its name and address are free at once. To
+- **Removed is for good.** The row stays, so its key and its id never get in again, for anybody. Its `(owner, name, client)` slot and address are free at once. To
   come back, a device makes a new pair.
 - **The same id as before.** A device of qits-network-access can be added with the `id` it has there.
 - `lastSeenAt` is what the entrance last reported (21.4). `null`: it was never seen.
@@ -2683,11 +2683,11 @@ Everybody who is signed in may read the entrance. Only the three admin roles set
 
 | Status, `code` | When |
 |---|---|
-| `400` `invalid-request` | also of a `publicKey` that no device makes: its top bit is set, it is 2^255-19 or more (both are another spelling of a key), or it is a weak point such as all zeros |
+| `400` `invalid-request` | bad `name`, `client`, `owner` or `id`, or a `publicKey` that no device makes: its top bit is set, it is 2^255-19 or more (both are another spelling of a key), or it is a weak point such as all zeros |
 | `409` `key-removed` | a device with this key was removed |
 | `409` `key-in-use` | a node, a device of another owner, or one with another id than the sent one has this key |
 | `409` `id-in-use` | another device or a node has or had this id |
-| `409` `name-taken` | the owner has a device of this name |
+| `409` `name-taken` | the owner has a device of this name for this client already |
 | `409` `owner-deleted` | the owner was deleted at the idp, also when their sign-in still lives |
 | `429` `too-many-additions` | 40 devices were added for the owner within the last hour, removed ones included |
 | `409` `too-many-devices` | the owner has 20 devices, whoever added them. Removed ones do not count |
@@ -2760,7 +2760,7 @@ the entrance are ignored. It is no new revision, and nobody is told.
 **`DeviceRemoved`** is published for each removed device, whoever removed it, and kept for 30 days:
 
 ```json
-{"deviceId": "0d3c...", "owner": "<subject>", "name": "phone", "publicKey": "<44 characters>", "address": "100.99.0.1", "reason": "removed"}
+{"deviceId": "0d3c...", "owner": "<subject>", "name": "phone", "client": "qits-app", "publicKey": "<44 characters>", "address": "100.99.0.1", "reason": "removed"}
 ```
 
 `reason` is `removed` or `user-deleted`. It comes once as a rule, and again after a crash at the wrong moment: a reader has to bear that. While the event bus

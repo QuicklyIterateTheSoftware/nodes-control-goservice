@@ -5,6 +5,12 @@
       "args": [
         {
           "names": [
+            "--client"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "--name"
           ],
           "type": "string",

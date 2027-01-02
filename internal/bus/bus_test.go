@@ -74,7 +74,7 @@ func TestPublishedEventsAreKept(t *testing.T) {
 		"Announce": func(to Publisher) { Announce(to, log)(t.Context(), apigen.Suggestion{}) },
 		"Removed": func(to Publisher) {
 			reason := apigen.DeviceRemovalReasonRemoved
-			_ = Removed(to)(t.Context(), apigen.Device{RemovedAt: new(time.Time), RemovedReason: &reason})
+			_ = Removed(to)(t.Context(), apigen.Device{Name: "phone", Client: "qits-app", RemovedAt: new(time.Time), RemovedReason: &reason})
 		},
 	} {
 		to := &recorder{}

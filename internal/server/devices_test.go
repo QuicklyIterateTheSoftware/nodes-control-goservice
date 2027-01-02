@@ -6,11 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"qits.wohlben.eu/nodes-control-goservice/internal/testkit"
+	"qits.wohlben.eu/nodes-control-goservice/migrations"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 )
 
 const (
@@ -22,10 +29,10 @@ const (
 )
 
 type dev struct {
-	ID, Owner, Name, PublicKey, Address, CreatedBy string
-	Managed                                        bool
-	LastSeenAt, RemovedAt                          *time.Time
-	RemovedBy, RemovedReason                       *string
+	ID, Owner, Name, Client, PublicKey, Address, CreatedBy string
+	Managed                                                bool
+	LastSeenAt, RemovedAt                                  *time.Time
+	RemovedBy, RemovedReason                               *string
 }
 
 type door struct {
@@ -76,16 +83,16 @@ func entrance(t *testing.T) (e *testkit.Env, alpha, beta *machine) {
 func TestAPersonHasTheirOwnDevices(t *testing.T) {
 	e := testkit.Start(t)
 	phone := addDevice(t, e, ann, "phone", map[string]any{"managed": true})
-	if phone.Owner != annID || phone.CreatedBy != annID || phone.Address != "100.99.0.1" || !phone.Managed || phone.LastSeenAt != nil || phone.RemovedAt != nil {
+	if phone.Owner != annID || phone.Client != "qits-app" || phone.CreatedBy != annID || phone.Address != "100.99.0.1" || !phone.Managed || phone.LastSeenAt != nil || phone.RemovedAt != nil {
 		t.Errorf("%+v", phone)
 	}
-	if other := addDevice(t, e, bob, "phone", map[string]any{"publicKey": testkit.Key("bobs")}); other.Address != "100.99.0.2" || other.Managed {
+	if other := addDevice(t, e, bob, "phone", map[string]any{"publicKey": testkit.Key("bobs")}); other.Address != "100.99.0.2" || other.Managed || other.Client != "wireguard" {
 		t.Errorf("%+v", other)
 	}
-	// An app that lost the answer asks again. The name is that of the first time.
-	status, _, body := e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "other", "publicKey": phone.PublicKey})
+	// An app that lost the answer asks again. The name and client are those of the first time.
+	status, _, body := e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "other", "client": "other-app", "publicKey": phone.PublicKey})
 	var again dev
-	if err := json.Unmarshal(body, &again); status != 200 || err != nil || again.ID != phone.ID || again.Name != "phone" {
+	if err := json.Unmarshal(body, &again); status != 200 || err != nil || again.ID != phone.ID || again.Name != "phone" || again.Client != "qits-app" {
 		t.Errorf("%d %s", status, body)
 	}
 
@@ -171,6 +178,10 @@ func TestDevicesThatAreRefused(t *testing.T) {
 	}{
 		"no body":            {400, "invalid-request", "{"},
 		"a bad name":         {400, "invalid-request", theDevice("a", map[string]any{"name": "My Phone"})},
+		"a bad client":       {400, "invalid-request", theDevice("a", map[string]any{"client": "My Client"})},
+		"client leading -":   {400, "invalid-request", theDevice("a", map[string]any{"client": "-wireguard"})},
+		"client trailing -":  {400, "invalid-request", theDevice("a", map[string]any{"client": "wireguard-"})},
+		"client too long":    {400, "invalid-request", theDevice("a", map[string]any{"client": strings.Repeat("a", 64)})},
 		"no key":             {400, "invalid-request", theDevice("a", map[string]any{"publicKey": "abc"})},
 		"a bad id":           {400, "invalid-request", theDevice("a", map[string]any{"id": "7"})},
 		"a bad owner":        {400, "invalid-request", theDevice("a", map[string]any{"owner": "a b"})},
@@ -314,7 +325,7 @@ func TestTheConfigOfADevice(t *testing.T) {
 	if out.Device != d.ID || out.Address != d.Address || out.AddressRange != "100.99.0.0/24" || out.Dns != "10.231.0.1" || out.PublicKey != testkit.Key("alpha") || out.Mtu != 1280 || out.Domain == "" {
 		t.Errorf("%+v", out)
 	}
-	want := fmt.Sprintf(`# phone (%s)
+	want := fmt.Sprintf(`# phone/wireguard (%s)
 [Interface]
 PrivateKey = <PRIVATE_KEY>
 Address = 100.99.0.1/32
@@ -462,7 +473,7 @@ func TestARemovalIsTold(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 	payload := func(d dev, reason string) string {
-		return fmt.Sprintf(`{"deviceId":"%s","owner":"%s","name":"%s","publicKey":"%s","address":"%s","reason":"%s"}`, d.ID, d.Owner, d.Name, d.PublicKey, d.Address, reason)
+		return fmt.Sprintf(`{"deviceId":"%s","owner":"%s","name":"%s","client":"%s","publicKey":"%s","address":"%s","reason":"%s"}`, d.ID, d.Owner, d.Name, d.Client, d.PublicKey, d.Address, reason)
 	}
 	e.Must(t, ann, "DELETE", devicesPath+"/"+phone.ID, nil, nil)
 	e.Must(t, ann, "DELETE", devicesPath+"/"+phone.ID, nil, nil)
@@ -712,4 +723,211 @@ func TestAPhoneAddsItselfAndNoOtherDevice(t *testing.T) {
 	// The browser, a computer and an older app have no such claim.
 	addDevice(t, e, ann, "laptop", nil)
 	addDevice(t, e, ann, "tablet", map[string]any{"id": other})
+}
+
+func TestDeviceClients(t *testing.T) {
+	e, _, _ := entrance(t)
+
+	// Explicit client and fallback rules on POST, GET, list, config, and DELETE.
+	wg := addDevice(t, e, ann, "phone", map[string]any{"publicKey": testkit.Key("phone-wg")})
+	if wg.Client != "wireguard" || wg.Managed {
+		t.Fatalf("omitted unmanaged client = %+v", wg)
+	}
+	qitsApp := addDevice(t, e, ann, "phone", map[string]any{"managed": true, "publicKey": testkit.Key("phone-qits-app")})
+	if qitsApp.Client != "qits-app" || !qitsApp.Managed {
+		t.Fatalf("omitted managed client = %+v", qitsApp)
+	}
+	otherApp := addDevice(t, e, ann, "phone", map[string]any{"client": "other-app", "managed": true, "publicKey": testkit.Key("phone-other-app")})
+	if otherApp.Client != "other-app" || !otherApp.Managed {
+		t.Fatalf("explicit managed client = %+v", otherApp)
+	}
+	customWG := addDevice(t, e, ann, "laptop", map[string]any{"client": "wg-work", "managed": false, "publicKey": testkit.Key("laptop-wg-work")})
+	if customWG.Client != "wg-work" || customWG.Managed {
+		t.Fatalf("explicit unmanaged client = %+v", customWG)
+	}
+
+	// Distinct clients under the same (owner, name) get distinct IDs and IP addresses.
+	if wg.ID == qitsApp.ID || wg.ID == otherApp.ID || qitsApp.ID == otherApp.ID {
+		t.Errorf("expected distinct IDs: %s, %s, %s", wg.ID, qitsApp.ID, otherApp.ID)
+	}
+	if wg.Address == qitsApp.Address || wg.Address == otherApp.Address || qitsApp.Address == otherApp.Address {
+		t.Errorf("expected distinct addresses: %s, %s, %s", wg.Address, qitsApp.Address, otherApp.Address)
+	}
+
+	// Listed deterministically by (owner, name, client).
+	var listed struct{ Devices []dev }
+	e.Must(t, ann, "GET", devicesPath, nil, &listed)
+	gotOrder := make([]string, 0, len(listed.Devices))
+	for _, d := range listed.Devices {
+		gotOrder = append(gotOrder, d.Name+"/"+d.Client)
+	}
+	if got, want := strings.Join(gotOrder, ","), "laptop/wg-work,phone/other-app,phone/qits-app,phone/wireguard"; got != want {
+		t.Errorf("list order = %q, want %q", got, want)
+	}
+
+	// Single GET returns client.
+	var fetched dev
+	e.Must(t, ann, "GET", devicesPath+"/"+otherApp.ID, nil, &fetched)
+	if fetched.Client != "other-app" {
+		t.Errorf("GET device client = %q, want other-app", fetched.Client)
+	}
+
+	// WireGuard config header includes <name>/<client>.
+	var conn struct{ Config string }
+	e.Must(t, ann, "GET", devicesPath+"/"+otherApp.ID+"/connection", nil, &conn)
+	wantHeader := fmt.Sprintf("# phone/other-app (%s)\n", otherApp.ID)
+	if !strings.HasPrefix(conn.Config, wantHeader) {
+		t.Errorf("config header = %q, want prefix %q", conn.Config, wantHeader)
+	}
+
+	// Duplicate active (owner, name, client) returns 409 name-taken.
+	e.Refused(t, 409, "name-taken", ann, "POST", devicesPath, theDevice("phone", map[string]any{"client": "other-app", "publicKey": testkit.Key("dup-other-app")}))
+	e.Refused(t, 409, "name-taken", ann, "POST", devicesPath, theDevice("phone", map[string]any{"managed": true, "publicKey": testkit.Key("dup-qits-app")}))
+	e.Refused(t, 409, "name-taken", ann, "POST", devicesPath, theDevice("phone", map[string]any{"publicKey": testkit.Key("dup-wg")}))
+
+	// Idempotent POST with same (owner, publicKey) returns 200 with original name and client.
+	status, _, body := e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "renamed", "client": "different-app", "managed": false, "publicKey": otherApp.PublicKey})
+	var idem dev
+	if err := json.Unmarshal(body, &idem); status != 200 || err != nil || idem.ID != otherApp.ID || idem.Name != "phone" || idem.Client != "other-app" || !idem.Managed {
+		t.Errorf("idempotent retry: %d %s", status, body)
+	}
+
+	// Removing one client frees only its (owner, name, client) slot and publishes client in DeviceRemoved.
+	e.Events.Take("DeviceRemoved")
+	var removed dev
+	e.Must(t, ann, "DELETE", devicesPath+"/"+otherApp.ID, nil, &removed)
+	if removed.Client != "other-app" || removed.RemovedAt == nil {
+		t.Errorf("DELETE device = %+v", removed)
+	}
+	events := e.Events.Take("DeviceRemoved")
+	if len(events) != 1 || events[0].Description != "the device phone/other-app is removed" {
+		t.Errorf("DeviceRemoved events = %+v", events)
+	} else {
+		raw, err := json.Marshal(events[0].Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"client":"other-app"`) {
+			t.Errorf("DeviceRemoved payload missing client: %s", raw)
+		}
+	}
+
+	// Re-adding the freed (owner, name, client) succeeds; other active clients still collide.
+	readded := addDevice(t, e, ann, "phone", map[string]any{"client": "other-app", "publicKey": testkit.Key("phone-other-app-2")})
+	if readded.Client != "other-app" || readded.ID == otherApp.ID {
+		t.Errorf("readded = %+v", readded)
+	}
+	e.Refused(t, 409, "name-taken", ann, "POST", devicesPath, theDevice("phone", map[string]any{"client": "qits-app", "publicKey": testkit.Key("dup-qits-app-2")}))
+}
+
+func TestMigrationV0050DeviceClient(t *testing.T) {
+	const v0050 = "V0050__device_client.sql"
+	cfg, err := pgxpool.ParseConfig(pgtest.Database(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names {
+		if name >= v0050 {
+			continue
+		}
+		data, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = &fstest.MapFile{Data: data}
+	}
+	if _, err := db.Migrate(t.Context(), pool, before, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed pre-migration rows: active/removed, managed/unmanaged.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by, removed_at, removed_by, removed_reason) VALUES
+		($1, $5, 'phone',  'k1', '100.99.0.1', true,  now(), 'test', NULL,  NULL,   NULL),
+		($2, $5, 'laptop', 'k2', '100.99.0.2', false, now(), 'test', NULL,  NULL,   NULL),
+		($3, $5, 'old-m',  'k3', '100.99.0.3', true,  now(), 'test', now(), 'test', 'removed'),
+		($4, $5, 'old-u',  'k4', '100.99.0.4', false, now(), 'test', now(), 'test', 'removed')`,
+		testkit.ID(1), testkit.ID(2), testkit.ID(3), testkit.ID(4), annID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Migrate(t.Context(), pool, migrations.FS, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify backfill of existing rows.
+	wantClient := map[string]string{
+		testkit.ID(1): "qits-app",
+		testkit.ID(2): "wireguard",
+		testkit.ID(3): "qits-app",
+		testkit.ID(4): "wireguard",
+	}
+	rows, err := pool.Query(t.Context(), "SELECT id::text, client FROM device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var id, client string
+		if err := rows.Scan(&id, &client); err != nil {
+			t.Fatal(err)
+		}
+		if want := wantClient[id]; client != want {
+			t.Errorf("row %s: client = %q, want %q", id, client, want)
+		}
+		seen++
+	}
+	if seen != len(wantClient) {
+		t.Fatalf("got %d rows, want %d", seen, len(wantClient))
+	}
+
+	// Rolling-upgrade compatibility: omitting client uses DEFAULT 'wireguard'.
+	var defaultClient string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO device (id, owner, name, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'phone', 'k5', '100.99.0.5', false, now(), 'test') RETURNING client`,
+		testkit.ID(5), annID).Scan(&defaultClient); err != nil {
+		t.Fatalf("omitting client failed: %v", err)
+	}
+	if defaultClient != "wireguard" {
+		t.Errorf("default client = %q, want wireguard", defaultClient)
+	}
+
+	// Same (owner, name) with another client succeeds.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'phone', 'other-app', 'k6', '100.99.0.6', true, now(), 'test')`,
+		testkit.ID(6), annID); err != nil {
+		t.Fatalf("distinct client with same name failed: %v", err)
+	}
+
+	// Duplicate active (owner, name, client) is rejected by unique index device_name.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'phone', 'qits-app', 'k7', '100.99.0.7', true, now(), 'test')`,
+		testkit.ID(7), annID); err == nil {
+		t.Error("expected unique index violation for duplicate active (owner, name, client)")
+	}
+
+	// Invalid client is rejected by CHECK constraint.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'tablet', 'Bad_Client', 'k8', '100.99.0.8', false, now(), 'test')`,
+		testkit.ID(8), annID); err == nil {
+		t.Error("expected CHECK constraint violation for invalid client")
+	}
+
+	// Active row reusing a removed row's (owner, name, client) succeeds.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'old-m', 'qits-app', 'k9', '100.99.0.9', true, now(), 'test')`,
+		testkit.ID(9), annID); err != nil {
+		t.Fatalf("reusing removed (owner, name, client) failed: %v", err)
+	}
 }

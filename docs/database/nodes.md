@@ -189,6 +189,7 @@ erDiagram
   device {
     uuid id PK "not null"
     inet address "not null"
+    text client "not null"
     timestamptz created_at "not null"
     text created_by "not null"
     timestamptz last_seen_at

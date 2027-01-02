@@ -2,6 +2,7 @@
   "id": "00000000-0000-4000-8000-000000000003",
   "owner": "00000000-0000-4000-8000-000000000002",
   "name": "tablet",
+  "client": "wireguard",
   "publicKey": "dGFibGV0ICAgICAgICAgICAgICAgICAgICAgICAgICA=",
   "address": "100.99.0.2",
   "managed": false,
