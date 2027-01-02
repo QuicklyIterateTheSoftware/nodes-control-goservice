@@ -1,0 +1,10 @@
+{
+  "versions": [
+    {
+      "client": "qits-app",
+      "clientVersion": "2027.102.140414",
+      "deviceCount": 2,
+      "lastUpdatedAt": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

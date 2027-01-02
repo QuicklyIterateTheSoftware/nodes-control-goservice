@@ -3,6 +3,8 @@
   "owner": "00000000-0000-4000-8000-000000000002",
   "name": "tablet",
   "client": "qits-app",
+  "clientVersion": null,
+  "clientVersionUpdatedAt": null,
   "publicKey": "dGFibGV0ICAgICAgICAgICAgICAgICAgICAgICAgICA=",
   "address": "100.99.0.2",
   "managed": true,

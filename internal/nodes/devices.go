@@ -60,6 +60,9 @@ const maxAdded = 2 * maxOwned
 // ownerForm is a subject of the idp.
 var ownerForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`)
 
+// clientVersionForm is a reported client version (CalVer, semver, dev, etc.).
+var clientVersionForm = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`)
+
 // Caller is who asks about devices.
 type Caller struct {
 	Subject string
@@ -91,7 +94,7 @@ func ownerOf(raw string) string {
 }
 
 func viewDevice(d store.Device) (apigen.Device, error) {
-	out := apigen.Device{ID: d.ID, Owner: d.Owner, Name: d.Name, Client: d.Client, PublicKey: d.PublicKey, Address: d.Address.String(), Managed: d.Managed,
+	out := apigen.Device{ID: d.ID, Owner: d.Owner, Name: d.Name, Client: d.Client, ClientVersion: d.ClientVersion, ClientVersionUpdatedAt: d.ClientVersionUpdatedAt, PublicKey: d.PublicKey, Address: d.Address.String(), Managed: d.Managed,
 		CreatedAt: d.CreatedAt, CreatedBy: d.CreatedBy, LastSeenAt: d.LastSeenAt, RemovedAt: d.RemovedAt, RemovedBy: d.RemovedBy, RemovedReason: nil}
 	if d.RemovedReason != nil {
 		reason, err := apigen.ParseDeviceRemovalReason(*d.RemovedReason)
@@ -181,6 +184,8 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 		return out, Invalid("name is %.80q, and not 1 to 63 lower-case letters, digits and inner hyphens", r.Name)
 	case !label.MatchString(client):
 		return out, Invalid("client is %.80q, and not 1 to 63 lower-case letters, digits and inner hyphens", r.Client)
+	case r.ClientVersion != "" && !clientVersionForm.MatchString(r.ClientVersion):
+		return out, Invalid("clientVersion is %.80q, and not 1 to 64 ASCII characters starting with a letter or digit (letters, digits, '.', '_', '+', '-')", r.ClientVersion)
 	case !validKey(r.PublicKey):
 		return out, Invalid("publicKey is a WireGuard public key: 44 characters of base64")
 	case !soundKey(r.PublicKey):
@@ -203,7 +208,7 @@ func wantedDevice(c Caller, r apigen.DeviceRequest) (out store.InsertDeviceParam
 	if c.Phone != "" && !strings.EqualFold(c.Phone, r.ID) {
 		return out, ErrOtherDevice
 	}
-	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, Client: client, PublicKey: r.PublicKey, Managed: managed, CreatedBy: c.Subject}, nil
+	return store.InsertDeviceParams{ID: r.ID, Owner: owner, Name: r.Name, Client: client, ClientVersion: orNil(r.ClientVersion), PublicKey: r.PublicKey, Managed: managed, CreatedBy: c.Subject}, nil
 }
 
 // weakKeyTest is any private key: with a public one that is no real one, every private key gives the same secret.
@@ -249,6 +254,17 @@ func (n *Nodes) AddDevice(ctx context.Context, c Caller, r apigen.DeviceRequest)
 			case d.Owner != row.Owner || row.ID != "" && row.ID != d.ID:
 				return ErrDeviceKeyInUse
 			}
+			if row.ClientVersion != nil && (d.ClientVersion == nil || *d.ClientVersion != *row.ClientVersion) {
+				now := n.now()
+				d, err = t.UpdateDeviceClientVersion(ctx, store.UpdateDeviceClientVersionParams{
+					ID:                     d.ID,
+					ClientVersion:          row.ClientVersion,
+					ClientVersionUpdatedAt: &now,
+				})
+				if err != nil {
+					return err
+				}
+			}
 			out, err = viewDevice(d)
 			return err
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -257,7 +273,11 @@ func (n *Nodes) AddDevice(ctx context.Context, c Caller, r apigen.DeviceRequest)
 		if err := n.mayAdd(ctx, t, &row); err != nil {
 			return err
 		}
-		row.CreatedAt = n.now()
+		now := n.now()
+		row.CreatedAt = now
+		if row.ClientVersion != nil {
+			row.ClientVersionUpdatedAt = &now
+		}
 		if d, err = t.InsertDevice(ctx, row); err != nil {
 			return err
 		}
@@ -269,6 +289,59 @@ func (n *Nodes) AddDevice(ctx context.Context, c Caller, r apigen.DeviceRequest)
 		return t.devicesChanged(ctx)
 	})
 	return out, made, err
+}
+
+// SetDeviceClientVersion updates clientVersion and clientVersionUpdatedAt on an active device
+// without altering WireGuard peers or bumping the network revision.
+func (n *Nodes) SetDeviceClientVersion(ctx context.Context, c Caller, id, version string) (out apigen.Device, _ error) {
+	if err := c.check(); err != nil {
+		return out, err
+	}
+	if !clientVersionForm.MatchString(version) {
+		return out, Invalid("clientVersion is %.80q, and not 1 to 64 ASCII characters starting with a letter or digit (letters, digits, '.', '_', '+', '-')", version)
+	}
+	err := n.write(ctx, func(t *tx) error {
+		d, err := device(ctx, t.Queries, c, id)
+		if err != nil {
+			return err
+		}
+		if d.RemovedAt != nil {
+			return ErrDeviceRemoved
+		}
+		now := n.now()
+		d, err = t.UpdateDeviceClientVersion(ctx, store.UpdateDeviceClientVersionParams{
+			ID:                     d.ID,
+			ClientVersion:          &version,
+			ClientVersionUpdatedAt: &now,
+		})
+		if err != nil {
+			return err
+		}
+		out, err = viewDevice(d)
+		return err
+	})
+	return out, err
+}
+
+// DeviceClientVersions returns active distinct (client, clientVersion) aggregates across non-removed devices.
+func (n *Nodes) DeviceClientVersions(ctx context.Context) (out apigen.DeviceClientVersionList, _ error) {
+	out = apigen.DeviceClientVersionList{Versions: []apigen.DeviceClientVersion{}}
+	err := n.read(ctx, func(q *store.Queries) error {
+		rows, err := q.ListDeviceClientVersions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out.Versions = append(out.Versions, apigen.DeviceClientVersion{
+				Client:        r.Client,
+				ClientVersion: r.ClientVersion,
+				DeviceCount:   r.DeviceCount,
+				LastUpdatedAt: r.LastUpdatedAt,
+			})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // mayAdd refuses a device that another one, or a node, is in the way of, and gives the others their id and address.

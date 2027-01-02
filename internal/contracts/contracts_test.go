@@ -660,11 +660,12 @@ func TestRoles(t *testing.T) {
 			return "Bearer " + env.Idp.Mint(t, "caller", roles...)
 		},
 		Exceptions: map[string]string{
-			"listDevices any token":         ofPeople,
-			"createDevice any token":        ofPeople,
-			"getDevice any token":           ofPeople,
-			"removeDevice any token":        ofPeople,
-			"getDeviceConnection any token": ofPeople,
+			"listDevices any token":            ofPeople,
+			"createDevice any token":           ofPeople,
+			"getDevice any token":              ofPeople,
+			"removeDevice any token":           ofPeople,
+			"putDeviceClientVersion any token": ofPeople,
+			"getDeviceConnection any token":    ofPeople,
 		},
 	})
 }
@@ -956,7 +957,7 @@ func entityDocs(t *testing.T) entitydocs.Options {
 			"swarm_switch":            entitydocs.Domain("listSubnets", "getAgentContainers"),
 			"node_share":              entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
 			"node_share_port":         entitydocs.Domain("listShares", "getAgentPeers", "getAgentContainers"),
-			"device":                  entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "getAgentPeers"),
+			"device":                  entitydocs.Domain("getDevice", "listDevices", "getDeviceConnection", "putDeviceClientVersion", "listDeviceClientVersions", "getAgentPeers"),
 			"device_entrance":         entitydocs.Domain("getDeviceEntrance", "getAgentPeers"),
 			"device_entrance_lost":    entitydocs.Domain("getDeviceEntrance"),
 			"deleted_person":          entitydocs.Technical("Who was deleted at qits-idp, so that nobody adds a device for them"),

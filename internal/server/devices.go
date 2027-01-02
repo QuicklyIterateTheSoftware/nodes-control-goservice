@@ -104,6 +104,30 @@ func (d Deps) RemoveDevice(ctx context.Context, call apigen.RemoveDeviceCall) (a
 	return apigen.RemoveDevice200(device), nil
 }
 
+func (d Deps) PutDeviceClientVersion(ctx context.Context, call apigen.PutDeviceClientVersionCall) (apigen.PutDeviceClientVersionAnswer, error) {
+	body, err := call.Body(maxBody)
+	var device apigen.Device
+	if err != nil {
+		err = unreadable(err)
+	} else {
+		device, err = d.Nodes.SetDeviceClientVersion(ctx, d.owner(ctx), call.Device(), body.ClientVersion)
+	}
+	if err != nil {
+		return refused(err, problems[apigen.PutDeviceClientVersionAnswer]{
+			400: apigen.PutDeviceClientVersion400, 403: apigen.PutDeviceClientVersion403,
+			404: apigen.PutDeviceClientVersion404, 409: apigen.PutDeviceClientVersion409})
+	}
+	return apigen.PutDeviceClientVersion200(device), nil
+}
+
+func (d Deps) ListDeviceClientVersions(ctx context.Context, _ apigen.ListDeviceClientVersionsCall) (none apigen.ListDeviceClientVersionsAnswer, _ error) {
+	versions, err := d.Nodes.DeviceClientVersions(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListDeviceClientVersions200(versions), nil
+}
+
 func (d Deps) GetDeviceConnection(ctx context.Context, call apigen.GetDeviceConnectionCall) (apigen.GetDeviceConnectionAnswer, error) {
 	connection, err := d.Nodes.Connection(ctx, d.owner(ctx), call.Device())
 	if err != nil {

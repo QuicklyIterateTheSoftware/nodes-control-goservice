@@ -1163,13 +1163,15 @@ components:
         readOnly: { type: boolean }
     Device:
       type: object
-      required: [id, owner, name, client, publicKey, address, managed, createdAt, createdBy, lastSeenAt, removedAt, removedBy, removedReason]
+      required: [id, owner, name, client, clientVersion, clientVersionUpdatedAt, publicKey, address, managed, createdAt, createdBy, lastSeenAt, removedAt, removedBy, removedReason]
       description: "A phone or a WireGuard client. It is no node: no list of nodes has it, and nothing is placed on one."
       properties:
         id: { type: string, format: uuid }
         owner: { type: string, description: "Whose it is: the subject of a person at the idp, or of an agent with admin rights." }
         name: { type: string }
         client: { type: string, description: "Client type or application slug (lower-case letters, digits and inner hyphens), e.g. wireguard or qits-app." }
+        clientVersion: { type: [string, "null"], description: "Last reported version of the client running on the device. Null: never reported." }
+        clientVersionUpdatedAt: { type: [string, "null"], format: date-time, description: "When clientVersion was last reported. Null: never reported." }
         publicKey: { type: string, description: "Its WireGuard public key. The private one never comes here." }
         address: { type: string, description: "In 100.99.0.0/24. Of a removed device the one it had, which another one can have now." }
         managed: { type: boolean, description: "It keeps its config current itself, as the qits app does." }
@@ -1183,6 +1185,28 @@ components:
           oneOf:
           - $ref: "#/components/schemas/DeviceRemovalReason"
           - type: "null"
+    DeviceClientVersion:
+      type: object
+      required: [client, clientVersion, deviceCount, lastUpdatedAt]
+      description: "One active (client, clientVersion) pair currently in use by enrolled personal devices."
+      properties:
+        client: { type: string, description: "Client type or application slug." }
+        clientVersion: { type: string, description: "Reported version of the client." }
+        deviceCount: { type: integer, format: int32, minimum: 1, description: "Number of active non-removed devices reporting this client and version." }
+        lastUpdatedAt: { type: string, format: date-time, description: "Most recent clientVersionUpdatedAt among active devices reporting this client and version." }
+    DeviceClientVersionList:
+      type: object
+      required: [versions]
+      description: "Active client versions across enrolled personal devices, without owner or device identity."
+      properties:
+        versions:
+          type: array
+          items: { $ref: "#/components/schemas/DeviceClientVersion" }
+    DeviceClientVersionRequest:
+      type: object
+      required: [clientVersion]
+      properties:
+        clientVersion: { type: string, minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", description: "Version of the client running on the device (1 to 64 ASCII characters)." }
     DeviceConnection:
       type: object
       required: [device, address, addressRange, dns, domain, mtu, publicKey, endpoint, allowedIps, config]
@@ -1250,6 +1274,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 63, description: "Lower-case letters, digits and inner hyphens. Each owner has a (name, client) pair once." }
         client: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", description: "Client type or application slug (lower-case letters, digits and inner hyphens), e.g. wireguard or qits-app. Callers should always send client explicitly; omitting it is a rolling-rollout fallback that defaults to qits-app when managed is true and wireguard otherwise." }
+        clientVersion: { type: string, minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$", description: "Optional version of the client running on the device (1 to 64 ASCII characters)." }
         publicKey: { type: string, minLength: 44, maxLength: 44, description: "Its WireGuard public key, base64. The device makes the pair and keeps the private one." }
         owner: { type: string, minLength: 1, maxLength: 128, description: "Whose it is, the subject at the idp. Left out: the caller's. Only qits-idp may name somebody else, and has to." }
         id: { type: string, format: uuid, description: "For a device that has an id already, from the network before this one. Left out: a new one." }
@@ -6098,7 +6123,7 @@ paths:
           removed: { option: --removed }
         output:
           rows: devices
-          columns: &devices [id, name, client, owner, address, managed, lastSeenAt, createdAt, removedAt, publicKey]
+          columns: &devices [id, name, client, clientVersion, owner, address, managed, lastSeenAt, createdAt, removedAt, publicKey]
       x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
       parameters:
       - name: owner
@@ -6129,7 +6154,8 @@ paths:
     post:
       summary: Add a device
       description: >-
-        It can connect once the entrance is on. The same owner and key again get the device that is there already, whatever name, client and managed are asked for.
+        It can connect once the entrance is on. The same owner and key again get the device that is there already, whatever name, client and managed are asked for;
+        when a different valid clientVersion is given on retry, clientVersion and clientVersionUpdatedAt are updated without altering WireGuard peers.
         A key of a removed device is refused for ever.
       operationId: createDevice
       tags: [Devices]
@@ -6147,6 +6173,7 @@ paths:
         args:
           body.name: { option: --name }
           body.client: { option: --client }
+          body.clientVersion: { option: --client-version }
           body.publicKey: { option: --public-key }
           body.owner: { option: --owner }
         output:
@@ -6194,6 +6221,26 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/devices/client-versions:
+    get:
+      summary: Active client versions across enrolled personal devices
+      description: >-
+        Distinct (client, clientVersion) pairs reported by active non-removed personal devices,
+        ordered by client and clientVersion, with device counts and latest update timestamp.
+        Contains no owner, device ID, name, key, or address.
+      operationId: listDeviceClientVersions
+      tags: [Devices]
+      x-qits-no-action: "For platform services such as qits-maintenance and qits-release. `qits devices list` shows individual devices."
+      security:
+      - SecurityScheme: ["qits:admin", "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent"]
+      responses:
+        "200":
+          description: Active client versions, by client and clientVersion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceClientVersionList" }
+        "401": { description: Not signed in }
+        "403": { description: The caller has none of the roles }
   /nodes/api/devices/{device}:
     get:
       summary: One device
@@ -6271,6 +6318,53 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: "unknown-device: there is none with this id, or it is somebody else's"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /nodes/api/devices/{device}/client-version:
+    put:
+      summary: Report the running client version of an active device
+      description: >-
+        Updates clientVersion and clientVersionUpdatedAt on an active personal device without altering WireGuard peers or bumping the network revision.
+      operationId: putDeviceClientVersion
+      tags: [Devices]
+      x-qits-no-action: "Called by enrolled client apps on startup or after self-update."
+      x-qits-any-caller: "A person has their own devices, and needs no role for that. Who is neither a person nor an admin is refused here."
+      parameters:
+      - name: device
+        in: path
+        required: true
+        description: "Its id, a UUID."
+        schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceClientVersionRequest" }
+      responses:
+        "200":
+          description: The updated device
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400":
+          description: "invalid-request: the message says what is wrong"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { description: Not signed in }
+        "403":
+          description: "people-only: the caller is neither a person nor an admin"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "unknown-device: there is none with this id, or it is somebody else's"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "device-removed: the device was removed"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Problem" }

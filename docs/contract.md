@@ -28,7 +28,7 @@ How the agents build and choose the paths between them is in section 10. The con
 | consumer of swarm services, for example qits-deployments | control service | `/nodes/api/services...`, `/nodes/api/swarms...` (section 16) and `/nodes/api/orphans...` | a token with one of the platform's roles |
 | person, or a service for them, for example qits-idp | control service | `/nodes/api/devices...`, and `GET /nodes/api/device-entrance` (section 21) | a person's token, whatever its roles; or one with an admin role |
 | qits-dns | control service | `http://<env>-nodes-control:8080/nodes/api/names` | none |
-| qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system | a token with one of the platform's roles |
+| qits-maintenance | control service | `GET /nodes/api/pins`: the agent versions in use, in the form of `GET /system/api/pins` of qits-system; `GET /nodes/api/devices/client-versions`: active personal-device `(client, clientVersion)` aggregates without PII | a token with one of the platform's roles |
 | a service that uses the mirror of a node, or cleans up the registry | control service | `GET /nodes/api/mirrors`, `GET /nodes/api/nodes/<node>/mirror` and `GET /nodes/api/pins/images` (section 23) | a token with one of the platform's roles |
 
 - Every node runs the same agent, a gateway too. None has to exist for a node to join.
@@ -2654,8 +2654,10 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 | Call | What it does |
 |---|---|
 | `GET /nodes/api/devices?owner=&removed=` | the devices. `owner` is `me` or a subject at the idp, in `POST` too. With `removed=true` also the removed ones |
-| `POST /nodes/api/devices` | adds one: `201`. Callers should always send `client` explicitly (a label slug such as `wireguard` or `qits-app`); omitting it is a rolling-rollout fallback that defaults to `qits-app` when `managed` is true and `wireguard` otherwise. The one that this owner has with this key already: `200`, as it is, whatever `name`, `client` and `managed` were sent |
+| `POST /nodes/api/devices` | adds one: `201`. Callers should always send `client` explicitly (a label slug such as `wireguard` or `qits-app`); omitting it is a rolling-rollout fallback that defaults to `qits-app` when `managed` is true and `wireguard` otherwise. Optional `clientVersion` (`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`) records the reported version and sets `clientVersionUpdatedAt`. The one that this owner has with this key already: `200`, whatever `name`, `client` and `managed` were sent; when a different valid `clientVersion` is given on retry, `clientVersion` and `clientVersionUpdatedAt` are updated without bumping the network revision |
+| `GET /nodes/api/devices/client-versions` | active distinct `(client, clientVersion)` pairs with `deviceCount` and `lastUpdatedAt` across non-removed devices that reported a version, ordered by `(client, clientVersion)`, with no PII; for the platform reader roles and `qits:system` |
 | `GET /nodes/api/devices/{id}` | one, also a removed one |
+| `PUT /nodes/api/devices/{id}/client-version` | updates `clientVersion` and `clientVersionUpdatedAt` on an active device (`{"clientVersion": "<version>"}`) without bumping the network revision: `200` with the device (`409` `device-removed` if removed) |
 | `DELETE /nodes/api/devices/{id}` | removes it for good: `200` with the device. Again: the same answer, and nothing changes |
 | `GET /nodes/api/devices/{id}/connection` | how it connects, as fields and as the text of a WireGuard config (header `# <name>/<client> (<id>)`) |
 | `GET`, `PUT`, `DELETE /nodes/api/device-entrance` | which node lets devices in; sets it, `{"node": "<name or id>"}`; switches it off |
@@ -2665,6 +2667,7 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
   come back, a device makes a new pair.
 - **The same id as before.** A device of qits-network-access can be added with the `id` it has there.
 - `lastSeenAt` is what the entrance last reported (21.4). `null`: it was never seen.
+- `clientVersion` and `clientVersionUpdatedAt` are the client version last reported on registration or via `PUT /nodes/api/devices/{id}/client-version`, and when it was reported. Both are `null` when never reported.
 
 ### 21.2 Who may do what
 
@@ -2679,11 +2682,11 @@ resources has it, and nothing can be placed on it. It has no way to a node eithe
 `POST` needs the same `id`, or it is `403` `other-device`, for an admin too: the token outlives the removal of its phone by minutes. A token without the
 claim is not affected, and neither are the other calls.
 
-Everybody who is signed in may read the entrance. Only the three admin roles set it and switch it off.
+Everybody who is signed in may read the entrance. Only the three admin roles set it and switch it off. `GET /nodes/api/devices/client-versions` uses the platform reader roles and `qits:system` (like `GET /nodes/api/pins`), returning `403` to plain people without those roles.
 
 | Status, `code` | When |
 |---|---|
-| `400` `invalid-request` | bad `name`, `client`, `owner` or `id`, or a `publicKey` that no device makes: its top bit is set, it is 2^255-19 or more (both are another spelling of a key), or it is a weak point such as all zeros |
+| `400` `invalid-request` | bad `name`, `client`, `clientVersion`, `owner` or `id`, or a `publicKey` that no device makes: its top bit is set, it is 2^255-19 or more (both are another spelling of a key), or it is a weak point such as all zeros |
 | `409` `key-removed` | a device with this key was removed |
 | `409` `key-in-use` | a node, a device of another owner, or one with another id than the sent one has this key |
 | `409` `id-in-use` | another device or a node has or had this id |
@@ -2693,7 +2696,7 @@ Everybody who is signed in may read the entrance. Only the three admin roles set
 | `409` `too-many-devices` | the owner has 20 devices, whoever added them. Removed ones do not count |
 | `503` `network-full` | all 254 addresses are taken |
 | `409` `no-entrance` | of the connection: the entrance is off, or cannot be called now |
-| `409` `device-removed` | of the connection |
+| `409` `device-removed` | of the connection, or updating `clientVersion` of a removed device |
 
 A join (section 5) with the key of a device, also of a removed one, is refused with `key-in-use`.
 

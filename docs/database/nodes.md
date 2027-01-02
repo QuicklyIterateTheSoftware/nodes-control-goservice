@@ -190,6 +190,8 @@ erDiagram
     uuid id PK "not null"
     inet address "not null"
     text client "not null"
+    text client_version
+    timestamptz client_version_updated_at
     timestamptz created_at "not null"
     text created_by "not null"
     timestamptz last_seen_at

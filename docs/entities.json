@@ -480,10 +480,26 @@
           "cardinality": "single"
         },
         {
+          "operationId": "listDeviceClientVersions",
+          "method": "GET",
+          "path": "/nodes/api/devices/client-versions",
+          "dto": "DeviceClientVersionList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listDevices",
           "method": "GET",
           "path": "/nodes/api/devices",
           "dto": "DeviceList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "dto": "Device",
           "kind": "schema",
           "cardinality": "single"
         }

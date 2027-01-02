@@ -3492,6 +3492,22 @@
           }
         },
         {
+          "operationId": "listDeviceClientVersions",
+          "method": "GET",
+          "path": "/nodes/api/devices/client-versions",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getAgentRollout",
           "method": "GET",
           "path": "/nodes/api/agent-rollout",
@@ -24380,6 +24396,32 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "clientVersion": "2027.102.140414"
+          },
+          "status": 200,
+          "file": "a-device-of-a-person-asked-by-the-person/putDeviceClientVersion.json",
+          "frozen": {
+            "ids": [
+              "$.createdBy",
+              "$.id",
+              "$.owner"
+            ],
+            "instants": [
+              "$.clientVersionUpdatedAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -24748,6 +24790,25 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "clientVersion": "2027.102.140414"
+          },
+          "status": 404,
+          "file": "a-device-of-another-person-asked-by-a-person/putDeviceClientVersion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -24867,6 +24928,25 @@
           },
           "status": 409,
           "file": "a-device-that-was-removed-asked-by-the-person/getDeviceConnection.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "clientVersion": "2027.102.140414"
+          },
+          "status": 409,
+          "file": "a-device-that-was-removed-asked-by-the-person/putDeviceClientVersion.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -25411,6 +25491,25 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "clientVersion": "bad version"
+          },
+          "status": 400,
+          "file": "devices-asked-by-an-admin-with-wrong-values/putDeviceClientVersion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -25557,6 +25656,73 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "clientVersion": "2027.102.140414"
+          },
+          "status": 403,
+          "file": "devices-asked-by-an-agent-of-the-platform/putDeviceClientVersion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listDeviceClientVersions",
+          "method": "GET",
+          "path": "/nodes/api/devices/client-versions",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "devices-asked-by-an-agent-of-the-platform/listDeviceClientVersions.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "devices with reported client versions, asked by an agent of the platform",
+      "slug": "devices-with-reported-client-versions-asked-by-an-agent-of-the-platform",
+      "params": {
+        "authorization": "Bearer contract-qits-agent",
+        "device": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "other": "platform",
+        "owner": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listDeviceClientVersions",
+          "method": "GET",
+          "path": "/nodes/api/devices/client-versions",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "devices-with-reported-client-versions-asked-by-an-agent-of-the-platform/listDeviceClientVersions.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.versions[*].lastUpdatedAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }
@@ -25745,6 +25911,35 @@
           "path": "/nodes/api/device-entrance",
           "status": 401,
           "file": "devices-asked-without-a-sign-in/deleteDeviceEntrance.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putDeviceClientVersion",
+          "method": "PUT",
+          "path": "/nodes/api/devices/{device}/client-version",
+          "body": {
+            "clientVersion": "2027.102.140414"
+          },
+          "status": 401,
+          "file": "devices-asked-without-a-sign-in/putDeviceClientVersion.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listDeviceClientVersions",
+          "method": "GET",
+          "path": "/nodes/api/devices/client-versions",
+          "status": 401,
+          "file": "devices-asked-without-a-sign-in/listDeviceClientVersions.json",
           "frozen": {
             "ids": [],
             "instants": [],

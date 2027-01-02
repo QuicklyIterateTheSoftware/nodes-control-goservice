@@ -30,7 +30,10 @@ const (
 
 type dev struct {
 	ID, Owner, Name, Client, PublicKey, Address, CreatedBy string
+	ClientVersion                                          *string
+	ClientVersionUpdatedAt                                 *time.Time
 	Managed                                                bool
+	CreatedAt                                              time.Time
 	LastSeenAt, RemovedAt                                  *time.Time
 	RemovedBy, RemovedReason                               *string
 }
@@ -929,5 +932,375 @@ func TestMigrationV0050DeviceClient(t *testing.T) {
 		VALUES ($1, $2, 'old-m', 'qits-app', 'k9', '100.99.0.9', true, now(), 'test')`,
 		testkit.ID(9), annID); err != nil {
 		t.Fatalf("reusing removed (owner, name, client) failed: %v", err)
+	}
+}
+
+func TestMigrationV0051DeviceClientVersion(t *testing.T) {
+	const v0051 = "V0051__device_client_version.sql"
+	cfg, err := pgxpool.ParseConfig(pgtest.Database(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names {
+		if name >= v0051 {
+			continue
+		}
+		data, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = &fstest.MapFile{Data: data}
+	}
+	if _, err := db.Migrate(t.Context(), pool, before, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-migration rows: active and removed.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by, removed_at, removed_by, removed_reason) VALUES
+		($1, $3, 'phone', 'qits-app', 'k1', '100.99.0.1', true,  now(), 'test', NULL,  NULL,   NULL),
+		($2, $3, 'old',   'wireguard','k2', '100.99.0.2', false, now(), 'test', now(), 'test', 'removed')`,
+		testkit.ID(1), testkit.ID(2), annID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Migrate(t.Context(), pool, migrations.FS, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Existing pre-migration rows stay valid with NULL version and timestamp.
+	rows, err := pool.Query(t.Context(), "SELECT id::text, client_version, client_version_updated_at FROM device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var id string
+		var version *string
+		var updatedAt *time.Time
+		if err := rows.Scan(&id, &version, &updatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if version != nil || updatedAt != nil {
+			t.Errorf("row %s: got (%v, %v), want (nil, nil)", id, version, updatedAt)
+		}
+		seen++
+	}
+	if seen != 2 {
+		t.Fatalf("got %d rows, want 2", seen)
+	}
+
+	// Rolling-upgrade compatibility: omitting both new columns succeeds with (NULL, NULL).
+	var v *string
+	var u *time.Time
+	if err := pool.QueryRow(t.Context(), `INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'legacy', 'wireguard', 'k3', '100.99.0.3', false, now(), 'test') RETURNING client_version, client_version_updated_at`,
+		testkit.ID(3), annID).Scan(&v, &u); err != nil {
+		t.Fatalf("omitting client_version columns failed: %v", err)
+	}
+	if v != nil || u != nil {
+		t.Errorf("default values = (%v, %v), want (nil, nil)", v, u)
+	}
+
+	// Valid (client_version, client_version_updated_at) pairs succeed (CalVer, semver, dev, max 64 chars).
+	for i, ver := range []string{"2027.102.140414", "1.2.3-rc.1+42", "dev", strings.Repeat("a", 64)} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by)
+			VALUES ($1, $2, $3, 'qits-app', $4, now(), $5, $6::inet, true, now(), 'test')`,
+			testkit.ID(10+i), annID, fmt.Sprintf("v-%d", i), ver, fmt.Sprintf("kv-%d", i), fmt.Sprintf("100.99.0.%d", 10+i)); err != nil {
+			t.Errorf("valid client_version %q rejected: %v", ver, err)
+		}
+	}
+
+	// Pair constraint rejects (non-null, NULL) and (NULL, non-null).
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'pair-a', 'qits-app', '2027.102.140414', NULL, 'kp1', '100.99.0.20', true, now(), 'test')`,
+		testkit.ID(20), annID); err == nil {
+		t.Error("expected pair CHECK violation when client_version is set without client_version_updated_at")
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by)
+		VALUES ($1, $2, 'pair-b', 'qits-app', NULL, now(), 'kp2', '100.99.0.21', true, now(), 'test')`,
+		testkit.ID(21), annID); err == nil {
+		t.Error("expected pair CHECK violation when client_version_updated_at is set without client_version")
+	}
+
+	// Format CHECK constraint rejects invalid versions.
+	for i, bad := range []string{"", "-1.0", ".1.0", "bad version", "1.0/2", strings.Repeat("a", 65)} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by)
+			VALUES ($1, $2, $3, 'qits-app', $4, now(), $5, $6::inet, true, now(), 'test')`,
+			testkit.ID(30+i), annID, fmt.Sprintf("bad-%d", i), bad, fmt.Sprintf("kb-%d", i), fmt.Sprintf("100.99.0.%d", 30+i)); err == nil {
+			t.Errorf("expected format CHECK violation for invalid client_version %q", bad)
+		}
+	}
+}
+
+func TestDeviceClientVersion(t *testing.T) {
+	e, alpha, _ := entrance(t)
+	revisionOf := func(m *machine) int64 {
+		t.Helper()
+		var out struct{ Revision int64 }
+		_, raw := m.peers(t)
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Revision
+	}
+
+	// 1. Registering without clientVersion stores null and serializes explicit null fields.
+	status, _, raw := e.Call(t, ann, "POST", devicesPath, theDevice("unversioned", map[string]any{"client": "wireguard"}))
+	if status != 201 {
+		t.Fatalf("POST unversioned: %d %s", status, raw)
+	}
+	if !strings.Contains(string(raw), `"clientVersion":null`) || !strings.Contains(string(raw), `"clientVersionUpdatedAt":null`) {
+		t.Errorf("expected explicit null version fields in JSON: %s", raw)
+	}
+	var unversioned dev
+	if err := json.Unmarshal(raw, &unversioned); err != nil {
+		t.Fatal(err)
+	}
+	if unversioned.ClientVersion != nil || unversioned.ClientVersionUpdatedAt != nil {
+		t.Errorf("expected nil version fields: %+v", unversioned)
+	}
+
+	// 2. Registering with valid clientVersion sets clientVersion and clientVersionUpdatedAt == createdAt.
+	t0 := e.Clock.Now().UTC().Truncate(time.Second)
+	phone := addDevice(t, e, ann, "phone", map[string]any{
+		"client": "qits-app", "managed": true, "clientVersion": "2027.102.140414",
+	})
+	if phone.ClientVersion == nil || *phone.ClientVersion != "2027.102.140414" {
+		t.Fatalf("phone.ClientVersion = %v", phone.ClientVersion)
+	}
+	if phone.ClientVersionUpdatedAt == nil || !phone.ClientVersionUpdatedAt.Equal(phone.CreatedAt) || !phone.ClientVersionUpdatedAt.Equal(t0) {
+		t.Fatalf("phone.ClientVersionUpdatedAt = %v, createdAt = %v, t0 = %v", phone.ClientVersionUpdatedAt, phone.CreatedAt, t0)
+	}
+
+	// Semver and dev formats are accepted on registration.
+	sem := addDevice(t, e, ann, "win", map[string]any{"client": "windows-app", "clientVersion": "1.2.3-rc.1+42"})
+	if sem.ClientVersion == nil || *sem.ClientVersion != "1.2.3-rc.1+42" {
+		t.Errorf("semver clientVersion = %v", sem.ClientVersion)
+	}
+	devBuild := addDevice(t, e, ann, "devbox", map[string]any{"client": "cli", "clientVersion": "dev"})
+	if devBuild.ClientVersion == nil || *devBuild.ClientVersion != "dev" {
+		t.Errorf("dev clientVersion = %v", devBuild.ClientVersion)
+	}
+
+	// Invalid clientVersion on POST returns 400 invalid-request.
+	for _, bad := range []string{"-1.0", ".1.0", "1.0 beta", "1.0/2", strings.Repeat("v", 65)} {
+		e.Refused(t, 400, "invalid-request", ann, "POST", devicesPath, theDevice("badver", map[string]any{"clientVersion": bad}))
+	}
+
+	// 3. Idempotent POST retry semantics.
+	revBefore := revisionOf(alpha)
+	e.Clock.Add(5 * time.Minute)
+	// Retry omitting clientVersion preserves existing version and timestamp.
+	status, _, body := e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "other", "client": "other", "publicKey": phone.PublicKey})
+	var retry dev
+	if err := json.Unmarshal(body, &retry); status != 200 || err != nil {
+		t.Fatalf("retry without version: %d %s", status, body)
+	}
+	if retry.ClientVersion == nil || *retry.ClientVersion != "2027.102.140414" || !retry.ClientVersionUpdatedAt.Equal(*phone.ClientVersionUpdatedAt) {
+		t.Errorf("retry without version mutated version/timestamp: %+v", retry)
+	}
+	// Retry with same clientVersion does NOT churn clientVersionUpdatedAt.
+	status, _, body = e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "other", "client": "other", "clientVersion": "2027.102.140414", "publicKey": phone.PublicKey})
+	retry = dev{}
+	if err := json.Unmarshal(body, &retry); status != 200 || err != nil {
+		t.Fatalf("retry same version: %d %s", status, body)
+	}
+	if !retry.ClientVersionUpdatedAt.Equal(*phone.ClientVersionUpdatedAt) {
+		t.Errorf("retry with same version churned timestamp: got %v, want %v", retry.ClientVersionUpdatedAt, phone.ClientVersionUpdatedAt)
+	}
+	// Retry with invalid clientVersion fails with 400 invalid-request.
+	e.Refused(t, 400, "invalid-request", ann, "POST", devicesPath, map[string]any{"name": "phone", "clientVersion": "bad version", "publicKey": phone.PublicKey})
+
+	// Retry with different valid clientVersion updates version & timestamp, preserves name/client/managed, and does NOT bump revision.
+	t1 := e.Clock.Now().UTC().Truncate(time.Second)
+	status, _, body = e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "renamed", "client": "other-app", "managed": false, "clientVersion": "2027.103.100000", "publicKey": phone.PublicKey})
+	retry = dev{}
+	if err := json.Unmarshal(body, &retry); status != 200 || err != nil {
+		t.Fatalf("retry new version: %d %s", status, body)
+	}
+	if retry.Name != "phone" || retry.Client != "qits-app" || !retry.Managed {
+		t.Errorf("retry mutated immutable fields: %+v", retry)
+	}
+	if retry.ClientVersion == nil || *retry.ClientVersion != "2027.103.100000" || retry.ClientVersionUpdatedAt == nil || !retry.ClientVersionUpdatedAt.Equal(t1) {
+		t.Errorf("retry new version = %+v, want 2027.103.100000 at %v", retry, t1)
+	}
+	// Retry setting version on a previously unversioned device succeeds without bumping revision.
+	status, _, body = e.Call(t, ann, "POST", devicesPath, map[string]any{"name": "unversioned", "clientVersion": "2027.103.100000", "publicKey": unversioned.PublicKey})
+	retry = dev{}
+	if err := json.Unmarshal(body, &retry); status != 200 || err != nil || retry.ClientVersion == nil || *retry.ClientVersion != "2027.103.100000" {
+		t.Fatalf("retry unversioned -> versioned: %d %s", status, body)
+	}
+	if got := revisionOf(alpha); got != revBefore {
+		t.Errorf("idempotent retry bumped revision: %d -> %d", revBefore, got)
+	}
+
+	// 4. PUT /nodes/api/devices/{device}/client-version
+	putPath := devicesPath + "/" + phone.ID + "/client-version"
+	// Unauthenticated -> 401.
+	if st, _, _ := e.Call(t, "", "PUT", putPath, map[string]any{"clientVersion": "2027.104.100000"}); st != 401 {
+		t.Errorf("PUT unauthenticated: %d, want 401", st)
+	}
+	// Non-person callers -> 403 people-only.
+	for _, caller := range []string{"qits:agent", "qits:desk", "qits:system", "dev-qits-ci", "acting " + testkit.QitsIdp} {
+		e.Refused(t, 403, "people-only", caller, "PUT", putPath, map[string]any{"clientVersion": "2027.104.100000"})
+	}
+	// Invalid payloads -> 400 invalid-request.
+	for _, bad := range []any{"{", map[string]any{}, map[string]any{"clientVersion": ""}, map[string]any{"clientVersion": "-1.0"}, map[string]any{"clientVersion": "has space"}, map[string]any{"clientVersion": strings.Repeat("a", 65)}} {
+		e.Refused(t, 400, "invalid-request", ann, "PUT", putPath, bad)
+	}
+	// Invalid UUID, unknown device, other person's device -> 404 unknown-device.
+	e.Refused(t, 404, "unknown-device", ann, "PUT", devicesPath+"/not-a-uuid/client-version", map[string]any{"clientVersion": "2027.104.100000"})
+	e.Refused(t, 404, "unknown-device", ann, "PUT", devicesPath+"/"+testkit.ID(99)+"/client-version", map[string]any{"clientVersion": "2027.104.100000"})
+	e.Refused(t, 404, "unknown-device", bob, "PUT", putPath, map[string]any{"clientVersion": "2027.104.100000"})
+
+	// Owner, admins, and qits-idp may update; no network revision bump.
+	for i, caller := range []string{ann, testkit.Admin, "qits:admin-agent", "qits:desk-admin", testkit.QitsIdp} {
+		e.Clock.Add(time.Minute)
+		at := e.Clock.Now().UTC().Truncate(time.Second)
+		ver := fmt.Sprintf("2027.104.%06d", i+1)
+		var updated dev
+		e.Must(t, caller, "PUT", putPath, map[string]any{"clientVersion": ver}, &updated)
+		if updated.ClientVersion == nil || *updated.ClientVersion != ver || updated.ClientVersionUpdatedAt == nil || !updated.ClientVersionUpdatedAt.Equal(at) {
+			t.Errorf("%s PUT got %+v, want %s at %v", caller, updated, ver, at)
+		}
+	}
+	// Re-submitting the same version is idempotent and refreshes clientVersionUpdatedAt.
+	e.Clock.Add(time.Minute)
+	refreshedAt := e.Clock.Now().UTC().Truncate(time.Second)
+	var refreshed dev
+	e.Must(t, ann, "PUT", putPath, map[string]any{"clientVersion": "2027.104.000005"}, &refreshed)
+	if refreshed.ClientVersion == nil || *refreshed.ClientVersion != "2027.104.000005" || !refreshed.ClientVersionUpdatedAt.Equal(refreshedAt) {
+		t.Errorf("same-version PUT did not refresh timestamp: %+v, want %v", refreshed, refreshedAt)
+	}
+	if got := revisionOf(alpha); got != revBefore {
+		t.Errorf("PUT client-version bumped revision: %d -> %d", revBefore, got)
+	}
+
+	// Consistent across GET, list, and DELETE.
+	var fetched dev
+	e.Must(t, ann, "GET", devicesPath+"/"+phone.ID, nil, &fetched)
+	if fetched.ClientVersion == nil || *fetched.ClientVersion != "2027.104.000005" || !fetched.ClientVersionUpdatedAt.Equal(refreshedAt) {
+		t.Errorf("GET device = %+v", fetched)
+	}
+	var listed struct{ Devices []dev }
+	e.Must(t, ann, "GET", devicesPath, nil, &listed)
+	foundPhone := false
+	for _, d := range listed.Devices {
+		if d.ID == phone.ID {
+			foundPhone = true
+			if d.ClientVersion == nil || *d.ClientVersion != "2027.104.000005" || !d.ClientVersionUpdatedAt.Equal(refreshedAt) {
+				t.Errorf("list device = %+v", d)
+			}
+		}
+	}
+	if !foundPhone {
+		t.Fatal("phone missing from list")
+	}
+
+	// Removing device returns its last version and refuses subsequent PUT with 409 device-removed.
+	var removed dev
+	e.Must(t, ann, "DELETE", devicesPath+"/"+phone.ID, nil, &removed)
+	if removed.ClientVersion == nil || *removed.ClientVersion != "2027.104.000005" || !removed.ClientVersionUpdatedAt.Equal(refreshedAt) {
+		t.Errorf("DELETE device = %+v", removed)
+	}
+	e.Refused(t, 409, "device-removed", ann, "PUT", putPath, map[string]any{"clientVersion": "2027.105.000001"})
+	e.Refused(t, 409, "device-removed", testkit.Admin, "PUT", putPath, map[string]any{"clientVersion": "2027.105.000001"})
+}
+
+func TestListDeviceClientVersions(t *testing.T) {
+	const versionsPath = "/nodes/api/devices/client-versions"
+	e := testkit.Start(t)
+
+	// Empty state returns {"versions":[]} (never null).
+	status, _, raw := e.Call(t, testkit.Admin, "GET", versionsPath, nil)
+	if status != 200 || strings.TrimSpace(string(raw)) != `{"versions":[]}` {
+		t.Fatalf("empty GET: %d %s", status, raw)
+	}
+
+	// Unauthenticated -> 401; plain person and no-role -> 403.
+	if st, _, _ := e.Call(t, "", "GET", versionsPath, nil); st != 401 {
+		t.Errorf("unauthenticated: %d, want 401", st)
+	}
+	for _, caller := range []string{ann, "qits:stranger"} {
+		if st, _, _ := e.Call(t, caller, "GET", versionsPath, nil); st != 403 {
+			t.Errorf("%s: %d, want 403", caller, st)
+		}
+	}
+
+	// Seed devices across multiple owners, clients, versions, unversioned, and removed.
+	t1 := e.Clock.Now().UTC().Truncate(time.Second)
+	d1 := addDevice(t, e, ann, "phone", map[string]any{"client": "qits-app", "managed": true, "clientVersion": "2027.102.140414"})
+	e.Clock.Add(2 * time.Minute)
+	t2 := e.Clock.Now().UTC().Truncate(time.Second)
+	d2 := addDevice(t, e, bob, "pixel", map[string]any{"client": "qits-app", "managed": true, "clientVersion": "2027.102.140414"})
+	e.Clock.Add(time.Minute)
+	t3 := e.Clock.Now().UTC().Truncate(time.Second)
+	d3 := addDevice(t, e, ann, "vault-phone", map[string]any{"client": "vault-app", "managed": true, "clientVersion": "2027.101.090000"})
+	d4 := addDevice(t, e, bob, "old-app", map[string]any{"client": "qits-app", "managed": true, "clientVersion": "2027.100.010000"})
+	// Unversioned active device -> excluded.
+	addDevice(t, e, ann, "manual", map[string]any{"client": "wireguard"})
+	// Removed versioned device -> excluded.
+	removed := addDevice(t, e, ann, "gone", map[string]any{"client": "retired-app", "clientVersion": "2026.1201.000000"})
+	e.Must(t, ann, "DELETE", devicesPath+"/"+removed.ID, nil, nil)
+
+	type entry struct {
+		Client        string    `json:"client"`
+		ClientVersion string    `json:"clientVersion"`
+		DeviceCount   int32     `json:"deviceCount"`
+		LastUpdatedAt time.Time `json:"lastUpdatedAt"`
+	}
+	want := []entry{
+		{Client: "qits-app", ClientVersion: "2027.100.010000", DeviceCount: 1, LastUpdatedAt: t3},
+		{Client: "qits-app", ClientVersion: "2027.102.140414", DeviceCount: 2, LastUpdatedAt: t2},
+		{Client: "vault-app", ClientVersion: "2027.101.090000", DeviceCount: 1, LastUpdatedAt: t3},
+	}
+
+	// All reader roles + qits:system succeed.
+	for _, caller := range []string{testkit.Admin, "qits:admin-agent", "qits:desk-admin", "qits:desk", "qits:agent", "qits:system", "dev-qits-ci"} {
+		st, _, body := e.Call(t, caller, "GET", versionsPath, nil)
+		if st != 200 {
+			t.Fatalf("%s: %d %s", caller, st, body)
+		}
+		var got struct {
+			Versions []entry `json:"versions"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("%s unmarshal: %v", caller, err)
+		}
+		if len(got.Versions) != len(want) {
+			t.Fatalf("%s: got %+v, want %+v", caller, got.Versions, want)
+		}
+		for i := range want {
+			if got.Versions[i].Client != want[i].Client ||
+				got.Versions[i].ClientVersion != want[i].ClientVersion ||
+				got.Versions[i].DeviceCount != want[i].DeviceCount ||
+				!got.Versions[i].LastUpdatedAt.Equal(want[i].LastUpdatedAt) {
+				t.Errorf("%s[%d]: got %+v, want %+v", caller, i, got.Versions[i], want[i])
+			}
+		}
+		// Zero PII in response body.
+		text := string(body)
+		for _, pii := range []string{
+			annID, d1.Owner, d2.Owner, d1.ID, d2.ID, d3.ID, d4.ID,
+			d1.Name, d2.Name, d3.Name, d4.Name,
+			d1.PublicKey, d2.PublicKey, d1.Address, d2.Address,
+			"retired-app", "wireguard", t1.Format(time.RFC3339),
+		} {
+			if strings.Contains(text, pii) {
+				t.Errorf("%s response leaked %q: %s", caller, pii, text)
+			}
+		}
 	}
 }

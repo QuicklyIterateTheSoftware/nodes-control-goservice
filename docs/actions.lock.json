@@ -11,6 +11,12 @@
         },
         {
           "names": [
+            "--client-version"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "--name"
           ],
           "type": "string",

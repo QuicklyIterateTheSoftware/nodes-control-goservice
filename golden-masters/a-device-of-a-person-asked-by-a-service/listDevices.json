@@ -5,6 +5,8 @@
       "owner": "00000000-0000-4000-8000-000000000002",
       "name": "phone",
       "client": "qits-app",
+      "clientVersion": null,
+      "clientVersionUpdatedAt": null,
       "publicKey": "cGhvbmUgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
       "address": "100.99.0.1",
       "managed": true,

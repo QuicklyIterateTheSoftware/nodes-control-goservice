@@ -47,7 +47,7 @@ func (q *Queries) DeleteLostEntrance(ctx context.Context) error {
 }
 
 const getDevice = `-- name: GetDevice :one
-SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client FROM device WHERE id = $1
+SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at FROM device WHERE id = $1
 `
 
 func (q *Queries) GetDevice(ctx context.Context, id string) (Device, error) {
@@ -68,12 +68,14 @@ func (q *Queries) GetDevice(ctx context.Context, id string) (Device, error) {
 		&i.RemovedReason,
 		&i.RemovalTold,
 		&i.Client,
+		&i.ClientVersion,
+		&i.ClientVersionUpdatedAt,
 	)
 	return i, err
 }
 
 const getDeviceByKey = `-- name: GetDeviceByKey :one
-SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client FROM device WHERE public_key = $1
+SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at FROM device WHERE public_key = $1
 `
 
 func (q *Queries) GetDeviceByKey(ctx context.Context, publicKey string) (Device, error) {
@@ -94,6 +96,8 @@ func (q *Queries) GetDeviceByKey(ctx context.Context, publicKey string) (Device,
 		&i.RemovedReason,
 		&i.RemovalTold,
 		&i.Client,
+		&i.ClientVersion,
+		&i.ClientVersionUpdatedAt,
 	)
 	return i, err
 }
@@ -131,19 +135,21 @@ func (q *Queries) GetLostEntrance(ctx context.Context) (DeviceEntranceLost, erro
 }
 
 const insertDevice = `-- name: InsertDevice :one
-INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client
+INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at
 `
 
 type InsertDeviceParams struct {
-	ID        string
-	Owner     string
-	Name      string
-	Client    string
-	PublicKey string
-	Address   netip.Addr
-	Managed   bool
-	CreatedAt time.Time
-	CreatedBy string
+	ID                     string
+	Owner                  string
+	Name                   string
+	Client                 string
+	ClientVersion          *string
+	ClientVersionUpdatedAt *time.Time
+	PublicKey              string
+	Address                netip.Addr
+	Managed                bool
+	CreatedAt              time.Time
+	CreatedBy              string
 }
 
 func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Device, error) {
@@ -152,6 +158,8 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Dev
 		arg.Owner,
 		arg.Name,
 		arg.Client,
+		arg.ClientVersion,
+		arg.ClientVersionUpdatedAt,
 		arg.PublicKey,
 		arg.Address,
 		arg.Managed,
@@ -174,6 +182,8 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Dev
 		&i.RemovedReason,
 		&i.RemovalTold,
 		&i.Client,
+		&i.ClientVersion,
+		&i.ClientVersionUpdatedAt,
 	)
 	return i, err
 }
@@ -189,8 +199,52 @@ func (q *Queries) IsDeletedPerson(ctx context.Context, id string) (bool, error) 
 	return exists, err
 }
 
+const listDeviceClientVersions = `-- name: ListDeviceClientVersions :many
+SELECT
+  client,
+  client_version::text AS client_version,
+  count(*)::int AS device_count,
+  max(client_version_updated_at)::timestamptz AS last_updated_at
+FROM device
+WHERE removed_at IS NULL AND client_version IS NOT NULL
+GROUP BY client, client_version
+ORDER BY client, client_version
+`
+
+type ListDeviceClientVersionsRow struct {
+	Client        string
+	ClientVersion string
+	DeviceCount   int32
+	LastUpdatedAt time.Time
+}
+
+func (q *Queries) ListDeviceClientVersions(ctx context.Context) ([]ListDeviceClientVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listDeviceClientVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeviceClientVersionsRow
+	for rows.Next() {
+		var i ListDeviceClientVersionsRow
+		if err := rows.Scan(
+			&i.Client,
+			&i.ClientVersion,
+			&i.DeviceCount,
+			&i.LastUpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDevices = `-- name: ListDevices :many
-SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client FROM device WHERE ($1::text IS NULL OR owner = $1) AND ($2::boolean OR removed_at IS NULL)
+SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at FROM device WHERE ($1::text IS NULL OR owner = $1) AND ($2::boolean OR removed_at IS NULL)
 ORDER BY owner, name, client, created_at, id
 `
 
@@ -224,6 +278,8 @@ func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]Dev
 			&i.RemovedReason,
 			&i.RemovalTold,
 			&i.Client,
+			&i.ClientVersion,
+			&i.ClientVersionUpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -236,7 +292,7 @@ func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]Dev
 }
 
 const lockUntoldRemovals = `-- name: LockUntoldRemovals :many
-SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client FROM device WHERE removed_at IS NOT NULL AND NOT removal_told ORDER BY removed_at, id FOR UPDATE SKIP LOCKED
+SELECT id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at FROM device WHERE removed_at IS NOT NULL AND NOT removal_told ORDER BY removed_at, id FOR UPDATE SKIP LOCKED
 `
 
 // Another task that tells them now has them locked.
@@ -264,6 +320,8 @@ func (q *Queries) LockUntoldRemovals(ctx context.Context) ([]Device, error) {
 			&i.RemovedReason,
 			&i.RemovalTold,
 			&i.Client,
+			&i.ClientVersion,
+			&i.ClientVersionUpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -320,7 +378,7 @@ func (q *Queries) PutLostEntrance(ctx context.Context, arg PutLostEntranceParams
 }
 
 const removeDevice = `-- name: RemoveDevice :one
-UPDATE device SET removed_at = $2, removed_by = $3, removed_reason = $4 WHERE id = $1 RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client
+UPDATE device SET removed_at = $2, removed_by = $3, removed_reason = $4 WHERE id = $1 RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at
 `
 
 type RemoveDeviceParams struct {
@@ -353,6 +411,8 @@ func (q *Queries) RemoveDevice(ctx context.Context, arg RemoveDeviceParams) (Dev
 		&i.RemovedReason,
 		&i.RemovalTold,
 		&i.Client,
+		&i.ClientVersion,
+		&i.ClientVersionUpdatedAt,
 	)
 	return i, err
 }
@@ -378,4 +438,38 @@ UPDATE device SET removal_told = true WHERE id = $1
 func (q *Queries) SetRemovalTold(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, setRemovalTold, id)
 	return err
+}
+
+const updateDeviceClientVersion = `-- name: UpdateDeviceClientVersion :one
+UPDATE device SET client_version = $2, client_version_updated_at = $3 WHERE id = $1 RETURNING id, owner, name, public_key, address, managed, created_at, created_by, last_seen_at, removed_at, removed_by, removed_reason, removal_told, client, client_version, client_version_updated_at
+`
+
+type UpdateDeviceClientVersionParams struct {
+	ID                     string
+	ClientVersion          *string
+	ClientVersionUpdatedAt *time.Time
+}
+
+func (q *Queries) UpdateDeviceClientVersion(ctx context.Context, arg UpdateDeviceClientVersionParams) (Device, error) {
+	row := q.db.QueryRow(ctx, updateDeviceClientVersion, arg.ID, arg.ClientVersion, arg.ClientVersionUpdatedAt)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.Owner,
+		&i.Name,
+		&i.PublicKey,
+		&i.Address,
+		&i.Managed,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.LastSeenAt,
+		&i.RemovedAt,
+		&i.RemovedBy,
+		&i.RemovedReason,
+		&i.RemovalTold,
+		&i.Client,
+		&i.ClientVersion,
+		&i.ClientVersionUpdatedAt,
+	)
+	return i, err
 }

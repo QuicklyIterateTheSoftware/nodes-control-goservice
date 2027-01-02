@@ -190,20 +190,22 @@ type DeletedPerson struct {
 }
 
 type Device struct {
-	ID            string
-	Owner         string
-	Name          string
-	PublicKey     string
-	Address       netip.Addr
-	Managed       bool
-	CreatedAt     time.Time
-	CreatedBy     string
-	LastSeenAt    *time.Time
-	RemovedAt     *time.Time
-	RemovedBy     *string
-	RemovedReason *string
-	RemovalTold   bool
-	Client        string
+	ID                     string
+	Owner                  string
+	Name                   string
+	PublicKey              string
+	Address                netip.Addr
+	Managed                bool
+	CreatedAt              time.Time
+	CreatedBy              string
+	LastSeenAt             *time.Time
+	RemovedAt              *time.Time
+	RemovedBy              *string
+	RemovedReason          *string
+	RemovalTold            bool
+	Client                 string
+	ClientVersion          *string
+	ClientVersionUpdatedAt *time.Time
 }
 
 type DeviceEntrance struct {

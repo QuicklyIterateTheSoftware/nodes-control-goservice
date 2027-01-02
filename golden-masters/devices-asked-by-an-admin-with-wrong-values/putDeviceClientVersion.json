@@ -1,0 +1,4 @@
+{
+  "code": "invalid-request",
+  "message": "clientVersion is \"bad version\", and not 1 to 64 ASCII characters starting with a letter or digit (letters, digits, '.', '_', '+', '-')"
+}

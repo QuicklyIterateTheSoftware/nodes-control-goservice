@@ -112,8 +112,9 @@ func Register(mux Mux, d Deps) {
 		apigen.OpListImagePins:        readers,
 		apigen.OpPutSwarmSubnet:       writers,
 		apigen.OpCreateNodeSwarm:      writers,
-		apigen.OpListShares:           readers,
-		apigen.OpPutDeviceEntrance:    writers,
+		apigen.OpListShares:              readers,
+		apigen.OpListDeviceClientVersions: readers,
+		apigen.OpPutDeviceEntrance:       writers,
 		apigen.OpDeleteDeviceEntrance: writers,
 		apigen.OpPutShare:             writers,
 		apigen.OpDeleteShare:          writers,
@@ -195,7 +196,13 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterServices(mux, d, signedIn, d.failed, wire)
 	apigen.RegisterSuggestions(mux, d, signedIn, d.failed, wire)
 	// Each looks itself whose devices the caller may have: a person has their own ones without any role.
-	apigen.RegisterDevices(mux, d, func(_ apicall.Operation, next http.Handler) http.Handler { return d.Auth.Middleware()(next) }, d.failed, wire)
+	// listDeviceClientVersions is a non-PII aggregate for platform services and uses role checks instead.
+	apigen.RegisterDevices(mux, d, func(op apicall.Operation, next http.Handler) http.Handler {
+		if op == apigen.OpListDeviceClientVersions {
+			return signedIn(op, next)
+		}
+		return d.Auth.Middleware()(next)
+	}, d.failed, wire)
 	apigen.RegisterAgents(mux, d, apicall.Open, d.failed, wire) // each call checks its token
 	apigen.RegisterNames(mux, d, apicall.Open, d.failed, wire)
 	apigen.RegisterJoining(signing{mux, d}, d, apicall.Open, d.failed, wire)

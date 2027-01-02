@@ -2003,6 +2003,10 @@ type Device struct {
 	// Client type or application slug (lower-case letters, digits and inner hyphens), e.g.
 	// wireguard or qits-app.
 	Client string `json:"client"`
+	// Last reported version of the client running on the device. Null: never reported.
+	ClientVersion *string `json:"clientVersion"`
+	// When clientVersion was last reported. Null: never reported.
+	ClientVersionUpdatedAt *time.Time `json:"clientVersionUpdatedAt"`
 	// Its WireGuard public key. The private one never comes here.
 	PublicKey string `json:"publicKey"`
 	// In 100.99.0.0/24. Of a removed device the one it had, which another one can have now.
@@ -2018,6 +2022,31 @@ type Device struct {
 	RemovedBy *string    `json:"removedBy"`
 	// Null: it was not removed.
 	RemovedReason *DeviceRemovalReason `json:"removedReason"`
+}
+
+// DeviceClientVersion: One active (client, clientVersion) pair currently in use by enrolled
+// personal devices.
+type DeviceClientVersion struct {
+	// Client type or application slug.
+	Client string `json:"client"`
+	// Reported version of the client.
+	ClientVersion string `json:"clientVersion"`
+	// Number of active non-removed devices reporting this client and version.
+	DeviceCount int32 `json:"deviceCount"`
+	// Most recent clientVersionUpdatedAt among active devices reporting this client and version.
+	LastUpdatedAt time.Time `json:"lastUpdatedAt"`
+}
+
+// DeviceClientVersionList: Active client versions across enrolled personal devices, without
+// owner or device identity.
+type DeviceClientVersionList struct {
+	Versions []DeviceClientVersion `json:"versions"`
+}
+
+// DeviceClientVersionRequest is the document's schema.
+type DeviceClientVersionRequest struct {
+	// Version of the client running on the device (1 to 64 ASCII characters).
+	ClientVersion string `json:"clientVersion"`
 }
 
 // DeviceConnection: How a device reaches the platform through the entrance.
@@ -2173,6 +2202,8 @@ type DeviceRequest struct {
 	// rolling-rollout fallback that defaults to qits-app when managed is true and wireguard
 	// otherwise.
 	Client string `json:"client,omitempty"`
+	// Optional version of the client running on the device (1 to 64 ASCII characters).
+	ClientVersion string `json:"clientVersion,omitempty"`
 	// Its WireGuard public key, base64. The device makes the pair and keeps the private one.
 	PublicKey string `json:"publicKey"`
 	// Whose it is, the subject at the idp. Left out: the caller's. Only qits-idp may name
@@ -8731,6 +8762,36 @@ func CreateDevice503(body Problem) CreateDeviceAnswer {
 	return CreateDeviceAnswer{apicall.JSON(503, body)}
 }
 
+// OpListDeviceClientVersions is the operation listDeviceClientVersions.
+var OpListDeviceClientVersions = apicall.Operation{ID: "listDeviceClientVersions", Pattern: "GET /nodes/api/devices/client-versions"}
+
+// ListDeviceClientVersionsCall is a call of listDeviceClientVersions.
+type ListDeviceClientVersionsCall struct{ isListDeviceClientVersionsCall apicall.Call }
+
+// ListDeviceClientVersionsAnswer is an answer of listDeviceClientVersions. Only the functions below make one.
+type ListDeviceClientVersionsAnswer struct{ isListDeviceClientVersionsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListDeviceClientVersionsAnswer) With(name, value string) ListDeviceClientVersionsAnswer {
+	return ListDeviceClientVersionsAnswer{a.isListDeviceClientVersionsAnswer.With(name, value)}
+}
+
+// ListDeviceClientVersions200 answers 200. Active client versions, by client and
+// clientVersion
+func ListDeviceClientVersions200(body DeviceClientVersionList) ListDeviceClientVersionsAnswer {
+	return ListDeviceClientVersionsAnswer{apicall.JSON(200, body)}
+}
+
+// ListDeviceClientVersions401 answers 401. Not signed in
+func ListDeviceClientVersions401() ListDeviceClientVersionsAnswer {
+	return ListDeviceClientVersionsAnswer{apicall.Empty(401)}
+}
+
+// ListDeviceClientVersions403 answers 403. The caller has none of the roles
+func ListDeviceClientVersions403() ListDeviceClientVersionsAnswer {
+	return ListDeviceClientVersionsAnswer{apicall.Empty(403)}
+}
+
 // OpGetDevice is the operation getDevice.
 var OpGetDevice = apicall.Operation{ID: "getDevice", Pattern: "GET /nodes/api/devices/{device}"}
 
@@ -8795,6 +8856,67 @@ func RemoveDevice403(body Problem) RemoveDeviceAnswer {
 // else's
 func RemoveDevice404(body Problem) RemoveDeviceAnswer {
 	return RemoveDeviceAnswer{apicall.JSON(404, body)}
+}
+
+// OpPutDeviceClientVersion is the operation putDeviceClientVersion.
+var OpPutDeviceClientVersion = apicall.Operation{ID: "putDeviceClientVersion", Pattern: "PUT /nodes/api/devices/{device}/client-version"}
+
+// PutDeviceClientVersionCall is a call of putDeviceClientVersion.
+type PutDeviceClientVersionCall struct{ isPutDeviceClientVersionCall apicall.Call }
+
+// Device is the path parameter device. Its id, a UUID.
+func (c PutDeviceClientVersionCall) Device() string {
+	return c.isPutDeviceClientVersionCall.Text("path", "device")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c PutDeviceClientVersionCall) Body(limit int64) (DeviceClientVersionRequest, error) {
+	return apicall.Body[DeviceClientVersionRequest](c.isPutDeviceClientVersionCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutDeviceClientVersionCall) ContentType() string {
+	return c.isPutDeviceClientVersionCall.ContentType()
+}
+
+// PutDeviceClientVersionAnswer is an answer of putDeviceClientVersion. Only the functions below make one.
+type PutDeviceClientVersionAnswer struct{ isPutDeviceClientVersionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutDeviceClientVersionAnswer) With(name, value string) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{a.isPutDeviceClientVersionAnswer.With(name, value)}
+}
+
+// PutDeviceClientVersion200 answers 200. The updated device
+func PutDeviceClientVersion200(body Device) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.JSON(200, body)}
+}
+
+// PutDeviceClientVersion400 answers 400. invalid-request: the message says what is wrong
+func PutDeviceClientVersion400(body Problem) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.JSON(400, body)}
+}
+
+// PutDeviceClientVersion401 answers 401. Not signed in
+func PutDeviceClientVersion401() PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.Empty(401)}
+}
+
+// PutDeviceClientVersion403 answers 403. people-only: the caller is neither a person nor an
+// admin
+func PutDeviceClientVersion403(body Problem) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.JSON(403, body)}
+}
+
+// PutDeviceClientVersion404 answers 404. unknown-device: there is none with this id, or it is
+// somebody else's
+func PutDeviceClientVersion404(body Problem) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.JSON(404, body)}
+}
+
+// PutDeviceClientVersion409 answers 409. device-removed: the device was removed
+func PutDeviceClientVersion409(body Problem) PutDeviceClientVersionAnswer {
+	return PutDeviceClientVersionAnswer{apicall.JSON(409, body)}
 }
 
 // OpGetDeviceConnection is the operation getDeviceConnection.
@@ -12735,12 +12857,18 @@ type DevicesEndpoints interface {
 	// CreateDevice answers POST /nodes/api/devices.
 	// Add a device
 	CreateDevice(ctx context.Context, call CreateDeviceCall) (CreateDeviceAnswer, error)
+	// ListDeviceClientVersions answers GET /nodes/api/devices/client-versions.
+	// Active client versions across enrolled personal devices
+	ListDeviceClientVersions(ctx context.Context, call ListDeviceClientVersionsCall) (ListDeviceClientVersionsAnswer, error)
 	// GetDevice answers GET /nodes/api/devices/{device}.
 	// One device
 	GetDevice(ctx context.Context, call GetDeviceCall) (GetDeviceAnswer, error)
 	// RemoveDevice answers DELETE /nodes/api/devices/{device}.
 	// Remove a device for good
 	RemoveDevice(ctx context.Context, call RemoveDeviceCall) (RemoveDeviceAnswer, error)
+	// PutDeviceClientVersion answers PUT /nodes/api/devices/{device}/client-version.
+	// Report the running client version of an active device
+	PutDeviceClientVersion(ctx context.Context, call PutDeviceClientVersionCall) (PutDeviceClientVersionAnswer, error)
 	// GetDeviceConnection answers GET /nodes/api/devices/{device}/connection.
 	// How a device connects, also as a WireGuard config
 	GetDeviceConnection(ctx context.Context, call GetDeviceConnectionCall) (GetDeviceConnectionAnswer, error)
@@ -12760,6 +12888,10 @@ func RegisterDevices(mux apicall.Mux, h DevicesEndpoints, gate apicall.Gate, fai
 		a, err := h.CreateDevice(ctx, CreateDeviceCall{c})
 		return a.isCreateDeviceAnswer, err
 	}, options...)))
+	mux.Handle(OpListDeviceClientVersions.Pattern, gate(OpListDeviceClientVersions, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListDeviceClientVersions(ctx, ListDeviceClientVersionsCall{c})
+		return a.isListDeviceClientVersionsAnswer, err
+	}, options...)))
 	mux.Handle(OpGetDevice.Pattern, gate(OpGetDevice, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetDevice(ctx, GetDeviceCall{c})
 		return a.isGetDeviceAnswer, err
@@ -12767,6 +12899,10 @@ func RegisterDevices(mux apicall.Mux, h DevicesEndpoints, gate apicall.Gate, fai
 	mux.Handle(OpRemoveDevice.Pattern, gate(OpRemoveDevice, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RemoveDevice(ctx, RemoveDeviceCall{c})
 		return a.isRemoveDeviceAnswer, err
+	}, options...)))
+	mux.Handle(OpPutDeviceClientVersion.Pattern, gate(OpPutDeviceClientVersion, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutDeviceClientVersion(ctx, PutDeviceClientVersionCall{c})
+		return a.isPutDeviceClientVersionAnswer, err
 	}, options...)))
 	mux.Handle(OpGetDeviceConnection.Pattern, gate(OpGetDeviceConnection, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetDeviceConnection(ctx, GetDeviceConnectionCall{c})

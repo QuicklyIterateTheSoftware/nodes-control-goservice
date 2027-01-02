@@ -10,7 +10,21 @@ SELECT * FROM device WHERE id = $1;
 SELECT * FROM device WHERE public_key = $1;
 
 -- name: InsertDevice :one
-INSERT INTO device (id, owner, name, client, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
+INSERT INTO device (id, owner, name, client, client_version, client_version_updated_at, public_key, address, managed, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *;
+
+-- name: UpdateDeviceClientVersion :one
+UPDATE device SET client_version = $2, client_version_updated_at = $3 WHERE id = $1 RETURNING *;
+
+-- name: ListDeviceClientVersions :many
+SELECT
+  client,
+  client_version::text AS client_version,
+  count(*)::int AS device_count,
+  max(client_version_updated_at)::timestamptz AS last_updated_at
+FROM device
+WHERE removed_at IS NULL AND client_version IS NOT NULL
+GROUP BY client, client_version
+ORDER BY client, client_version;
 
 -- name: RemoveDevice :one
 UPDATE device SET removed_at = $2, removed_by = $3, removed_reason = $4 WHERE id = $1 RETURNING *;

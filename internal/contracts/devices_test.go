@@ -99,6 +99,15 @@ func deviceStates(t *testing.T, e *platform, network func()) map[string]func() m
 		"a node that can be the entrance for devices" + byAdmin: as(admin, fits),
 		"devices, asked by an admin with wrong values":          as(admin, network),
 		"devices, asked by an agent of the platform":            as(robot, func() { network(); add(personID) }),
+		"devices with reported client versions, asked by an agent of the platform": as(robot, func() {
+			network()
+			e.Must(t, "person "+personID, "POST", "/nodes/api/devices", map[string]any{
+				"name": "phone", "client": "qits-app", "clientVersion": "2027.102.140414", "publicKey": testkit.Key("phone"), "owner": personID, "id": deviceID, "managed": true,
+			}, nil)
+			e.Must(t, "person "+otherPersonID, "POST", "/nodes/api/devices", map[string]any{
+				"name": "tablet", "client": "qits-app", "clientVersion": "2027.102.140414", "publicKey": testkit.Key("tablet"), "owner": otherPersonID, "managed": true,
+			}, nil)
+		}),
 		"an entrance for devices, asked by the agent of its node": func() map[string]any {
 			open()
 			return map[string]any{"agentToken": agent, "device": deviceID}
